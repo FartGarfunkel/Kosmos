@@ -454,6 +454,7 @@ static void panelRendering() {
   RenderSettings& rs = en.rs;
   auto& s = renderer().stats;
   ImGui::Text("GPU %.2f ms  (shadows %.2f, scene %.2f, post %.2f)", s.gpuMs, s.shadowMs, s.opaqueMs, s.postMs);
+  ImGui::Text("CPU submit %.2f ms  (lights + instances %.2f, shadow maps %.2f)", s.cpuMs, s.cpuPrepMs, s.cpuShadowMs);
   ImGui::Text("models %d (drawn %d, culled %d) in %d instanced draws", s.models, s.modelsDrawn, s.modelsCulled, s.modelBatches);
   ImGui::Text("lights %d (%d in view, %d spot shadows)  |  shadow draws %d  |  exposure %.2f", s.lights, s.lightsVisible, s.spotShadows,
               s.shadowDraws, s.exposure);
