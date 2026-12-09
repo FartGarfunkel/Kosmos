@@ -1,5 +1,39 @@
 # Kosmos roadmap
 
+## Capability matrix (the engine must run every kind of game the owner plans)
+Game types: **S** space voxel sandbox (NMS, Minecraft, TUG, Starbound, Uberdark, JordGlob) · **D** driving (The Long
+Drive, Arctic Drive, Drive Beyond Horizons) · **F** voxel shooter (BattleSpades) · **R** RPG (D&D) · **M** online
+world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial · ⬜ missing · 🔄 being built.
+
+| Capability | Needed by | Status |
+|---|---|---|
+| Editor: docking panels, inspector (reflection), gizmos, undo, play-in-editor, run-in-window, console | all | ✅ |
+| Live collaboration: live API, game-code hot swap, engine restart into the session | all | ✅ |
+| Editor productivity: multi-select, copy/paste, snapping/grid, scene tabs, thumbnails, material editor | all | 🔄 |
+| Projects, templates, prefabs, assets panel, export (Linux) | all | ✅ (nested prefab overrides ⬜, Windows ⬜) |
+| Input actions, gamepads, split-screen views | all | ✅ (per-player UI ⬜) |
+| Scripting language (no compile step) alongside C++ hot reload | all | 🔄 |
+| Game UI: HUD, menus, inventories, dialogue boxes, fonts, gamepad navigation | all | 🔄 |
+| Save games: slots, runtime state, autosave | all | ⬜ |
+| Profiler (CPU/GPU per system) | all | 🔶 (stats panel) |
+| Smooth voxel planets, flat endless worlds, block worlds, building grids, edits | S D F R M | ✅ |
+| Foliage/scatter (grass, trees, rocks), splines (roads, rivers, rails) | S D R M | 🔄 |
+| Floating origin / huge distances (thousands of km) | D M S | 🔄 |
+| Rendering: PBR, lights, cascaded + spot shadows, bloom, exposure, FXAA, instancing | all | ✅ (point shadows ⬜, TAA ⬜, GI ⬜) |
+| Particles/VFX, weather, volumetric clouds, decals | all | 🔄 |
+| Skeletal animation + crossfade | all | ✅ |
+| Animation state machines, blend spaces, IK, root motion, ragdolls | R M F S | 🔄 |
+| Physics: bodies, characters, vehicles, joints, triggers, queries, buoyancy | all | ✅ |
+| Destruction (blocks fall as bodies) | F S | ⬜ |
+| Navigation (navmesh, crowds) | R M S | 🔄 |
+| AI behaviour trees / state machines / perception | R M S F | ⬜ |
+| Audio: 3D, buses, synth, procedural music | all | ✅ (occlusion ⬜) |
+| Networking: sessions, replication, edits, dedicated server | all online | ✅ |
+| Netcode for shooters: prediction, lag compensation, RPCs | F M | ⬜ |
+| MMO stack: zone servers, database, login, chat, interest-managed spawns | M | ⬜ |
+| 2D: sprites, tilemaps, 2D physics, 2D lighting | 2 | 🔄 |
+| RPG kit: stats/dice (SRD 5.2), inventory, dialogue, quests | R M | ⬜ |
+
 Status: `[x]` done · `[~]` started · `[ ]` to do. Keep items short; details go in ARCHITECTURE (design) or LOG (history).
 
 ## Phase 0: engine and editor foundation (2026-12-09)
