@@ -9,7 +9,8 @@
 | FastNoiseLite | master, 2026-12-09 | MIT | terrain noise |
 | GLM | 1.0.1 | MIT | maths |
 | nlohmann/json | 3.11.3 | MIT | JSON everywhere |
-| stb (image, image_write, truetype, perlin) | master | MIT / public domain | PNG screenshots |
+| stb (image, image_write, truetype, perlin) | master | MIT / public domain | PNG screenshots, texture decoding |
+| cgltf | 1.15 | MIT | glTF 2.0 model loading (engine/assets.cpp) |
 | ENet | 1.3.18 | MIT | multiplayer transport (port pending) |
 | miniz | 3.0.2 | MIT | compression (saves, net) |
 | miniaudio | 0.11.21 | MIT-0 | audio (port pending) |

@@ -1,0 +1,515 @@
+// render_pbr.cpp: glTF models (instanced PBR forward+), point/spot lights culled into clusters on the GPU, and the
+// sun's cascaded shadow maps. See render.h for the frame order; shaders: pbr.glsl, lighting.glsl, cluster.glsl,
+// shadow.glsl.
+//
+// Instancing: every (model, mesh node) pair is one batch; its instances (one per MeshRenderer that survived culling)
+// sit in one SSBO, so a forest of 10,000 copies of one tree costs as many draw calls as one tree has primitives.
+// Shadows: the cascade boxes are snapped to whole texels in the frame of the planet under the camera (on a turning
+// planet the ground moves through world space every frame; snapping there would shimmer).
+#include <algorithm>
+
+#include "assets.h"
+#include "render_impl.h"
+
+namespace kosmos {
+
+struct GpuLight {   // std430, shaders/lighting.glsl
+  vec4 posRange;    // camera-relative position, range
+  vec4 colorType;   // colour * intensity, type (0 directional, 1 point, 2 spot)
+  vec4 dirCos;      // direction the light shines, cos(outer cone)
+  vec4 extra;       // x cos(inner cone)
+};
+struct GpuInstance {   // std430, shaders/pbr.glsl
+  mat4 model;       // camera-relative
+  vec4 tint;
+  u32 jointBase, flags, pad0, pad1;
+};
+static_assert(sizeof(GpuInstance) == 96);
+
+struct Renderer::Impl::Batch {
+  const Model* model = nullptr;
+  int node = 0;
+  u32 first = 0, count = 0;   // instance range in the instance buffer
+  float dist = 0;             // nearest instance (transparent sorting)
+};
+struct Renderer::Impl::PbrState {
+  std::vector<GpuLight> lights;
+  std::vector<GpuInstance> inst;
+  std::vector<mat4> joints;
+  std::vector<Batch> main, shadow[SHADOW_CASCADES];
+  struct Item {   // one visible-or-shadowing MeshRenderer this frame
+    const ModelDraw* d;
+    mat4 M;                   // entity, camera-relative, scaled
+    vec3 c;                   // bounding sphere (camera-relative)
+    float r;
+    u32 jointBase;            // into joints (0xffffffff: none)
+    bool visible;
+  };
+  std::vector<Item> items;
+  FrameUbo ubo{};
+};
+
+static GLuint makeTex1(u32 rgba) {
+  GLuint t;
+  glCreateTextures(GL_TEXTURE_2D, 1, &t);
+  glTextureStorage2D(t, 1, GL_RGBA8, 1, 1);
+  glTextureSubImage2D(t, 0, 0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, &rgba);
+  return t;
+}
+
+void pbrInit(Renderer::Impl& I) {
+  I.pbrState = new Renderer::Impl::PbrState();
+  GLuint& v = I.modelVao;
+  glCreateVertexArrays(1, &v);
+  auto attr = [&](int loc, int n, GLenum type, bool norm, int off, bool integer = false) {
+    glEnableVertexArrayAttrib(v, loc);
+    if (integer) glVertexArrayAttribIFormat(v, loc, n, type, off);
+    else glVertexArrayAttribFormat(v, loc, n, type, norm, off);
+    glVertexArrayAttribBinding(v, loc, 0);
+  };
+  attr(0, 3, GL_FLOAT, false, offsetof(ModelVertex, pos));
+  attr(1, 4, GL_INT_2_10_10_10_REV, true, offsetof(ModelVertex, normal));
+  attr(2, 4, GL_INT_2_10_10_10_REV, true, offsetof(ModelVertex, tangent));
+  attr(3, 2, GL_FLOAT, false, offsetof(ModelVertex, uv));
+  attr(4, 4, GL_UNSIGNED_SHORT, false, offsetof(ModelVertex, joints), true);
+  attr(5, 4, GL_UNSIGNED_SHORT, true, offsetof(ModelVertex, weights));
+  glCreateBuffers(1, &I.frameUbo);
+  glNamedBufferStorage(I.frameUbo, sizeof(FrameUbo), nullptr, GL_DYNAMIC_STORAGE_BIT);
+  glCreateBuffers(1, &I.clusterBuf);
+  glNamedBufferStorage(I.clusterBuf, CL_COUNT * 8, nullptr, 0);
+  glCreateBuffers(1, &I.indexBuf);
+  glNamedBufferStorage(I.indexBuf, CL_INDEX_CAP * 4, nullptr, 0);
+  glCreateBuffers(1, &I.counterBuf);
+  glNamedBufferStorage(I.counterBuf, 16, nullptr, GL_DYNAMIC_STORAGE_BIT);
+  I.whiteTex = makeTex1(0xffffffffu);
+  I.normalTex = makeTex1(0xffff8080u);   // (0.5, 0.5, 1): flat
+}
+
+void pbrShutdown(Renderer::Impl& I) {
+  GLuint bufs[] = {I.frameUbo, I.lightBuf, I.clusterBuf, I.indexBuf, I.counterBuf, I.instBuf, I.jointBuf};
+  glDeleteBuffers(7, bufs);
+  GLuint tex[] = {I.shadowTex, I.whiteTex, I.normalTex};
+  glDeleteTextures(3, tex);
+  glDeleteFramebuffers(SHADOW_CASCADES, I.shadowFbo);
+  glDeleteVertexArrays(1, &I.modelVao);
+  delete I.pbrState;
+  I.pbrState = nullptr;
+}
+
+// grow-only dynamic buffer; orphaned before each upload so the GPU never waits on the previous view
+static void upload(GLuint& buf, size_t& cap, const void* data, size_t bytes) {
+  if (bytes == 0) bytes = 16, data = nullptr;
+  if (bytes > cap) {
+    if (buf) glDeleteBuffers(1, &buf);
+    cap = std::max<size_t>(bytes * 3 / 2, 4096);
+    glCreateBuffers(1, &buf);
+    glNamedBufferData(buf, cap, nullptr, GL_STREAM_DRAW);
+  } else glInvalidateBufferData(buf);
+  if (data) glNamedBufferSubData(buf, 0, bytes, data);
+}
+
+static void ensureShadowMap(Renderer::Impl& I, int res) {
+  if (I.shadowTex && I.shadowRes == res) return;
+  if (I.shadowTex) glDeleteTextures(1, &I.shadowTex);
+  glDeleteFramebuffers(SHADOW_CASCADES, I.shadowFbo);
+  glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &I.shadowTex);
+  glTextureStorage3D(I.shadowTex, 1, GL_DEPTH_COMPONENT32F, res, res, SHADOW_CASCADES);
+  glTextureParameteri(I.shadowTex, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTextureParameteri(I.shadowTex, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTextureParameteri(I.shadowTex, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTextureParameteri(I.shadowTex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glTextureParameteri(I.shadowTex, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+  glTextureParameteri(I.shadowTex, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+  glCreateFramebuffers(SHADOW_CASCADES, I.shadowFbo);
+  for (int c = 0; c < SHADOW_CASCADES; c++) {
+    glNamedFramebufferTextureLayer(I.shadowFbo[c], GL_DEPTH_ATTACHMENT, I.shadowTex, 0, c);
+    glNamedFramebufferDrawBuffer(I.shadowFbo[c], GL_NONE);
+  }
+  I.shadowRes = res;
+}
+
+// ---- prepare: sun, lights, clusters, visible instances --------------------------------------------------------------
+void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
+  auto& S = *I.pbrState;
+  const Camera& cam = *f.cam;
+  const FrameScene& sc = *f.sc;
+  const RenderSettings& rs = *f.rs;
+
+  // the sun: the brightest star, else the first directional light that casts shadows (scenes without a star)
+  const LightDraw* dirSun = nullptr;
+  if (!sc.stars.empty()) {
+    f.sunStar = sc.stars[0];
+    f.hasSun = true;
+  } else
+    for (auto& l : sc.lights)
+      if (l.type == LightType::Directional && l.castShadows) {
+        dirSun = &l;
+        f.hasSun = true;
+        vec3 toSun = -glm::normalize(l.dir);
+        f.sunStar.center = cam.pos + dvec3(toSun) * 1.5e11;
+        f.sunStar.radius = 1.5e11 * 0.0047;   // the sun's angular size seen from Earth
+        float lum = std::max({l.color.x, l.color.y, l.color.z, 1e-6f});
+        f.sunStar.color = l.color / lum;
+        f.sunStar.intensity = lum * 20.0f;    // a directional light of intensity 1 = a standard star
+        break;
+      }
+  if (f.hasSun) {
+    f.sunPos = f.sunStar.center;
+    f.sunDir = vec3(glm::normalize(f.sunPos - cam.pos));
+    f.sunRadiance = f.sunStar.color * f.sunStar.intensity * 0.05f;
+  }
+  // the planet the camera is on (or nearest): its "up", sky colour, and the frame shadows are snapped in
+  double best = 1e300;
+  for (auto& pd : sc.planets) {
+    double d = glm::distance(pd.center, cam.pos) - pd.radius;
+    if (d < best) best = d, f.near = &pd;
+  }
+  if (f.near) {
+    f.planetCenter = vec3(f.near->center - cam.pos);
+    f.skyColor = (f.near->atmosphere ? f.near->rayleigh * 0.35f + vec3(0.05f) : vec3(0.03f)) * (f.hasSun ? f.sunStar.intensity * 0.05f : 0.0f);
+  } else f.skyColor = vec3(0.03f) * (f.hasSun ? f.sunStar.intensity * 0.05f : 0.0f);
+
+  // lights: directional first (lit everywhere), then point/spot lights that touch the view (clustered)
+  S.lights.clear();
+  for (auto& l : sc.lights)
+    if (l.type == LightType::Directional && &l != dirSun && (int)S.lights.size() < MAX_DIR_LIGHTS)
+      S.lights.push_back({vec4(0), vec4(l.color, 0), vec4(glm::normalize(l.dir), -1), vec4(1)});
+  f.dirLights = (int)S.lights.size();
+  for (auto& l : sc.lights) {
+    if (l.type == LightType::Directional) continue;
+    st.lights++;
+    vec3 p = vec3(l.pos - cam.pos);
+    if (glm::length(p) - l.range > CL_FAR || !f.fr.sphere(p, l.range)) continue;
+    S.lights.push_back({vec4(p, l.range), vec4(l.color, l.type == LightType::Spot ? 2 : 1),
+                        vec4(glm::normalize(l.dir), l.type == LightType::Spot ? l.outerCos : -1.0f), vec4(l.innerCos, 0, 0, 0)});
+  }
+  st.lights += f.dirLights;
+  f.pointLights = (int)S.lights.size() - f.dirLights;
+  st.lightsVisible = (int)S.lights.size();
+  upload(I.lightBuf, I.lightCap, S.lights.data(), S.lights.size() * sizeof(GpuLight));
+
+  // per-view constants (cascades are filled in by pbrShadows)
+  FrameUbo& u = S.ubo;
+  u = FrameUbo{};
+  u.camFwd = vec4(vec3(cam.forward()), cam.nearZ);
+  u.sunDir = vec4(f.sunDir, 0);
+  u.sunColor = vec4(f.sunRadiance, 0);
+  u.clusterParams = vec4(CL_NEAR, std::log(CL_FAR / CL_NEAR), rs.shadowBias, rs.shadowDistance);
+  u.clusterDims = ivec4(CL_X, CL_Y, CL_Z, f.dirLights);
+  u.misc = ivec4(rs.debugView, rs.shadowRes, (int)S.lights.size(), 0);
+  u.screen = vec4(f.vt->size, 1.0f / vec2(f.vt->size));
+
+  // cluster culling on the GPU: one invocation per cluster tests every point/spot light
+  if (I.cluster.prog) {
+    u32 zero = 0;
+    glClearNamedBufferSubData(I.counterBuf, GL_R32UI, 0, 4, GL_RED_INTEGER, GL_UNSIGNED_INT, &zero);
+    Shader& C = I.cluster;
+    glUseProgram(C.prog);
+    float th = std::tan(cam.fovY * 0.5f);
+    C.set("uView", f.V);
+    C.set("uTan", vec2(th * f.aspect, th));
+    C.set("uFirst", f.dirLights);
+    C.set("uCount", (int)S.lights.size());
+    C.set("uMaxPer", CL_MAX_PER);
+    C.set("uCapacity", CL_INDEX_CAP);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, I.lightBuf);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, I.clusterBuf);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, I.indexBuf);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, I.counterBuf);
+    glDispatchCompute((CL_COUNT + 63) / 64, 1, 1);
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+  }
+
+  // model instances: entity matrices, bounds, view culling, joint palettes
+  S.items.clear();
+  S.joints.clear();
+  for (auto& d : sc.models) {
+    const Model* m = d.model;
+    if (!m || !m->ready() || !m->vbo) continue;
+    st.models++;
+    Renderer::Impl::PbrState::Item it{};
+    it.d = &d;
+    it.M = glm::scale(mat4(mat3(glm::mat3_cast(d.rot))), d.scale);
+    it.M[3] = vec4(vec3(d.pos - cam.pos), 1.0f);
+    vec3 lc = (m->bmin + m->bmax) * 0.5f;
+    it.c = vec3(it.M * vec4(lc, 1));
+    it.r = glm::length(m->bmax - m->bmin) * 0.5f * std::max({std::abs(d.scale.x), std::abs(d.scale.y), std::abs(d.scale.z)});
+    it.visible = f.fr.sphere(it.c, it.r);
+    if (!it.visible && !(d.castShadows && rs.shadows && f.hasSun)) {
+      st.modelsCulled++;
+      continue;
+    }
+    if (!it.visible) st.modelsCulled++;
+    else st.modelsDrawn++;
+    it.jointBase = 0xffffffffu;
+    if (m->jointCount > 0) {
+      it.jointBase = (u32)S.joints.size();
+      const mat4* src = d.joints ? d.joints : m->restJoints.data();
+      S.joints.insert(S.joints.end(), src, src + m->jointCount);
+    }
+    S.items.push_back(it);
+  }
+}
+
+// instances of every (model, node) for the items that pass `keep`, appended to S.inst as batches
+template <class Keep>
+static void buildBatches(Renderer::Impl::PbrState& S, std::vector<Renderer::Impl::Batch>& out, Keep keep, u64 selected) {
+  out.clear();
+  // group items by model (stable: the scene order decides nothing visible)
+  std::vector<const Renderer::Impl::PbrState::Item*> v;
+  for (auto& it : S.items)
+    if (keep(it)) v.push_back(&it);
+  std::stable_sort(v.begin(), v.end(), [](auto a, auto b) { return a->d->model < b->d->model; });
+  for (size_t a = 0; a < v.size();) {
+    size_t b = a;
+    const Model* m = v[a]->d->model;
+    while (b < v.size() && v[b]->d->model == m) b++;
+    for (int ni : m->drawNodes) {
+      const ModelNode& n = m->nodes[ni];
+      Renderer::Impl::Batch bt;
+      bt.model = m, bt.node = ni, bt.first = (u32)S.inst.size();
+      bt.dist = 1e30f;
+      bool skinned = n.skin >= 0 && n.skin < (int)m->skinOffset.size();
+      for (size_t k = a; k < b; k++) {
+        const auto& it = *v[k];
+        GpuInstance gi;
+        // a skinned mesh ignores its node's transform (glTF): the joints place it
+        if (skinned) gi.model = it.M;
+        else gi.model = it.M * (it.d->nodes ? it.d->nodes[ni] : n.global);
+        gi.tint = it.d->tint;
+        gi.jointBase = skinned && it.jointBase != 0xffffffffu ? it.jointBase + (u32)m->skinOffset[n.skin] : 0xffffffffu;
+        gi.flags = (it.d->entity && it.d->entity == selected) ? 1u : 0u;
+        gi.pad0 = gi.pad1 = 0;
+        S.inst.push_back(gi);
+        bt.dist = std::min(bt.dist, glm::length(it.c));
+      }
+      bt.count = (u32)S.inst.size() - bt.first;
+      if (bt.count) out.push_back(bt);
+    }
+    a = b;
+  }
+}
+
+bool shadowCaster(const FrameCtx& f, int c, vec3 p, float rad) {
+  vec4 cc = f.cascadeCenter[c];
+  vec3 d = p - vec3(cc);
+  float x = glm::dot(d, f.lightX), y = glm::dot(d, f.lightY), z = glm::dot(d, f.lightZ);
+  // z: toward the sun. Casters beyond the box's sunward face still count (depth clamp flattens them onto it)
+  return std::abs(x) <= cc.w + rad && std::abs(y) <= cc.w + rad && z >= -cc.w - rad && z <= cc.w + rad + 2000.0f;
+}
+
+// ---- shadows --------------------------------------------------------------------------------------------------------
+static void computeCascades(FrameCtx& f) {
+  const Camera& cam = *f.cam;
+  const RenderSettings& rs = *f.rs;
+  int res = rs.shadowRes;
+  // the frame the light basis and the texel snapping are anchored to: the planet under the camera, else the world
+  dvec3 O(0);
+  dquat Q(1, 0, 0, 0);
+  if (f.near && glm::distance(f.near->center, cam.pos) < f.near->radius * 3) O = f.near->center, Q = f.near->rot;
+  dquat Qi = glm::inverse(Q);
+  dvec3 lz = glm::normalize(Qi * dvec3(f.sunDir));
+  dvec3 ref = std::abs(lz.y) < 0.99 ? dvec3(0, 1, 0) : dvec3(1, 0, 0);
+  dvec3 lx = glm::normalize(glm::cross(ref, lz)), ly = glm::cross(lz, lx);
+  f.lightX = vec3(Q * lx), f.lightY = vec3(Q * ly), f.lightZ = vec3(Q * lz);
+
+  float n = cam.nearZ, far = std::max(rs.shadowDistance, n * 4);
+  float th = std::tan(cam.fovY * 0.5f);
+  float a = th * th * (1 + f.aspect * f.aspect);   // squared slope of the frustum's corner rays
+  vec3 fwd = vec3(cam.forward());
+  float prev = n;
+  for (int c = 0; c < SHADOW_CASCADES; c++) {
+    float t = float(c + 1) / SHADOW_CASCADES;
+    float d1 = glm::mix(n + (far - n) * t, n * std::pow(far / n, t), rs.cascadeSplit), d0 = prev;
+    prev = d1;
+    // the smallest sphere round this slice of the view frustum: its size does not change as the camera turns
+    float zc = std::min((d0 + d1) * 0.5f * (1 + a), d1);
+    float r = std::sqrt(std::max(sq(d1 - zc) + a * d1 * d1, sq(zc - d0) + a * d0 * d0));
+    r = std::ceil(r * 16.0f) / 16.0f;
+    float texel = 2 * r / res;
+    // snap the centre to whole texels in the anchored light space (no shimmer as the camera moves)
+    dvec3 cw = cam.pos + dvec3(fwd * zc);
+    dvec3 local = Qi * (cw - O);
+    dvec3 ls(glm::dot(local, lx), glm::dot(local, ly), glm::dot(local, lz));
+    ls.x = std::floor(ls.x / texel) * texel;
+    ls.y = std::floor(ls.y / texel) * texel;
+    vec3 cr = vec3(O + Q * (lx * ls.x + ly * ls.y + lz * ls.z) - cam.pos);
+    vec3 eye = cr + f.lightZ * r;
+    mat4 Lv(1);
+    for (int i = 0; i < 3; i++) Lv[i][0] = f.lightX[i], Lv[i][1] = f.lightY[i], Lv[i][2] = f.lightZ[i];
+    Lv[3] = vec4(-glm::dot(f.lightX, eye), -glm::dot(f.lightY, eye), -glm::dot(f.lightZ, eye), 1);
+    f.shadowVP[c] = glm::ortho(-r, r, -r, r, 0.0f, 2 * r) * Lv;
+    f.cascadeCenter[c] = vec4(cr, r);
+    f.splits[c] = d1;
+    f.texel[c] = texel;
+  }
+}
+
+void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
+  auto& S = *I.pbrState;
+  const RenderSettings& rs = *f.rs;
+  f.shadowsOn = rs.shadows && f.hasSun && I.voxelShadow.prog && I.pbrShadow.prog;
+  if (f.shadowsOn) computeCascades(f);
+
+  // instances for the view, then for each cascade; one upload
+  S.inst.clear();
+  buildBatches(S, S.main, [](auto& it) { return it.visible; }, f.sc->selected);
+  for (int c = 0; c < SHADOW_CASCADES; c++) {
+    if (!f.shadowsOn) { S.shadow[c].clear(); continue; }
+    buildBatches(S, S.shadow[c], [&](auto& it) { return it.d->castShadows && shadowCaster(f, c, it.c, it.r); }, 0);
+  }
+  st.modelBatches = 0;
+  upload(I.instBuf, I.instCap, S.inst.data(), S.inst.size() * sizeof(GpuInstance));
+  upload(I.jointBuf, I.jointCap, S.joints.data(), S.joints.size() * sizeof(mat4));
+
+  FrameUbo& u = S.ubo;
+  u.sunDir.w = f.shadowsOn ? 1.0f : 0.0f;
+  if (f.shadowsOn) {
+    for (int c = 0; c < SHADOW_CASCADES; c++) u.shadowVP[c] = f.shadowVP[c];
+    u.cascadeSplits = f.splits;
+    u.cascadeTexel = f.texel;
+    u.shadowParams = vec4(rs.shadowSoftness, 1.0f / rs.shadowRes, rs.shadowDistance * 0.85f, 0);
+  }
+  glNamedBufferSubData(I.frameUbo, 0, sizeof(FrameUbo), &u);
+  if (!f.shadowsOn) return;
+
+  ensureShadowMap(I, rs.shadowRes);
+  glViewport(0, 0, rs.shadowRes, rs.shadowRes);
+  glEnable(GL_DEPTH_TEST);
+  glDepthFunc(GL_LESS);
+  glDepthMask(GL_TRUE);
+  glEnable(GL_DEPTH_CLAMP);   // casters between the box and the sun are flattened onto its face, not lost
+  glDisable(GL_CULL_FACE);    // terrain chunks are open sheets; thin props need both sides
+  glDisable(GL_BLEND);
+  glEnable(GL_POLYGON_OFFSET_FILL);
+  glPolygonOffset(1.5f * rs.shadowBias, 2.0f * rs.shadowBias);
+  float one = 1.0f;
+  for (int c = 0; c < SHADOW_CASCADES; c++) {
+    glBindFramebuffer(GL_FRAMEBUFFER, I.shadowFbo[c]);
+    glClearNamedFramebufferfv(I.shadowFbo[c], GL_DEPTH, 0, &one);
+    // terrain and voxel meshes (grids, props)
+    Shader& V = I.voxelShadow;
+    glUseProgram(V.prog);
+    if (c < rs.terrainShadowCascades) drawTerrainShadows(I, f, c, f.shadowVP[c], st);
+    V.set("uLightVP", f.shadowVP[c]);
+    glBindVertexArray(I.vao);
+    for (auto& md : f.sc->meshes) {
+      if (!md.mesh || md.mesh >= I.meshes.size() || !I.meshes[md.mesh].live) continue;
+      GpuMesh& g = I.meshes[md.mesh];
+      mat4 M = glm::scale(mat4(mat3(glm::mat3_cast(md.rot))), md.scale);
+      M[3] = vec4(vec3(md.pos - f.cam->pos), 1.0f);
+      float r = glm::length(g.bmax - g.bmin) * 0.5f * std::max({md.scale.x, md.scale.y, md.scale.z});
+      if (!shadowCaster(f, c, vec3(M * vec4((g.bmin + g.bmax) * 0.5f, 1)), r)) continue;
+      V.set("uModel", M);
+      glVertexArrayVertexBuffer(I.vao, 0, g.vbo, 0, sizeof(VoxelVertex));
+      glVertexArrayElementBuffer(I.vao, g.ibo);
+      glDrawElements(GL_TRIANGLES, g.solid, GL_UNSIGNED_INT, nullptr);
+      st.shadowDraws++;
+    }
+    // models
+    Shader& P = I.pbrShadow;
+    glUseProgram(P.prog);
+    P.set("uViewProj", f.shadowVP[c]);
+    glBindVertexArray(I.modelVao);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, I.instBuf);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, I.jointBuf);
+    for (auto& b : S.shadow[c]) {
+      const Model& m = *b.model;
+      glVertexArrayVertexBuffer(I.modelVao, 0, m.vbo, 0, sizeof(ModelVertex));
+      glVertexArrayElementBuffer(I.modelVao, m.ibo);
+      P.set("uInstanceBase", (int)b.first);
+      for (auto& pr : m.meshes[m.nodes[b.node].mesh].prims) {
+        const PbrMaterial* mat = pr.material >= 0 && pr.material < (int)m.materials.size() ? &m.materials[pr.material] : nullptr;
+        if (mat && mat->alpha == AlphaMode::Blend) continue;   // see-through things cast no shadow
+        bool mask = mat && mat->alpha == AlphaMode::Mask;
+        P.set("uAlphaMode", mask ? 1 : 0);
+        if (mask) {
+          P.set("uBaseColor", mat->baseColor);
+          P.set("uEmissive", vec4(0, 0, 0, mat->alphaCutoff));
+          glBindTextureUnit(0, mat->baseTex && mat->baseTex->id ? mat->baseTex->id : I.whiteTex);
+        }
+        glDrawElementsInstancedBaseVertex(GL_TRIANGLES, pr.indexCount, GL_UNSIGNED_INT, (void*)(uintptr_t)(pr.firstIndex * 4), b.count, pr.baseVertex);
+        st.shadowDraws++;
+      }
+    }
+  }
+  glDisable(GL_POLYGON_OFFSET_FILL);
+  glDisable(GL_DEPTH_CLAMP);
+  glEnable(GL_CULL_FACE);
+}
+
+void pbrBindFrame(Renderer::Impl& I) {
+  glBindBufferBase(GL_UNIFORM_BUFFER, 1, I.frameUbo);
+  glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, I.lightBuf);
+  glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, I.clusterBuf);
+  glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, I.indexBuf);
+  glBindTextureUnit(8, I.shadowTex);
+}
+
+// ---- models ---------------------------------------------------------------------------------------------------------
+void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transparent) {
+  auto& S = *I.pbrState;
+  if (S.main.empty() || !I.pbr.prog) return;
+  Shader& P = I.pbr;
+  glUseProgram(P.prog);
+  glBindVertexArray(I.modelVao);
+  pbrBindFrame(I);
+  glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, I.instBuf);
+  glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, I.jointBuf);
+  P.set("uViewProj", f.VP);
+  P.set("uPlanetCenter", f.planetCenter);
+  P.set("uSkyColor", f.skyColor);
+  P.set("uAmbient", f.rs->ambient);
+  std::vector<const Renderer::Impl::Batch*> order;
+  for (auto& b : S.main) order.push_back(&b);
+  if (transparent) {
+    std::sort(order.begin(), order.end(), [](auto a, auto b) { return a->dist > b->dist; });
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+  }
+  bool culling = true;
+  for (auto* b : order) {
+    const Model& m = *b->model;
+    bool bound = false;
+    for (auto& pr : m.meshes[m.nodes[b->node].mesh].prims) {
+      static const PbrMaterial defMat = [] { PbrMaterial d; d.metallic = 0; d.roughness = 0.6f; return d; }();
+      const PbrMaterial& mat = pr.material >= 0 && pr.material < (int)m.materials.size() ? m.materials[pr.material] : defMat;
+      if ((mat.alpha == AlphaMode::Blend) != transparent) continue;
+      if (!bound) {
+        glVertexArrayVertexBuffer(I.modelVao, 0, m.vbo, 0, sizeof(ModelVertex));
+        glVertexArrayElementBuffer(I.modelVao, m.ibo);
+        P.set("uInstanceBase", (int)b->first);
+        bound = true;
+        st.modelBatches++;
+      }
+      auto tex = [&](int unit, const TextureRef& t, GLuint fallback) {
+        bool ok = t && t->id;
+        glBindTextureUnit(unit, ok ? t->id : fallback);
+        return ok ? 1 : 0;
+      };
+      ivec4 flags(tex(0, mat.baseTex, I.whiteTex), tex(1, mat.mrTex, I.whiteTex), tex(2, mat.normalTex, I.normalTex), tex(3, mat.occlusionTex, I.whiteTex));
+      int emTex = tex(4, mat.emissiveTex, I.whiteTex);
+      P.set("uBaseColor", mat.baseColor);
+      P.set("uMaterial", vec4(mat.metallic, mat.roughness, mat.occlusionStrength, mat.normalScale));
+      P.set("uEmissive", vec4(emTex || glm::length2(mat.emissive) > 0 ? mat.emissive : vec3(0), mat.alphaCutoff));
+      P.set("uTexFlags", flags);
+      P.set("uFlags", ivec4(emTex, (int)mat.alpha, mat.unlit ? 1 : 0, mat.doubleSided ? 1 : 0));
+      if (mat.doubleSided == culling) {
+        culling = !mat.doubleSided;
+        if (culling) glEnable(GL_CULL_FACE);
+        else glDisable(GL_CULL_FACE);
+      }
+      glDrawElementsInstancedBaseVertex(GL_TRIANGLES, pr.indexCount, GL_UNSIGNED_INT, (void*)(uintptr_t)(pr.firstIndex * 4), b->count, pr.baseVertex);
+      st.drawCalls++;
+      st.triangles += (size_t)pr.indexCount / 3 * b->count;
+    }
+  }
+  glEnable(GL_CULL_FACE);
+  if (transparent) {
+    glDisable(GL_BLEND);
+    glDepthMask(GL_TRUE);
+  }
+}
+
+}  // namespace kosmos

@@ -1,0 +1,780 @@
+// assets.cpp: texture and model cache (glTF 2.0 through cgltf, images through stb_image). See assets.h.
+// Threads: parsing, decoding and vertex building run on worker jobs and only fill private build structs; GL objects
+// are made, and Model/Texture fields written, on the main thread (jobs().runOnMain), so the renderer never sees a
+// half-loaded asset and never needs a lock.
+#include "assets.h"
+
+#include <glad/gl.h>
+
+#include <algorithm>
+#include <glm/gtx/matrix_decompose.hpp>
+
+#define CGLTF_IMPLEMENTATION
+#include <cgltf.h>
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_NO_PSD
+#define STBI_NO_PIC
+#define STBI_NO_PNM
+#include <stb_image.h>
+
+namespace kosmos {
+
+static std::atomic<bool> gGlAlive{true};
+bool assetsGlAlive() { return gGlAlive.load(); }
+
+Texture::~Texture() {
+  if (id && gGlAlive) glDeleteTextures(1, &id);
+}
+Model::~Model() {
+  if (gGlAlive) {
+    if (vbo) glDeleteBuffers(1, &vbo);
+    if (ibo) glDeleteBuffers(1, &ibo);
+  }
+}
+int Model::clipIndex(const std::string& name) const {
+  if (clips.empty()) return -1;
+  if (name.empty()) return 0;
+  for (size_t i = 0; i < clips.size(); i++)
+    if (clips[i].name == name) return (int)i;
+  // a number picks by index (handy from the console)
+  if (!name.empty() && std::all_of(name.begin(), name.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+    int i = std::stoi(name);
+    if (i >= 0 && i < (int)clips.size()) return i;
+  }
+  return -1;
+}
+
+// ---- the cache ------------------------------------------------------------------------------------------------------
+struct Assets::Impl {
+  mutable std::mutex mu;
+  std::unordered_map<std::string, TextureRef> textures;   // key: path + "|s" or "|l"
+  std::unordered_map<std::string, ModelRef> models;
+  std::unordered_map<Model*, bool> reloading;              // main thread only
+  std::unordered_map<Texture*, i64> texMTime;              // main thread only
+  double nextPoll = 0;
+};
+Assets& assets() {
+  static Assets a;
+  return a;
+}
+Assets::Impl* Assets::impl_access() {
+  if (!impl_) impl_ = new Impl();
+  return impl_;
+}
+
+std::string Assets::resolve(const std::string& p) const {
+  if (p.empty() || p[0] == '/' || (p.size() > 1 && p[1] == ':')) return p;
+  return paths::root() + "/" + p;
+}
+
+// ---- textures -------------------------------------------------------------------------------------------------------
+struct Image {
+  int w = 0, h = 0;
+  std::vector<u8> px;   // RGBA8
+  int wrapS = GL_REPEAT, wrapT = GL_REPEAT;
+  std::string error;
+};
+
+static std::shared_ptr<Image> decodeImage(const u8* bytes, size_t n, const std::string& what) {
+  auto img = std::make_shared<Image>();
+  int w, h, c;
+  stbi_uc* px = stbi_load_from_memory(bytes, (int)n, &w, &h, &c, 4);
+  if (!px) {
+    img->error = what + ": " + (stbi_failure_reason() ? stbi_failure_reason() : "cannot decode");
+    return img;
+  }
+  img->w = w, img->h = h;
+  img->px.assign(px, px + (size_t)w * h * 4);
+  stbi_image_free(px);
+  return img;
+}
+
+static void uploadTexture(Texture& t, const Image& img, float aniso) {
+  if (!gGlAlive) return;
+  if (!img.error.empty() || img.w <= 0) {
+    KERR("texture %s", img.error.c_str());
+    t.state = AssetState::Failed;
+    return;
+  }
+  GLuint id;
+  glCreateTextures(GL_TEXTURE_2D, 1, &id);
+  int levels = 1 + (int)std::floor(std::log2((float)std::max(img.w, img.h)));
+  glTextureStorage2D(id, levels, t.srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, img.w, img.h);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+  glTextureSubImage2D(id, 0, 0, 0, img.w, img.h, GL_RGBA, GL_UNSIGNED_BYTE, img.px.data());
+  glGenerateTextureMipmap(id);
+  glTextureParameteri(id, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+  glTextureParameteri(id, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTextureParameteri(id, GL_TEXTURE_WRAP_S, img.wrapS);
+  glTextureParameteri(id, GL_TEXTURE_WRAP_T, img.wrapT);
+  glTextureParameterf(id, GL_TEXTURE_MAX_ANISOTROPY, aniso);
+  if (t.id) glDeleteTextures(1, &t.id);   // hot reload: same handle, new pixels
+  t.id = id;
+  t.size = ivec2(img.w, img.h);
+  t.bytes = (size_t)img.w * img.h * 4 * 4 / 3;
+  t.state = AssetState::Ready;
+}
+
+// decode on a worker, upload on the main thread
+static void loadTextureAsync(TextureRef t, std::string file, std::shared_ptr<std::vector<u8>> bytes, int wrapS, int wrapT) {
+  jobs().submit([t, file, bytes, wrapS, wrapT] {
+    std::shared_ptr<Image> img;
+    if (bytes) img = decodeImage(bytes->data(), bytes->size(), t->path);
+    else {
+      std::string data;
+      if (!readFile(file, data)) {
+        img = std::make_shared<Image>();
+        img->error = file + ": cannot read";
+      } else img = decodeImage((const u8*)data.data(), data.size(), file);
+    }
+    img->wrapS = wrapS, img->wrapT = wrapT;
+    jobs().runOnMain([t, img] { uploadTexture(*t, *img, assets().anisotropy); });
+  }, 1);
+}
+
+static TextureRef textureWrap(Assets& A, Assets::Impl& I, const std::string& path, bool srgb, int wrapS, int wrapT) {
+  std::string key = path + (srgb ? "|s" : "|l");
+  std::lock_guard lk(I.mu);
+  auto it = I.textures.find(key);
+  if (it != I.textures.end()) return it->second;
+  auto t = std::make_shared<Texture>();
+  t->path = path;
+  t->srgb = srgb;
+  I.textures[key] = t;
+  loadTextureAsync(t, A.resolve(path), nullptr, wrapS, wrapT);
+  return t;
+}
+TextureRef Assets::texture(const std::string& path, bool srgb) { return textureWrap(*this, *impl_access(), path, srgb, GL_REPEAT, GL_REPEAT); }
+
+// ---- model building (worker thread) ---------------------------------------------------------------------------------
+struct ModelBuild {
+  std::vector<ModelVertex> verts;
+  std::vector<u32> indices;
+  std::vector<ModelMesh> meshes;
+  std::vector<PbrMaterial> materials;
+  std::vector<ModelNode> nodes;
+  std::vector<int> drawNodes;
+  std::vector<Skin> skins;
+  std::vector<AnimClip> clips;
+  std::vector<std::string> files;
+  std::string error;
+};
+
+static u32 packSnorm4(vec4 v) {
+  auto q = [](float f, float s, u32 mask) { return (u32)((int)std::round(std::clamp(f, -1.0f, 1.0f) * s) & mask); };
+  return q(v.x, 511, 1023) | (q(v.y, 511, 1023) << 10) | (q(v.z, 511, 1023) << 20) | (q(v.w, 1, 3) << 30);
+}
+
+static std::vector<float> unpack(const cgltf_accessor* a, int comps) {
+  std::vector<float> out;
+  if (!a) return out;
+  size_t n = cgltf_num_components(a->type);
+  std::vector<float> raw(a->count * n);
+  cgltf_accessor_unpack_floats(a, raw.data(), raw.size());
+  if ((int)n == comps) return raw;
+  out.assign(a->count * comps, 0.0f);
+  for (size_t i = 0; i < a->count; i++)
+    for (int c = 0; c < comps && c < (int)n; c++) out[i * comps + c] = raw[i * n + c];
+  return out;
+}
+
+static int wrapOf(int gltfWrap) {
+  switch (gltfWrap) {
+    case 33071: return GL_CLAMP_TO_EDGE;
+    case 33648: return GL_MIRRORED_REPEAT;
+    default: return GL_REPEAT;
+  }
+}
+
+static bool base64Decode(const char* s, std::vector<u8>& out) {
+  auto val = [](char c) -> int {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+' || c == '-') return 62;
+    if (c == '/' || c == '_') return 63;
+    return -1;
+  };
+  u32 acc = 0;
+  int bits = 0;
+  for (; *s && *s != '='; s++) {
+    int v = val(*s);
+    if (v < 0) return false;
+    acc = (acc << 6) | (u32)v;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push_back((u8)(acc >> bits));
+    }
+  }
+  return true;
+}
+
+// tangents from UVs (per-triangle, accumulated, Gram-Schmidt): the MikkTSpace idea without its exact splitting rules
+static void generateTangents(const std::vector<vec3>& P, const std::vector<vec3>& N, const std::vector<vec2>& UV,
+                             const std::vector<u32>& idx, std::vector<vec4>& T) {
+  size_t n = P.size();
+  std::vector<vec3> t1(n, vec3(0)), t2(n, vec3(0));
+  for (size_t i = 0; i + 2 < idx.size(); i += 3) {
+    u32 a = idx[i], b = idx[i + 1], c = idx[i + 2];
+    vec3 e1 = P[b] - P[a], e2 = P[c] - P[a];
+    vec2 d1 = UV[b] - UV[a], d2 = UV[c] - UV[a];
+    float det = d1.x * d2.y - d2.x * d1.y;
+    if (std::abs(det) < 1e-12f) continue;
+    float r = 1.0f / det;
+    vec3 sdir = (e1 * d2.y - e2 * d1.y) * r, tdir = (e2 * d1.x - e1 * d2.x) * r;
+    for (u32 v : {a, b, c}) t1[v] += sdir, t2[v] += tdir;
+  }
+  T.resize(n);
+  for (size_t v = 0; v < n; v++) {
+    vec3 nn = N[v];
+    vec3 t = t1[v] - nn * glm::dot(nn, t1[v]);
+    if (glm::length2(t) < 1e-12f) t = glm::cross(nn, std::abs(nn.y) < 0.9f ? vec3(0, 1, 0) : vec3(1, 0, 0));
+    t = glm::normalize(t);
+    T[v] = vec4(t, glm::dot(glm::cross(nn, t), t2[v]) < 0.0f ? -1.0f : 1.0f);
+  }
+}
+
+static void buildPrimitive(const cgltf_primitive& cp, ModelBuild& b, Primitive& out) {
+  const cgltf_accessor *aP = nullptr, *aN = nullptr, *aT = nullptr, *aUV = nullptr, *aJ = nullptr, *aW = nullptr;
+  for (size_t i = 0; i < cp.attributes_count; i++) {
+    const cgltf_attribute& at = cp.attributes[i];
+    if (at.type == cgltf_attribute_type_position) aP = at.data;
+    else if (at.type == cgltf_attribute_type_normal) aN = at.data;
+    else if (at.type == cgltf_attribute_type_tangent) aT = at.data;
+    else if (at.type == cgltf_attribute_type_texcoord && at.index == 0) aUV = at.data;
+    else if (at.type == cgltf_attribute_type_joints && at.index == 0) aJ = at.data;
+    else if (at.type == cgltf_attribute_type_weights && at.index == 0) aW = at.data;
+  }
+  if (!aP) return;
+  size_t n = aP->count;
+  std::vector<vec3> P(n), N(n, vec3(0));
+  std::vector<vec2> UV(n, vec2(0));
+  std::vector<vec4> T;
+  auto fp = unpack(aP, 3);
+  memcpy(P.data(), fp.data(), n * sizeof(vec3));
+  if (aUV && aUV->count == n) {
+    auto f = unpack(aUV, 2);
+    memcpy(UV.data(), f.data(), n * sizeof(vec2));
+  }
+  std::vector<u32> idx;
+  if (cp.indices) {
+    idx.resize(cp.indices->count);
+    cgltf_accessor_unpack_indices(cp.indices, idx.data(), 4, idx.size());
+  } else {
+    idx.resize(n);
+    for (size_t i = 0; i < n; i++) idx[i] = (u32)i;
+  }
+  idx.resize(idx.size() / 3 * 3);
+  for (u32& i : idx) i = std::min<u32>(i, (u32)n - 1);
+  if (aN && aN->count == n) {
+    auto f = unpack(aN, 3);
+    memcpy(N.data(), f.data(), n * sizeof(vec3));
+  } else {   // no normals: area-weighted smooth normals
+    for (size_t i = 0; i < idx.size(); i += 3) {
+      vec3 fn = glm::cross(P[idx[i + 1]] - P[idx[i]], P[idx[i + 2]] - P[idx[i]]);
+      for (int k = 0; k < 3; k++) N[idx[i + k]] += fn;
+    }
+  }
+  for (auto& v : N) v = glm::length2(v) > 0 ? glm::normalize(v) : vec3(0, 1, 0);
+  if (aT && aT->count == n) {
+    auto f = unpack(aT, 4);
+    T.resize(n);
+    memcpy(T.data(), f.data(), n * sizeof(vec4));
+  } else generateTangents(P, N, UV, idx, T);
+
+  out.baseVertex = (i32)b.verts.size();
+  out.firstIndex = (u32)b.indices.size();
+  out.indexCount = (u32)idx.size();
+  out.material = -1;
+  out.skinned = aJ && aW && aJ->count == n && aW->count == n;
+  std::vector<float> W;
+  if (out.skinned) W = unpack(aW, 4);
+  out.bmin = vec3(1e30f), out.bmax = vec3(-1e30f);
+  for (size_t i = 0; i < n; i++) {
+    ModelVertex v{};
+    v.pos = P[i];
+    v.normal = packSnorm4(vec4(N[i], 0));
+    v.tangent = packSnorm4(T[i]);
+    v.uv = UV[i];
+    if (out.skinned) {
+      cgltf_uint j[4] = {0, 0, 0, 0};
+      cgltf_accessor_read_uint(aJ, i, j, 4);
+      vec4 w(W[i * 4], W[i * 4 + 1], W[i * 4 + 2], W[i * 4 + 3]);
+      float s = w.x + w.y + w.z + w.w;
+      w = s > 0 ? w / s : vec4(1, 0, 0, 0);
+      for (int k = 0; k < 4; k++) {
+        v.joints[k] = (u16)j[k];
+        v.weights[k] = (u16)std::round(std::clamp(w[k], 0.0f, 1.0f) * 65535.0f);
+      }
+    }
+    out.bmin = glm::min(out.bmin, P[i]);
+    out.bmax = glm::max(out.bmax, P[i]);
+    b.verts.push_back(v);
+  }
+  b.indices.insert(b.indices.end(), idx.begin(), idx.end());
+}
+
+static void parseModel(const std::string& key, const std::string& file, ModelBuild& b) {
+  cgltf_options opt{};
+  cgltf_data* data = nullptr;
+  b.files.push_back(file);
+  if (cgltf_parse_file(&opt, file.c_str(), &data) != cgltf_result_success) {
+    b.error = "cannot parse " + file;
+    return;
+  }
+  std::unique_ptr<cgltf_data, void (*)(cgltf_data*)> guard(data, cgltf_free);
+  if (cgltf_load_buffers(&opt, data, file.c_str()) != cgltf_result_success) {
+    b.error = "cannot load buffers of " + file;
+    return;
+  }
+  for (size_t i = 0; i < data->buffer_views_count; i++)
+    if (data->buffer_views[i].has_meshopt_compression) {
+      b.error = "meshopt compression is not supported";
+      return;
+    }
+  std::string dir = file.substr(0, file.find_last_of('/') + 1);
+  for (size_t i = 0; i < data->buffers_count; i++)
+    if (data->buffers[i].uri && strncmp(data->buffers[i].uri, "data:", 5) != 0) {
+      std::string u = data->buffers[i].uri;
+      cgltf_decode_uri(u.data());
+      b.files.push_back(dir + u.c_str());
+    }
+
+  // images -> textures: external files go through the shared cache, embedded ones decode in their own jobs
+  std::unordered_map<std::string, TextureRef> made;
+  auto texRef = [&](const cgltf_texture_view& tv, bool srgb) -> TextureRef {
+    if (!tv.texture || !tv.texture->image) return nullptr;
+    const cgltf_image* im = tv.texture->image;
+    int ws = GL_REPEAT, wt = GL_REPEAT;
+    if (tv.texture->sampler) ws = wrapOf(tv.texture->sampler->wrap_s), wt = wrapOf(tv.texture->sampler->wrap_t);
+    size_t ii = cgltf_image_index(data, im);
+    if (im->uri && strncmp(im->uri, "data:", 5) != 0) {
+      std::string u = im->uri;
+      cgltf_decode_uri(u.data());
+      std::string abs = dir + u.c_str();
+      std::string rel = abs.rfind(paths::root() + "/", 0) == 0 ? abs.substr(paths::root().size() + 1) : abs;
+      return textureWrap(assets(), *assets().impl_access(), rel, srgb, ws, wt);
+    }
+    std::string mk = std::to_string(ii) + (srgb ? "s" : "l");
+    if (auto it = made.find(mk); it != made.end()) return it->second;
+    auto bytes = std::make_shared<std::vector<u8>>();
+    if (im->buffer_view && im->buffer_view->buffer->data) {
+      const u8* p = (const u8*)im->buffer_view->buffer->data + im->buffer_view->offset;
+      bytes->assign(p, p + im->buffer_view->size);
+    } else if (im->uri) {
+      const char* comma = strchr(im->uri, ',');
+      if (!comma || !base64Decode(comma + 1, *bytes)) return nullptr;
+    } else return nullptr;
+    auto t = std::make_shared<Texture>();
+    t->path = key + "#image" + std::to_string(ii);
+    t->srgb = srgb;
+    loadTextureAsync(t, "", bytes, ws, wt);
+    made[mk] = t;
+    return t;
+  };
+
+  for (size_t i = 0; i < data->materials_count; i++) {
+    const cgltf_material& cm = data->materials[i];
+    PbrMaterial m;
+    m.name = cm.name ? cm.name : "material " + std::to_string(i);
+    if (cm.has_pbr_metallic_roughness) {
+      auto& pm = cm.pbr_metallic_roughness;
+      m.baseColor = glm::make_vec4(pm.base_color_factor);
+      m.metallic = pm.metallic_factor;
+      m.roughness = pm.roughness_factor;
+      m.baseTex = texRef(pm.base_color_texture, true);
+      m.mrTex = texRef(pm.metallic_roughness_texture, false);
+    }
+    m.normalTex = texRef(cm.normal_texture, false);
+    m.normalScale = cm.normal_texture.texture ? cm.normal_texture.scale : 1.0f;
+    m.occlusionTex = texRef(cm.occlusion_texture, false);
+    m.occlusionStrength = cm.occlusion_texture.texture ? cm.occlusion_texture.scale : 1.0f;
+    m.emissiveTex = texRef(cm.emissive_texture, true);
+    m.emissive = glm::make_vec3(cm.emissive_factor) * (cm.has_emissive_strength ? cm.emissive_strength.emissive_strength : 1.0f);
+    m.alpha = cm.alpha_mode == cgltf_alpha_mode_mask ? AlphaMode::Mask : cm.alpha_mode == cgltf_alpha_mode_blend ? AlphaMode::Blend : AlphaMode::Opaque;
+    m.alphaCutoff = cm.alpha_cutoff;
+    m.doubleSided = cm.double_sided;
+    m.unlit = cm.unlit;
+    b.materials.push_back(std::move(m));
+  }
+
+  for (size_t i = 0; i < data->meshes_count; i++) {
+    const cgltf_mesh& cm = data->meshes[i];
+    ModelMesh mm;
+    mm.name = cm.name ? cm.name : "";
+    for (size_t p = 0; p < cm.primitives_count; p++) {
+      const cgltf_primitive& cp = cm.primitives[p];
+      if (cp.has_draco_mesh_compression) {
+        b.error = "Draco mesh compression is not supported";
+        return;
+      }
+      if (cp.type != cgltf_primitive_type_triangles) continue;   // points/lines/strips: not drawn
+      Primitive pr;
+      buildPrimitive(cp, b, pr);
+      if (!pr.indexCount) continue;
+      pr.material = cp.material ? (int)cgltf_material_index(data, cp.material) : -1;
+      mm.prims.push_back(pr);
+    }
+    b.meshes.push_back(std::move(mm));
+  }
+
+  b.nodes.resize(data->nodes_count);
+  for (size_t i = 0; i < data->nodes_count; i++) {
+    const cgltf_node& cn = data->nodes[i];
+    ModelNode& n = b.nodes[i];
+    n.name = cn.name ? cn.name : "";
+    n.parent = cn.parent ? (int)cgltf_node_index(data, cn.parent) : -1;
+    for (size_t c = 0; c < cn.children_count; c++) n.children.push_back((int)cgltf_node_index(data, cn.children[c]));
+    n.mesh = cn.mesh ? (int)cgltf_mesh_index(data, cn.mesh) : -1;
+    n.skin = cn.skin ? (int)cgltf_skin_index(data, cn.skin) : -1;
+    if (cn.has_matrix) {
+      mat4 M = glm::make_mat4(cn.matrix);
+      vec3 skew;
+      vec4 persp;
+      glm::decompose(M, n.s, n.r, n.t, skew, persp);
+    } else {
+      if (cn.has_translation) n.t = glm::make_vec3(cn.translation);
+      if (cn.has_rotation) n.r = glm::normalize(quat(cn.rotation[3], cn.rotation[0], cn.rotation[1], cn.rotation[2]));
+      if (cn.has_scale) n.s = glm::make_vec3(cn.scale);
+    }
+  }
+  // the scene's nodes (default scene, else the first, else every root) are the ones drawn
+  std::vector<int> roots;
+  const cgltf_scene* sc = data->scene ? data->scene : (data->scenes_count ? &data->scenes[0] : nullptr);
+  if (sc) for (size_t i = 0; i < sc->nodes_count; i++) roots.push_back((int)cgltf_node_index(data, sc->nodes[i]));
+  else for (size_t i = 0; i < b.nodes.size(); i++) if (b.nodes[i].parent < 0) roots.push_back((int)i);
+  std::vector<int> stack = roots;
+  while (!stack.empty()) {
+    int i = stack.back();
+    stack.pop_back();
+    if (b.nodes[i].mesh >= 0) b.drawNodes.push_back(i);
+    for (int c : b.nodes[i].children) stack.push_back(c);
+  }
+  std::sort(b.drawNodes.begin(), b.drawNodes.end());
+
+  for (size_t i = 0; i < data->skins_count; i++) {
+    const cgltf_skin& cs = data->skins[i];
+    Skin s;
+    s.name = cs.name ? cs.name : "";
+    for (size_t j = 0; j < cs.joints_count; j++) s.joints.push_back((int)cgltf_node_index(data, cs.joints[j]));
+    s.inverseBind.assign(s.joints.size(), mat4(1));
+    if (cs.inverse_bind_matrices) {
+      auto f = unpack(cs.inverse_bind_matrices, 16);
+      for (size_t j = 0; j < s.joints.size() && (j + 1) * 16 <= f.size(); j++) s.inverseBind[j] = glm::make_mat4(&f[j * 16]);
+    }
+    b.skins.push_back(std::move(s));
+  }
+
+  for (size_t i = 0; i < data->animations_count; i++) {
+    const cgltf_animation& ca = data->animations[i];
+    AnimClip clip;
+    clip.name = ca.name && *ca.name ? ca.name : "clip " + std::to_string(i);
+    for (size_t c = 0; c < ca.channels_count; c++) {
+      const cgltf_animation_channel& ch = ca.channels[c];
+      if (!ch.target_node || !ch.sampler) continue;
+      AnimChannel ac;
+      ac.node = (int)cgltf_node_index(data, ch.target_node);
+      if (ch.target_path == cgltf_animation_path_type_translation) ac.path = AnimPath::Translation;
+      else if (ch.target_path == cgltf_animation_path_type_rotation) ac.path = AnimPath::Rotation;
+      else if (ch.target_path == cgltf_animation_path_type_scale) ac.path = AnimPath::Scale;
+      else continue;   // morph target weights: not supported
+      ac.interp = ch.sampler->interpolation == cgltf_interpolation_type_step ? Interp::Step
+                  : ch.sampler->interpolation == cgltf_interpolation_type_cubic_spline ? Interp::Cubic : Interp::Linear;
+      ac.times = unpack(ch.sampler->input, 1);
+      int comps = ac.path == AnimPath::Rotation ? 4 : 3;
+      auto v = unpack(ch.sampler->output, comps);
+      ac.values.resize(v.size() / comps);
+      for (size_t k = 0; k < ac.values.size(); k++)
+        ac.values[k] = vec4(v[k * comps], v[k * comps + 1], v[k * comps + 2], comps == 4 ? v[k * comps + 3] : 0.0f);
+      size_t need = ac.times.size() * (ac.interp == Interp::Cubic ? 3 : 1);
+      if (ac.times.empty() || ac.values.size() < need) continue;
+      clip.duration = std::max(clip.duration, ac.times.back());
+      clip.channels.push_back(std::move(ac));
+    }
+    b.clips.push_back(std::move(clip));
+  }
+}
+
+// main thread: swap a finished build into the model (same handle: every user sees the new version)
+static void finishModel(Model& m, ModelBuild& b) {
+  if (!gGlAlive) return;
+  if (!b.error.empty()) {
+    m.error = b.error;
+    KERR("model %s: %s", m.path.c_str(), b.error.c_str());
+    if (m.state != AssetState::Ready) m.state = AssetState::Failed;   // a failed reload keeps the old version
+    return;
+  }
+  if (m.vbo) glDeleteBuffers(1, &m.vbo);
+  if (m.ibo) glDeleteBuffers(1, &m.ibo);
+  m.vbo = m.ibo = 0;
+  if (!b.verts.empty()) {
+    glCreateBuffers(1, &m.vbo);
+    glNamedBufferStorage(m.vbo, b.verts.size() * sizeof(ModelVertex), b.verts.data(), 0);
+    glCreateBuffers(1, &m.ibo);
+    glNamedBufferStorage(m.ibo, b.indices.size() * 4, b.indices.data(), 0);
+  }
+  m.gpuBytes = b.verts.size() * sizeof(ModelVertex) + b.indices.size() * 4;
+  m.vertexCount = (u32)b.verts.size();
+  m.triangleCount = (u32)(b.indices.size() / 3);
+  m.meshes = std::move(b.meshes);
+  m.materials = std::move(b.materials);
+  m.nodes = std::move(b.nodes);
+  m.drawNodes = std::move(b.drawNodes);
+  m.skins = std::move(b.skins);
+  m.clips = std::move(b.clips);
+  m.files = std::move(b.files);
+  m.mtimes.clear();
+  for (auto& f : m.files) m.mtimes.push_back(fileMTime(f));
+  m.skinOffset.clear();
+  m.jointCount = 0;
+  for (auto& s : m.skins) {
+    m.skinOffset.push_back(m.jointCount);
+    m.jointCount += (int)s.joints.size();
+  }
+  Pose p;
+  restPose(m, p);
+  std::vector<mat4> globals;
+  poseMatrices(m, p, globals, m.restJoints);
+  for (size_t i = 0; i < m.nodes.size(); i++) m.nodes[i].global = globals[i];
+  // bounds in the rest pose; skinned meshes get room to move
+  m.bmin = vec3(1e30f), m.bmax = vec3(-1e30f);
+  m.skinned = false;
+  for (int ni : m.drawNodes) {
+    const ModelNode& n = m.nodes[ni];
+    for (auto& pr : m.meshes[n.mesh].prims) {
+      bool sk = pr.skinned && n.skin >= 0;
+      m.skinned |= sk;
+      for (int c = 0; c < 8; c++) {
+        vec3 p((c & 1) ? pr.bmax.x : pr.bmin.x, (c & 2) ? pr.bmax.y : pr.bmin.y, (c & 4) ? pr.bmax.z : pr.bmin.z);
+        vec3 w = sk ? p : vec3(n.global * vec4(p, 1));
+        m.bmin = glm::min(m.bmin, w);
+        m.bmax = glm::max(m.bmax, w);
+      }
+    }
+  }
+  if (m.bmin.x > m.bmax.x) m.bmin = m.bmax = vec3(0);
+  if (m.skinned || !m.clips.empty()) {
+    vec3 pad = (m.bmax - m.bmin) * 0.25f;
+    m.bmin -= pad, m.bmax += pad;
+  }
+  m.error.clear();
+  m.version++;
+  m.state = AssetState::Ready;
+  KLOG("model %s: %u verts, %u tris, %d materials, %d nodes, %d skins, %d clips", m.path.c_str(), m.vertexCount,
+       m.triangleCount, (int)m.materials.size(), (int)m.nodes.size(), (int)m.skins.size(), (int)m.clips.size());
+}
+
+static void loadModelAsync(ModelRef m, std::string file) {
+  jobs().submit([m, file] {
+    double t0 = nowSeconds();
+    auto b = std::make_shared<ModelBuild>();
+    parseModel(m->path, file, *b);
+    double ms = (nowSeconds() - t0) * 1000;
+    jobs().runOnMain([m, b, ms] {
+      finishModel(*m, *b);
+      assets().impl_access()->reloading.erase(m.get());
+      if (m->ready()) KLOG("model %s parsed in %.1f ms", m->path.c_str(), ms);
+    });
+  }, 1);
+}
+
+ModelRef Assets::model(const std::string& path) {
+  Impl& I = *impl_access();
+  std::lock_guard lk(I.mu);
+  auto it = I.models.find(path);
+  if (it != I.models.end()) return it->second;
+  auto m = std::make_shared<Model>();
+  m->path = path;
+  I.models[path] = m;
+  loadModelAsync(m, resolve(path));
+  return m;
+}
+
+void Assets::reload(const std::string& path) {
+  Impl& I = *impl_access();
+  std::vector<ModelRef> ms;
+  std::vector<TextureRef> ts;
+  {
+    std::lock_guard lk(I.mu);
+    for (auto& [k, m] : I.models) if (path.empty() || k == path) ms.push_back(m);
+    for (auto& [k, t] : I.textures) if (path.empty() || t->path == path) ts.push_back(t);
+  }
+  for (auto& m : ms)
+    if (!I.reloading[m.get()]) {
+      I.reloading[m.get()] = true;
+      loadModelAsync(m, resolve(m->path));
+    }
+  for (auto& t : ts) {
+    I.texMTime[t.get()] = fileMTime(resolve(t->path));
+    loadTextureAsync(t, resolve(t->path), nullptr, GL_REPEAT, GL_REPEAT);
+  }
+}
+
+void Assets::update() {
+  Impl& I = *impl_access();
+  double now = nowSeconds();
+  if (now < I.nextPoll) return;
+  I.nextPoll = now + 0.5;
+  std::vector<ModelRef> ms;
+  std::vector<TextureRef> ts;
+  {
+    std::lock_guard lk(I.mu);
+    for (auto& [k, m] : I.models) ms.push_back(m);
+    for (auto& [k, t] : I.textures) ts.push_back(t);
+  }
+  for (auto& m : ms) {
+    if (m->state == AssetState::Loading || I.reloading[m.get()]) continue;
+    bool changed = false;
+    for (size_t i = 0; i < m->files.size() && i < m->mtimes.size(); i++) changed |= fileMTime(m->files[i]) != m->mtimes[i];
+    if (m->state == AssetState::Failed && m->files.size() == 1 && m->mtimes.empty()) changed = fileMTime(m->files[0]) != 0;
+    if (changed) {
+      KLOG("model %s changed on disk: reloading", m->path.c_str());
+      for (size_t i = 0; i < m->files.size() && i < m->mtimes.size(); i++) m->mtimes[i] = fileMTime(m->files[i]);
+      I.reloading[m.get()] = true;
+      loadModelAsync(m, resolve(m->path));
+    }
+  }
+  for (auto& t : ts) {
+    if (t->path.find('#') != std::string::npos || t->state == AssetState::Loading) continue;   // embedded: the model reloads it
+    i64 mt = fileMTime(resolve(t->path));
+    auto it = I.texMTime.find(t.get());
+    if (it == I.texMTime.end()) { I.texMTime[t.get()] = mt; continue; }
+    if (mt != it->second && mt != 0) {
+      it->second = mt;
+      KLOG("texture %s changed on disk: reloading", t->path.c_str());
+      loadTextureAsync(t, resolve(t->path), nullptr, GL_REPEAT, GL_REPEAT);
+    }
+  }
+}
+
+void Assets::shutdown() {
+  Impl& I = *impl_access();
+  std::lock_guard lk(I.mu);
+  for (auto& [k, t] : I.textures)
+    if (t->id) { glDeleteTextures(1, &t->id); t->id = 0; }
+  for (auto& [k, m] : I.models) {
+    for (auto& mat : m->materials)
+      for (TextureRef* tr : {&mat.baseTex, &mat.mrTex, &mat.normalTex, &mat.occlusionTex, &mat.emissiveTex})
+        if (*tr && (*tr)->id) { glDeleteTextures(1, &(*tr)->id); (*tr)->id = 0; }
+    if (m->vbo) glDeleteBuffers(1, &m->vbo);
+    if (m->ibo) glDeleteBuffers(1, &m->ibo);
+    m->vbo = m->ibo = 0;
+  }
+  gGlAlive = false;
+  I.textures.clear();
+  I.models.clear();
+  I.texMTime.clear();
+  I.reloading.clear();
+}
+
+AssetStats Assets::stats() const {
+  AssetStats s;
+  if (!impl_) return s;
+  std::lock_guard lk(impl_->mu);
+  for (auto& [k, t] : impl_->textures) {
+    s.textures++;
+    s.gpuBytes += t->bytes;
+    s.loading += t->state == AssetState::Loading;
+    s.failed += t->state == AssetState::Failed;
+  }
+  for (auto& [k, m] : impl_->models) {
+    s.models++;
+    s.gpuBytes += m->gpuBytes;
+    s.loading += m->state == AssetState::Loading;
+    s.failed += m->state == AssetState::Failed;
+    for (auto& mat : m->materials)   // embedded images are not in the texture map
+      for (const TextureRef* tr : {&mat.baseTex, &mat.mrTex, &mat.normalTex, &mat.occlusionTex, &mat.emissiveTex})
+        if (*tr && (*tr)->path.find('#') != std::string::npos) s.gpuBytes += (*tr)->bytes;
+  }
+  return s;
+}
+std::vector<ModelRef> Assets::models() const {
+  std::vector<ModelRef> v;
+  if (!impl_) return v;
+  std::lock_guard lk(impl_->mu);
+  for (auto& [k, m] : impl_->models) v.push_back(m);
+  std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a->path < b->path; });
+  return v;
+}
+
+// ---- animation ------------------------------------------------------------------------------------------------------
+void restPose(const Model& m, Pose& p) {
+  size_t n = m.nodes.size();
+  p.t.resize(n), p.r.resize(n), p.s.resize(n);
+  for (size_t i = 0; i < n; i++) p.t[i] = m.nodes[i].t, p.r[i] = m.nodes[i].r, p.s[i] = m.nodes[i].s;
+}
+
+static vec4 sampleChannel(const AnimChannel& c, float time) {
+  const auto& T = c.times;
+  bool cubic = c.interp == Interp::Cubic;
+  auto val = [&](size_t k) { return cubic ? c.values[k * 3 + 1] : c.values[k]; };
+  if (time <= T.front()) return val(0);
+  if (time >= T.back()) return val(T.size() - 1);
+  size_t k = (size_t)(std::upper_bound(T.begin(), T.end(), time) - T.begin()) - 1;
+  float dt = T[k + 1] - T[k];
+  float u = dt > 0 ? (time - T[k]) / dt : 0.0f;
+  if (c.interp == Interp::Step) return val(k);
+  if (cubic) {   // Hermite spline with the glTF tangent layout (in, value, out), tangents scaled by the key spacing
+    float u2 = u * u, u3 = u2 * u;
+    vec4 p0 = c.values[k * 3 + 1], m0 = c.values[k * 3 + 2] * dt;
+    vec4 p1 = c.values[(k + 1) * 3 + 1], m1 = c.values[(k + 1) * 3] * dt;
+    vec4 r = (2 * u3 - 3 * u2 + 1) * p0 + (u3 - 2 * u2 + u) * m0 + (-2 * u3 + 3 * u2) * p1 + (u3 - u2) * m1;
+    if (c.path == AnimPath::Rotation) r = glm::normalize(r);
+    return r;
+  }
+  vec4 a = val(k), b = val(k + 1);
+  if (c.path == AnimPath::Rotation) {
+    quat qa(a.w, a.x, a.y, a.z), qb(b.w, b.x, b.y, b.z);
+    quat q = glm::slerp(qa, qb, u);   // glm::slerp takes the short way round
+    return vec4(q.x, q.y, q.z, q.w);
+  }
+  return glm::mix(a, b, u);
+}
+
+void sampleClip(const AnimClip& c, float time, Pose& p) {
+  for (auto& ch : c.channels) {
+    if (ch.node < 0 || ch.node >= (int)p.t.size()) continue;
+    vec4 v = sampleChannel(ch, time);
+    if (ch.path == AnimPath::Translation) p.t[ch.node] = vec3(v);
+    else if (ch.path == AnimPath::Scale) p.s[ch.node] = vec3(v);
+    else p.r[ch.node] = glm::normalize(quat(v.w, v.x, v.y, v.z));
+  }
+}
+
+void blendPose(Pose& a, const Pose& b, float w) {
+  size_t n = std::min(a.t.size(), b.t.size());
+  for (size_t i = 0; i < n; i++) {
+    a.t[i] = glm::mix(a.t[i], b.t[i], w);
+    a.s[i] = glm::mix(a.s[i], b.s[i], w);
+    a.r[i] = glm::slerp(a.r[i], b.r[i], w);
+  }
+}
+
+void poseMatrices(const Model& m, const Pose& p, std::vector<mat4>& nodes, std::vector<mat4>& joints) {
+  size_t n = m.nodes.size();
+  nodes.assign(n, mat4(1));
+  std::vector<u8> done(n, 0);
+  // parents first: walk up until a finished ancestor (node order in a file is not guaranteed to be parent-first)
+  std::vector<int> chain;
+  for (size_t i = 0; i < n; i++) {
+    if (done[i]) continue;
+    chain.clear();
+    for (int c = (int)i; c >= 0 && !done[c]; c = m.nodes[c].parent) chain.push_back(c);
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+      int c = *it;
+      mat4 local = glm::translate(mat4(1), p.t[c]) * glm::mat4_cast(p.r[c]) * glm::scale(mat4(1), p.s[c]);
+      int par = m.nodes[c].parent;
+      nodes[c] = par >= 0 ? nodes[par] * local : local;
+      done[c] = 1;
+    }
+  }
+  joints.resize(m.jointCount);
+  for (size_t s = 0; s < m.skins.size(); s++) {
+    const Skin& sk = m.skins[s];
+    int off = s < m.skinOffset.size() ? m.skinOffset[s] : 0;
+    for (size_t j = 0; j < sk.joints.size(); j++) joints[off + j] = nodes[sk.joints[j]] * sk.inverseBind[j];
+  }
+}
+
+}  // namespace kosmos

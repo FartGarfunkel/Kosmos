@@ -1,7 +1,9 @@
 // voxel.glsl: terrain chunks, building grids and props (one vertex format: VoxelVertex).
 // The geometry stage hands every pixel its triangle's three materials and its barycentric weights, so soil, rock and
 // sand blend smoothly while ores keep a hard edge (an ore vein never bleeds colour into the ground round it).
+// Lit by the sun (with its cascaded shadows) and by the clustered point/spot lights (lighting.glsl).
 #include "common.glsl"
+#include "lighting.glsl"
 
 layout(std140, binding = 0) uniform Materials {
   vec4 matColor[64];    // rgb, a = roughness
@@ -147,17 +149,27 @@ void main() {
   float day = smoothstep(-0.12, 0.08, sunUp);
   vec3 sunCol = uSunColor * mix(vec3(1.0, 0.45, 0.2), vec3(1.0), smoothstep(0.0, 0.35, sunUp)) * day;
   float ndl = max(dot(N, L), 0.0);
+  int cascade = -1;
+  float sh = ndl > 0.0 && day > 0.0 ? sunShadow(fi.worldRel, N, ndl, cascade) : 1.0;
   vec3 sky = uSkyColor * (0.55 + 0.45 * slope) * (0.08 + 0.92 * smoothstep(-0.25, 0.2, sunUp));
   vec3 bounce = albedo * uSunColor * 0.04 * max(-slope, 0.0) * day;
   float ao = fi.ao;
-  vec3 col = albedo * (sunCol * ndl + sky * uAmbient * 6.0 + vec3(0.015)) * mix(0.35, 1.0, ao) + bounce;
+  vec3 col = albedo * (sunCol * ndl * sh + sky * uAmbient * 6.0 + vec3(0.015)) * mix(0.35, 1.0, ao) + bounce;
   col += albedo * emissive * 4.0;
+  // point and spot lights of this pixel's cluster (the ground is a rough dielectric)
+  float rough = matColor[fi.mats.x].a * w.x + matColor[fi.mats.y].a * w.y + matColor[fi.mats.z].a * w.z;
+  int nLights;
+  col += localLights(gl_FragCoord.xy, fi.worldRel, N, normalize(-fi.worldRel), albedo, vec3(0.04), max(rough, 0.3), 0.0, nLights) * mix(0.6, 1.0, ao);
 
   if (uDebugView == 1) col = N * 0.5 + 0.5;
   else if (uDebugView == 2) col = hash33(vec3(float(uLevel) * 7.0, 3.0, 1.0)) * (0.4 + 0.6 * ndl);
   else if (uDebugView == 3) col = vec3(ao);
   else if (uDebugView == 4) col = hash33(vec3(float(fi.mats.x), 1.0, 2.0)) * (0.5 + 0.5 * ndl);
   else if (uDebugView == 5) col = gl_FrontFacing ? (fi.skirt != 0u ? vec3(0, 0, 1) : vec3(0, 1, 0)) : vec3(1, 0, 0);
+  else if (uDebugView == 6) col = albedo;
+  else if (uDebugView == 7) col = vec3(0.0, rough, 0.0);
+  else if (uDebugView == 8) col = heatColor(float(clusterLightCount(gl_FragCoord.xy, fi.worldRel)) / 32.0) * (0.3 + 0.7 * ndl);
+  else if (uDebugView == 9) col = cascadeColor(cascade) * (0.25 + 0.75 * sh) * (0.4 + 0.6 * ndl);
   if (uSelected > 0.5) col = mix(col, vec3(1.0, 0.6, 0.1), 0.25);
   outColor = vec4(col, 1.0);
 }

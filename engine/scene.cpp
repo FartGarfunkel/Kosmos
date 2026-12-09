@@ -1,6 +1,8 @@
 // scene.cpp: reflection helpers, the built-in components, behaviours and the Scene. See scene.h.
 #include "scene.h"
 
+#include "graphics.h"
+
 #include <algorithm>
 
 namespace kosmos {
@@ -523,6 +525,7 @@ void Scene::buildFrame(FrameScene& fs) const {
   }
   // the brightest star lights the scene
   std::sort(fs.stars.begin(), fs.stars.end(), [](auto& a, auto& b) { return a.intensity > b.intensity; });
+  graphicsBuildFrame(*this, fs);   // models and lights
 }
 
 // ---- save / load ----------------------------------------------------------------------------------------------------

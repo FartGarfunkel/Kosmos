@@ -1,0 +1,166 @@
+// pbr.glsl: glTF models, instanced. Metallic-roughness PBR (Cook-Torrance GGX) with normal, occlusion and emissive
+// maps; the sun (with cascaded shadows) + clustered point/spot lights + a sky ambient that matches the terrain's.
+// Skinned meshes blend up to 4 joint matrices per vertex (joint palette in an SSBO, one slice per instance).
+// Variant SHADOW: depth only (alpha-tested materials still cut their holes).
+#include "common.glsl"
+#include "lighting.glsl"
+
+struct Instance {
+  mat4 model;     // camera-relative
+  vec4 tint;
+  uvec4 info;     // x joint base (0xffffffff: not skinned), y flags (1 selected)
+};
+layout(std430, binding = 4) readonly buffer InstanceBuf { Instance inst[]; };
+layout(std430, binding = 5) readonly buffer JointBuf { mat4 joints[]; };
+
+uniform mat4 uViewProj;
+uniform int uInstanceBase;
+uniform vec4 uBaseColor;
+uniform vec4 uMaterial;     // metallic, roughness, occlusion strength, normal scale
+uniform vec4 uEmissive;     // rgb, a = alpha cutoff
+uniform ivec4 uTexFlags;    // has base, metal-rough, normal, occlusion texture
+uniform ivec4 uFlags;       // x has emissive texture, y alpha mode (0 opaque, 1 mask, 2 blend), z unlit, w double sided
+uniform int uAlphaMode;     // SHADOW variant
+uniform vec3 uPlanetCenter; // camera-relative ("up" and day/night)
+uniform vec3 uSkyColor;
+uniform float uAmbient;
+
+layout(binding = 0) uniform sampler2D tBase;
+layout(binding = 1) uniform sampler2D tMetalRough;
+layout(binding = 2) uniform sampler2D tNormal;
+layout(binding = 3) uniform sampler2D tOcclusion;
+layout(binding = 4) uniform sampler2D tEmissive;
+
+#ifdef VERTEX
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec4 aNormal;
+layout(location = 2) in vec4 aTangent;
+layout(location = 3) in vec2 aUV;
+layout(location = 4) in uvec4 aJoints;
+layout(location = 5) in vec4 aWeights;
+out VS {
+  vec3 worldRel;
+  vec3 normal;
+  vec4 tangent;
+  vec2 uv;
+  flat vec4 tint;
+  flat uint flags;
+} vo;
+void main() {
+  Instance I = inst[uInstanceBase + gl_InstanceID];
+  vec4 p = vec4(aPos, 1.0);
+  vec3 n = aNormal.xyz, t = aTangent.xyz;
+  if (I.info.x != 0xffffffffu) {
+    uint b = I.info.x;
+    mat4 S = aWeights.x * joints[b + aJoints.x] + aWeights.y * joints[b + aJoints.y] + aWeights.z * joints[b + aJoints.z] +
+             aWeights.w * joints[b + aJoints.w];
+    p = S * p;
+    n = mat3(S) * n;
+    t = mat3(S) * t;
+  }
+  vec4 w = I.model * p;
+  // normal matrix of rotation * scale: divide each column by its squared length (no inverse per vertex)
+  mat3 nm = mat3(I.model);
+  nm[0] /= max(dot(nm[0], nm[0]), 1e-12);
+  nm[1] /= max(dot(nm[1], nm[1]), 1e-12);
+  nm[2] /= max(dot(nm[2], nm[2]), 1e-12);
+  vo.worldRel = w.xyz;
+  vo.normal = nm * n;
+  vo.tangent = vec4(mat3(I.model) * t, aTangent.w < 0.0 ? -1.0 : 1.0);
+  vo.uv = aUV;
+  vo.tint = I.tint;
+  vo.flags = I.info.y;
+  gl_Position = uViewProj * w;
+}
+#endif
+
+#ifdef FRAGMENT
+in VS {
+  vec3 worldRel;
+  vec3 normal;
+  vec4 tangent;
+  vec2 uv;
+  flat vec4 tint;
+  flat uint flags;
+} fi;
+
+#ifdef SHADOW
+void main() {
+  if (uAlphaMode == 1 && uBaseColor.a * texture(tBase, fi.uv).a < uEmissive.a) discard;
+}
+#else
+layout(location = 0) out vec4 outColor;
+
+void main() {
+  vec4 base = uBaseColor * fi.tint;
+  if (uTexFlags.x != 0) base *= texture(tBase, fi.uv);
+  if (uFlags.y == 1 && base.a < uEmissive.a) discard;
+  float metal = uMaterial.x, rough = uMaterial.y;
+  if (uTexFlags.y != 0) {
+    vec4 mr = texture(tMetalRough, fi.uv);   // glTF: roughness in G, metallic in B
+    rough *= mr.g;
+    metal *= mr.b;
+  }
+  rough = clamp(rough, 0.03, 1.0);
+  metal = clamp(metal, 0.0, 1.0);
+  float ao = 1.0;
+  if (uTexFlags.w != 0) ao = mix(1.0, texture(tOcclusion, fi.uv).r, uMaterial.z);
+  vec3 emissive = uEmissive.rgb;
+  if (uFlags.x != 0) emissive *= texture(tEmissive, fi.uv).rgb;
+
+  vec3 Ng = normalize(fi.normal);
+  if (!gl_FrontFacing) Ng = -Ng;   // double-sided materials light their back face as a front face
+  vec3 N = Ng;
+  if (uTexFlags.z != 0) {
+    vec3 T = fi.tangent.xyz - Ng * dot(Ng, fi.tangent.xyz);
+    if (dot(T, T) > 1e-10) {
+      T = normalize(T);
+      vec3 B = cross(Ng, T) * fi.tangent.w;
+      vec3 tn = texture(tNormal, fi.uv).xyz * 2.0 - 1.0;
+      tn.xy *= uMaterial.w;
+      N = normalize(mat3(T, B, Ng) * tn);
+    }
+  }
+  vec3 albedo = base.rgb;
+  vec3 V = normalize(-fi.worldRel);
+  vec3 f0 = mix(vec3(0.04), albedo, metal);
+  vec3 dif = albedo * (1.0 - metal);
+  vec3 up = normalize(fi.worldRel - uPlanetCenter);
+
+  // the sun: fades at dusk and reddens near the horizon, like the terrain; shadowed
+  vec3 L = uSunDirF.xyz;
+  float sunUp = dot(up, L);
+  float day = smoothstep(-0.12, 0.08, sunUp);
+  vec3 sunCol = uSunRadiance.rgb * mix(vec3(1.0, 0.45, 0.2), vec3(1.0), smoothstep(0.0, 0.35, sunUp)) * day;
+  float NoL = dot(Ng, L);
+  int cascade = -1;
+  float sh = NoL > 0.0 && day > 0.0 ? sunShadow(fi.worldRel, Ng, NoL, cascade) : (NoL > 0.0 ? 1.0 : 0.0);
+  vec3 col = brdf(N, V, L, albedo, f0, rough, metal) * sunCol * sh;
+
+  // sky ambient (hemisphere, matches the terrain) + a sky reflection for the specular part
+  float skyAmt = 0.08 + 0.92 * smoothstep(-0.25, 0.2, sunUp);
+  vec3 sky = uSkyColor * skyAmt * uAmbient * 6.0;
+  float NoV = max(dot(N, V), 1e-4);
+  vec3 R = reflect(-V, N);
+  float horizon = smoothstep(-0.25, 0.3, dot(R, up));
+  vec3 env = sky * mix(0.25, 1.3, mix(horizon, 0.6, rough * rough));
+  col += (dif * sky * (0.55 + 0.45 * dot(N, up)) + vec3(0.015) * dif) * ao;
+  col += env * envBRDF(f0, rough, NoV) * ao;
+
+  int count;
+  col += localLights(gl_FragCoord.xy, fi.worldRel, N, V, albedo, f0, rough, metal, count);
+  col += emissive;
+  if (uFlags.z != 0) col = albedo;   // unlit
+
+  int dv = uMisc.x;
+  if (dv == 1) col = N * 0.5 + 0.5;
+  else if (dv == 3) col = vec3(ao);
+  else if (dv == 6) col = albedo;
+  else if (dv == 7) col = vec3(metal, rough, 0.0);
+  else if (dv == 8) col = heatColor(float(clusterLightCount(gl_FragCoord.xy, fi.worldRel)) / 32.0) * (0.3 + 0.7 * max(dot(N, V), 0.0));
+  else if (dv == 9) col = cascadeColor(cascade) * (0.25 + 0.75 * sh) * (0.4 + 0.6 * max(NoL, 0.0));
+  if ((fi.flags & 1u) != 0u) col = mix(col, vec3(1.0, 0.6, 0.1), 0.25);
+  outColor = vec4(col, base.a);
+}
+#endif
+#endif

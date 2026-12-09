@@ -1,0 +1,60 @@
+// graphics.h: the components that put models and lights into a scene, plus their commands and the "Rendering" panel.
+//  - MeshRenderer: draws a glTF model (assets.h) at the entity (scale = the entity's scale). Many MeshRenderers of
+//    one model are drawn instanced.
+//  - Light: directional, point or spot. A directional light that casts shadows becomes the sun in a scene with no
+//    star. Point/spot lights are culled per view cluster (hundreds are fine).
+//  - Animator: plays one of the model's clips (by name or index) with speed/loop, cross-fading when the clip changes.
+//    Game code switches animations by setting `clip` (e.g. "Walk" -> "Run").
+#pragma once
+#include "assets.h"
+#include "scene.h"
+
+namespace kosmos {
+
+struct MeshRenderer : Component {
+  static constexpr const char* TYPE = "MeshRenderer";
+  const char* typeName() const override { return TYPE; }
+  std::string model;           // glTF path, relative to the project root
+  bool castShadows = true;
+  vec3 tint{1};
+  ModelRef ref;                // the loaded model (resolved from `model`)
+  void resolve();
+  void onAdd(Scene&) override { resolve(); }
+  void onEdited(Scene&, const Field&) override { resolve(); }
+};
+
+struct Light : Component {
+  static constexpr const char* TYPE = "Light";
+  const char* typeName() const override { return TYPE; }
+  LightType type = LightType::Point;
+  vec3 color{1.0f, 0.85f, 0.65f};
+  float intensity = 10;        // point/spot: about the brightness of the sun at 3 m; directional: 1 = the sun
+  float range = 12;            // metres (point/spot fade to nothing here)
+  double innerCone = 0.35, outerCone = 0.6;   // spot half-angles (radians)
+  bool castShadows = false;    // directional: be the sun (cascaded shadows) when the scene has no star
+};
+
+struct Animator : Component {
+  static constexpr const char* TYPE = "Animator";
+  const char* typeName() const override { return TYPE; }
+  std::string clip;            // name or index; empty = the first clip
+  float speed = 1;
+  bool loop = true;
+  bool playing = true;
+  float crossfade = 0.3f;      // seconds to blend into a new clip
+  // runtime (not saved)
+  const Model* model = nullptr;
+  u64 modelVersion = 0;
+  int cur = -1, prev = -1;
+  float time = 0, prevTime = 0, fade = 1;
+  std::string curName;
+  Pose pose, blend;
+  std::vector<mat4> nodes, joints;
+  bool valid = false;
+  void update(Scene&, double dt) override;
+};
+
+void registerGraphicsComponents();                 // components, model./light./anim. commands, Rendering panel
+void graphicsBuildFrame(const Scene& sc, FrameScene& fs);   // models + lights of every enabled entity
+
+}  // namespace kosmos

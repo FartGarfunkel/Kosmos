@@ -1,6 +1,7 @@
 // app.cpp: the Engine: start-up, the main loop, game mode, play/stop, run-in-window, session restart, the game module,
 // engine commands.
 #include "app.h"
+#include "graphics.h"
 
 #include <SDL.h>
 #include <glad/gl.h>
@@ -104,6 +105,7 @@ bool Engine::init(int argc, char** argv) {
   if (!renderer().init()) KERR("renderer: some shaders failed (see the console); fix and save, they hot-reload");
   physics().init();
   registerBuiltinComponents();
+  registerGraphicsComponents();   // MeshRenderer, Light, Animator, model./light./anim. commands, Rendering panel
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));

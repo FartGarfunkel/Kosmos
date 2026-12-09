@@ -73,7 +73,7 @@ if(NOT MSVC)
   target_compile_options(Jolt PRIVATE -w)
 endif()
 
-# header-only libraries: glm, nlohmann json, stb, miniaudio, FastNoiseLite
+# header-only libraries: glm, nlohmann json, stb, miniaudio, FastNoiseLite, cgltf
 add_library(kosmos_headers INTERFACE)
-target_include_directories(kosmos_headers SYSTEM INTERFACE glm json stb miniaudio fastnoise)
+target_include_directories(kosmos_headers SYSTEM INTERFACE glm json stb miniaudio fastnoise cgltf)
 target_compile_definitions(kosmos_headers INTERFACE GLM_ENABLE_EXPERIMENTAL GLM_FORCE_DEPTH_ZERO_TO_ONE)
