@@ -77,6 +77,18 @@ class PlanetGen {
   int oreTypeAt(dvec3 p) const;
 };
 
+// A snapshot of a terrain's field (generator + edit log) that any thread can mesh from while the terrain changes: the
+// exact surface of any area, loaded or not (navigation meshes, AI). Chunk c at `level` has its origin at
+// c * chunkSize(level); level 0 is what players walk on.
+struct TerrainField {
+  std::shared_ptr<const PlanetGen> gen;
+  std::shared_ptr<const EditList> edits;
+  double chunkSize(int level) const { return CHUNK * (double)gen->params().voxel * double(1 << level); }
+  int surfaceClass(int level, ivec3 c) const;   // cheap estimate: 0 all air, 1 may hold the surface, 2 under it (caves)
+  bool meshChunk(int level, ivec3 c, MeshData& out) const;   // no skirts; false if the chunk has no surface
+  const std::vector<SdfEdit>& editList() const;              // compare two snapshots to find what changed
+};
+
 struct TerrainStats {
   int chunks = 0, drawn = 0, queued = 0, colliders = 0;
   size_t triangles = 0, gpuBytes = 0;
@@ -99,6 +111,7 @@ class PlanetTerrain {
   void setParams(const PlanetParams& p);         // regenerates everything (meshes stay until replaced)
   const PlanetParams& params() const { return params_; }
   const PlanetGen& gen() const { return *gen_; }
+  TerrainField field() const { return {gen_, edits_}; }
   // Per frame: `lodViewers` drive detail (cameras), `physicsViewers` drive colliders (players, dynamic bodies).
   void update(const std::vector<dvec3>& lodViewers, const std::vector<dvec3>& physicsViewers, bool physics);
   void collect(std::vector<TerrainDraw>& out) const;   // the chunk set to draw this frame (no holes during LOD changes)

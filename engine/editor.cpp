@@ -1393,6 +1393,7 @@ void editorFrame() {
     lastPos = en.editorCam.pos;
     lastRot = en.editorCam.rot;
   }
+  en.runUpdateHooks(en.dt);   // subsystems (audio, net, nav...) after the world moved, before it is drawn
   drawOverlays();
   FrameScene fs;
   sc.buildFrame(fs);

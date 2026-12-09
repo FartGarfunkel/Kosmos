@@ -16,4 +16,5 @@
 | miniupnpc | 2.3.5 (tag miniupnpc_2_3_5, github.com/miniupnp/miniupnp; library sources only) | BSD-3-Clause | UPnP port mapping for hosts |
 | miniz | 3.0.2 | MIT | compression (saves, net) |
 | miniaudio | 0.11.21 | MIT-0 | audio device, WAV/MP3/FLAC decoders (`engine/audio.cpp`) |
+| Recast/Detour (+DetourCrowd) | v1.6.0 (recastnavigation release) | zlib | navigation meshes, paths, crowd steering |
 Fonts in assets/fonts: Roboto Medium (Apache-2.0, from ImGui), Noto Sans Mono Medium (SIL OFL, see OFL-NotoSansMono.txt).

@@ -84,6 +84,7 @@ class Engine {
   // mode. Shutdown hooks run before the engine tears down. Both are dropped with their module.
   void addUpdateHook(std::function<void(double dt)> fn);
   void addShutdownHook(std::function<void()> fn);
+  void runUpdateHooks(double dt);  // called once per frame after the scene updated and before it is drawn
 
   // focus helpers
   u32 focusPlanet() const;         // the planet the editor camera is nearest

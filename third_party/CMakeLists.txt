@@ -105,6 +105,17 @@ if(UNIX)
 endif()
 
 # header-only libraries: glm, nlohmann json, stb, miniaudio, FastNoiseLite, cgltf
+# Recast/Detour (navigation meshes) + DetourCrowd (steering, avoidance). 64-bit poly refs: endless tiled worlds.
+set(RCN_DIR ${CMAKE_CURRENT_SOURCE_DIR}/recastnavigation)
+file(GLOB RCN_SRC ${RCN_DIR}/Recast/Source/*.cpp ${RCN_DIR}/Detour/Source/*.cpp ${RCN_DIR}/DetourCrowd/Source/*.cpp)
+add_library(recastnav STATIC ${RCN_SRC})
+target_include_directories(recastnav PUBLIC ${RCN_DIR}/Recast/Include ${RCN_DIR}/Detour/Include ${RCN_DIR}/DetourCrowd/Include)
+target_compile_definitions(recastnav PUBLIC DT_POLYREF64=1)
+if(NOT MSVC)
+  target_compile_options(recastnav PRIVATE -w)
+endif()
+
+# header-only libraries: glm, nlohmann json, stb, miniaudio, FastNoiseLite
 add_library(kosmos_headers INTERFACE)
 target_include_directories(kosmos_headers SYSTEM INTERFACE glm json stb miniaudio fastnoise cgltf)
 target_compile_definitions(kosmos_headers INTERFACE GLM_ENABLE_EXPERIMENTAL GLM_FORCE_DEPTH_ZERO_TO_ONE)

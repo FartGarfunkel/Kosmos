@@ -5,6 +5,7 @@
 #include "net.h"
 #include "physics_components.h"
 #include "graphics.h"
+#include "nav.h"
 
 #include <SDL.h>
 #include <glad/gl.h>
@@ -134,6 +135,7 @@ bool Engine::init(int argc, char** argv) {
   registerNetComponents();     // net.h: sessions, replication, the Network panel
   registerPhysicsComponents();
   registerGraphicsComponents();   // MeshRenderer, Light, Animator, model./light./anim. commands, Rendering panel
+  registerNavComponents();
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));
@@ -739,6 +741,9 @@ void Engine::reloadGameModule() {
 void Engine::addHud(HudFn fn) { impl->huds.push_back({currentModule(), std::move(fn)}); }
 void Engine::addUpdateHook(std::function<void(double)> fn) { impl->updates.push_back({currentModule(), std::move(fn)}); }
 void Engine::addShutdownHook(std::function<void()> fn) { impl->shutdowns.push_back({currentModule(), std::move(fn)}); }
+void Engine::runUpdateHooks(double dtFrame) {
+  for (auto& [m, fn] : impl->updates) fn(dtFrame);
+}
 void Engine::drawHud(LocalPlayer& p, ivec4 r) {
   for (auto& [m, fn] : impl->huds) fn(p, r);
 }
@@ -871,6 +876,7 @@ void Engine::frameOnce() {
     for (auto& p : players) scene.lodViewers.push_back(p.cam.pos);
     scene.update(paused ? 0 : dt);
     updatePlay(dt);
+    runUpdateHooks(dt);   // after the world moved, before it is drawn (debug lines from hooks show this frame)
     layoutPlayers(ws);
     FrameScene fs;
     scene.buildFrame(fs);
@@ -886,7 +892,6 @@ void Engine::frameOnce() {
     drawGameUi();
   }
 
-  for (auto& [m, fn] : impl->updates) fn(dt);
   // UI on top
   ImGui::Render();
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
