@@ -221,9 +221,9 @@ class Scene {
   void clear();
   const std::unordered_map<u32, std::unique_ptr<Entity>>& entities() const { return ents_; }
   u32 nextId = 1;
+  void loadEntity(const json& je);   // one entity, in place by id (Scene::load; network spawns fix up children lists)
  private:
   std::unordered_map<u32, std::unique_ptr<Entity>> ents_;
-  void loadEntity(const json& je);
 };
 
 json entityToJson(const Entity& e);

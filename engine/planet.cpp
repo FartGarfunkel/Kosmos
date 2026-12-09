@@ -717,6 +717,9 @@ bool PlanetTerrain::undoEdit() {
   return true;
 }
 int PlanetTerrain::editCount() const { return (int)edits_->v.size(); }
+std::vector<SdfEdit> PlanetTerrain::editsFrom(int first) const {
+  return {edits_->v.begin() + std::clamp(first, 0, editCount()), edits_->v.end()};
+}
 json PlanetTerrain::editsToJson() const {
   json a = json::array();
   for (auto& e : edits_->v) a.push_back(e.toJson());

@@ -10,7 +10,8 @@
 | GLM | 1.0.1 | MIT | maths |
 | nlohmann/json | 3.11.3 | MIT | JSON everywhere |
 | stb (image, image_write, truetype, perlin) | master | MIT / public domain | PNG screenshots |
-| ENet | 1.3.18 | MIT | multiplayer transport (port pending) |
+| ENet | 1.3.18 | MIT | multiplayer transport (`engine/net*.cpp`) |
+| miniupnpc | 2.3.5 (tag miniupnpc_2_3_5, github.com/miniupnp/miniupnp; library sources only) | BSD-3-Clause | UPnP port mapping for hosts |
 | miniz | 3.0.2 | MIT | compression (saves, net) |
 | miniaudio | 0.11.21 | MIT-0 | audio (port pending) |
 Fonts in assets/fonts: Roboto Medium (Apache-2.0, from ImGui), Noto Sans Mono Medium (SIL OFL, see OFL-NotoSansMono.txt).

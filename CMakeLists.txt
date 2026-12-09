@@ -58,7 +58,7 @@ target_compile_options(kosmos_engine PRIVATE ${KOSMOS_WARN})
 # ImGui (whole), SDL2, Jolt, glad live inside the engine library ONCE: the game module uses the engine's copies (its
 # own static copy of ImGui would have no context). Their headers are public, their code is private.
 target_link_libraries(kosmos_engine PUBLIC kosmos_headers Threads::Threads ${CMAKE_DL_LIBS}
-  PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,imgui>" glad Jolt enet miniz SDL2::SDL2-static)
+  PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,imgui>" glad Jolt enet miniz miniupnpc SDL2::SDL2-static)
 target_include_directories(kosmos_engine PUBLIC
   third_party/imgui third_party/imgui/backends third_party/imgui/misc/cpp third_party/imguizmo/src third_party/glad/include
   $<TARGET_PROPERTY:SDL2::SDL2-static,INTERFACE_INCLUDE_DIRECTORIES>)
