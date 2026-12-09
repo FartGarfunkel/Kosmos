@@ -107,6 +107,14 @@ std::string data(std::string_view rel) { return g_root + "/data/" + std::string(
 std::string shader(std::string_view rel) { return g_root + "/shaders/" + std::string(rel); }
 std::string asset(std::string_view rel) { return g_root + "/assets/" + std::string(rel); }
 std::string userFile(std::string_view rel) { return g_user + "/" + std::string(rel); }
+static std::string g_project;
+void setProject(const std::string& dir) {
+  std::error_code ec;
+  g_project = fs::weakly_canonical(dir, ec).string();
+}
+const std::string& project() { return g_project; }
+std::string projectFile(std::string_view rel) { return g_project + "/" + std::string(rel); }
+std::string projectName() { return fs::path(g_project).filename().string(); }
 }  // namespace paths
 
 bool readFile(const std::string& path, std::string& out) {

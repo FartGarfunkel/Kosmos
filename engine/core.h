@@ -89,6 +89,11 @@ std::string data(std::string_view rel);   // root()/data/rel
 std::string shader(std::string_view rel);  // root()/shaders/rel
 std::string asset(std::string_view rel);   // root()/assets/rel
 std::string userFile(std::string_view rel);
+// the open game project: projects/<name>/ (project.json, game/ code, scenes/, assets/, data/)
+void setProject(const std::string& dir);
+const std::string& project();
+std::string projectFile(std::string_view rel);
+std::string projectName();
 }  // namespace paths
 bool readFile(const std::string& path, std::string& out);
 bool writeFile(const std::string& path, std::string_view data);   // makes parent folders
@@ -122,6 +127,7 @@ struct Rng {
 // ---- jobs: a priority queue of worker jobs; results come back through runOnMain -------------------------------------
 class Jobs {
  public:
+  ~Jobs() { stop(); }   // a joinable thread at exit would abort the program
   void start(int threads);
   void stop();
   void submit(std::function<void()> fn, int priority = 0);   // higher priority runs first

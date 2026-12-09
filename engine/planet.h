@@ -13,9 +13,14 @@
 
 namespace kosmos {
 
+// Sphere: a planet (origin at its centre). Plane: an endless flat world (origin at sea-level-ish zero, y up), for
+// driving games, RPG worlds, survival maps; same generator, same tools, same LOD, endless in x and z.
+enum class TerrainShape : u8 { Sphere, Plane };
+
 struct PlanetParams {
+  TerrainShape shape = TerrainShape::Sphere;
   u64 seed = 1;
-  double radius = 2000;          // metres (sea-level-ish base radius)
+  double radius = 2000;          // metres (sea-level-ish base radius); on a plane: the size of continents
   float voxel = 0.25f;           // finest cell size, metres
   float maxHeight = 320;         // envelope above the radius (culling and the octree shell)
   float maxDepth = 120;          // how deep caves and digging can reach below the radius
@@ -49,6 +54,9 @@ class PlanetGen {
   const PlanetParams& params() const { return p_; }
   // terrain height (metres above the radius) along a unit direction: no caves, no 3D warp
   float height(dvec3 dir) const;
+  float heightAt(dvec3 q) const;   // height at a surface point (sphere: dir*radius; plane: (x, 0, z))
+  bool flat() const { return p_.shape == TerrainShape::Plane; }
+  double altitude(dvec3 p) const { return flat() ? p.y : glm::length(p) - p_.radius; }   // above the base surface
   // full density at one point (base + detail + caves + edits): raycasts, spawning, tools
   float density(dvec3 p, const EditList* edits) const;
   u8 materialAt(dvec3 p, const EditList* edits) const;
@@ -93,6 +101,8 @@ class PlanetTerrain {
   float density(dvec3 p) const;
   bool raycast(dvec3 origin, dvec3 dir, double maxDist, dvec3& hit, dvec3* normal = nullptr) const;
   double surfaceRadius(dvec3 dir) const;         // radius of the ground along a direction (searches the real field)
+  dvec3 upAt(dvec3 p) const { return params_.shape == TerrainShape::Plane ? dvec3(0, 1, 0) : glm::normalize(p); }
+  dvec3 groundBelow(dvec3 p) const;              // the ground point under (or over) p, along "up"
   // edits
   void edit(const SdfEdit& e);
   bool undoEdit();

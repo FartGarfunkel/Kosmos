@@ -132,14 +132,23 @@ void Body::update(Scene& s, double dt) {
 
 void Terrain::onAdd(Scene&) {
   rt = std::make_unique<PlanetTerrain>();
-  if (entity)
+  if (entity && p.shape == TerrainShape::Sphere)
     if (auto* b = entity->get<Body>()) p.radius = b->radius;
   rt->setParams(p);
 }
 void Terrain::onEdited(Scene&, const Field&) {
-  if (entity)
+  if (entity && p.shape == TerrainShape::Sphere)
     if (auto* b = entity->get<Body>()) b->radius = p.radius;
   rt->setParams(p);
+}
+
+double DayCycle::now(const Scene& s) const { return std::fmod(timeOfDay + s.time / std::max(1.0, dayLength), 1.0); }
+void DayCycle::update(Scene& s, double) {
+  if (!entity) return;
+  double th = TAU * (now(s) - 0.25);   // 0 at sunrise (east), pi/2 at noon (overhead)
+  dvec3 dir(std::cos(th), std::sin(th), 0);
+  dir = glm::angleAxis(tilt, dvec3(1, 0, 0)) * dir;
+  entity->pos = dir * distance;
 }
 void Terrain::update(Scene& s, double) {
   if (!rt || !entity) return;
@@ -250,8 +259,9 @@ void registerBuiltinComponents() {
   {
     ComponentType t{"Terrain", "Space", "Smooth voxel planet surface (edits are saved).", {}, [] { return std::make_unique<Terrain>(); }};
     t.fields = {
+        enumField(KFIELD(Terrain, p.shape, FieldType::Enum), {"Sphere (planet)", "Plane (endless flat world)"}),
         KFIELD(Terrain, p.seed, FieldType::U64),
-        KFIELD(Terrain, p.radius, FieldType::Double, 100, 50000, "metres"),
+        KFIELD(Terrain, p.radius, FieldType::Double, 100, 50000, "metres (on a plane: the size of continents)"),
         KFIELD(Terrain, p.voxel, FieldType::Float, 0.1f, 2.0f, "finest voxel size (m)"),
         KFIELD(Terrain, p.lodDistance, FieldType::Float, 1.2f, 8.0f, "detail distance (node sizes)"),
         inGroup(KFIELD(Terrain, p.continentFreq, FieldType::Float, 0.2f, 4.0f), "Shape"),
@@ -310,6 +320,17 @@ void registerBuiltinComponents() {
   {
     ComponentType t{"Script", "Game", "Runs a game-module behaviour.", {}, [] { return std::make_unique<Script>(); }};
     t.fields = {KFIELD(Script, behaviour, FieldType::String)};
+    registerComponentType(t);
+  }
+  {
+    ComponentType t{"World", "World", "Scene settings: gravity where no planet pulls.", {}, [] { return std::make_unique<World>(); }};
+    t.fields = {KFIELD(World, gravity, FieldType::Vec3, 0, 0, "m/s2 (planets pull toward their centre instead)")};
+    registerComponentType(t);
+  }
+  {
+    ComponentType t{"DayCycle", "World", "Moves a sun across the sky of a flat world.", {}, [] { return std::make_unique<DayCycle>(); }};
+    t.fields = {KFIELD(DayCycle, dayLength, FieldType::Double, 10, 86400, "seconds"), KFIELD(DayCycle, timeOfDay, FieldType::Double, 0, 1, "0.25 sunrise, 0.5 noon, 0.75 sunset"),
+                KFIELD(DayCycle, tilt, FieldType::Angle, -80, 80), KFIELD(DayCycle, distance, FieldType::Double)};
     registerComponentType(t);
   }
   {
@@ -470,22 +491,29 @@ void Scene::buildFrame(FrameScene& fs) const {
       StarDraw sd;
       sd.center = xf.pos;
       if (Body* b = e->get<Body>()) sd.radius = b->radius;
+      else sd.radius = glm::length(xf.pos) * 0.00465;   // a sun without a body: the real sun's size in the sky
       sd.color = blackbodyColor(st->temperature);
       sd.intensity = st->intensity;
       fs.stars.push_back(sd);
       continue;
     }
-    if (Body* b = e->get<Body>()) {
+    Body* b = e->get<Body>();
+    Terrain* tr = e->get<Terrain>();
+    bool flatT = tr && tr->p.shape == TerrainShape::Plane;
+    if (b || flatT) {
       PlanetDraw pd;
       pd.entity = id;
       pd.center = xf.pos;
       pd.rot = xf.rot;
-      pd.radius = b->radius;
-      pd.gasGiant = b->kind == BodyKind::GasGiant;
-      if (Terrain* t = e->get<Terrain>()) {
+      pd.terrainPos = xf.pos;
+      pd.terrainRot = xf.rot;
+      pd.radius = b ? b->radius : 0;
+      pd.gasGiant = b && b->kind == BodyKind::GasGiant;
+      pd.flat = flatT;
+      if (Terrain* t = tr) {
         pd.terrain = t->rt.get();
         pd.ocean = t->p.ocean;
-        pd.seaRadius = t->p.radius + t->p.seaLevel;
+        pd.seaRadius = flatT ? t->p.seaLevel : t->p.radius + t->p.seaLevel;   // flat: the sea's height
         pd.waterColor = t->waterColor;
         pd.palette[0] = t->p.grassColor;
         pd.palette[1] = t->p.soilColor;
@@ -495,7 +523,7 @@ void Scene::buildFrame(FrameScene& fs) const {
       }
       if (Atmosphere* a = e->get<Atmosphere>()) {
         pd.atmosphere = true;
-        pd.atmoRadius = b->radius + a->height;
+        pd.atmoRadius = pd.radius + a->height;   // flat: radius 0, so this is the atmosphere's height
         pd.rayleigh = a->rayleigh;
         pd.atmoDensity = a->density;
         pd.mie = a->mie;

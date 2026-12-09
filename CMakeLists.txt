@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 project(Kosmos VERSION 0.1.0 LANGUAGES C CXX)
-# Kosmos: engine (shared lib) + hot-reloadable game module + one executable (launcher / game / editor / server).
+# Kosmos: engine (shared lib) + one hot-reloadable game module per project + one executable (editor / game).
 # Layout and rules for contributors and AI agents: AGENTS.md. Design: docs/ARCHITECTURE.md.
 
 set(KOSMOS_VERSION "0.1.0-dev" CACHE STRING "Version shown in the launcher and editor")
@@ -66,16 +66,26 @@ if(WIN32)
   target_link_libraries(kosmos_engine PUBLIC ws2_32)
 endif()
 
-# ---- game module: hot-reloaded by the editor while it runs (rebuild it and the running editor picks it up) ---------
-file(GLOB KOSMOS_GAME_SRC CONFIGURE_DEPENDS game/*.cpp)
-add_library(kosmos_game SHARED ${KOSMOS_GAME_SRC})
-target_compile_options(kosmos_game PRIVATE ${KOSMOS_WARN})
-target_link_libraries(kosmos_game PRIVATE kosmos_engine)
+# ---- game projects: projects/<name>/game/*.cpp -> libgame_<name>.so, hot-swapped by the editor while it runs -------
+file(GLOB KOSMOS_PROJECT_DIRS LIST_DIRECTORIES true CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/projects/*")
+set(KOSMOS_GAME_TARGETS "")
+foreach(dir ${KOSMOS_PROJECT_DIRS})
+  file(GLOB_RECURSE psrc CONFIGURE_DEPENDS "${dir}/game/*.cpp")
+  if(psrc)
+    get_filename_component(pname "${dir}" NAME)
+    add_library(game_${pname} SHARED ${psrc})
+    target_compile_options(game_${pname} PRIVATE ${KOSMOS_WARN})
+    target_link_libraries(game_${pname} PRIVATE kosmos_engine)
+    list(APPEND KOSMOS_GAME_TARGETS game_${pname})
+  endif()
+endforeach()
 
 # ---- the one program ------------------------------------------------------------------------------------------------
 add_executable(kosmos engine/main.cpp)
 target_link_libraries(kosmos PRIVATE kosmos_engine)
-add_dependencies(kosmos kosmos_game)
+if(KOSMOS_GAME_TARGETS)
+  add_dependencies(kosmos ${KOSMOS_GAME_TARGETS})
+endif()
 if(UNIX AND NOT APPLE)
   target_link_options(kosmos PRIVATE -rdynamic)   # names in crash backtraces
 endif()
@@ -85,5 +95,5 @@ if(WIN32)
 endif()
 
 # install / package: the program, its libraries and the data folders next to them
-install(TARGETS kosmos kosmos_engine kosmos_game RUNTIME DESTINATION . LIBRARY DESTINATION .)
-install(DIRECTORY data assets shaders DESTINATION .)
+install(TARGETS kosmos kosmos_engine ${KOSMOS_GAME_TARGETS} RUNTIME DESTINATION . LIBRARY DESTINATION .)
+install(DIRECTORY data assets shaders projects DESTINATION .)

@@ -62,4 +62,9 @@ def main():
     return 1 if isinstance(r, dict) and "error" in r else 0
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
+        port = os.environ.get("KOSMOS_PORT", "7878")
+        print(f"kctl: no Kosmos answering on 127.0.0.1:{port} ({getattr(e, 'reason', e)})", file=sys.stderr)
+        sys.exit(2)

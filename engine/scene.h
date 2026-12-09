@@ -167,6 +167,23 @@ struct Script : Component {   // a game-module behaviour bound by name (survives
   void save(json& j) const override { j["props"] = props; }
   void load(Scene&, const json& j) override { if (j.contains("props")) props = j["props"]; }
 };
+// Scene-wide settings: gravity where no planet pulls (flat worlds, interiors, space stations), and the like.
+struct World : Component {
+  static constexpr const char* TYPE = "World";
+  const char* typeName() const override { return TYPE; }
+  vec3 gravity{0, -9.81f, 0};
+};
+// Walks its entity (a sun) across the sky of a flat world: sunrise at 0.25, noon at 0.5, sunset at 0.75.
+struct DayCycle : Component {
+  static constexpr const char* TYPE = "DayCycle";
+  const char* typeName() const override { return TYPE; }
+  double dayLength = 1200;    // seconds per day
+  double timeOfDay = 0.32;    // at scene time 0
+  double tilt = 0.45;         // how far south the sun's path leans (radians)
+  double distance = 1.5e11;   // metres
+  double now(const Scene& s) const;   // 0..1
+  void update(Scene&, double dt) override;
+};
 struct SpawnPoint : Component {
   static constexpr const char* TYPE = "SpawnPoint";
   const char* typeName() const override { return TYPE; }

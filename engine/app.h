@@ -61,6 +61,11 @@ class Engine {
   u32 spawnPlanet = 0;
   Character* character(u32 entity, bool create = true);   // engine-owned, survives game-module reloads
 
+  // projects: one game at a time (projects/<name>/); switching restarts into the other project
+  json project;                    // its project.json
+  void openProject(const std::string& nameOrDir);
+  std::string moduleFile() const;  // build/bin/libgame_<project>.so
+
   // scenes and worlds
   void newSystem(const StarInfo& star);
   void newWorld(const std::string& name, u64 seed);
@@ -118,7 +123,16 @@ class Engine {
 };
 Engine& engine();
 
-// game module ABI (game/game.cpp implements these)
+// projects (project.cpp)
+std::vector<std::string> listProjects();
+std::string resolveProject(const std::string& nameOrDir);
+bool createProject(const std::string& name, const std::string& tmpl);   // tmpl: "flat", "space", "empty"
+void buildFlatWorld(Scene& sc, u64 seed);
+void buildEmptyWorld(Scene& sc);
+// built-in behaviours (controllers.cpp): "Character" (walk/run/jump, first or third person, keyboard or pad)
+void registerBuiltinBehaviours();
+
+// game module ABI (projects/<name>/game/*.cpp implement these)
 #define KOSMOS_GAME_API 1
 extern "C" {
 typedef int (*KosmosGameApiFn)();

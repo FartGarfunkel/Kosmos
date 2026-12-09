@@ -156,10 +156,10 @@ static WorldXf frameXf(u32 f) { return f ? engine().scene.world(f) : WorldXf{}; 
 static void syncCamToFrame() {   // world camera -> frame-local (after the user moved it)
   Engine& en = engine();
   u32 f = en.focusPlanet();
-  if (f) {
+  if (f) {   // ride with a planet only while near it; a flat world's land is always the frame
     Entity* fe = en.scene.get(f);
-    Body* b = fe->get<Body>();
-    if (glm::distance(en.scene.world(fe).pos, en.editorCam.pos) > b->radius * 6) f = 0;
+    Body* b = fe ? fe->get<Body>() : nullptr;
+    if (!fe || (b && glm::distance(en.scene.world(fe).pos, en.editorCam.pos) > b->radius * 6)) f = 0;
   }
   E.camFrame = f;
   WorldXf xf = frameXf(f);
@@ -178,7 +178,16 @@ static double altitudeOf(dvec3 p, dvec3* upOut = nullptr) {
   Engine& en = engine();
   double best = 1e300;
   for (auto& [id, e] : en.scene.entities())
-    if (Body* b = e->get<Body>()) {
+    if (Terrain* t = e->get<Terrain>(); t && t->p.shape == TerrainShape::Plane) {   // flat world: height over the land
+      WorldXf xf = en.scene.world(e.get());
+      dvec3 l = xf.toLocal(p);
+      double alt = std::max(0.0, l.y - t->rt->groundBelow(l).y);
+      if (l.y > t->p.maxHeight + 50) alt = l.y - t->p.maxHeight * 0.5;   // high above: skip the ground search
+      if (alt < best) {
+        best = alt;
+        if (upOut) *upOut = xf.rot * dvec3(0, 1, 0);
+      }
+    } else if (Body* b = e->get<Body>()) {
       dvec3 c = en.scene.world(e.get()).pos;
       double alt = glm::distance(c, p) - b->radius;
       if (alt < best) {
@@ -735,7 +744,7 @@ static void viewportTools() {
       editorPushUndo("terrain brush");
       E.stroking = true;
       E.flattenPoint = local;
-      E.flattenNormal = vec3(glm::normalize(local));
+      E.flattenNormal = vec3(t->rt->upAt(local));
       E.lastBrush = 0;
     }
     if (E.stroking && in.mouseDown(SDL_BUTTON_LEFT) && en.time - E.lastBrush > 0.07) {
@@ -747,7 +756,7 @@ static void viewportTools() {
       ed.radius = E.brushRadius;
       ed.strength = E.brushStrength;
       ed.material = (u8)E.brushMaterial;
-      ed.normal = E.brushKind == 2 ? E.flattenNormal : vec3(glm::normalize(local));
+      ed.normal = E.brushKind == 2 ? E.flattenNormal : vec3(t->rt->upAt(local));
       ed.center = local;
       if (E.brushKind == 2) ed.center = local - dvec3(E.flattenNormal) * glm::dot(local - E.flattenPoint, dvec3(E.flattenNormal));
       t->rt->edit(ed);
@@ -773,7 +782,7 @@ static void viewportTools() {
       editorPushUndo("new grid");
       WorldXf xf = sc.world(he);
       dvec3 local = xf.toLocal(hit);
-      dvec3 up = glm::normalize(local);
+      dvec3 up = he->get<Terrain>()->rt->upAt(local);
       Entity* ge = sc.create("Grid", he->id);
       Grid* g = sc.add<Grid>(ge);
       g->voxelSize = kGridSizes[E.gridVoxelIdx];
@@ -880,13 +889,13 @@ static void saveDoc(EditorState::Doc& d) {
 }
 
 static void fileTree(const std::string& dir, const std::string& label) {
-  if (!ImGui::TreeNodeEx(label.c_str(), label == "data" || label == "game" ? ImGuiTreeNodeFlags_DefaultOpen : 0)) return;
+  if (!ImGui::TreeNodeEx(label.c_str(), label.rfind("project", 0) == 0 || label == "game" || label == "scenes" ? ImGuiTreeNodeFlags_DefaultOpen : 0)) return;
   for (auto& d : listDir(dir, true)) fileTree(dir + "/" + d, d);
   for (auto& f : listDir(dir)) {
     ImGui::TreeNodeEx(f.c_str(), ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen);
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) {
       std::string path = dir + "/" + f;
-      if (f.ends_with(".json") && dir.find("/scenes") != std::string::npos) engine().loadScene(path);
+      if (f.ends_with(".json") && dir.ends_with("/scenes")) engine().loadScene(path);
       else openDoc(path);
     }
   }
@@ -897,8 +906,12 @@ static void panelFiles() {
   if (!E.showFiles) return;
   if (ImGui::Begin("Files", &E.showFiles)) {
     ImGui::TextDisabled("double-click: open (scenes load)");
-    for (auto d : {"data", "shaders", "game", "engine", "docs"})
-      if (fileExists(paths::root() + "/" + d)) fileTree(paths::root() + "/" + d, d);
+    if (!paths::project().empty()) fileTree(paths::project(), "project: " + paths::projectName());
+    if (ImGui::TreeNode("engine")) {
+      for (auto d : {"data", "shaders", "engine", "docs"})
+        if (fileExists(paths::root() + "/" + d)) fileTree(paths::root() + "/" + d, d);
+      ImGui::TreePop();
+    }
   }
   ImGui::End();
 }
@@ -914,7 +927,7 @@ static void panelCode() {
         std::string name = d.path.substr(d.path.find_last_of('/') + 1) + (d.text != d.saved ? " *" : "") + "###" + d.path;
         if (ImGui::BeginTabItem(name.c_str(), &open, i == E.activeDoc ? ImGuiTabItemFlags_SetSelected : 0)) {
           if (E.activeDoc == i) E.activeDoc = -2;   // selected once, then the user's clicks rule
-          bool isGame = d.path.find("/game/") != std::string::npos, isEngine = d.path.find("/engine/") != std::string::npos;
+          bool isGame = d.path.find("/game/") != std::string::npos && d.path.rfind(paths::project(), 0) == 0, isEngine = d.path.find("/engine/") != std::string::npos;
           if (ImGui::Button("Save (Ctrl+S)")) saveDoc(d);
           ImGui::SameLine();
           if (ImGui::Button("Revert")) d.text = d.saved;
@@ -1035,12 +1048,13 @@ static void menuBar() {
   Engine& en = engine();
   if (!ImGui::BeginMainMenuBar()) return;
   if (ImGui::BeginMenu("File")) {
+    if (ImGui::MenuItem("New flat world")) runCommand("world.flat");
     if (ImGui::MenuItem("Home star system")) runCommand("scene.system home");
     if (ImGui::MenuItem("Random star system")) runCommand("scene.system random");
     if (ImGui::MenuItem("Save scene", "Ctrl+S")) runCommand("scene.save");
     if (ImGui::BeginMenu("Open scene")) {
-      for (auto& f : listDir(paths::data("scenes")))
-        if (ImGui::MenuItem(f.c_str())) en.loadScene(paths::data("scenes/" + f));
+      for (auto& f : listDir(paths::projectFile("scenes")))
+        if (ImGui::MenuItem(f.c_str())) en.loadScene(paths::projectFile("scenes/" + f));
       ImGui::EndMenu();
     }
     ImGui::Separator();
@@ -1048,6 +1062,40 @@ static void menuBar() {
     if (ImGui::MenuItem("Restart engine (keeps the session)")) en.requestRestart("from the menu");
     if (ImGui::MenuItem("Quit")) en.quit = true;
     ImGui::EndMenu();
+  }
+  static char newName[64] = "My Game";
+  static int newTmpl = 0;
+  bool openNew = false;
+  if (ImGui::BeginMenu("Project")) {
+    ImGui::TextDisabled("Open: %s", en.project.value("name", paths::projectName()).c_str());
+    ImGui::Separator();
+    for (auto& p : listProjects()) {
+      json pj;
+      loadJson(paths::root() + "/projects/" + p + "/project.json", pj);
+      bool cur = p == paths::projectName();
+      if (ImGui::MenuItem((pj.value("name", p) + "##" + p).c_str(), cur ? "open" : nullptr, cur, !cur)) en.openProject(p);
+      if (ImGui::IsItemHovered() && pj.contains("description")) ImGui::SetTooltip("%s", pj["description"].get<std::string>().c_str());
+    }
+    ImGui::Separator();
+    if (ImGui::MenuItem("New project...")) openNew = true;
+    ImGui::EndMenu();
+  }
+  if (openNew) ImGui::OpenPopup("New project");
+  if (ImGui::BeginPopupModal("New project", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::InputText("Name", newName, sizeof newName);
+    const char* tmpls[] = {"Flat world (driving, RPG, survival, open world)", "Space (star system, planets, orbits)", "Empty (a ground and a box)"};
+    ImGui::Combo("Template", &newTmpl, tmpls, 3);
+    ImGui::TextDisabled("Makes projects/<name>/ with game code, a scene and an assets folder.");
+    if (ImGui::Button("Create and open", ImVec2(200, 0))) {
+      static const char* keys[] = {"flat", "space", "empty"};
+      std::string dir;
+      for (char c : std::string(newName)) dir += std::isalnum((unsigned char)c) ? (char)std::tolower((unsigned char)c) : '_';
+      if (createProject(newName, keys[newTmpl])) en.openProject(dir);
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
   }
   if (ImGui::BeginMenu("Edit")) {
     if (ImGui::MenuItem("Undo", "Ctrl+Z", false, !E.undo.empty())) editorUndo();
@@ -1077,7 +1125,8 @@ static void menuBar() {
     if (ImGui::MenuItem("Reload game module")) en.reloadGameModule();
     ImGui::EndMenu();
   }
-  ImGui::TextDisabled("   %s  |  %s", en.scene.name.c_str(), en.scene.path.empty() ? "(unsaved)" : en.scene.path.c_str());
+  ImGui::TextDisabled("   %s  |  %s  |  %s", en.project.value("name", paths::projectName()).c_str(), en.scene.name.c_str(),
+                      en.scene.path.empty() ? "(unsaved)" : en.scene.path.c_str());
   ImGui::EndMainMenuBar();
 }
 

@@ -13,9 +13,9 @@ int main(int argc, char** argv) {
   int rc = kosmos::engine().run(argc, argv);
 #ifndef _WIN32
   if (kosmos::engine().restartRequested) {   // engine code changed: become the new build, same session
-    std::vector<std::string> a;
-    for (int i = 0; i < argc; i++)
-      if (std::string(argv[i]) != "--resume") a.push_back(argv[i]);
+    std::vector<std::string> a;   // the engine's (possibly changed: another project) arguments
+    for (auto& s : kosmos::engine().args)
+      if (s != "--resume") a.push_back(s);
     a.push_back("--resume");
     std::vector<char*> av;
     for (auto& s : a) av.push_back(s.data());

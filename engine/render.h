@@ -35,6 +35,9 @@ struct PlanetDraw {
   const class PlanetTerrain* terrain = nullptr;   // null: no surface (gas giant / star)
   dvec3 center{0};
   dquat rot{1, 0, 0, 0};
+  dvec3 terrainPos{0};    // where terrain chunk origins are measured from (the terrain entity)
+  dquat terrainRot{1, 0, 0, 0};
+  bool flat = false;      // an endless flat world: up = terrainRot * y, sea and sky are drawn as planes / a virtual planet
   double radius = 1000;
   bool ocean = false;
   double seaRadius = 0;

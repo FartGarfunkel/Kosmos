@@ -460,17 +460,19 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   S.set("uSelected", 0.0f);
   for (auto& pd : sc.planets) {
     if (!pd.terrain) continue;
-    vec3 pc = vec3(pd.center - cam.pos);
+    dvec3 upW = pd.terrainRot * dvec3(0, 1, 0);
+    // "up" in the shader comes from the planet's centre; a flat world uses a point far below its terrain
+    vec3 pc = pd.flat ? vec3(pd.terrainPos - upW * 1.0e7 - cam.pos) : vec3(pd.center - cam.pos);
     vec3 sunDir = sun ? vec3(glm::normalize(sun->center - pd.center)) : vec3(0, 1, 0);
     S.set("uPlanetCenter", pc);
     S.set("uSunDir", sunDir);
     S.set("uSkyColor", (pd.atmosphere ? pd.rayleigh * 0.35f + vec3(0.05f) : vec3(0.03f)) * (sun ? sun->intensity * 0.05f : 0.0f));
     glProgramUniform3fv(S.prog, S.loc("uPalette"), 5, &pd.palette[0].x);
-    mat3 R = mat3(glm::mat3_cast(pd.rot));
+    mat3 R = mat3(glm::mat3_cast(pd.terrainRot));
     td.clear();
     pd.terrain->collect(td);
     for (auto& t : td) {
-      dvec3 originW = pd.center + pd.rot * t.origin - cam.pos;
+      dvec3 originW = pd.terrainPos + pd.terrainRot * t.origin - cam.pos;
       mat4 M = mat4(R);
       M[3] = vec4(vec3(originW), 1.0f);
       vec3 bc = vec3(M * vec4((t.bmin + t.bmax) * 0.5f, 1.0f));
@@ -486,7 +488,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
       stats.chunksDrawn++;
       if (rs.showChunkBounds) {
         vec3 h = (t.bmax - t.bmin) * 0.5f;
-        box(pd.center + pd.rot * (t.origin + dvec3((t.bmin + t.bmax) * 0.5f)), pd.rot, h, vec4(0.2f, 1, 0.4f, 1));
+        box(pd.terrainPos + pd.terrainRot * (t.origin + dvec3((t.bmin + t.bmax) * 0.5f)), pd.terrainRot, h, vec4(0.2f, 1, 0.4f, 1));
       }
     }
   }
@@ -497,10 +499,10 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
     const PlanetDraw* near = nullptr;
     double best = 1e300;
     for (auto& pd : sc.planets) {
-      double d = glm::distance(pd.center, md.pos) - pd.radius;
+      double d = pd.flat ? 0.0 : glm::distance(pd.center, md.pos) - pd.radius;
       if (d < best) best = d, near = &pd;
     }
-    vec3 pc = near ? vec3(near->center - cam.pos) : vec3(0, -1e6f, 0);
+    vec3 pc = !near ? vec3(0, -1e6f, 0) : near->flat ? vec3(near->terrainPos - near->terrainRot * dvec3(0, 1e7, 0) - cam.pos) : vec3(near->center - cam.pos);
     S.set("uPlanetCenter", pc);
     S.set("uSunDir", sun ? vec3(glm::normalize(sun->center - md.pos)) : vec3(0, 1, 0));
     S.set("uSkyColor", (near && near->atmosphere ? near->rayleigh * 0.35f + vec3(0.05f) : vec3(0.03f)) * (sun ? sun->intensity * 0.05f : 0.0f));
@@ -571,11 +573,17 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   mat3 Rot[8];
   for (size_t i = 0; i < pl.size(); i++) {
     const PlanetDraw& p = *pl[i];
-    A[i] = vec4(vec3(p.center - cam.pos), (float)p.radius);
-    B[i] = vec4(p.atmosphere ? (float)p.atmoRadius : 0.f, p.ocean ? (float)p.seaRadius : 0.f, p.gasGiant ? 1.f : 0.f, p.atmoDensity);
+    if (p.flat) {   // see post.glsl: origin, atmosphere height, sea level, kind 2
+      A[i] = vec4(vec3(p.terrainPos - cam.pos), 0.0f);
+      B[i] = vec4(p.atmosphere ? (float)p.atmoRadius : 0.f, (float)(p.seaRadius), 2.0f, p.atmoDensity);
+      Rot[i] = mat3(glm::mat3_cast(p.terrainRot));
+    } else {
+      A[i] = vec4(vec3(p.center - cam.pos), (float)p.radius);
+      B[i] = vec4(p.atmosphere ? (float)p.atmoRadius : 0.f, p.ocean ? (float)p.seaRadius : 0.f, p.gasGiant ? 1.f : 0.f, p.atmoDensity);
+      Rot[i] = mat3(glm::mat3_cast(p.rot));
+    }
     Ry[i] = vec4(p.rayleigh, p.mie);
-    W[i] = vec4(p.waterColor, 0);
-    Rot[i] = mat3(glm::mat3_cast(p.rot));
+    W[i] = vec4(p.waterColor, p.ocean ? 1.f : 0.f);
   }
   Pp.set("uPlanetCount", (int)pl.size());
   if (!pl.empty()) {

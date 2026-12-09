@@ -1,0 +1,6 @@
+{
+  "name": "Kosmos",
+  "description": "The space voxel sandbox: smooth planets, multitool, building, real orbits.",
+  "template": "space",
+  "startScene": "scenes/home.json"
+}

@@ -76,7 +76,20 @@ bool Engine::init(int argc, char** argv) {
   impl = new Impl();
   for (int i = 0; i < argc; i++) args.push_back(argv[i]);
   paths::init(argc ? argv[0] : nullptr, argValue(argc, argv, "--userdir"));
-  KLOG("Kosmos %s | root %s | user %s", KOSMOS_VERSION, paths::root().c_str(), paths::user().c_str());
+  // the project: --project, else the last one opened, else the first in projects/
+  std::string proj = resolveProject(argValue(argc, argv, "--project"));
+  if (proj.empty()) proj = resolveProject(settings().value("lastProject", std::string()));
+  if (proj.empty()) {
+    auto all = listProjects();
+    if (!all.empty()) proj = paths::root() + "/projects/" + all[0];
+  }
+  if (!proj.empty()) {
+    paths::setProject(proj);
+    loadJson(paths::projectFile("project.json"), project);
+    settings()["lastProject"] = paths::projectName();
+  }
+  KLOG("Kosmos %s | project %s | root %s | user %s", KOSMOS_VERSION, proj.empty() ? "(none)" : paths::projectName().c_str(),
+       paths::root().c_str(), paths::user().c_str());
   smokeFrames = atoi(argValue(argc, argv, "--smoke-frames", "0").c_str());
   smokeShot = argValue(argc, argv, "--smoke-shot");
   int hw = (int)std::thread::hardware_concurrency();
@@ -104,6 +117,7 @@ bool Engine::init(int argc, char** argv) {
   if (!renderer().init()) KERR("renderer: some shaders failed (see the console); fix and save, they hot-reload");
   physics().init();
   registerBuiltinComponents();
+  registerBuiltinBehaviours();
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));
@@ -117,9 +131,15 @@ bool Engine::init(int argc, char** argv) {
     StarInfo s;
     if (galaxy.star(std::stoull(sys), s)) newSystem(s);
   }
-  if (!scene.entities().size()) {
-    std::string last = settings().value("lastScene", std::string());
-    if (last.empty() || !loadScene(last)) newSystem(galaxy.homeStar());
+  if (!scene.entities().size()) {   // the project's last scene, its start scene, else a world from its template
+    std::string last = settings().value("lastScene:" + paths::projectName(), std::string());
+    std::string start = project.value("startScene", std::string());
+    if (!(!last.empty() && loadScene(last)) && !(!start.empty() && loadScene(paths::projectFile(start)))) {
+      std::string tmpl = project.value("template", std::string("space"));
+      if (tmpl == "flat") buildFlatWorld(scene, hashString(paths::projectName()));
+      else if (tmpl == "empty") buildEmptyWorld(scene);
+      else newSystem(galaxy.homeStar());
+    }
   }
   editorInit();
   loadGameModule();
@@ -219,8 +239,8 @@ bool Engine::runGameWindow() {
   std::string path = paths::userFile("run/scene.json");
   saveJson(path, playing() ? impl->playSnapshot : scene.save());
   std::string exe = paths::exeDir() + "/kosmos";
-  std::vector<std::string> a = {exe, "--game", "--scene", path, "--userdir", paths::user(), "--live-port", "7880",
-                                "--focus", std::to_string(focusPlanet())};
+  std::vector<std::string> a = {exe, "--game", "--project", paths::project(), "--scene", path, "--userdir", paths::user(),
+                                "--live-port", "7880", "--focus", std::to_string(focusPlanet())};
   std::vector<char*> av;
   for (auto& x : a) av.push_back(x.data());
   av.push_back(nullptr);
@@ -252,7 +272,9 @@ void Engine::buildGame() {
   }
   std::thread([this, dir] {
     KLOG("building the game module...");
-    std::string cmd = "cmake --build \"" + dir + "\" --target kosmos_game 2>&1";
+    // re-configure first: a new project's module target only exists after cmake has seen its folder
+    std::string cmd = "cmake -S \"" + paths::root() + "\" -B \"" + dir + "\" > /dev/null 2>&1; cmake --build \"" + dir +
+                      "\" --target game_" + paths::projectName() + " 2>&1";
     FILE* f = popen(cmd.c_str(), "r");
     bool errors = false;
     if (f) {
@@ -273,7 +295,12 @@ void Engine::buildGame() {
 }
 
 int Engine::run(int argc, char** argv) {
-  if (!init(argc, argv)) return 1;
+  if (!init(argc, argv)) {   // (no window, no GL...): stop the workers and say why in the log
+    KERR("Kosmos could not start (see the messages above)");
+    liveStop();
+    jobs().stop();
+    return 1;
+  }
   double last = nowSeconds();
   while (!quit) {
     double t = nowSeconds();
@@ -329,8 +356,10 @@ u32 Engine::focusPlanet() const {
   u32 best = 0;
   double bd = 1e300;
   for (auto& [id, e] : scene.entities()) {
+    Terrain* t = e->get<Terrain>();
+    if (t && t->p.shape == TerrainShape::Plane) return id;   // a flat world: its land is the frame
     Body* b = e->get<Body>();
-    if (!b || !e->get<Terrain>()) continue;
+    if (!b || !t) continue;
     double d = glm::distance(scene.world(e.get()).pos, editorCam.pos) / b->radius;
     if (d < bd) bd = d, best = id;
   }
@@ -353,8 +382,13 @@ u32 Engine::spawnPlayer(int local) {
   dvec3 pos{0};
   for (auto& [id, e] : scene.entities())
     if (e->get<SpawnPoint>()) {
-      planet = scene.bodyOf(id);
+      planet = e->parent && scene.get(e->parent) && scene.get(e->parent)->get<Terrain>() ? e->parent : scene.bodyOf(id);
       pos = e->pos;
+      if (Entity* pe = scene.get(planet))   // stand on the ground under the spawn point
+        if (Terrain* t = pe->get<Terrain>()) {
+          dvec3 g = t->rt->groundBelow(pos);
+          if (glm::length(g - pos) < 400 || t->p.shape == TerrainShape::Plane) pos = g + t->rt->upAt(g) * 1.2;
+        }
       break;
     }
   if (!planet) {
@@ -363,6 +397,15 @@ u32 Engine::spawnPlayer(int local) {
     Terrain* t = pe ? pe->get<Terrain>() : nullptr;
     if (!t) return 0;
     WorldXf xf = scene.world(pe);
+    if (t->p.shape == TerrainShape::Plane) {   // a flat world: near the origin, on land
+      dvec3 best(0);
+      for (int i = 0; i < 64; i++) {
+        dvec3 g = t->rt->groundBelow(dvec3(std::cos(i * 2.4) * i * 40.0, 0, std::sin(i * 2.4) * i * 40.0));
+        best = g;
+        if (!t->p.ocean || g.y > t->p.seaLevel + 1.0) break;
+      }
+      pos = best + dvec3(0, 1.2, 0);
+    } else {
     dvec3 toSun(0, 1, 0);
     for (auto& [id, e] : scene.entities())
       if (e->get<Star>()) toSun = glm::normalize(xf.toLocal(scene.world(e.get()).pos));
@@ -383,11 +426,12 @@ u32 Engine::spawnPlayer(int local) {
       if (r > bestR) best = dir, bestR = r;
     }
     pos = best * (bestR + 1.2);
+    }
   }
   Entity* p = scene.create(local ? strf("Player %d", local + 1) : "Player", planet);
   p->pos = pos;
   Script* s = scene.add<Script>(p);
-  s->behaviour = "Player";
+  s->behaviour = findBehaviour("Player") ? "Player" : "Character";   // the game's own player, else the built-in one
   s->props["local"] = local;
   scene.activeFrame = planet;
   KLOG("spawned %s on %s at %.0f m from the centre", p->name.c_str(), scene.get(planet)->name.c_str(), glm::length(pos));
@@ -404,7 +448,7 @@ void Engine::play() {
   if (players.empty()) addLocalPlayer(-1);
   u32 pl = 0;
   for (auto& [id, e] : scene.entities())
-    if (auto* s = e->get<Script>(); s && s->behaviour == "Player") pl = id;
+    if (auto* s = e->get<Script>(); s && (s->behaviour == "Player" || s->behaviour == "Character") && s->props.value("local", 0) == 0) pl = id;
   if (!pl) pl = spawnPlayer(0);
   else scene.activeFrame = scene.bodyOf(pl);
   players[0].entity = pl;
@@ -435,7 +479,10 @@ void Engine::updatePlay(double dtp) {
   double step = paused ? 0.0 : dtp;
   Entity* frameE = scene.get(scene.activeFrame);
   Body* fb = frameE ? frameE->get<Body>() : nullptr;
-  physics().gravityAt = [fb](dvec3 p) { return fb ? fb->gravityAt(p) : dvec3(0); };
+  dvec3 g(0);
+  for (auto& [id, e] : scene.entities())
+    if (World* w = e->get<World>()) g = dvec3(w->gravity);
+  physics().gravityAt = [fb, g](dvec3 p) { return fb ? fb->gravityAt(p) : g; };   // planets pull to their centre
   // bodies for props and grids in the active frame
   for (auto& [id, e] : scene.entities()) {
     RigidBody* rb = e->get<RigidBody>();
@@ -535,7 +582,7 @@ bool Engine::saveScene(const std::string& path) {
   bool ok = saveJson(path, scene.save());   // while playing this is the live state (a game world save)
   if (ok) {
     scene.path = path;
-    if (mode == Mode::Editor) settings()["lastScene"] = path;
+    if (mode == Mode::Editor) settings()["lastScene:" + paths::projectName()] = path;
     KLOG("saved %s", path.c_str());
   } else KERR("could not save %s", path.c_str());
   return ok;
@@ -556,8 +603,38 @@ bool Engine::saveWorld() {
 }
 
 // ---- game module ----------------------------------------------------------------------------------------------------
+std::string Engine::moduleFile() const { return paths::exeDir() + "/" + sharedLibName("game_" + paths::projectName()); }
+
+void Engine::openProject(const std::string& nameOrDir) {
+  std::string dir = resolveProject(nameOrDir);
+  if (dir.empty()) {
+    KERR("no project '%s'", nameOrDir.c_str());
+    return;
+  }
+  if (playing()) stop();
+  settings()["lastProject"] = std::filesystem::path(dir).filename().string();
+  saveSettings();
+  std::vector<std::string> a;   // restart with --project (no session: a different project's scene must not carry over)
+  for (size_t i = 0; i < args.size(); i++) {
+    if (args[i] == "--project" || args[i] == "--scene" || args[i] == "--system") { i++; continue; }
+    if (args[i] == "--resume") continue;
+    a.push_back(args[i]);
+  }
+  a.push_back("--project");
+  a.push_back(dir);
+  args = a;
+  KLOG("opening project %s", dir.c_str());
+  restartRequested = true;
+  quit = true;
+}
+
 void Engine::loadGameModule() {
-  std::string path = paths::exeDir() + "/" + sharedLibName("kosmos_game");
+  std::string path = moduleFile();
+  if (!fileExists(path)) {
+    gameModuleStatus = "not built yet (F7 builds it)";
+    KWARN("game module %s not built yet: press F7 (Game > Build game code)", path.c_str());
+    return;
+  }
   if (!impl->game.load(path)) {
     gameModuleStatus = "not loaded: " + path;
     return;
@@ -705,6 +782,7 @@ void Engine::frameOnce() {
   if (time - impl->lastModuleCheck > 0.5) {   // the game module was rebuilt: swap it in, live
     impl->lastModuleCheck = time;
     if (impl->game.loaded() && impl->game.changedOnDisk() && !building) reloadGameModule();
+    else if (!impl->game.loaded() && !building && fileExists(moduleFile())) loadGameModule();   // first build of a new project
     // the engine itself was rebuilt: restart into this session once the build has settled (all outputs quiet 1.5 s)
     if (mode == Mode::Editor && autoRestart) {
       i64 e = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine")), x = fileMTime(paths::exeDir() + "/kosmos");
@@ -865,6 +943,26 @@ void Engine::registerCommands() {
     engine().setMode(a[1] == "game" ? Mode::Game : Mode::Editor);
     return json("ok");
   });
+  registerCommand("project.list", "the game projects (projects/*)", [](auto&) {
+    json r = json::array();
+    for (auto& p : listProjects()) r.push_back(p);
+    return json{{"open", paths::projectName()}, {"projects", r}};
+  });
+  registerCommand("project.open", "project.open <name>: switch to another game project (restarts the editor)", [](auto& a) {
+    if (a.size() < 2) return fail("project.open <name>");
+    engine().openProject(a[1]);
+    return json("opening");
+  });
+  registerCommand("project.new", "project.new <name> [flat|space|empty]: make a new game project", [](auto& a) {
+    if (a.size() < 2) return fail("project.new <name> [flat|space|empty]");
+    return json{{"created", createProject(a[1], a.size() > 2 ? a[2] : "flat")}};
+  });
+  registerCommand("world.flat", "world.flat [seed]: replace the scene with an endless flat world", [](auto& a) {
+    editorPushUndo("flat world");
+    if (engine().playing()) engine().stop();
+    buildFlatWorld(engine().scene, a.size() > 1 ? std::stoull(a[1]) : 0);
+    return json("ok");
+  });
   registerCommand("run", "run the game in its own window (a second process on the current scene)", [](auto&) {
     return json{{"started", engine().runGameWindow()}};
   });
@@ -952,7 +1050,7 @@ void Engine::registerCommands() {
                 {"starId", std::to_string(s.starId)}, {"activeFrame", s.activeFrame}, {"playing", s.playing}};
   });
   registerCommand("scene.save", "scene.save [path]", [](auto& a) {
-    std::string p = a.size() > 1 ? a[1] : (engine().scene.path.empty() ? paths::data("scenes/" + engine().scene.name + ".json") : engine().scene.path);
+    std::string p = a.size() > 1 ? a[1] : (engine().scene.path.empty() ? paths::projectFile("scenes/" + engine().scene.name + ".json") : engine().scene.path);
     return json{{"saved", engine().saveScene(p)}, {"path", p}};
   });
   registerCommand("scene.load", "scene.load <path>", [](auto& a) {
@@ -1095,6 +1193,13 @@ void Engine::registerCommands() {
       dirL = glm::normalize(toSun * std::cos(glm::radians(55.0)) + side * std::sin(glm::radians(55.0)));
     }
     double r = b ? b->radius : 0;
+    if (Terrain* tf = e->get<Terrain>(); tf && tf->p.shape == TerrainShape::Plane) {   // flat world: over the origin
+      dvec3 g = tf->rt->groundBelow(dvec3(0));
+      Camera& c = engine().editorCam;
+      c.pos = xf.toWorld(g + dvec3(0, alt, 0));
+      c.rot = glm::quatLookAt(glm::normalize(xf.rot * dvec3(0, -std::min(1.0, alt / 400.0), -1)), xf.rot * dvec3(0, 1, 0));
+      return json{{"pos", {c.pos.x, c.pos.y, c.pos.z}}, {"ground", g.y}};
+    }
     if (Terrain* t = e->get<Terrain>(); t && alt < r) r = t->rt->surfaceRadius(dirL);
     else if (Terrain* t2 = e->get<Terrain>()) r = std::max(r, t2->rt->surfaceRadius(dirL));
     dvec3 upW = xf.rot * dirL;
@@ -1118,7 +1223,7 @@ void Engine::registerCommands() {
     ed.kind = a[2] == "add" ? EditKind::Add : a[2] == "flatten" ? EditKind::Flatten : a[2] == "paint" ? EditKind::Paint : EditKind::Dig;
     ed.center = dvec3(std::stod(a[3]), std::stod(a[4]), std::stod(a[5]));
     ed.radius = std::stof(a[6]);
-    ed.normal = vec3(glm::normalize(ed.center));
+    ed.normal = vec3(t->rt->upAt(ed.center));
     if (a.size() > 7) ed.material = (u8)std::max(1, materials().find(a[7]));
     t->rt->edit(ed);
     return json{{"edits", t->rt->editCount()}};
@@ -1138,7 +1243,7 @@ void Engine::registerCommands() {
     ed.kind = k == "add" ? EditKind::Add : k == "flatten" ? EditKind::Flatten : k == "paint" ? EditKind::Paint : EditKind::Dig;
     ed.center = xf.toLocal(hit);
     ed.radius = a.size() > 2 ? std::stof(a[2]) : 3.0f;
-    ed.normal = vec3(glm::normalize(ed.center));
+    ed.normal = vec3(t->rt->upAt(ed.center));
     if (a.size() > 3) ed.material = (u8)std::max(1, materials().find(a[3]));
     editorPushUndo("terrain");
     t->rt->edit(ed);

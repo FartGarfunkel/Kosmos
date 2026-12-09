@@ -32,10 +32,10 @@ uniform vec3 uSunColor;  // colour * intensity
 
 #define MAXP 8
 uniform int uPlanetCount;
-uniform vec4 uPlanet[MAXP];      // xyz centre (camera-relative), w surface radius
-uniform vec4 uPlanetB[MAXP];     // x atmosphere radius (0 = none), y sea radius (0 = none), z gas giant, w atmosphere density
+uniform vec4 uPlanet[MAXP];      // xyz centre (camera-relative), w surface radius; flat worlds: xyz = the terrain's origin, w = 0
+uniform vec4 uPlanetB[MAXP];     // x atmosphere radius (flat: height; 0 = none), y sea radius (flat: sea level), z 0 rocky / 1 gas giant / 2 flat, w density
 uniform vec4 uRayleigh[MAXP];    // rgb scattering colour, a mie
-uniform vec4 uWater[MAXP];       // rgb water colour
+uniform vec4 uWater[MAXP];       // rgb water colour, a = 1 if there is an ocean
 uniform mat3 uPlanetRot[MAXP];
 
 vec2 raySphere(vec3 ro, vec3 rd, vec3 c, float r) {   // (near, far); near > far when missed
@@ -71,10 +71,11 @@ vec3 starField(vec3 rd) {
   return col;
 }
 
-// single-scattering atmosphere along [t0, t1] of the ray
-void atmosphere(int i, vec3 ro, vec3 rd, float tMax, inout vec3 col) {
-  vec3 C = uPlanet[i].xyz;
-  float R = uPlanet[i].w, Ra = uPlanetB[i].x;
+// flat worlds keep their sky on a virtual Earth-sized planet under the terrain (sunsets, night, haze for free)
+const float FLAT_R = 6360000.0;
+
+// single-scattering atmosphere along [t0, t1] of the ray, round the sphere (C, R) with top Ra
+void atmosphere(int i, vec3 C, float R, float Ra, vec3 ro, vec3 rd, float tMax, inout vec3 col) {
   vec2 ta = raySphere(ro, rd, C, Ra);
   if (ta.x > ta.y || ta.y < 0.0) return;
   float t0 = max(ta.x, 0.0), t1 = min(ta.y, tMax);
@@ -119,14 +120,35 @@ void atmosphere(int i, vec3 ro, vec3 rd, float tMax, inout vec3 col) {
   col = col * trans + inscatter;
 }
 
+void shadeWater(int i, vec3 p, vec3 up, vec3 lp, vec3 rd, float tHit, vec3 sunDir, inout float sceneT, inout vec3 col);
+
 void ocean(int i, vec3 ro, vec3 rd, inout float sceneT, inout vec3 col) {
+  vec3 wc = uWater[i].rgb;
+  if (uPlanetB[i].z > 1.5) {   // flat world: the sea is a plane at sea level
+    if (uWater[i].a < 0.5) return;
+    vec3 up = uPlanetRot[i] * vec3(0, 1, 0);
+    vec3 O = uPlanet[i].xyz;
+    float camH = dot(ro - O, up) - uPlanetB[i].y;
+    vec3 sunDir = normalize(uSunPos);
+    if (camH < 0.0) {   // underwater
+      float day = smoothstep(-0.2, 0.2, dot(up, sunDir));
+      col = mix(col, wc * (0.3 + 2.0 * day) * uSunColor * 0.08, 1.0 - exp(-min(sceneT, 4000.0) * 0.09));
+      return;
+    }
+    float dn = dot(rd, up);
+    if (dn > -1e-6) return;
+    float t = camH / -dn;
+    if (t > sceneT) return;
+    vec3 p = ro + rd * t;
+    shadeWater(i, p, up, transpose(uPlanetRot[i]) * (p - O), rd, t, sunDir, sceneT, col);
+    return;
+  }
   float Rs = uPlanetB[i].y;
   if (Rs <= 0.0) return;
   vec3 C = uPlanet[i].xyz;
   vec2 t = raySphere(ro, rd, C, Rs);
   bool inside = length(ro - C) < Rs;
   vec3 sunDir = normalize(uSunPos - C);
-  vec3 wc = uWater[i].rgb;
   if (inside) {   // underwater: fog toward the deep colour
     float d = min(sceneT, max(t.y, 0.0));
     float day = smoothstep(-0.2, 0.2, dot(normalize(ro - C), sunDir));
@@ -135,16 +157,19 @@ void ocean(int i, vec3 ro, vec3 rd, inout float sceneT, inout vec3 col) {
   }
   if (t.x > t.y || t.x < 0.0 || t.x > sceneT) return;
   vec3 p = ro + rd * t.x;
-  vec3 n = normalize(p - C);
-  vec3 up = n;
   // waves: noise gradient in the planet's own frame (they stay put as it turns)
-  vec3 lp = transpose(uPlanetRot[i]) * (p - C);
+  shadeWater(i, p, normalize(p - C), transpose(uPlanetRot[i]) * (p - C), rd, t.x, sunDir, sceneT, col);
+}
+
+void shadeWater(int i, vec3 p, vec3 up, vec3 lp, vec3 rd, float tHit, vec3 sunDir, inout float sceneT, inout vec3 col) {
+  vec3 wc = uWater[i].rgb;
+  vec3 n = up;
   float e = 0.15;
   vec3 q = lp * 0.35 + vec3(uTime * 0.25, 0.0, uTime * 0.18);
   float h0 = vnoise(q), hx = vnoise(q + vec3(e, 0, 0)), hz = vnoise(q + vec3(0, 0, e));
   vec3 wn = uPlanetRot[i] * vec3(h0 - hx, 0.0, h0 - hz) * 0.9;
   n = normalize(n + wn - up * dot(wn, up));
-  float depth = sceneT - t.x;
+  float depth = sceneT - tHit;
   float day = smoothstep(-0.15, 0.15, dot(up, sunDir));
   vec3 lit = uSunColor * 0.05 * (0.15 + 0.85 * day);
   vec3 deep = wc * lit * 4.0;
@@ -156,7 +181,7 @@ void ocean(int i, vec3 ro, vec3 rd, inout float sceneT, inout vec3 col) {
   col = mix(under, skyRefl, fres) + uSunColor * spec * 0.6;
   // shoreline foam
   col += vec3(0.9) * lit * 6.0 * smoothstep(0.6, 0.0, depth) * (0.5 + 0.5 * vnoise(lp * 2.0 + uTime));
-  sceneT = t.x;
+  sceneT = tHit;
 }
 
 void gasGiant(int i, vec3 ro, vec3 rd, inout float sceneT, inout vec3 col) {
@@ -193,9 +218,15 @@ void main() {
   }
   // planets were sorted far to near on the CPU
   for (int i = 0; i < uPlanetCount; i++) {
-    if (uPlanetB[i].z > 0.5) gasGiant(i, ro, rd, sceneT, col);
+    bool isFlat = uPlanetB[i].z > 1.5;   // ("flat" is a GLSL keyword)
+    if (!isFlat && uPlanetB[i].z > 0.5) gasGiant(i, ro, rd, sceneT, col);
     ocean(i, ro, rd, sceneT, col);
-    if (uAtmos != 0 && uPlanetB[i].x > 0.0) atmosphere(i, ro, rd, sceneT, col);
+    if (uAtmos == 0 || uPlanetB[i].x <= 0.0) continue;
+    if (isFlat) {
+      vec3 up = uPlanetRot[i] * vec3(0, 1, 0);
+      vec3 C = uPlanet[i].xyz - up * FLAT_R;
+      atmosphere(i, C, FLAT_R, FLAT_R + uPlanetB[i].x, ro, rd, min(sceneT, 2.0e6), col);
+    } else atmosphere(i, uPlanet[i].xyz, uPlanet[i].w, uPlanetB[i].x, ro, rd, sceneT, col);
   }
   col *= uExposure;
   col = acesTonemap(col);
