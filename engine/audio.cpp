@@ -69,7 +69,7 @@ struct Stream {
   std::atomic<u64> w{0}, r{0};
   std::atomic<bool> eof{false}, failed{false};
   ~Stream() { if (open) ma_decoder_uninit(&dec); }
-  void fill() {   // streamer thread
+  void fill(u64 most = CAP) {   // streamer thread (the first stretch: the game thread, before the streamer sees it)
     if (failed.load() || eof.load()) return;
     if (!open) {
       ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 2, SR);
@@ -79,7 +79,7 @@ struct Stream {
     int empties = 0;
     for (;;) {
       u64 wr = w.load(std::memory_order_relaxed), used = wr - r.load(std::memory_order_acquire), freeF = CAP - used;
-      if (freeF < 2048) break;
+      if (freeF < 2048 || used >= most) break;
       u64 wi = wr % CAP, n = std::min<u64>({freeF, CAP - wi, 16384});
       ma_uint64 got = 0;
       ma_decoder_read_pcm_frames(&dec, &ring[wi * 2], n, &got);
@@ -394,6 +394,7 @@ struct Audio {
   struct CacheEntry { std::shared_ptr<Buffer> buf; double lastUse = 0; };
   std::unordered_map<std::string, CacheEntry> cache;
   std::unordered_set<std::string> inflight, failed;
+  std::unordered_map<std::string, std::pair<std::string, bool>> paths;   // clip -> (file, big enough to stream)
   size_t cacheBytes = 0;
 
   std::unordered_map<int, Live> live;
@@ -495,13 +496,16 @@ Resolved resolve(const std::string& clip, const PlayParams& p, Rng& rng) {
     r.key = "synth:" + r.name + "#" + std::to_string(r.take) + (p.loop ? "#loop" : "");
     return r;
   }
-  r.path = resolvePath(clip);
-  if (r.path.empty()) return r;
-  r.stream = p.stream || p.bus == AudioBus::Music;
-  if (!r.stream) {   // a big file streams too
-    FILE* f = fopen(r.path.c_str(), "rb");
-    if (f) { fseek(f, 0, SEEK_END); long sz = ftell(f); fclose(f); r.stream = sz > 8 * 1024 * 1024; }
+  auto memo = A->paths.find(clip);
+  if (memo == A->paths.end()) {   // looked up once (a missing file is looked for again next time: it may appear)
+    std::string path = resolvePath(clip);
+    if (path.empty()) return r;
+    bool big = false;
+    if (FILE* f = fopen(path.c_str(), "rb")) { fseek(f, 0, SEEK_END); big = ftell(f) > 8 * 1024 * 1024; fclose(f); }
+    memo = A->paths.emplace(clip, std::make_pair(path, big)).first;
   }
+  r.path = memo->second.first;
+  r.stream = p.stream || p.bus == AudioBus::Music || memo->second.second;
   r.key = "file:" + r.path;
   return r;
 }
@@ -628,7 +632,7 @@ void sendPlay(Live& l) {
 }
 
 void addStream(const std::shared_ptr<Stream>& s) {
-  s->fill();   // the first stretch now, so it starts at once (before the streamer can see it: one thread per decoder)
+  s->fill(SR / 2);   // the first half second now, so it starts at once (before the streamer sees it: one thread per decoder)
   if (s->failed) return;
   {
     std::lock_guard<std::mutex> g(A->smx);

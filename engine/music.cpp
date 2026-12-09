@@ -53,6 +53,7 @@ struct MusicSynth::Impl {
   Reverb verb;
   float comp = 1, wet = 0.5f, wetT = 0.5f, width = 0.4f, widthT = 0.4f;
   u32 seed = 1;
+  std::atomic<int> count{0};   // voices sounding (read by other threads)
   std::vector<float> mono[NDECK];
   void build(const MusicCmd& c, MV& v);
 };
@@ -66,7 +67,7 @@ MusicSynth::MusicSynth() : m(std::make_unique<Impl>()) {
   for (auto& b : m->mono) b.reserve(8192);
 }
 MusicSynth::~MusicSynth() = default;
-int MusicSynth::voices() const { return (int)m->voices.size(); }
+int MusicSynth::voices() const { return m->count.load(std::memory_order_relaxed); }
 
 void MusicSynth::command(const MusicCmd& c) {
   if (c.t == MusicCmd::Note) { if (m->waiting.size() < 2000) m->waiting.push_back(c); }
@@ -445,6 +446,7 @@ void MusicSynth::render(float* out, int n, double t0) {
     }
   }
   std::erase_if(s.voices, [&](const MV& v) { return t1 - v.t0 > v.end; });
+  s.count.store((int)s.voices.size(), std::memory_order_relaxed);
   // the decks -> tone -> dry + hall -> a gentle compressor (on the bus at full level: the fader after it is a plain gain)
   constexpr float BUS = 0.55f;
   for (int i = 0; i < n; i++) {

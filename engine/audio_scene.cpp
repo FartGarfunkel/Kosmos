@@ -105,8 +105,8 @@ static void sceneAudio(double dt) {
   for (AudioSource* s : g_sources)
     if (s->handle && s->entity && !s->entity->enabled) s->stop(0.1f), s->played = false;
   // the zones' music: the winning zone's mood; none left -> what they started stops
-  if (g_zone.any) {
-    if (g_zone.mood != g_zoneMusic || audio::musicNow() != g_zone.mood) {
+  if (g_zone.any) {   // (on a change of zone only: music asked for by hand inside a zone stays until the next)
+    if (g_zone.mood != g_zoneMusic) {
       if (audio::musicNow() != g_zone.mood) audio::music(g_zone.mood, (u32)g_zone.seed, g_zone.fade);
       g_zoneMusic = g_zone.mood;
     }
