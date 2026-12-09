@@ -11,6 +11,21 @@ Update this file when a design decision changes.
 - ImGui, SDL2, Jolt, glad are linked into the engine library once (ImGui whole-archive); the game module uses the
   engine's copies through `engine/kosmos.h`. A second static ImGui inside the game module would have no context.
 
+## 1b. Projects: one engine, many games
+- `projects/<name>/`: `project.json` (name, template, startScene), `game/*.cpp` -> `libgame_<name>.so` (one CMake target
+  per project, found by globbing), `scenes/`, `prefabs/`, `assets/`, `data/` (overrides of the engine's `data/`
+  files such as `input.json` and `materials.json`). The engine edits one project at a time. Opening another one
+  restarts the editor with `--project` (no session carry-over).
+- Templates: **flat** (an endless voxel world with sea, sky and a day cycle: driving, RPG, survival, MMO regions),
+  **space** (a generated star system), **empty** (a ground and a box). New project code starts from a template
+  `game.cpp`. A project plays at once through the engine's built-in **Character** behaviour; its own behaviour named
+  "Player" replaces that.
+- Prefabs: an entity subtree as JSON (`saveSubtree` / `instantiate` with fresh ids), linked by `PrefabLink`. The
+  Assets panel drags prefabs and models into the viewport, where they land where the mouse points, upright on the
+  ground.
+- Input: named actions (`data/input.json` + project override) bound to keys, mouse, pad buttons and axes. The
+  editor's Input panel edits them.
+
 ## 2. Live editing (person and AI together) [13]
 | Change | What happens |
 |---|---|
@@ -66,6 +81,18 @@ Update this file when a design decision changes.
   first. Saves are seed + edits; network sync will send edits. (Notch's JordGlob also saves seed + deltas [1].)
 - **Threads**: chunk generation + meshing (+ Jolt mesh shapes for LOD0) on the job pool; results uploaded on the main
   thread within a 6 ms budget.
+
+## 5b. Terrain shapes and styles
+- **Shape Sphere** (a planet, origin at its centre) or **Plane** (an endless flat world, y up). On a plane, the
+  octree roots are a ring of 2 km+ tiles laid round the viewer: endless in x and z, and keys cover about ±2000 km at
+  LOD0 (floating origin later).
+- Gravity: a planet's Body pulls toward its centre. Otherwise the `World` component's gravity applies.
+- Flat skies and seas reuse the planet code. The sea is a plane at sea level. The sky uses a virtual Earth-sized
+  planet under the terrain: the atmosphere code is float-safe there because it runs relative to the camera. This
+  gives sunsets, night and haze. A `DayCycle` walks a sun across the sky.
+- **Style Smooth** (surface nets) or **Blocks** (cubes of the cell size, per-corner AO, grass tops and soil sides).
+  The generator, edits, LOD and colliders are shared, so a block world is a setting, not a separate engine (for
+  Minecraft-likes and Ace of Spades-likes).
 
 ## 6. Building [4][5][6][7]
 - `Grid` entities hold a sparse `VoxelGrid` (16^3 chunks of material ids) with any voxel size 2.5 cm .. 2 m, meshed as

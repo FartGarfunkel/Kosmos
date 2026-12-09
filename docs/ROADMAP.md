@@ -19,6 +19,18 @@ Status: `[x]` done · `[~]` started · `[ ]` to do. Keep items short; details go
       into the same session, input injection for tests
 - [x] Game module: player (walk, sprint, jump, jetpack), multitool dig/add/flatten/paint, builder, hands, crates, HUD
 
+## Phase 0b: a general engine (2026-12-09, owner: "full-featured engine to make anything")
+- [x] Projects (one engine, many games), templates flat/space/empty, Project menu, per-project game modules
+- [x] Endless flat worlds (plane terrain, World gravity, DayCycle sun, flat sea and sky), block-style terrain
+- [x] Built-in Character controller, input actions + Input panel, prefabs + Assets panel (drag into the viewport)
+- [~] Renderer: glTF models, PBR, lights, cascaded shadows, bloom/exposure/FXAA, skeletal animation (agent branch `renderer`)
+- [~] Audio: 3D sound, buses, the owner's procedural synth and music ported (agent branch `audio`)
+- [~] Physics: vehicles (Jolt), joints, triggers/events, queries, layers, buoyancy (agent branch `physics`)
+- [~] Networking: ENet sessions, replication, interpolation, edits over the net, dedicated server (agent branch `net`)
+- [~] Research Part 2: full-engine feature matrix, libraries, driving/MMO/RPG/voxel-FPS needs (docs/RESEARCH.md §16+)
+- [ ] Next after the merges: navmesh (Recast/Detour), particles/VFX, game UI, scripting language, 2D, export/packaging,
+      profiler, animation state machines, foliage, roads/splines, save system
+
 ## Phase 1: make the planet feel good (next)
 - [ ] Owner playtest in the real window; tune controls, speeds, brush feel, LOD distance, colours
 - [ ] Shadows (cascaded shadow maps) and better lighting (sky ambient from the atmosphere, specular)
