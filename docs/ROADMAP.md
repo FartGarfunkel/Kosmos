@@ -28,8 +28,21 @@ Status: `[x]` done · `[~]` started · `[ ]` to do. Keep items short; details go
 - [~] Physics: vehicles (Jolt), joints, triggers/events, queries, layers, buoyancy (agent branch `physics`)
 - [~] Networking: ENet sessions, replication, interpolation, edits over the net, dedicated server (agent branch `net`)
 - [~] Research Part 2: full-engine feature matrix, libraries, driving/MMO/RPG/voxel-FPS needs (docs/RESEARCH.md §16+)
-- [ ] Next after the merges: navmesh (Recast/Detour), particles/VFX, game UI, scripting language, 2D, export/packaging,
-      profiler, animation state machines, foliage, roads/splines, save system
+- [x] Export: `project.export` / Project > Export makes a standalone folder with play.sh
+- [~] Navigation: Recast/Detour tiled navmesh, NavAgent crowds (agent branch `nav`)
+- [ ] Next, in the order RESEARCH.md §27 recommends:
+  - A: Tracy profiler, mimalloc, fastgltf/ufbx/KTX2 asset import, nested prefabs, clustered forward+ with GPU culling
+    and TAA, RmlUi player UI, an MCP endpoint on the live API (with tool search, resources, batch edits).
+  - B: animation state machines and IK (ozz-animation), ragdolls and cloth, a scripting language (Luau), Steam Audio,
+    interest management.
+  - C: genre packs:
+    - driving: spline roads, car parts and damage, cargo
+    - BattleSpades: server-authoritative netcode, falling blocks as dynamic grids
+    - 2D mode: Box2D v3
+    - RPG: SRD 5.2 rule tables, ink-style dialogue, quests
+  - D: world streaming with HLOD, procedural placement of vegetation and props, the MMO server stack (zone servers,
+    database, login, chat).
+  - E: Vulkan backend, virtual shadow maps, visual scripting.
 
 ## Phase 1: make the planet feel good (next)
 - [ ] Owner playtest in the real window; tune controls, speeds, brush feel, LOD distance, colours

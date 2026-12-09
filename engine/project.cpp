@@ -141,4 +141,39 @@ bool createProject(const std::string& name, const std::string& tmpl) {
   return true;
 }
 
+// A standalone build of the open project: the program, the engine and the project's module, the engine's data,
+// shaders and assets, and the project itself, plus play.sh (runs `kosmos --game`). The editor is in the same program
+// (dev builds can still open it with --editor); a stripped runtime-only build comes later.
+bool exportProject(const std::string& outDir, std::string& err) {
+  std::error_code ec;
+  std::string proj = paths::projectName();
+  if (proj.empty()) {
+    err = "no project open";
+    return false;
+  }
+  fs::create_directories(outDir, ec);
+  for (std::string f : {std::string("kosmos"), sharedLibName("kosmos_engine"), sharedLibName("game_" + proj)}) {
+    fs::copy_file(paths::exeDir() + "/" + f, outDir + "/" + f, fs::copy_options::overwrite_existing, ec);
+    if (ec) {
+      err = "copy " + f + ": " + ec.message();
+      return false;
+    }
+  }
+  for (auto d : {"data", "shaders", "assets"}) {
+    fs::remove_all(outDir + "/" + d, ec);
+    fs::copy(paths::root() + "/" + d, outDir + "/" + d, fs::copy_options::recursive, ec);
+  }
+  std::string pd = outDir + "/projects/" + proj;
+  fs::remove_all(pd, ec);
+  fs::create_directories(pd, ec);
+  for (auto& e : fs::directory_iterator(paths::project(), ec))
+    if (e.path().filename() != "game") fs::copy(e.path(), pd + "/" + e.path().filename().string(), fs::copy_options::recursive, ec);
+  std::string sh = "#!/bin/sh\n# " + engine().project.value("name", proj) + " (built with Kosmos " KOSMOS_VERSION ")\n"
+                   "cd \"$(dirname \"$0\")\" && exec ./kosmos --game --project projects/" + proj + " \"$@\"\n";
+  writeFile(outDir + "/play.sh", sh);
+  fs::permissions(outDir + "/play.sh", fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec, fs::perm_options::add, ec);
+  KLOG("exported %s to %s (run play.sh)", proj.c_str(), outDir.c_str());
+  return true;
+}
+
 }  // namespace kosmos

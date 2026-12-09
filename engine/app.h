@@ -129,6 +129,7 @@ std::string resolveProject(const std::string& nameOrDir);
 bool createProject(const std::string& name, const std::string& tmpl);   // tmpl: "flat", "space", "empty"
 void buildFlatWorld(Scene& sc, u64 seed);
 void buildEmptyWorld(Scene& sc);
+bool exportProject(const std::string& outDir, std::string& err);   // a standalone folder with play.sh
 // built-in behaviours (controllers.cpp): "Character" (walk/run/jump, first or third person, keyboard or pad)
 void registerBuiltinBehaviours();
 

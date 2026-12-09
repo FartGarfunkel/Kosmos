@@ -135,7 +135,8 @@ bool Engine::init(int argc, char** argv) {
     if (galaxy.star(std::stoull(sys), s)) newSystem(s);
   }
   if (!scene.entities().size()) {   // the project's last scene, its start scene, else a world from its template
-    std::string last = settings().value("lastScene:" + paths::projectName(), std::string());
+    // (the game alone always starts on the project's start scene; the editor reopens what you last saved)
+    std::string last = argFlag(argc, argv, "--game") ? std::string() : settings().value("lastScene:" + paths::projectName(), std::string());
     std::string start = project.value("startScene", std::string());
     if (!(!last.empty() && loadScene(last)) && !(!start.empty() && loadScene(paths::projectFile(start)))) {
       std::string tmpl = project.value("template", std::string("space"));
@@ -959,6 +960,12 @@ void Engine::registerCommands() {
   registerCommand("project.new", "project.new <name> [flat|space|empty]: make a new game project", [](auto& a) {
     if (a.size() < 2) return fail("project.new <name> [flat|space|empty]");
     return json{{"created", createProject(a[1], a.size() > 2 ? a[2] : "flat")}};
+  });
+  registerCommand("project.export", "project.export [folder]: a standalone build of the open project (default dist/<project>)", [](auto& a) {
+    std::string out = a.size() > 1 ? a[1] : paths::root() + "/dist/" + paths::projectName();
+    std::string err;
+    bool ok = exportProject(out, err);
+    return ok ? json{{"exported", out}, {"run", out + "/play.sh"}} : fail(err);
   });
   registerCommand("world.flat", "world.flat [seed]: replace the scene with an endless flat world", [](auto& a) {
     editorPushUndo("flat world");

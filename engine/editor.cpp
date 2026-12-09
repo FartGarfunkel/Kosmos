@@ -1256,6 +1256,7 @@ static void menuBar() {
     }
     ImGui::Separator();
     if (ImGui::MenuItem("New project...")) openNew = true;
+    if (ImGui::MenuItem("Export (standalone build)")) runCommand("project.export");
     ImGui::EndMenu();
   }
   if (openNew) ImGui::OpenPopup("New project");

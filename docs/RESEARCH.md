@@ -30,6 +30,21 @@ Anything I could not confirm from a reliable source is marked **(unverified)**. 
 14. [Jolt Physics for voxel planets](#14-jolt-physics-for-voxel-planets)
 15. [Summary: decisions this research supports](#15-summary-decisions-this-research-supports)
 
+**[Part 2: what a full engine needs](#part-2-what-a-full-engine-needs-researched-2026-12-09)**
+
+16. [Feature matrix: what a full engine has](#16-feature-matrix-what-a-full-engine-has)
+17. [Permissive C/C++ libraries per subsystem](#17-permissive-cc-libraries-per-subsystem)
+18. [Rendering on OpenGL 4.6 and when to move to Vulkan](#18-rendering-on-opengl-46-and-when-to-move-to-vulkan)
+19. [Driving games and car physics](#19-driving-games-and-car-physics)
+20. [2D in a 3D engine (Starbound-style)](#20-2d-in-a-3d-engine-starbound-style)
+21. [Voxel FPS: Ace of Spades and BattleSpades](#21-voxel-fps-ace-of-spades-and-battlespades)
+22. [MMO architecture (RuneScape/WoW-style)](#22-mmo-architecture-runescapewow-style)
+23. [RPG and D&D systems](#23-rpg-and-dd-systems)
+24. [Large open worlds: streaming, placement, saves](#24-large-open-worlds-streaming-placement-saves)
+25. [AI-agent-friendly editors and the Kosmos live API](#25-ai-agent-friendly-editors-and-the-kosmos-live-api)
+26. [Engine performance architecture](#26-engine-performance-architecture)
+27. [Engine build plan (from Part 2)](#27-engine-build-plan-from-part-2)
+
 ---
 
 ## 1. Notch (Markus Persson): recent projects and "JordGlob"
@@ -690,3 +705,862 @@ Ranked by how foundational each decision is (change cost if done late) and how s
     - cr.h-style hot reload for gameplay code and file-watch reload for data and shaders.
     - Tracy for profiling. *(Godot, Handmade Hero, cr.h, Unity/Godot/Blender MCP, WizardGenie)*
 14. **Clarify the owner's references.** JordGlob is real (Notch, Dec 2026), but "smooth, no cubes" is **unverified**; his tech is an SVO voxel engine. Lords of Uberdark's "small voxels and ship grids" are **unverified** (airships were only planned). Use Astroneer, NMS and Dual Universe as the confirmed smooth-planet references.
+
+---
+
+# Part 2: what a full engine needs (researched 2026-12-09)
+
+*Part 2 asks what Kosmos needs to become a general engine for the owner's game list: a voxel space sandbox (Part 1), endless-road driving games, a voxel shooter ("BattleSpades"), a D&D-style RPG and a RuneScape/WoW-style online world. Library and engine versions are the latest releases on 2026-12-09 (GitHub release tags unless noted otherwise). The conventions of Part 1 still apply: **(unverified)** marks anything without a primary or near-primary source, and **(community)** marks fan wikis.*
+
+---
+
+## 16. Feature matrix: what a full engine has
+
+### Facts
+**Versions compared:**
+- Godot 4.7.2 (4.8 reached RC1 on 27 Nov 2026).
+- Unity 6.3 LTS (6000.3; later 6.x tech-stream releases exist).
+- Unreal Engine 5.7 (Nov 2025) and 5.8 (2026, the first-party MCP plugin).
+- Bevy 0.20.1 (0.20 shipped 8 Oct 2026), Flax 1.13, O3DE 2610.0, Stride 4.4.3, Defold 1.14.1.
+
+**Notable recent changes:**
+- **Godot.**
+  - 4.6 made **Jolt the default 3D physics engine** for new projects and brought back IK.
+  - 4.7 added AreaLight3D, HDR output and a VirtualJoystick, plus the Vulkan plumbing for ray tracing (not yet a user feature).
+- **Unity 6.3.** URP and HDRP now share one Render Graph compiler. Shader Graph can make terrain shaders. xAtlas lightmap packing, and the OpenCL GPU lightmapper is the default. New 2D physics APIs. 3D can be rendered "as 2D" with 2D lights.
+- **Unreal 5.7.**
+  - **PCG** is production-ready; Nanite Foliage is experimental. It uses "Nanite Voxels" for distant canopies with no authored LODs.
+  - MegaLights went to Beta. Custom HLODs. In-editor AI assistant.
+  - 5.8 embeds an **MCP server** (§25).
+- **Bevy 0.20.** Solari real-time path tracer plus DLSS, BSN scene syntax, mesh shaders, WESL shaders. Still **no editor**: a remote inspector is "next".
+
+Legend: ✓ built in · P official package or plugin · C community add-on only · – none · † unverified.
+
+| Subsystem | Godot 4.7 | Unity 6.3 | Unreal 5.7/5.8 | Bevy 0.20 | Flax 1.13 | O3DE 26.10 | Stride 4.4 | Defold 1.14 |
+|---|---|---|---|---|---|---|---|---|
+| Import pipeline + cache | ✓ glTF, FBX (ufbx), .blend | ✓ AssetDatabase, postprocessors | ✓ Interchange (FBX, glTF, USD), cook | ✓ asset server/processor | ✓ async streaming | ✓ Asset Processor | ✓ | ✓ glTF |
+| Scenes + prefabs | ✓ scenes are prefabs, inheritance | ✓ nested prefabs + variants | ✓ Blueprints, Level Instances | ✓ BSN (new) | ✓ nested prefabs | ✓ prefabs | ✓ prefabs | ✓ collections |
+| Skeletal anim, blend trees, state machines | ✓ AnimationTree | ✓ Mecanim | ✓ AnimBP, motion matching | ✓ anim graph (no SM editor†) | ✓ Anim Graph | ✓ EMotionFX | ✓ (code-driven†) | basic† |
+| IK + retargeting | ✓ IK (4.6), BoneMap retarget | ✓ Humanoid, Animation Rigging P | ✓ IK Rig, Retargeter, Control Rig | C | ✓ | ✓† | partial† | – |
+| Particles / VFX | ✓ GPU + CPU | ✓ VFX Graph + Shuriken | ✓ Niagara | C (hanabi) | ✓ particle graphs | P† | ✓ | ✓ |
+| Game UI | ✓ Control nodes | ✓ UI Toolkit, uGUI | ✓ UMG, CommonUI | ✓ bevy_ui, Feathers | ✓ | ✓ LyShine | ✓ | ✓ GUI editor |
+| Audio | ✓ buses, effects | ✓ mixer | ✓ MetaSounds | basic | ✓ | P (Wwise, miniaudio gems) | ✓ | ✓ |
+| 3D physics, vehicles, ragdoll, cloth | ✓ Jolt, VehicleBody3D, PhysicalBone3D, SoftBody3D | ✓ PhysX, WheelCollider, Cloth | ✓ Chaos (vehicles, destruction, cloth) | C (Avian, Rapier) | ✓ PhysX, cloth | ✓ PhysX 5 gem | ✓ Bepu† | ✓ Bullet (basic) |
+| 2D physics | ✓ | ✓ Box2D-based | – | C | – | – | – | ✓ Box2D |
+| Navmesh + AI | ✓ NavigationServer (Recast), avoidance; BT C | P AI Navigation, Behavior | ✓ Recast navmesh, BT, StateTree, EQS, Mass | C | ✓ navmesh, behaviour trees | P Recast gem | ✓ navmesh | – |
+| Terrain | C (Terrain3D) | ✓ | ✓ Landscape | C | ✓ | P Terrain gem | C | – |
+| Foliage / procedural placement | MultiMesh (manual) | ✓ trees/details | ✓ Foliage + PCG | – | ✓ foliage | ✓ Vegetation gems | – | – |
+| Water | – | ✓ HDRP Water | ✓ Water plugin | C | –† | ✓†  | – | – |
+| Sky, clouds, fog | ✓ physical sky, volumetric fog | ✓ HDRP clouds, fog | ✓ Sky Atmosphere, Volumetric Clouds | ✓ atmosphere, fog | ✓ fog, sky | ✓† | skybox | – |
+| GI | ✓ SDFGI, VoxelGI, lightmaps | ✓ APV, lightmapper | ✓ Lumen, MegaLights, VSM | ✓ Solari (HW RT) | ✓ DDGI (software RT), GPU lightmaps | ✓† | ✓ light probes | – |
+| Post, AA, upscaling | ✓ TAA, FSR 2.2, SSR/SSAO/SSIL | ✓ | ✓ TSR + vendor plugins | ✓ TAA, DLSS | ✓ | ✓ | ✓ | custom |
+| Localization | ✓ CSV/PO | P Localization | ✓ Localization Dashboard | C | ✓ | † | – | – |
+| Input actions | ✓ InputMap | P Input System | ✓ Enhanced Input | basic (C) | ✓ | ✓ | ✓ | ✓ |
+| Save system | partial (Resources) | – | ✓ SaveGame | C | partial† | – | – | – |
+| Scripting | GDScript, C#, GDExtension (visual removed in 4.0) | C#, Visual Scripting P | C++, Blueprints, Python (editor) | Rust only | C#, C++, Visual Scripting | C++, Lua, Script Canvas | C# | Lua + native ext. |
+| Networking | ✓ high-level (ENet, WebRTC) | P Netcode for GO/Entities | ✓ replication, Iris, dedicated servers | C (lightyear) | ✓ replication | ✓ Multiplayer gem | – | sockets + C |
+| Profiling | ✓ | ✓ Profiler, Frame Debugger | ✓ Unreal Insights | tracing/Tracy | ✓ | ✓ | ✓ | ✓ web profiler |
+| 64-bit large worlds | ✓ double build | manual† | ✓ LWC | –† | ✓ | –† | – | – |
+| World streaming / HLOD | manual | additive scenes† | ✓ World Partition, HLOD, Data Layers | – | ✓ level streaming | –† | – | collection proxies |
+| AI-agent bridge (MCP) | C (many) | P Unity AI MCP (beta May 2026) | P Unreal MCP (5.8, exp.) | – (remote inspector planned) | – | – | – | – |
+| Licence | MIT | proprietary | 5% royalty over $1M | MIT/Apache | 4% over $250k/quarter | Apache-2.0/MIT | MIT | Defold License† |
+
+### Sources
+- https://godotengine.org/releases/4.6/, https://godotengine.org/releases/4.7/, https://docs.godotengine.org/en/4.7/about/list_of_features.html, https://docs.godotengine.org/en/4.6/tutorials/physics/using_jolt_physics.html
+- https://unity.com/releases/unity-6/support, https://docs.unity3d.com/6000.3/Documentation/Manual/WhatsNewUnity63.html, https://www.cgchannel.com/2025/12/unity-6-3-lts-is-out-see-5-key-features-for-cg-artists/
+- https://www.unrealengine.com/news/unreal-engine-5-7-is-now-available, https://forums.unrealengine.com/t/unreal-engine-5-7-released/2673913, https://tomlooman.com/unreal-engine-5-7-performance-highlights/
+- https://bevy.org/news/bevy-0-20/
+- https://flaxengine.com/features/, https://flaxengine.com/licensing/
+- https://github.com/o3de/o3de, https://github.com/stride3d/stride, https://defold.com/product/
+- Release tags: github.com/{godotengine/godot, bevyengine/bevy, FlaxEngine/FlaxEngine, o3de/o3de, stride3d/stride, defold/defold}/releases
+
+### Implications for Kosmos
+**Kosmos already has** (see ARCHITECTURE.md):
+- The in-process ImGui editor with reflection, undo and the live API.
+- Hot reload of game C++, shaders and data.
+- Jolt (double precision, planet characters), smooth voxel terrain with LOD and edits, building grids.
+- Kepler orbits, analytic atmosphere and ocean, split-screen.
+- miniaudio, and ENet to port from DokuQuest.
+
+Everything below is missing. It is ranked by how many of the target games need it and by how much it costs to add late.
+
+**Must (every target game needs these; build first):**
+1. **Job system + profiler + allocators.** One worker pool shared by meshing, Jolt and Box2D; Tracy zones everywhere (§26).
+2. **Asset pipeline.** GUID asset database, importers (glTF/FBX/PNG), a cooked GPU-format cache (KTX2/BCn), dependency tracking and hot reload (§17).
+3. **Prefabs.** Nested prefabs with per-field overrides, plus versioned scene serialization. Every game, the RPG and the MMO most of all, is built out of prefabs.
+4. **Renderer v2.** Clustered forward+, GPU-driven instancing, cascaded shadows, a PBR material system, TAA, GPU particles, decals (§18).
+5. **Skeletal animation.** Skinning, blend trees, state machines, foot and look IK, retargeting. Humanoids, creatures and the MMO all need it.
+6. **Game UI separate from the editor.** HUD, menus, inventory, dialogue boxes, nameplates; plus fonts and localization.
+7. **Input actions with rebinding.** Port DokuQuest's input (REUSE.md) on top of action maps.
+8. **Networking framework.** A replication layer (server authority, snapshots, prediction, interest management) on a transport. Co-op driving, BattleSpades and the MMO all depend on it (§21, §22).
+9. **Save system.** Versioned, chunked, compressed; seed + deltas for generated worlds (Part 1 §15).
+10. **Navigation + AI.** Recast/Detour navmesh with crowds, plus a behaviour tree or utility AI layer.
+11. **Scripting for content and mods.** A sandboxed language (Luau) next to hot-reloaded C++.
+12. **Audio upgrade.** Buses, a mixer, 3D spatialisation, streaming music; port the DokuQuest synth.
+
+**Should (needed by two or more genre packs):**
+13. **Heightfield terrain** with clipmap LOD for flat worlds (driving, RPG, MMO), next to the voxel planets.
+14. **Procedural placement** (a PCG-style rule graph), foliage, grass, rocks, props.
+15. **Weather and sky:** volumetric clouds and fog, snow and rain, day/night (driving, survival).
+16. **Vehicles:** Jolt wheeled, tracked and motorcycle controllers, a part/damage system, trailers (§19).
+17. **Ragdolls and cloth** (Jolt ragdoll and soft bodies).
+18. **World streaming** cells with HLOD, for flat worlds and the MMO (§24).
+19. **Dialogue and quest systems,** plus a data-table rules engine (§23).
+20. **2D mode:** sprites, tilemaps, 2D lights, Box2D (§20).
+21. **Dynamic GI** (probe-based, traced against the terrain SDF) and better water (FFT ocean, rivers).
+22. **Node-graph editor widgets.** One graph UI shared by animation, PCG, dialogue and materials.
+23. **Dedicated/headless server builds and packaging/export.**
+
+**Later:**
+24. Vulkan backend: hardware ray tracing, mesh shaders, async compute.
+25. Virtual shadow maps and virtual texturing.
+26. Visual scripting.
+27. Cinematics sequencer and motion matching.
+28. XR, consoles and a web build.
+
+---
+
+## 17. Permissive C/C++ libraries per subsystem
+
+### Facts
+All the libraries below are MIT, BSD, zlib, Apache-2.0 or public domain unless noted. The versions are the latest release tags on 2026-12-09.
+
+| Subsystem | Library | Version | Licence | Integration | Notes |
+|---|---|---|---|---|---|
+| glTF | **fastgltf** | v1.0.2 | MIT | C++20 library (C++17 users stay on 0.9.x); SIMD parsing (simdjson) | Full glTF 2.0 + many extensions; can write accessors straight into mapped GPU buffers |
+| glTF | cgltf | v1.15 | MIT | single-file C99 | Loader **and writer**; used by bgfx, Filament, raylib, gltfpack |
+| FBX | **ufbx** | rolling | MIT or public domain | single .c/.h | Far smaller than assimp |
+| Many formats | assimp | v6.0.6 | BSD-3 | large library | Use only for odd formats |
+| Images | stb_image | rolling | public domain / MIT | single header | PNG/JPG/TGA/HDR |
+| GPU texture container | KTX-Software (libktx) | v4.4.2 | Apache-2.0 | library + CLI | KTX2 with zstd supercompression |
+| Universal textures | Basis Universal | v2.50 | Apache-2.0 | encoder + small transcoder | ETC1S, UASTC LDR/HDR, XUASTC; transcodes to BCn/ASTC/ETC; KTX2, .basis, .dds |
+| BC7 encoder | bc7enc_rdo | rolling | MIT / public domain (bc7e.ispc is Apache-2.0) | sources + ISPC | High-quality BC7 with optional rate-distortion optimisation (RDO) for smaller compressed files |
+| BCn toolkit | Compressonator | V4.6.0 | MIT† | SDK + CLI + GUI | BC1-7, BC6H HDR; heavy |
+| Mesh processing | **meshoptimizer** | v1.3 | MIT | C/C++ | Cache/overdraw/fetch optimisation, simplifier, meshlets, vertex/index codecs, gltfpack, `clusterlod.h` (Nanite-style continuous LOD) |
+| Tangents | MikkTSpace | 2011 | zlib-style | one .c | The tangent basis Blender/Substance/glTF assume |
+| Skeletal animation | **ozz-animation** | 0.17.0 | MIT | C++17 runtime, offline tools | Sampling, blending, IK (two-bone, aim), glTF/FBX import tools |
+| Anim compression | ACL | – | MIT | header-only | Used by the UE plugin |
+| Navigation | **Recast/Detour** | v1.6.0 (May 2023; repo active 2026) | zlib | C++98 | Recast (build), Detour (query), DetourTileCache (streaming, obstacles), DetourCrowd (agents). Used by Unity, Unreal, Godot, O3DE |
+| 2D physics | **Box2D** | v3.2.0 | MIT | C17 | Soft Step solver; multithreading + SIMD; continuous; **cross-platform determinism; snapshot/restore**; double precision for large worlds; character movers |
+| 3D physics | Jolt | v5.7.0 | MIT | C++17 | Already used |
+| VFX authoring | Effekseer | 1808 tag | MIT | runtime + editor app | Optional; otherwise use Kosmos's own GPU particles |
+| Audio core | **miniaudio** | 0.11.26 | public domain or MIT-0 | single header | Already used |
+| Spatial audio | **Steam Audio** ("phonon" C API) | 4.8.1 | Apache-2.0 | binary or source | HRTF, occlusion, reflections, pathing; Unity/UE/FMOD/Wwise integrations |
+| Audio alt. | SoLoud | 2020-02-07 | zlib | sources | Stale (no release since 2020) |
+| Transport | **ENet** | 1.3.18 | MIT | small C | Reliable/unreliable channels; no encryption. Ace of Spades used it |
+| Transport | GameNetworkingSockets | v1.6.1 | BSD-3 | C++ (crypto + protobuf deps) | Encrypted; ack-vector reliability (DCCP/QUIC-style); messages larger than the MTU (fragmented); optional P2P/ICE (unverified for build flags) |
+| Transport + auth | netcode / reliable / **yojimbo** | 1.5.0 / 1.4.6 / 1.16.1 | BSD-3 | C/C++ | Secure connect tokens, encrypted UDP, bitpacker. yojimbo assumes "100 players or less" and is single-threaded |
+| Scripting | **Luau** | 0.749 | MIT | C++ | Gradually typed, sandboxed, fast Lua 5.1 derivative; Roblox, Alan Wake 2, Warframe, Farming Simulator 2025 |
+| Scripting | Lua | 5.5 (released 22 Dec 2025) | MIT | C | 5.5 adds global declarations, compact arrays, incremental major GC |
+| Scripting | LuaJIT | rolling (v2.1) | MIT | C | Lua 5.1 semantics; JIT not allowed on some platforms |
+| Bindings | sol2 | v3.3.0 (2022) | MIT | header-only | Works, but no release in 4 years |
+| Scripting | QuickJS-ng | v0.18.0 | MIT | C | Modern ECMAScript; DokuQuest mods used QuickJS (REUSE.md) |
+| Scripting | AngelScript | 2.39.0 (2026-11-09) | zlib | C++ | Static, C++-like typing |
+| Scripting | Wren | 0.4.0 (2021) | MIT | C | Dormant |
+| Game UI | **RmlUi** | 6.3 | MIT | C++ | HTML/CSS-like documents, data bindings, animations, your own renderer; Lua plugin |
+| Game UI | Nuklear | v4.13.4 | MIT / public domain | single header C | Immediate mode |
+| Layout | Clay | v0.14 | zlib | single header C | Layout only, renderer-agnostic |
+| Editor/debug UI | Dear ImGui | v1.93.1 | MIT | C++ | Already used; not for player-facing UI |
+| Node graphs | imgui-node-editor | v0.9.4 | MIT | C++ | For animation, PCG and dialogue graphs |
+| Profiler | **Tracy** | v0.15.0 | BSD-3 | client lib + viewer | CPU, GPU (OpenGL, Vulkan, ...), memory, locks, context switches, frame screenshots, Lua |
+| Compression | **zstd** | v1.6.0 | BSD or GPLv2 (dual) | C | Saves, packs, network snapshots, KTX2 |
+| Compression | **lz4** | v1.11.1 | BSD-2 (lib) | C | Hot paths (chunk cache) |
+| ECS | **flecs** | v4.2.0 | MIT | C99 core + C++17 API | Archetype/SoA; relationships; hierarchies and prefabs; systems; works across DLLs; REST API + web explorer |
+| ECS | EnTT | v4.0.0 | MIT | header-only C++ | Sparse sets; used in Minecraft (Bedrock) |
+| Jobs | **enkiTS** | v1.12 | zlib | C/C++11 | Task sets, pinned tasks, priorities |
+| Jobs | Taskflow | v4.1.0 | MIT | header-only C++ | Task graphs |
+| Allocator | mimalloc | v3.7.2 | MIT | C | Drop-in malloc |
+| Fonts | FreeType | 2.15.0† | FTL (BSD-style) or GPLv2 | C | Rasterising and hinting |
+| Text shaping | HarfBuzz | 15.2.0 | MIT ("Old MIT") | C++ | Needed for Arabic, Indic and similar scripts |
+| SDF fonts | msdfgen / msdf-atlas-gen | v1.13.1 / v1.4 | MIT | C++ | Crisp HUD text at any scale |
+| Video | **pl_mpeg** | rolling | MIT | single header | MPEG-1 video + MP2 audio; simple cutscenes, in-world screens |
+| Dialogue | **ink** + inkcpp | v1.2.1 / v0.1.12 | MIT / MIT | compiler C#; C++ runtime | Narrative scripting |
+| Dialogue | Yarn Spinner | v3.3.0 | MIT (core) | C# compiler; Unity/Godot/Unreal runtimes | Its GDScript port uses the "Yarn Spinner Public License" |
+| Behaviour trees | BehaviorTree.CPP | 4.11.0 | MIT | C++17, XML trees | Heavy; the Groot2 editor is separate |
+| Proc gen | WaveFunctionCollapse | v1.00 | MIT | C# reference | Algorithm reference |
+| Platform | SDL3 | 3.4.22 | zlib | C | Successor to SDL2 (Kosmos uses SDL2) |
+| Localization | ICU4C | – | Unicode licence (permissive) | large C/C++ | Plurals, collation, bidi; big |
+
+### Sources
+- READMEs and licences: https://github.com/spnda/fastgltf, https://github.com/jkuhlmann/cgltf, https://github.com/ufbx/ufbx, https://github.com/KhronosGroup/KTX-Software, https://github.com/BinomialLLC/basis_universal, https://github.com/richgel999/bc7enc_rdo, https://github.com/GPUOpen-Tools/compressonator, https://github.com/zeux/meshoptimizer, https://github.com/mmikk/MikkTSpace, https://github.com/guillaumeblanc/ozz-animation, https://github.com/nfrechette/acl
+- https://github.com/recastnavigation/recastnavigation, https://github.com/erincatto/box2d, https://github.com/jrouwe/JoltPhysics, https://github.com/effekseer/Effekseer
+- https://github.com/mackron/miniaudio, https://github.com/ValveSoftware/steam-audio, https://github.com/jarikomppa/soloud
+- https://github.com/lsalzman/enet, https://github.com/ValveSoftware/GameNetworkingSockets, https://github.com/mas-bandwidth/yojimbo, https://github.com/mas-bandwidth/netcode, https://github.com/mas-bandwidth/reliable
+- https://github.com/luau-lang/luau, https://www.lua.org/versions.html, https://luajit.org/, https://github.com/ThePhD/sol2, https://github.com/quickjs-ng/quickjs, https://www.angelcode.com/angelscript/, https://github.com/wren-lang/wren
+- https://github.com/mikke89/RmlUi, https://github.com/Immediate-Mode-UI/Nuklear, https://github.com/nicbarker/clay, https://github.com/ocornut/imgui, https://github.com/thedmd/imgui-node-editor
+- https://github.com/wolfpld/tracy, https://github.com/meta/zstd (formerly facebook/zstd), https://github.com/lz4/lz4, https://github.com/SanderMertens/flecs, https://github.com/skypjack/entt, https://github.com/dougbinks/enkiTS, https://github.com/taskflow/taskflow, https://github.com/microsoft/mimalloc
+- https://freetype.org/, https://github.com/harfbuzz/harfbuzz, https://github.com/Chlumsky/msdf-atlas-gen, https://github.com/phoboslab/pl_mpeg, https://github.com/inkle/ink, https://github.com/JBenda/inkcpp, https://github.com/YarnSpinnerTool/YarnSpinner, https://github.com/BehaviorTree/BehaviorTree.CPP, https://github.com/mxgmn/WaveFunctionCollapse, https://github.com/libsdl-org/SDL
+
+### Implications for Kosmos
+**Recommended picks:**
+- **glTF:** fastgltf (Kosmos is already C++20), plus cgltf only for *writing* glTF (exporting edited meshes).
+- **FBX:** ufbx. Avoid assimp in the runtime.
+- **Textures:**
+  - Desktop GL needs no transcoding. Cook BC7 (colour), BC5 (normals), BC4 (masks) and BC6H (HDR) with bc7enc_rdo/Compressonator into KTX2 with zstd supercompression.
+  - Keep Basis/UASTC in reserve for a web or mobile target.
+- **Meshes:** run meshoptimizer on every import (cache order, simplified LOD chain, meshlets for later GPU culling), and generate MikkTSpace tangents when the file has none.
+- **Animation:** ozz-animation for sampling, blending and IK, with ACL as an optional codec. Write the blend trees and state machines yourself; ozz gives building blocks, not graphs.
+- **Navigation:** Recast/Detour, including TileCache (streaming, dynamic obstacles) and DetourCrowd.
+  - Recast assumes Y-up, so each planet region needs navmesh tiles built in a local tangent frame, linked by off-mesh connections. This is our inference, not a documented pattern **(unverified)**.
+- **2D physics:** Box2D v3. Its `b2WorldDef` lets you plug in your own task system (`enqueueTask`/`finishTask`), so it shares the Kosmos worker pool.
+- **Audio:** keep miniaudio and add Steam Audio for HRTF and occlusion. Skip SoLoud and OpenAL Soft (LGPL).
+- **Networking:**
+  - Keep ENet behind a `Transport` interface for LAN, co-op and BattleSpades.
+  - For public servers and the MMO login flow, add netcode's connect tokens: they authenticate players and encrypt packets without a TLS stack.
+  - GameNetworkingSockets only if Steam relay or P2P matters.
+- **Scripting:** Luau for mods, quests, AI behaviours and MMO content: sandboxed, typed and fast. C++ hot reload stays for engine-level gameplay. QuickJS-ng only if DokuQuest's JS mods must be kept.
+- **UI:** RmlUi for player UI (menus, HUD, inventory, dialogue), rendered with Kosmos's GL backend, with msdf-atlas-gen fonts. Add FreeType + HarfBuzz when non-Latin languages arrive. ImGui stays the editor.
+- **Core services:**
+  - Tracy (with GPU zones) and zstd/lz4 everywhere.
+  - enkiTS as the scheduler, with Jolt's `JobSystemWithBarrier` implemented on top of it.
+  - mimalloc.
+- **ECS:** flecs if Kosmos adds an ECS for mass entities. Its REST explorer fits the AI-agent workflow (§25, §26).
+- **Narrative:** ink via inkcpp for dialogue (§23). Video: pl_mpeg.
+- **Platform:** move from SDL2 to SDL3 when convenient. SDL2 is in maintenance mode, and SDL3 is the line receiving features (pen, better gamepads, GPU API) **(unverified for SDL2's exact maintenance status)**.
+
+---
+
+## 18. Rendering on OpenGL 4.6 and when to move to Vulkan
+
+### Facts
+- **What GL 4.6 core gives a GPU-driven renderer:**
+  - `glMultiDrawElementsIndirectCount` (ARB_indirect_parameters), so the GPU writes its own draw count.
+  - `gl_DrawID`/`gl_BaseInstance` (ARB_shader_draw_parameters).
+  - SPIR-V shaders (ARB_gl_spirv), SSBOs, compute, anisotropic filtering.
+  - Mesa implements GL 4.6 on radeonsi, iris (Intel), zink, llvmpipe and others.
+- **Extensions that are not universal** (Mesa `features.txt`, 2026):
+  - `ARB_bindless_texture`: nvc0, radeonsi and zink only, **not iris** (Intel).
+  - `ARB_sparse_texture`: radeonsi gfx9+ and zink.
+  - `KHR_shader_subgroup`: radeonsi, zink, asahi and iris gen9+.
+  - NVIDIA's proprietary driver has bindless and sparse.
+- **Mesh shaders in GL:**
+  - NVIDIA has `GL_NV_mesh_shader`.
+  - Khronos published the cross-vendor **`GL_EXT_mesh_shader`** in 2025, led by AMD; Phoronix calls it the largest GL extension of the decade.
+  - Mesa enabled it on zink in 25.3 (Nov 2025), and on radeonsi (RDNA2+) for Mesa 26.0.
+  - NVIDIA's support for the EXT version is not confirmed **(unverified)**.
+- **There is no ray-tracing extension for OpenGL** in the Khronos registry. Hardware RT needs Vulkan, DX12 or Metal.
+- **Light culling.**
+  - Clustered shading (Olsson, Billeter, Assarsson, HPG 2012) bins lights into view-frustum froxels, which works for both forward and deferred.
+  - id Tech 6 (DOOM 2016) used clustered *forward*. Godot's "Forward+" and Bevy are also clustered forward.
+  - Forward handles MSAA, transparency and many material models. Deferred is cheaper with huge light counts but needs a fat G-buffer.
+- **GPU-driven pipelines** (Haar & Aaltonen, SIGGRAPH 2015, *Assassin's Creed Unity*): mesh clusters, then compute culling (frustum, Hi-Z occlusion, backface), then indirect draws.
+  - meshoptimizer builds meshlets. Its `clusterlod.h` builds a Nanite-style cluster DAG for continuous LOD.
+  - UE 5.7's Nanite Foliage uses voxels for distant foliage mass.
+- **Shadows.**
+  - Cascaded shadow maps (CSM) are the standard.
+  - UE5 **virtual shadow maps** are 16k×16k virtual, split into 128×128 pages allocated on demand, with clipmaps for directional lights. They need page tables and sparse residency, which in GL means ARB_sparse_texture or a manual page atlas.
+- **GI options:**
+  - Baked lightmaps and probes: not suited to editable procedural worlds.
+  - **DDGI** (Majercik et al., JCGT 2019): irradiance probes updated by ray tracing. Flax ships DDGI with *software* ray tracing against a global SDF; Godot ships SDFGI and VoxelGI.
+  - Voxel cone tracing (Crassin 2011): leaky and costly.
+  - Screen-space GI.
+  - **Radiance cascades** (Sannikov, Grinding Gear Games): constant cost, noiseless in 2D.
+    - Holographic RC: 1.85 ms at 512² on an RTX 3080 Laptop.
+    - Path of Exile 2's screen-space version: about 3 ms on a GTX 1050.
+    - 3D world-space RC is still research.
+- **Anti-aliasing and upscaling.**
+  - TAA (Karis, SIGGRAPH 2014) is the baseline.
+  - AMD FidelityFX is MIT (SDK v2.4.0).
+    - FSR 1 is two plain shaders (EASU + RCAS), trivial to port.
+    - FSR 2's official backends are DX12/Vulkan, but a community OpenGL port exists (J. D. Montoya, 2023).
+    - FSR 3/4 frame generation and the ML upscaler target DX12/Vulkan and recent AMD hardware **(unverified for GL)**.
+  - DLSS has no supported OpenGL path **(unverified)**.
+- **Atmosphere effects.**
+  - Volumetric clouds: Schneider & Vos, "Real-time Volumetric Cloudscapes of Horizon Zero Dawn" (SIGGRAPH 2015, later "Nubis").
+  - Volumetric fog: froxel grids (Wronski, SIGGRAPH 2014).
+- **Water.**
+  - FFT ocean: Tessendorf 2001; a Phillips/JONSWAP spectrum, with whitecaps from the Jacobian.
+  - Gerstner waves: GPU Gems 1, ch. 1. Cheaper, analytic and easy to collide against.
+- **Grass and foliage.**
+  - Ghost of Tsushima (GDC 2021) generates every blade procedurally in compute shaders per tile, culls it, and draws it with two LODs (reportedly 15 and 7 vertices per blade, **(unverified)**).
+  - Octahedral impostors (Ryan Brucks) replace distant trees with one quad.
+- **Flat terrain LOD.**
+  - Geometry clipmaps (Losasso & Hoppe 2004; GPU Gems 2 ch. 2).
+  - CDLOD quadtree (Strugar 2009).
+  - Both stream a heightmap and morph between LODs to avoid popping.
+
+### Sources
+- https://registry.khronos.org/OpenGL/index_gl.php, https://gitlab.freedesktop.org/mesa/mesa/-/raw/main/docs/features.txt, https://mesamatrix.net/
+- https://www.phoronix.com/news/OpenGL-Mesh-Shader-Added, https://www.phoronix.com/news/RadeonSI-Mesh-Shaders-Mesa-26.0, https://docs.mesa3d.org/relnotes/25.3.0.html
+- Olsson et al. 2012 "Clustered Deferred and Forward Shading" (HPG); Sousa & Geffroy, "The Devil is in the Details: idTech 666" (SIGGRAPH 2016)
+- Haar & Aaltonen, "GPU-Driven Rendering Pipelines" (SIGGRAPH 2015); https://github.com/zeux/meshoptimizer (clusterlod.h)
+- https://dev.epicgames.com/documentation/unreal-engine/virtual-shadow-maps-in-unreal-engine
+- Majercik et al. 2019, JCGT 8(2); https://flaxengine.com/features/; https://github.com/Raikiri/RadianceCascadesPaper, https://arxiv.org/abs/2505.02041, https://radiance.wiki/
+- https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK, https://news.ycombinator.com/item?id=36317434 (FSR 2 OpenGL port)
+- https://www.guerrilla-games.com/read/the-real-time-volumetric-cloudscapes-of-horizon-zero-dawn; Tessendorf 2001 "Simulating Ocean Water"
+- https://archive.thedatadungeon.com/ghost_of_tsushima_2020/documents/gdc_2021/gdc_2021_procedural_grass_in_got.pdf
+- Losasso & Hoppe 2004; Strugar 2009 "CDLOD"; https://www.unrealengine.com/news/unreal-engine-5-7-is-now-available (Nanite Foliage)
+
+### Implications for Kosmos
+- **Pipeline.** Clustered forward+ with a depth prepass that also writes a thin normal/roughness target (for SSAO, SSR and TAA velocity). Keep the existing post pass (atmosphere, ocean, stars) after opaque geometry. Forward suits voxel terrain's per-triangle material blending (ARCHITECTURE.md §5) and transparent water and glass.
+- **GPU-driven from the start, the portable way.** Per-chunk and per-instance bounds go in SSBOs, a compute pass culls (frustum + Hi-Z) and writes draw commands, and `glMultiDrawElementsIndirectCount` draws them. This works on every GL 4.6 driver.
+  - Make bindless textures optional, with a texture-array fallback, because Intel/Mesa lacks them.
+  - Treat mesh shaders (`GL_EXT_mesh_shader`/NV) as an optional fast path.
+- **Shadows.** 4 CSM cascades, the far ones updated every N frames. Use **SDF-traced shadows and AO for distant terrain**: Kosmos's terrain *is* an SDF, which is something Unreal and Unity build at great cost. Virtual shadow maps wait for Vulkan.
+- **GI in two steps:**
+  1. Sky light from the atmosphere model, SH probe grid, SSAO, and emissive materials.
+  2. DDGI-style probes traced in software against the terrain SDF plus grid boxes (Flax's approach).
+  - Radiance cascades for the 2D mode (§20).
+- **Upscaling.** TAA first, FSR 1 next, then evaluate the FSR 2 GL port.
+- **Volumetrics.** Port the DokuQuest clouds (REUSE.md) as a spherical shell with temporal reprojection, plus froxel fog.
+- **Water.** Gerstner waves for gameplay and physics (buoyancy needs a cheap analytic height). Add an FFT detail layer on the sphere's tangent planes.
+- **Foliage.** Compute-generated grass per terrain tile (Ghost of Tsushima style), instanced props through the same indirect path, and octahedral impostors baked at load.
+- **Flat terrain** (driving, RPG, MMO): a CDLOD/clipmap heightfield renderer next to the voxel planets, behind a common `TerrainProvider` interface. The voxel system can still cut caves into a heightfield region.
+- **Move to Vulkan when one of these becomes a requirement:**
+  - Hardware ray tracing: no GL path exists.
+  - Async compute, or multithreaded command recording.
+  - DLSS, FSR 3+ or XeSS.
+  - macOS (GL stops at 4.1), consoles, or reliable mesh shaders on NVIDIA.
+  - To keep that cheap, put renderer calls behind a small RHI (command lists, handles, descriptor-ish bindings) now, and compile GLSL to SPIR-V so the same shaders feed both backends.
+
+---
+
+## 19. Driving games and car physics
+
+### Facts
+**Which "Arctic" game?**
+- **Arctic Drive** is a real game: Pebbles Games and PlayTogether Studio, published by Bonus Stage Publishing, Steam Early Access on **25 Nov 2026**. This is almost certainly the one the owner means.
+- Other candidates:
+  - *Long Drive North* (Mindflair Games, EA 18 Nov 2025): an RV road trip, "endless route generation", 1–4 co-op.
+  - *Pacific Drive* (Ironwood Studios, 2024): a run-based "Zone" with a garage hub, built in Unreal Engine 4 **(unverified)**.
+- Arctic Drive's Steam system requirements are word-for-word identical to Drive Beyond Horizons'. A shared publisher pipeline or shared tech is possible but **(unverified)**.
+
+**The Long Drive** (Genesz; Unity; Early Access since 25 Sep 2019):
+- An "almost infinite random generated desert".
+- A full tank lasts ~500 km; there are no invisible walls; mirrors can be adjusted or thrown away.
+- The main **road runs west for exactly 5,000 km** with power poles on the right, then ends abruptly. The world is a **40,075 km square that loops** (Earth's circumference), seed-generated **(community)**.
+- A beta generator adds intersections, roads in different directions, up to 6 lanes, and buildings inside or beside each other **(community)**.
+- The wiki lists 14 engines with real specs, e.g. Plymouth Fury 5.7 L, 288 hp, 444 Nm; Trabant-class two-strokes.
+- Car parts include wheels, mirrors, radio, radiator, tow hook, headlights and gauges.
+
+**Drive Beyond Horizons** (Early Access 24 Mar 2025, 1–4 co-op):
+- "Procedurally generated 3D open world sandbox driving game with heavy emphasis on vehicle customization".
+- Collect parts, repair, paint; body kits and rims (the "Garage" update).
+- "Attach your strangest roadside finds"; points of interest; enemies (zombies); events (UFO).
+
+**Arctic Drive** (Steam page):
+- "Your car is your shelter, your storage and your only way forward". 1–4 online co-op with voice chat.
+- "Damage is fully simulated: the chassis bends, parts break off".
+- **"Every item in the world is a real physical object"**: cargo weight raises fuel use, and a tight turn spills the load.
+- Recycle scrap into materials and craft parts at workbenches. Trailers and RVs become mobile bases.
+- Hunger, thirst and body temperature; blizzards, whiteouts and day/night.
+- "Every run generates a new road"; scenario and sandbox modes. DirectX 11.
+
+**Jolt vehicle support** (headers in v5.7):
+- **`VehicleConstraint`** plus a controller:
+  - `WheeledVehicleController`: engine with a normalised torque curve vs RPM and inertia; transmission (auto or manual, gear ratios default 2.66/1.78/1.3/1.0/0.74, reverse −2.90, clutch strength, shift RPMs); multiple differentials with a limited-slip ratio (default 1.4).
+  - `TrackedVehicleController`: defaults modelled on the M1 Abrams. The docs advise ~10× lower mass to avoid heavy-vs-light solver problems.
+  - `MotorcycleController`: a lean spring that works as a PID, max lean 45°, speed-limited steering. "still in development and may need a lot of tweaks/hacks".
+- **Wheel ground tests:** `VehicleCollisionTesterRay`, `...CastSphere` or `...CastCylinder`.
+- **Per-wheel settings:**
+  - Suspension: min/max length, preload, and a spring set by frequency and damping (default 1.5 Hz, 0.5).
+  - Steering axis, camber/toe vectors, and anti-roll bars.
+  - Friction is a `LinearCurve` against longitudinal slip and against lateral slip angle. A `TireMaxImpulseCallback` lets you plug in your own tyre model.
+- **Vehicle-wide settings:**
+  - `mMaxPitchRollAngle` keeps the car upright.
+  - **`OverrideGravity(Vec3)`** handles planet gravity. The vehicle has its own `mUp`/`mForward`.
+- **Known issue:** driving over light rubble dips the body (iterative solver). Fixes: more velocity steps (`mNumVelocityStepsOverride`), heavier rubble, or wheels that ignore debris.
+
+**Tyre models:**
+- Jolt's controller follows Marco Monster's "Car Physics for Games" (cited in its headers).
+- The industry reference is **Pacejka's Magic Formula**: `F = D·sin(C·atan(Bx − E·(Bx − atan(Bx))))` over slip ratio or slip angle. Combined slip is handled with a friction ellipse.
+- Cheaper alternatives are the brush model or tabulated curves.
+
+**Wheel approaches:**
+- **Raycast/shapecast wheels:** Unity WheelCollider, Jolt, most arcade-to-sim games. A spring-damper per wheel plus slip-based friction. Stable and cheap.
+- **Wheels as rigid bodies on joints:** better for crawlers and damage, but jittery at speed.
+- **Soft-body node-beam** (BeamNG): realistic deformation at very high simulation rates **(unverified rates)**.
+
+**Procedural roads:**
+- Galin et al., "Procedural Generation of Roads" (Eurographics 2010): an anisotropic shortest path over terrain whose costs penalise slope, curvature, water and vegetation, then bridges and tunnels where cut or fill is too large.
+- Real highway geometry joins straights and circular arcs with clothoid (Euler-spiral) transitions, under limits on grade and minimum radius for a design speed.
+
+### Sources
+- https://store.steampowered.com/app/4009490/Arctic_Drive/, https://store.steampowered.com/app/2625420/Drive_Beyond_Horizons/, https://store.steampowered.com/app/1017180/The_Long_Drive/, https://store.steampowered.com/app/3179350/, https://store.steampowered.com/app/1458140/Pacific_Drive/ (and the `api/appdetails` JSON for developer and dates)
+- https://the-long-drive.fandom.com/wiki/The_Road, https://the-long-drive.fandom.com/wiki/World, https://the-long-drive.fandom.com/wiki/Engine, https://www.pcgamingwiki.com/wiki/The_Long_Drive (Unity)
+- https://drivebeyondhorizons.wiki.gg/, https://drivebeyondhorizons.com/
+- https://github.com/jrouwe/JoltPhysics/tree/master/Jolt/Physics/Vehicle (VehicleConstraint.h, WheeledVehicleController.h, TrackedVehicleController.h, MotorcycleController.h, VehicleCollisionTester.h, VehicleEngine.h, VehicleTransmission.h, VehicleAntiRollBar.h, Wheel.h)
+- https://www.asawicki.info/Mirror/Car%20Physics%20for%20Games/Car%20Physics%20for%20Games.html; Pacejka, *Tire and Vehicle Dynamics* (3rd ed.)
+- Galin, Peytavie, Maréchal, Guérin, "Procedural Generation of Roads", Computer Graphics Forum 29(2), 2010
+
+### Implications for Kosmos
+- **Vehicles are a module on Jolt; no custom physics.** `VehicleConstraint` + `WheeledVehicleController` with `VehicleCollisionTesterCastCylinder`:
+  - Cast cylinders don't snag on voxel-terrain triangle edges the way rays do.
+  - Call `OverrideGravity` every step from the SOI gravity (ARCHITECTURE.md §7), so cars drive round planets too.
+  - Tracked vehicles (rovers, tanks) and motorcycles come from the same module.
+- **A Pacejka-lite tyre in `TireMaxImpulseCallback`**, with per-surface friction from the voxel or road material: ice, snow, sand, asphalt. This matters most for Arctic Drive's "icy road kills your car".
+- **Car = entity tree of parts:**
+  - Engine, gearbox, wheels, doors, panels, radiator, battery, fuel tank, lights, seats, cargo racks.
+  - Each part has mass, health, a wear/condition curve, attach points (snap sockets with bolt counts) and the stats it contributes.
+  - The controller settings are *derived* from the installed parts every time a part changes: torque curve × engine condition, max brake torque, radiator → overheating.
+  - Detached parts become ordinary physics props.
+  - This one system covers The Long Drive (maintenance), Drive Beyond Horizons (customisation, weird attachments) and Arctic Drive (damage, crafting).
+- **Damage.** Start with part detachment, plus per-panel vertex deformation from contact impulses (a "bend" mask in the vertex shader). Soft-body chassis is "later".
+- **Physical cargo.** Cargo items are real Jolt bodies inside the car's moving frame. To keep 30+ items stable at speed, simulate them in the car's local frame, or sleep them and lock them to the floor until a large acceleration occurs. Weight feeds into fuel use.
+- **Endless road generator:**
+  - A deterministic chain of segments keyed by `(seed, segmentIndex)`: straights, clothoid transitions and arcs, with limits on grade (≤8–10%) and radius.
+  - Generate ~2–5 km ahead and drop segments behind. Keep only *deltas* (moved props, looted POIs) for dropped segments, the same seed + delta model as the planets.
+  - Terrain follows the road: a heightfield corridor is blended toward the road profile with a falloff, and bridges or cuts are placed where |terrain − road| is beyond a threshold (Galin et al.).
+  - POIs (gas stations, cabins, garages) go into hashed slots along the arc length.
+  - Ground the long distances in the existing floating-origin/planet-frame scheme: The Long Drive's 5,000 km road is far beyond float range.
+- **Weather and survival** are game modules: temperature, wind and snow accumulation as a terrain material layer; whiteout fog; body heat tied to the vehicle's heater part.
+- **Physics rate.** Run vehicles at a fixed step, with substeps if the tyres need them. Measure with Tracy before raising the global rate.
+
+---
+
+## 20. 2D in a 3D engine (Starbound-style)
+
+### Facts
+- **Godot** has a separate 2D engine:
+  - CanvasItem rendering in pixel units.
+  - `TileMapLayer` nodes with tile collision, navigation and *occlusion layers*.
+  - `PointLight2D`/`DirectionalLight2D` with `LightOccluder2D` shadows, `CanvasModulate` for darkness, and normal maps on sprites.
+  - Godot Physics 2D (Jolt is 3D only).
+- **Unity** has a 2D renderer in URP (2D lights, sprite masks), Tilemap, and Box2D-based 2D physics. 6.3 can render 3D meshes "as 2D" with 2D lights. **Defold** is 2D-first: sprites, tile maps, Box2D, and particles in its editor.
+- **Starbound** runs on a custom C++ engine with Lua scripting. OpenStarbound and xStarbound are community forks "derived from that source code". Planets are 2D tile worlds that wrap horizontally **(community)**.
+- **Box2D v3.2** brings:
+  - The Soft Step solver; multithreading through user task callbacks; SIMD.
+  - Continuous collision; sensor events; character movers.
+  - **Cross-platform determinism, recording/replay and snapshot/restore**, which suit rollback or lockstep netcode.
+  - **Double-precision support for large worlds.**
+- **Lighting.**
+  - Radiance cascades give noiseless 2D global illumination at constant cost (§18).
+  - Tile games often propagate light per tile with a flood fill, as Terraria-style games do **(community)**.
+
+### Sources
+- https://docs.godotengine.org/en/4.4/tutorials/2d/2d_lights_and_shadows.html, https://docs.godotengine.org/en/4.4/classes/class_tilemaplayer.html
+- https://www.cgchannel.com/2025/12/unity-6-3-lts-is-out-see-5-key-features-for-cg-artists/, https://defold.com/product/
+- https://github.com/OpenStarbound/OpenStarbound, https://github.com/xStarbound/xStarbound
+- https://github.com/erincatto/box2d, https://box2d.org/documentation/
+- https://mini.gmshaders.com/p/radiance-cascades, https://arxiv.org/abs/2505.02041
+
+### Implications for Kosmos
+- **Yes, do 2D, but as a mode of the 3D engine, not a second engine.** A 2D game in Kosmos is:
+  - an orthographic camera and a sprite batcher (instanced quads through the same indirect path);
+  - a **tile-chunk mesher**, which is just the voxel/grid chunk system with one layer;
+  - a 2D light pass;
+  - a Box2D world as a new physics-world type.
+- Assets, input, audio, UI, networking, saves, the live API and the editor are shared unchanged.
+- **A Starbound world is a 2D voxel world.**
+  - 32×32-tile chunks, a foreground and a background layer, and seed + edit deltas: Part 1's data model.
+  - Horizontal wrap = modular chunk X plus ghost copies at the seam.
+  - Liquids reuse the bounded cellular simulation from Part 1 §9.
+- **Lighting:**
+  - First, per-tile light flood fill on the CPU or GPU (cheap and readable);
+  - later, 2D radiance cascades for soft GI from emissive tiles.
+- **Box2D integration:**
+  - Tile collision as chain shapes rebuilt per edited chunk (like the Jolt per-chunk meshes).
+  - Box2D's determinism and snapshot/restore make it the right base for fast-paced 2D multiplayer.
+- **Planets.** Starbound "planets" in Kosmos's galaxy could be 2D surfaces generated from the same planet seed. That links the 3D space game and a 2D spin-off for free.
+
+---
+
+## 21. Voxel FPS: Ace of Spades and BattleSpades
+
+### Facts
+**VXL map format** (Sean Barrett's spec, 2011): a dump of Voxlap memory.
+- Columns: **512 × 512 × 64**; z = 0 is the sky, z = 63 is water and always solid. Solid blocks at z = 62 are indestructible.
+- Each column is a list of **spans**: air run → "top" coloured run → hidden solid run → "bottom" coloured run.
+- Only *surface* voxels store colour (BGRA, where alpha is a shading byte). There is no header.
+- Spawns are implicit: blue in x 0–256, green in x 384–512, both with y 128–384.
+
+**Protocol 0.75:**
+- Built on **ENet**, with the version number passed in `enet_host_connect`.
+- The server sends the map as `Map Start` (size) followed by `Map Chunk` packets.
+- The **client sends its own position and orientation** (13 bytes each). The server broadcasts `World Update` (24 bytes × 32 player slots).
+- **Hit detection is client-side.** A `Hit Packet` names the victim and body part, and "the server should verify that this is possible". Clients were therefore trusted, and cheating followed.
+- `Block Action` carries build, bullet/spade destroy and grenade operations as integer coordinates.
+- A community extension raises the cap to 256 players.
+
+**Falling blocks** (pyspades/piqueserver `check_node`): after a block is destroyed, the server flood-fills the 6-neighbour graph from each neighbour. Any region that never reaches z ≥ 62 is detached and falls (it is removed).
+
+**Open clients:** OpenSpades and BetterSpades are both **GPL-3.0**: study them only, never copy code. BetterSpades lists ENet, libdeflate and a `libvxl` (MIT) among its dependencies.
+
+**Netcode best practice** (Valve's "Latency Compensating Methods" and "Source Multiplayer Networking"):
+- The server is authoritative at a fixed tick.
+- Clients **predict** their own movement and **reconcile** with server snapshots.
+- Remote players are **interpolated** about 100 ms in the past by default (`cl_interp 0.1`; CS:GO matchmaking servers run 64 tick).
+- The server performs **lag compensation**: it rewinds hitboxes by the shooter's latency plus interpolation delay before tracing the shot.
+
+### Sources
+- https://silverspaceship.com/aosmap/aos_file_format.html
+- https://github.com/piqueserver/aosprotocol (index.md, protocol075.md), https://github.com/piqueserver/piqueserver/blob/master/pyspades/vxl_c.cpp
+- https://github.com/yvt/openspades, https://github.com/xtreme8000/BetterSpades
+- https://developer.valvesoftware.com/wiki/Latency_Compensating_Methods_in_Client/Server_In-game_Protocol_Design_and_Optimization, https://developer.valvesoftware.com/wiki/Source_Multiplayer_Networking
+- https://gafferongames.com/ (Glenn Fiedler's networking articles)
+
+### Implications for Kosmos
+- **BattleSpades is a "block world" genre pack on top of the existing building grids** (ARCHITECTURE.md §6): a `VoxelGrid` with 1 m cells, greedy-meshed rendering, and box-compound collision.
+  - Add a VXL importer so the classic AoS map library loads directly (the format is documented and simple).
+  - Store column spans or 16³-chunk palettes in memory. 512×512×64 is only 16.8 M cells.
+- **Netcode: fix AoS's mistakes.**
+  - The server owns movement and hits: client prediction with server reconciliation, and server-side lag compensation by rewinding hitbox history (keep ~1 s of history at the tick rate).
+  - Run 60 Hz simulation and 30–60 Hz snapshots, delta-compressed against the last acked snapshot.
+  - The DokuQuest interpolation algorithm (REUSE.md) covers remote players.
+- **Block edits.**
+  - The client predicts the edit locally and tags it with a sequence number. The server validates reach, ammo and blocks, then broadcasts the op; a rejected op rolls back.
+  - Edits are the same "edit op" messages used for terrain (Part 1 §15).
+- **Falling chunks.**
+  - After each destroy, run a bounded BFS/union-find from the 6 neighbours to the indestructible floor, or to any anchored grid.
+  - A detached component becomes a **dynamic grid** (Kosmos already builds box compounds for dynamic grids). It falls and tumbles in Jolt on the server; clients receive its rigid-body snapshots.
+  - An AoS-faithful option is to just break small pieces into cosmetic debris.
+  - Set a per-tick budget for the flood fill so a huge collapse doesn't stall the tick.
+- **Transport.** ENet is fine (AoS proved it). Add netcode connect tokens if public servers need authentication.
+
+---
+
+## 22. MMO architecture (RuneScape/WoW-style)
+
+### Facts
+**Old School RuneScape: the tick model**
+- One **game tick = 0.6 s** ("server cycle"). All server actions resolve on ticks: walking moves 1 tile per tick and running 2. Client-only UI runs at 20 ms.
+- Measured ticks stretch to 0.616–0.618 s on the fullest worlds, and servers sometimes skip ticks.
+- A members world holds **2,000 players** (free-to-play: 1,400). There are 260 members worlds and 53 free worlds, and worlds are isolated from each other.
+
+**World of Warcraft, seen through open emulators** (AzerothCore/TrinityCore, GPL-2.0):
+- Separate **auth** and **world** servers, with three databases: `auth`, `characters` and `world`.
+- Each map is **64 × 64 grids of 533.33 yd**, each split into **8 × 8 cells** (66.7 yd). Grids load near players and unload after a delay.
+- Defaults: `MapUpdateInterval = 10` ms, `Visibility.Distance.Continents = 100` yd (instances 170, battlegrounds 250), `PlayerLimit = 1000`.
+- Retail WoW splits crowds with **sharding**, and in Classic with **layering**:
+  - A layer is a full copy of the outdoor world with its own NPCs and resource nodes; players only see their own layer.
+  - Layers are created when demand rises, and players move between them by grouping.
+
+**Albion Online** (Sandbox Interactive; David Salz's talks and blog):
+- Unity client, a C# server on Photon (UDP), Cassandra database.
+- Chat moved from IRC to an in-house system "in a couple of days".
+- The world is **1 × 1 km clusters** with loading screens between them. One cluster holds more than **300 players, 500 mobs and 10,000 interactive objects** (mostly choppable trees).
+- **Interest management:**
+  - A grid hash of **~10 × 10 m cells**.
+  - Each player has an inner and an outer rectangle. Objects start being sent when they enter the inner one and stop when they leave the larger outer one, so the visible set doesn't flicker.
+  - Cells fire entered/left events, and objects push their events to the subscribed interest areas.
+  - Reasons given: bandwidth, **anti-cheat** ("any information that is sent to the client can and will be extracted"), and activating monsters only near players.
+
+**EVE Online: Time Dilation.** When a solar-system node is overloaded, the server slows game time instead of lagging unpredictably. The servers run cooperative round-robin "tasklets".
+
+**SpacetimeDB** (Clockwork Labs, v2.17):
+- "A relational database that is also a server": logic runs as modules inside the DB, and clients subscribe to tables.
+- BitCraft Online's whole backend (chat, items, terrain, positions) is one module.
+- **Licence:** BSL 1.1. Production use is limited to one instance and no "Database Service" offering. It converts to AGPL-3.0 with a linking exception on 2031-12-07.
+
+**Nakama** (Heroic Labs, v3.42.0, Apache-2.0): an open-source game backend in Go with accounts, authentication, chat, matchmaking, leaderboards, storage and an authoritative match runtime **(feature list from general knowledge; check docs before use)**.
+
+### Sources
+- https://oldschool.runescape.wiki/w/Game_tick, https://oldschool.runescape.wiki/w/Server **(community, but measured)**
+- https://github.com/azerothcore/azerothcore-wotlk (`src/server/game/Grids/GridDefines.h`, `worldserver.conf.dist`), https://github.com/TrinityCore/TrinityCore (same file), https://www.azerothcore.org/wiki/
+- https://warcraft.wiki.gg/wiki/Layering
+- https://davidsalz.de/category/albion-online/, https://www.slideshare.net/slideshow/albion-online-software-architecture-of-an-mmo-talk-at-quo-vadis-2016-berlin/62724504
+- https://www.eveonline.com/news/view/introducing-time-dilation-tidi
+- https://github.com/clockworklabs/SpacetimeDB (LICENSE.txt), https://spacetimedb.com/docs/intro/faq, https://gdcvault.com/play/1035359/-Database-Oriented-Design-Why
+- https://github.com/heroiclabs/nakama
+
+### Implications for Kosmos
+**Server shape (a RuneScape-scale MMO needs no exotic tech):**
+- **Gateway/login service.** Accounts, sessions, and netcode-style connect tokens that name the zone server. Nakama can provide accounts, chat and social features if you'd rather not write them.
+- **Zone servers.** Each owns one region (a WoW-style map, or an Albion-style cluster) or one instance. Each is a headless Kosmos build running the same simulation code as the client.
+- **Persistence.** PostgreSQL (or MySQL, like AzerothCore) behind a write-behind cache:
+  - Characters and items are saved on logout, periodically, and **transactionally on trades** (one DB transaction per trade, never two separate saves).
+  - The world (generated) is seed + deltas, as on the planets.
+- **Chat** is its own small service (Albion's lesson).
+- **Tick model.** Choose per game:
+  - A **D&D/RuneScape-style RPG can use a fixed 600 ms tick** for combat, skills and movement on a tile grid. That gives determinism, tiny bandwidth (send tile moves and actions, not transforms), and easy server validation. The client still animates at frame rate between ticks.
+  - A WoW-style action MMO uses a 10–50 ms update with client-predicted movement.
+- **Interest management** is a must-have engine feature and serves every networked game:
+  - A uniform grid hash (10–30 m cells) with Albion's inner/outer hysteresis.
+  - Per-client relevance sets, then snapshot deltas for relevant entities only.
+  - Spawn and despawn messages; priority by distance and importance under a bandwidth budget.
+- **Scaling path:**
+  - One zone process per region at first.
+  - Layering (world copies) when a region is crowded.
+  - Instances for dungeons.
+  - Time-dilation-style graceful slowdown under overload.
+  - Target: a few hundred players per zone (Albion: 300 per 1 km²), thousands per world (OSRS: 2,000).
+- **Licences.** Study AzerothCore/TrinityCore (GPL) for structure only. Do not build on SpacetimeDB unless its BSL limits are acceptable.
+- **What the client engine needs:**
+  - World streaming (§24).
+  - **Hundreds of skinned characters on screen:** GPU skinning, animation update-rate LOD (far characters at 5–15 Hz), shared animation evaluation for identical NPCs, and impostors or vertex-animation textures beyond ~50 m.
+  - Nameplates and chat UI (RmlUi), a hotbar, and server-driven UI.
+  - A patcher/launcher (DokuQuest's updater, REUSE.md).
+
+---
+
+## 23. RPG and D&D systems
+
+### Facts
+- **D&D rules can be used legally.** Wizards of the Coast released **SRD 5.2** (the 2024 rules) under **CC-BY-4.0** on 22 Apr 2025; SRD 5.1 is CC-BY-4.0 too. You may use those rules with attribution. The "Dungeons & Dragons" trademark and non-SRD content are not included.
+- **Baldur's Gate 3** (Larian's Divinity engine) uses two scripting languages, per Larian's official modding docs:
+  - **Osiris** for story logic. It is rule- and database-based: goals, events, queries, calls, databases and rules, edited in the **Story Editor**.
+  - **Anubis** for behaviours.
+  - Larian's GDC 2024 talk covers the scaling of their cinematic dialogue pipeline.
+  - Commonly quoted scale figures ("~174 hours of cinematics") are **(unverified)**.
+- **Ink** (inkle, MIT):
+  - Knots, stitches, diverts, choices, variables and functions. It compiles to JSON.
+  - **inkcpp** (MIT) is a C++ runtime that runs the compiled story.
+- **Yarn Spinner 3** (MIT core):
+  - Nodes, lines with IDs for localisation, commands, and "smart variables" (computed expressions).
+  - The official runtimes are C# for Unity, plus Godot and Unreal versions.
+- **Combat modes.**
+  - Turn-based (BG3).
+  - Real-time-with-pause (Pillars of Eternity).
+  - Pathfinder: Wrath of the Righteous lets players **toggle between RTwP and turn-based** on one ruleset.
+- **Procedural dungeons:**
+  - BSP room splitting; cellular-automata caves.
+  - **WaveFunctionCollapse** (Gumin, MIT): tile/pattern constraint solving.
+  - Cyclic generation (Joris Dormans, *Unexplored*) for lock-and-key loops.
+- **Grids.** Red Blob Games' hex guide is the standard reference: axial/cube coordinates, distances, line drawing, ranges.
+
+### Sources
+- https://www.dndbeyond.com/srd, https://pages.roll20.net/dnd-srd
+- https://docs.baldursgate3.game/Scripting:_Introduction_to_Osiris, https://docs.baldursgate3.game/index.php?title=Osiris:_Using_the_Story_Editor, https://mod.io/g/baldursgate3/r/introduction-to-osiris, https://www.youtube.com/watch?v=MdmY9Mt-vz8 (GDC 2024, Larian cinematics)
+- https://github.com/inkle/ink, https://github.com/JBenda/inkcpp, https://github.com/YarnSpinnerTool/YarnSpinner, https://yarnspinner.dev/docs/
+- https://github.com/mxgmn/WaveFunctionCollapse, https://www.redblobgames.com/grids/hexagons/
+- Dormans, "Cyclic Generation", in *Procedural Generation in Game Design* (2017)
+
+### Implications for Kosmos
+- **The rules live in data.**
+  - Tables (JSON/CSV in `data/rpg/`) for classes, species, spells, items, monsters and conditions, all taken from SRD 5.2 with the CC-BY attribution in the credits.
+  - A **dice expression parser** (`2d6+3`, advantage = `2d20kh1`) with seeded, per-purpose RNG streams. Rolls must be replayable for multiplayer and logging.
+- **One effect system** (modifiers with source, stacking rule, duration, trigger) covers spells, items, conditions and buffs: BG3's "statuses". Content authors (the agent included) can add a spell without writing C++.
+- **Action resolution.**
+  - Abilities are data plus small Luau scripts, resolved by one **action pipeline**: declare → validate → roll → apply → react.
+  - Turn-based and RTwP are two *schedulers* feeding that pipeline (initiative order vs real-time with pause), so both modes share every rule, as in Pathfinder: WotR.
+  - The MMO's 600 ms tick is a third scheduler.
+- **Dialogue: ink via inkcpp.** Ink tags trigger engine commands (camera, animation, give item). Story state is saved with the game. Line IDs feed localisation.
+  - The editor needs an ink file watcher (hot reload) and a node-graph preview built with imgui-node-editor.
+- **Quests.**
+  - Data-defined state machines (stages, objectives, conditions on global flags) plus a world-state blackboard. Dialogue, triggers and AI all read and write the blackboard: a small Osiris-like "rules on facts" layer.
+  - Expose quest state through the live API so the agent can test and debug quests.
+- **Maps.**
+  - Square or hex grid overlays on any terrain, with A* on the grid and Recast for free movement.
+  - Dungeon generator stack: BSP or room-graph layout → cyclic lock-and-key pass → WFC for room interiors. The output is a prefab-placement list, which keeps it editable in the editor.
+
+---
+
+## 24. Large open worlds: streaming, placement, saves
+
+### Facts
+- **Unreal World Partition** (official docs):
+  - One persistent level split into streamable cells by a runtime grid. Cells load around **streaming sources** (the player by default).
+  - Defaults: **cell size 128 m, loading range 256 m.** The "loose hierarchical grid" doubles the cell size at each level. An actor goes on the lowest level whose cell holds its bounds, in the cell containing its centre.
+  - **One File Per Actor** (OFPA) for source control; **Data Layers** for conditional content; **HLOD layers** built per cell by a commandlet.
+  - Pitfall: actors that reference other actors load together, and a persistent actor referencing a spatial one makes it always loaded.
+- **Real configurations** (Epic's World Building Guide):
+  - **Fortnite Chapter 6:** 2 × 2 km, ~100k actors, 128 m cells, 256 m loading range. HLOD0 is a merged mesh with destruction support (256 m cells, 512 m range); HLOD1 is a simplified mesh (512 m cells, 2,048 m range). 50+ runtime data layers. The server loads everything.
+  - **City Sample (5.6):** 4 × 4 km, ~107k actors, 128 m cells and range, 2 HLOD layers.
+- **Precision.** UE5 uses 64-bit Large World Coordinates; Flax and Godot (double builds) also offer 64-bit positions. Kosmos already solves this with planet frames and camera-relative floats (Part 1 §10).
+- **Procedural placement:**
+  - **Horizon Zero Dawn** (Guerrilla, GDC 2017) places vegetation and rocks **at run time on the GPU** around the player. Artists author placement-rule graphs over density and world-data maps.
+  - **Ghost of Tsushima** generates grass blades per tile in compute (§18).
+  - Unreal's **PCG** framework (production-ready in 5.7) does the same as an editor/runtime node graph, with GPU nodes, spline intersection/split operators and a Procedural Vegetation Editor.
+- **Huge-world saves.** Minecraft's Anvil format groups 32 × 32 chunks into one region file **(community)**. Bethesda-style saves store only the "changed forms" against the master data **(unverified)**. Notch, NMS and Astroneer save seed + deltas (Part 1).
+
+### Sources
+- https://dev.epicgames.com/documentation/unreal-engine/world-partition-in-unreal-engine, https://dev.epicgames.com/documentation/en-us/unreal-engine/world-partition---hierarchical-level-of-detail-in-unreal-engine
+- https://dev.epicgames.com/community/learning/knowledge-base/r6wl/unreal-engine-world-building-guide (Fortnite and City Sample numbers)
+- https://www.guerrilla-games.com/read/gpu-based-procedural-placement-in-horizon-zero-dawn, https://gdcvault.com/play/1024700/GPU-Based-Run-Time-Procedural
+- https://dev.epicgames.com/documentation/en-us/unreal-engine/procedural-content-generation-framework-in-unreal-engine
+- https://minecraft.wiki/w/Region_file_format **(community)**
+
+### Implications for Kosmos
+- **One streaming system for both world types.** "Cells" are octree nodes on planets and grid cells (start at 128 m with a 256–512 m range) on flat worlds.
+  - Streaming sources: local players, server-side players (each remote player is a source on the server), and "anchors" (Astroneer's terrain anchor; quest areas).
+  - Every streamed object carries a **stable ID derived from (cell, generator, index)**, or a GUID if hand-placed, so deltas survive regeneration.
+- **Authored content = OFPA-style files.** One JSON file per hand-placed prefab instance under `world/<cell>/`, in the scene format the live API already edits. Git diffs and merges stay clean, and the AI agent and the human never fight over one big file.
+- **HLOD.** Bake per-cell merged meshes (meshoptimizer simplify + texture atlas) for built structures and hand-placed props. Distant vegetation uses impostors.
+  - Voxel terrain already has its own LOD. The "server loads everything" pattern applies only to small maps; MMO zone servers load only the cells near players.
+- **Procedural placement as data.**
+  - A placement-rule graph: inputs are slope, altitude, biome masks, noise and distance-to-road/river; outputs are point sets of prefab or instance IDs with jitter.
+  - Evaluate it per cell on worker threads now and in compute shaders later (HZD).
+  - The same graph places NMS-style flora on planets (Part 1 §12), roadside POIs (§19) and RPG dungeon props (§23). Edit it in a node-graph panel and expose it over the live API.
+- **Saves.** Region files of N × N cells. Each holds only dirty cells (edits, moved or looted objects, NPC state), compressed with zstd and versioned per generator (Part 1 §15). Write them asynchronously and incrementally, and never as one whole-world save.
+
+---
+
+## 25. AI-agent-friendly editors and the Kosmos live API
+
+### Facts
+- **Unreal MCP** (first-party, *Experimental* in **UE 5.8**; documented for 5.9):
+  - Embeds an MCP server in the editor process at `http://127.0.0.1:8000/mcp`. It auto-starts, and the port is configurable. `-ModelContextProtocolPort=<port>` keeps parallel editors or agents apart. It is "not designed for remote use".
+  - **Tools come from toolsets** registered in a Toolset Registry, written in Python (`unreal.ToolsetDefinition`) or C++ (`UToolsetDefinition`). Existing editor subsystems (Sequencer, PCG, Widget Blueprint) expose tagged functions directly.
+  - Examples: SceneTools, ActorTools, MaterialInstanceTools, ObjectTools; spawning and editing actors, Blueprints, materials, MetaSounds, PCG, Niagara, Sequencer; Slate inspection, profiling, automation tests.
+  - Import tools default to `bReplaceExisting=false` and `bSave=false`. `ExitEditor` restarts the editor, and clients reconnect.
+  - **Resources** (read-only data by URI) are supported; Prompts are not.
+  - **Tool-search mode** (on by default): `tools/list` returns only four meta-tools (`list_toolsets`, `describe_toolsets`, `describe_tools`, `call_tool`), which saves agent context. With it off, tools are listed as `<Toolset>.<Tool>`.
+  - The in-editor "Unreal Assistant" panel can host Claude Code, Codex, Cursor, OpenCode or any Agent Client Protocol agent.
+- **Unity AI** (open beta 4 May 2026, Unity 6.0+):
+  - Ask, Agent and Plan modes; an **AI Gateway** for third-party models.
+  - A **Unity MCP server**: "Create a scene, place a prefab, write a script, run play mode, capture a screenshot, all over MCP".
+  - Community servers (e.g. CoplayDev, Part 1 §13) remain popular.
+- **Blender.** **Blender Lab** (the Blender Foundation's experimental space) ships an official MCP server and extension (Blender 5.1+). It talks to a running Blender through the Python API. The community "blender-mcp" renamed itself "MCP for Blender" in Sep 2026 to avoid confusion.
+- **Godot.** Many community MCP servers expose the scene tree, node properties, script writing, running, screenshots, input simulation and DAP debugging (Part 1 §13).
+- **Bevy's** next step is a remote inspector. **flecs** already ships a REST API and web explorer (§17).
+
+### Sources
+- https://dev.epicgames.com/documentation/unreal-engine/unreal-mcp-in-unreal-editor?lang=en-US, https://www.vp-land.com/stories/unreal-engine-5-8-embeds-an-mcp-server-so-ai-agents-can-drive-the-editor, https://www.unrealengine.com/news/unreal-engine-innovation-heads-to-i-itsec-2026
+- https://app.cinevva.com/news/2026-05-04-unity-ai-open-beta, https://discussions.unity.com/t/request-for-official-support-and-ecosystem-for-external-ai-tools/1704602?page=2
+- https://www.blender.org/lab/mcp-server/, https://projects.blender.org/lab/blender_mcp, https://3dxdev.com/official-blender-mcp-vs-mcp-for-blender/
+- https://bevy.org/news/bevy-0-20/, https://github.com/SanderMertens/flecs
+
+### Implications for Kosmos
+The live API (ARCHITECTURE.md §2) already matches the industry pattern: a local HTTP server in the editor process, commands through the same registry as the UI, deferred screenshots. Add these, in priority order:
+1. **Speak MCP natively** (Streamable HTTP on `127.0.0.1:<port>/mcp`) next to the plain HTTP API, with a `--mcp-port` flag for parallel editors (Unreal's pattern). No external bridge process is then needed.
+2. **Tool search.** Offer `list_toolsets` / `describe_tools` / `call_tool` meta-tools instead of listing hundreds of commands. Generate tool schemas automatically from the command registry and the `KFIELD` reflection, so every new component field is agent-editable with no extra code.
+3. **Resources by URI.** `kosmos://scene/tree`, `kosmos://entity/{id}`, `kosmos://assets?type=prefab`, `kosmos://docs/{topic}`, `kosmos://log?since=<cursor>`, `kosmos://profiler/last`. Add subscriptions or long-polling so the agent sees the human's edits.
+4. **Transactions.** `batch` = many edits → one undo step, atomic, with `dryRun`/`validate`. Return a scene diff from each call.
+5. **Verification tools.**
+   - Screenshot from any camera or view, plus multi-view tiles.
+   - Injected input with deterministic replay.
+   - `play.until(condition, timeout)` assertions.
+   - Physics and nav debug overlays in screenshots.
+   - `profiler.capture(frames)` returning the top Tracy zones as JSON.
+6. **Content tools for the genre packs.**
+   - Prefab create/instantiate/override.
+   - Asset import with explicit `replace`/`save` flags, defaulting to off (Unreal's safe default).
+   - Placement-graph and terrain edits.
+   - Quest, dialogue and rules-table validation.
+   - Navmesh build and query.
+   - Vehicle part assembly.
+7. **Safety and presence.**
+   - Localhost only; per-agent identity in the log.
+   - Show the agent's selection and cursor in the viewport.
+   - Optional "agent works on a scene copy, the human merges" mode.
+   - Rate limits on destructive tools.
+   - `editor.restart` and `build` commands that reconnect cleanly (Kosmos's `--resume` already handles this).
+
+---
+
+## 26. Engine performance architecture
+
+### Facts
+- **Naughty Dog, fibers** (Gyrling, GDC 2015, *The Last of Us Remastered* on PS4):
+  - **6 worker threads locked to cores** and **160 fibers** (128 with 64 KiB stacks, 32 with 512 KiB).
+  - "Everything is a job". Jobs wait on **atomic counters**: a waiting job's fiber is parked, and the worker picks up another job.
+  - Fibers migrate between threads and show up in debuggers and core dumps.
+- **Data-oriented ECS.**
+  - **Archetype ECS** (flecs, Unity DOTS, Unreal Mass, Bevy) stores components in contiguous per-archetype tables (SoA), giving fast iteration over millions of entities; adding or removing components moves rows between tables.
+  - **Sparse-set ECS** (EnTT) makes adding and removing cheap, with slightly slower multi-component iteration.
+  - flecs adds entity relationships, hierarchies, prefabs and queries in C99 with a C++17 API.
+  - Godot keeps its node tree but recommends its low-level servers (RenderingServer, PhysicsServer) and MultiMesh for very large counts.
+- **Libraries.**
+  - enkiTS (zlib) has task sets, pinned tasks and priorities. Taskflow (MIT) does task graphs. Jolt exposes a `JobSystem` interface. Box2D v3 takes task callbacks.
+  - mimalloc v3.7.2 is a drop-in fast allocator.
+  - Tracy profiles CPU, GPU (OpenGL included), memory, locks and context switches, and attaches screenshots to frames.
+
+### Sources
+- https://media.gdcvault.com/gdc2015/presentations/Gyrling_Christian_Parallelizing_The_Naughty.pdf
+- https://github.com/SanderMertens/flecs, https://ajmmertens.medium.com/building-an-ecs-2-archetypes-and-vectorization-fe21690805f9, https://github.com/skypjack/entt
+- https://docs.godotengine.org/en/stable/tutorials/performance/using_servers.html
+- https://github.com/dougbinks/enkiTS, https://github.com/taskflow/taskflow, https://github.com/jrouwe/JoltPhysics (JobSystem.h), https://github.com/microsoft/mimalloc, https://github.com/wolfpld/tracy
+- Mike Acton, "Data-Oriented Design and C++" (CppCon 2014)
+
+### Implications for Kosmos
+- **One scheduler for everything.** enkiTS (or Kosmos's existing pool upgraded to work stealing) with priorities:
+  1. Frame-critical (culling, animation, physics islands);
+  2. Streaming (generation, meshing, collision cooking, decoding);
+  3. Background (HLOD and impostor bakes, saves).
+  - Jolt goes through a `JobSystemWithBarrier` adapter, and Box2D through `enqueueTask`/`finishTask`. Pinned tasks keep the GL thread and file I/O separate.
+  - Skip fibers for now. They complicate debugging, hot reload and thread-local state, and Naughty Dog's gains were on a fixed 6-core console. Revisit if worker stalls on counters show up in Tracy.
+- **A hybrid object model.**
+  - Keep the reflected `Entity` + components for authored, editable objects (thousands): the inspector, undo and live API depend on it.
+  - Add a **dense ECS layer (flecs)** for mass simulation: crowds, MMO NPC proxies, projectiles, cargo, debris, foliage instances, particles-as-entities.
+  - Bridge the two with "this authored entity spawns N ECS rows", and send only aggregate state across the bridge.
+- **Memory:**
+  - Per-frame linear arenas (reset each frame) for transient data.
+  - Pools for chunks and meshes; mimalloc globally.
+  - A GPU memory budget with streaming priorities.
+  - Track every allocation category in Tracy.
+- **Data-oriented hot paths.**
+  - Voxel fields, mesh buffers, animation poses (ozz is already SoA) and the net snapshot buffers live as flat arrays processed in batches, never as per-object virtual calls.
+- **Measure first.**
+  - Tracy zones in every system plus GL GPU zones, with frame budgets shown in the editor.
+  - A CI perf run per scene that compares against the DokuQuest-style per-frame CSV bench (REUSE.md).
+
+---
+
+## 27. Engine build plan (from Part 2)
+
+Each phase builds on the one before it. Within a phase, items are in build order. Each item names the chosen library, and "own" means write it ourselves.
+
+**Phase A: foundations every game needs.** The next major milestone, alongside ROADMAP Phase 1.
+1. **Scheduler and observability:** enkiTS + Jolt adapter, Tracy everywhere (GPU zones), mimalloc, memory categories.
+2. **Asset pipeline:**
+   - GUID asset DB, importers, cook cache, hot reload.
+   - Import: fastgltf, ufbx, stb_image.
+   - Cook: bc7enc_rdo/Compressonator into KTX2 with zstd.
+   - Meshes: meshoptimizer, MikkTSpace.
+3. **Prefabs and serialization:** nested prefabs with overrides; versioned scene/save formats compressed with zstd/lz4 (own, on the existing `KFIELD` reflection).
+4. **Renderer v2:**
+   - Clustered forward+, compute culling + MDI count, material system with texture arrays (bindless optional).
+   - CSM with cached far cascades, SDF terrain shadows/AO.
+   - TAA, then FSR 1. Port the DokuQuest post, clouds and fog.
+   - GPU particles; decals. All own, behind a thin RHI. Shaders compiled through SPIR-V.
+5. **Player UI and text:** RmlUi, msdf-atlas-gen; FreeType + HarfBuzz when localising; string tables with CLDR plural rules (own).
+6. **Input actions:** port DokuQuest input, add rebinding and rumble. Migrate to SDL3 here if planned.
+7. **Live API → MCP upgrade:** native MCP endpoint, tool search, resources, batch transactions, verification tools (§25).
+
+**Phase B: characters, AI and content logic.**
+1. **Animation:** ozz-animation (+ ACL). Own blend trees, state machines and a graph editor (imgui-node-editor). Foot and look IK; retargeting.
+2. **Physics extras:** Jolt ragdolls and soft bodies (cloth), triggers, vehicles (§19). The planet `OverrideGravity` pattern everywhere.
+3. **Navigation and AI:** Recast/Detour + TileCache + DetourCrowd (tangent-frame tiles on planets); own data-driven behaviour tree + utility AI (BehaviorTree.CPP only if XML trees are wanted).
+4. **Scripting:** Luau, sandboxed, with bindings generated from the reflection registry.
+5. **Audio v2:** port the DokuQuest synth and buses; miniaudio + Steam Audio (HRTF, occlusion).
+6. **Networking framework:**
+   - ENet behind a `Transport` interface, with netcode tokens for public servers.
+   - Snapshot replication with delta compression, prediction and reconciliation, lag compensation.
+   - Interest grid (Albion-style).
+
+**Phase C: genre packs.** Each is a module plus sample scenes, and each lists its own deliverables.
+- **C1 Driving:**
+  - Heightfield terrain (CDLOD/clipmap renderer + Jolt HeightFieldShape tiles).
+  - Spline road generator with terrain-corridor carving.
+  - Car-part/damage system; Pacejka-lite tyre callback.
+  - Weather (snow cover, blizzard, whiteout fog), survival stats, trailers, physical cargo.
+- **C2 BattleSpades:**
+  - Block-world grids with 1 m cells, a VXL importer, falling-chunk detection to dynamic grids.
+  - Server-authoritative FPS netcode with lag compensation; weapons/tools module.
+- **C3 2D:** sprite batcher, tile chunks (2D voxel world), Box2D v3 world type, 2D lights (flood fill → radiance cascades).
+- **C4 RPG:**
+  - SRD 5.2 rules tables, dice and effect system, action pipeline with turn-based/RTwP schedulers.
+  - inkcpp dialogue; quests and world-state blackboard.
+  - Grid/hex tactics; dungeon generator (BSP + cyclic + WFC).
+
+**Phase D: open worlds and online.**
+1. **World streaming:** cells, streaming sources, OFPA-style per-cell files, HLOD bakes, impostors.
+2. **Placement graph:** CPU first, then compute; grass per tile; foliage; the road and POI layers.
+3. **MMO stack:**
+   - Headless zone servers; login/gateway (own, or Nakama, Apache-2.0); PostgreSQL write-behind persistence; chat service.
+   - Layering and instances; optional 600 ms tick scheduler.
+   - Crowd rendering: GPU skinning, animation LOD, impostors.
+   - Patcher (DokuQuest updater).
+
+**Phase E: later or as needed.**
+- Vulkan backend (hardware RT, mesh shaders, async compute, DLSS/FSR 3+); DDGI with hardware RT; virtual shadow maps.
+- Visual scripting on the shared node-graph UI; cinematics sequencer.
+- Motion matching; soft-body vehicle damage; XR; web build (Basis/UASTC textures).
+
+**Chosen library per subsystem (summary):**
+
+| Subsystem | Choice | Fallback / later |
+|---|---|---|
+| Jobs | enkiTS (zlib) | own work-stealing pool |
+| Profiling | Tracy (BSD-3) | – |
+| Allocation | mimalloc (MIT) + own arenas | – |
+| ECS (mass entities) | flecs (MIT) | EnTT (MIT) |
+| glTF / FBX / images | fastgltf, ufbx, stb_image | cgltf (export), assimp (odd formats, tools only) |
+| Textures | KTX2 + BCn via bc7enc_rdo / Compressonator | Basis Universal for web and mobile |
+| Meshes | meshoptimizer + MikkTSpace | clusterlod.h when GPU-cluster LOD arrives |
+| 3D physics | Jolt (MIT) | – |
+| 2D physics | Box2D v3 (MIT) | – |
+| Animation | ozz-animation + ACL (MIT) | own motion matching later |
+| Navigation | Recast/Detour (zlib) | – |
+| Audio | miniaudio + Steam Audio (Apache-2.0) | – |
+| Networking | ENet + netcode tokens (BSD-3) | GameNetworkingSockets for Steam relay/P2P |
+| Backend services | own login/chat + PostgreSQL | Nakama (Apache-2.0) |
+| Scripting | Luau (MIT) | QuickJS-ng for legacy JS mods |
+| Player UI | RmlUi (MIT) | Clay for simple layouts |
+| Fonts / text | msdf-atlas-gen, FreeType, HarfBuzz | stb_truetype for tools |
+| Dialogue | ink + inkcpp (MIT) | Yarn Spinner if writers prefer it |
+| Video | pl_mpeg (MIT) | dav1d for AV1 later **(unverified licence/version check needed)** |
+| Compression | zstd + lz4 | – |
+| Platform | SDL2 now → SDL3 (zlib) | – |
+| Editor graphs | imgui-node-editor (MIT) | imnodes |
+| Rendering API | OpenGL 4.6 behind an RHI | Vulkan backend (Phase E) |
