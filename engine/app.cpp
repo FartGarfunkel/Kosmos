@@ -4,6 +4,7 @@
 #include "audio.h"
 #include "net.h"
 #include "physics_components.h"
+#include "graphics.h"
 
 #include <SDL.h>
 #include <glad/gl.h>
@@ -131,6 +132,7 @@ bool Engine::init(int argc, char** argv) {
   registerAudioComponents();   // audio.h: the device and mixer, audio components, audio.* commands, the Audio panel
   registerNetComponents();     // net.h: sessions, replication, the Network panel
   registerPhysicsComponents();
+  registerGraphicsComponents();   // MeshRenderer, Light, Animator, model./light./anim. commands, Rendering panel
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));
@@ -782,6 +784,7 @@ bool Engine::raycastWorld(dvec3 o, dvec3 dir, double maxDist, dvec3& hit, dvec3&
         if (d < best) best = d, hit = xf.toWorld(h), normal = xf.rot * glm::normalize(dvec3(before - c)), entity = id, any = true;
       }
     }
+    if (raycastModel(*e, xf, o, dir, best, hit, normal)) entity = id, any = true;   // MeshRenderer bounds
     if (RigidBody* rb = e->get<RigidBody>()) {   // bounding sphere
       double r = glm::length(rb->size);
       dvec3 oc = o - xf.pos;

@@ -1389,6 +1389,9 @@ void editorFrame() {
   } else {
     sc.lodViewers = {en.editorCam.pos};
     sc.update(en.dt);
+    camFromFrame();   // the planet just moved (it orbits at hundreds of m/s): ride along before drawing
+    lastPos = en.editorCam.pos;
+    lastRot = en.editorCam.rot;
   }
   drawOverlays();
   FrameScene fs;

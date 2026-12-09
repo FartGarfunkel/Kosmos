@@ -3,6 +3,7 @@
 #include "app.h"
 #include "audio.h"
 #include "core.h"
+#include "graphics.h"
 #include "physics.h"
 #include "physics_components.h"
 #include "planet.h"

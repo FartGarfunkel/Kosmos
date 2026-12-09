@@ -9,8 +9,9 @@
 | FastNoiseLite | master, 2026-12-09 | MIT | terrain noise |
 | GLM | 1.0.1 | MIT | maths |
 | nlohmann/json | 3.11.3 | MIT | JSON everywhere |
-| stb (image, image_write, truetype, perlin) | master | MIT / public domain | PNG screenshots |
+| stb (image, image_write, truetype, perlin, vorbis) | master | MIT / public domain | PNG screenshots, texture decoding |
 | stb_vorbis | 1.22 (from DokuQuest) | MIT / public domain | Ogg Vorbis decoding (compiled into miniaudio, `miniaudio/miniaudio_impl.c`) |
+| cgltf | 1.15 | MIT | glTF 2.0 model loading (engine/assets.cpp) |
 | ENet | 1.3.18 | MIT | multiplayer transport (`engine/net*.cpp`) |
 | miniupnpc | 2.3.5 (tag miniupnpc_2_3_5, github.com/miniupnp/miniupnp; library sources only) | BSD-3-Clause | UPnP port mapping for hosts |
 | miniz | 3.0.2 | MIT | compression (saves, net) |

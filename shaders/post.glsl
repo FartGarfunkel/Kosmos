@@ -22,6 +22,7 @@ uniform mat3 uCamRot;
 uniform vec2 uTan;       // tan(fov/2) * aspect, tan(fov/2)
 uniform float uNear;
 uniform float uExposure;
+uniform int uHdrOut;     // 1: write HDR and stop (bloom, exposure, tonemap and FXAA follow in tonemap.glsl/fxaa.glsl)
 uniform int uStars;
 uniform int uAtmos;
 uniform float uTime;
@@ -228,6 +229,7 @@ void main() {
       atmosphere(i, C, FLAT_R, FLAT_R + uPlanetB[i].x, ro, rd, min(sceneT, 2.0e6), col);
     } else atmosphere(i, uPlanet[i].xyz, uPlanet[i].w, uPlanetB[i].x, ro, rd, sceneT, col);
   }
+  if (uHdrOut != 0) { outColor = vec4(col, 1.0); return; }
   col *= uExposure;
   col = acesTonemap(col);
   col = pow(col, vec3(1.0 / 2.2));

@@ -1,11 +1,11 @@
 // render.cpp: OpenGL 4.5 renderer. See render.h.
 #include "render.h"
 
-#include <glad/gl.h>
-
 #include <algorithm>
 
+#include "assets.h"
 #include "planet.h"
+#include "render_impl.h"
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb_image_write.h>
 
@@ -30,6 +30,7 @@ void ViewTarget::destroy() {
   GLuint t[3] = {color, depth, outTex};
   glDeleteTextures(3, t);
   fbo = outFbo = color = depth = outTex = 0;
+  postDestroy(*this);
   size = ivec2(0);
 }
 void ViewTarget::resize(ivec2 s) {
@@ -56,31 +57,10 @@ void ViewTarget::resize(ivec2 s) {
   glTextureParameteri(outTex, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
   glCreateFramebuffers(1, &outFbo);
   glNamedFramebufferTexture(outFbo, GL_COLOR_ATTACHMENT0, outTex, 0);
+  postResize(*this);
 }
 
 // ---- shaders --------------------------------------------------------------------------------------------------------
-struct Shader {
-  std::string name;
-  GLuint prog = 0;
-  std::unordered_map<std::string, GLint> locs;
-  std::vector<std::string> files;
-  std::vector<i64> mtimes;
-  GLint loc(const char* n) {
-    auto it = locs.find(n);
-    if (it != locs.end()) return it->second;
-    GLint l = glGetUniformLocation(prog, n);
-    locs[n] = l;
-    return l;
-  }
-  void set(const char* n, float v) { glProgramUniform1f(prog, loc(n), v); }
-  void set(const char* n, int v) { glProgramUniform1i(prog, loc(n), v); }
-  void set(const char* n, vec2 v) { glProgramUniform2fv(prog, loc(n), 1, &v.x); }
-  void set(const char* n, vec3 v) { glProgramUniform3fv(prog, loc(n), 1, &v.x); }
-  void set(const char* n, vec4 v) { glProgramUniform4fv(prog, loc(n), 1, &v.x); }
-  void set(const char* n, const mat3& m) { glProgramUniformMatrix3fv(prog, loc(n), 1, GL_FALSE, &m[0][0]); }
-  void set(const char* n, const mat4& m) { glProgramUniformMatrix4fv(prog, loc(n), 1, GL_FALSE, &m[0][0]); }
-};
-
 static bool loadSource(const std::string& file, std::string& out, std::vector<std::string>& deps, int depth) {
   std::string src;
   if (depth > 8 || !readFile(file, src)) return false;
@@ -100,7 +80,8 @@ static bool loadSource(const std::string& file, std::string& out, std::vector<st
   return true;
 }
 
-static bool compileShader(Shader& sh, std::string& log) {
+// one file, every stage (#ifdef VERTEX/GEOMETRY/FRAGMENT, or COMPUTE alone); sh.defs picks a variant
+bool compileShader(Shader& sh, std::string& log) {
   std::string src;
   std::vector<std::string> deps;
   if (!loadSource(paths::shader(sh.name + ".glsl"), src, deps, 0)) {
@@ -108,10 +89,14 @@ static bool compileShader(Shader& sh, std::string& log) {
     return false;
   }
   bool geom = src.find("#ifdef GEOMETRY") != std::string::npos;
+  bool compute = src.find("#ifdef COMPUTE") != std::string::npos;
+  std::string label = sh.name + (sh.defs.empty() ? "" : ":" + sh.defs);
+  std::string defs;
+  for (auto& w : splitWords(sh.defs)) defs += "#define " + w + "\n";
   std::vector<GLuint> stages;
   bool ok = true;
   auto stage = [&](GLenum type, const char* def) {
-    std::string full = std::string("#version 450 core\n#define ") + def + "\n" + src;
+    std::string full = std::string("#version 450 core\n#define ") + def + "\n" + defs + src;
     GLuint s = glCreateShader(type);
     const char* p = full.c_str();
     glShaderSource(s, 1, &p, nullptr);
@@ -121,14 +106,17 @@ static bool compileShader(Shader& sh, std::string& log) {
     if (!good) {
       char buf[4096];
       glGetShaderInfoLog(s, sizeof buf, nullptr, buf);
-      log += "shader " + sh.name + " (" + def + "):\n" + buf;
+      log += "shader " + label + " (" + def + "):\n" + buf;
       ok = false;
     }
     stages.push_back(s);
   };
-  stage(GL_VERTEX_SHADER, "VERTEX");
-  if (geom) stage(GL_GEOMETRY_SHADER, "GEOMETRY");
-  stage(GL_FRAGMENT_SHADER, "FRAGMENT");
+  if (compute) stage(GL_COMPUTE_SHADER, "COMPUTE");
+  else {
+    stage(GL_VERTEX_SHADER, "VERTEX");
+    if (geom) stage(GL_GEOMETRY_SHADER, "GEOMETRY");
+    stage(GL_FRAGMENT_SHADER, "FRAGMENT");
+  }
   GLuint prog = 0;
   if (ok) {
     prog = glCreateProgram();
@@ -139,7 +127,7 @@ static bool compileShader(Shader& sh, std::string& log) {
     if (!good) {
       char buf[4096];
       glGetProgramInfoLog(prog, sizeof buf, nullptr, buf);
-      log += "shader " + sh.name + " link:\n" + buf;
+      log += "shader " + label + " link:\n" + buf;
       glDeleteProgram(prog);
       prog = 0;
       ok = false;
@@ -157,36 +145,6 @@ static bool compileShader(Shader& sh, std::string& log) {
 }
 
 // ---- meshes ---------------------------------------------------------------------------------------------------------
-struct GpuMesh {
-  GLuint vbo = 0, ibo = 0;
-  u32 count = 0, solid = 0;
-  size_t bytes = 0;
-  bool live = false;
-};
-
-struct DLine {
-  dvec3 a, b;
-  vec4 c;
-};
-struct LineVert {
-  vec3 p;
-  vec4 c;
-};
-
-struct Renderer::Impl {
-  std::vector<GpuMesh> meshes{1};
-  std::vector<u32> freeSlots;
-  GLuint vao = 0, lineVao = 0, lineVbo = 0, emptyVao = 0, matUbo = 0;
-  size_t lineCap = 0;
-  u64 matVersion = 0;
-  Shader voxel{"voxel"}, lines{"lines"}, post{"post"};
-  std::vector<DLine> dlines;
-  double nextPoll = 0;
-  GLuint query[2] = {0, 0};
-  int qi = 0;
-  bool qpending[2] = {false, false};
-};
-
 static void uploadMaterials(Renderer::Impl& I) {
   auto& M = materials();
   struct { vec4 c[64], c2[64], p[64]; } ub{};
@@ -268,16 +226,23 @@ bool Renderer::init() {
   glCreateVertexArrays(1, &I.emptyVao);
   glCreateBuffers(1, &I.matUbo);
   glNamedBufferStorage(I.matUbo, sizeof(vec4) * 64 * 3, nullptr, GL_DYNAMIC_STORAGE_BIT);
-  glCreateQueries(GL_TIME_ELAPSED, 2, I.query);
+  for (auto& s : I.stamps) glCreateQueries(GL_TIME_ELAPSED, 3, s);
+  pbrInit(I);
+  postInit(I);
   reloadShaders();
   unitBox_ = createMesh(boxMesh());
   unitSphere_ = createMesh(sphereMesh());
-  return I.voxel.prog && I.post.prog && I.lines.prog;
+  bool ok = true;
+  for (Shader* s : I.shaders()) ok &= s->prog != 0;
+  return ok;
 }
 
 void Renderer::shutdown() {
   if (!impl_) return;
   for (size_t i = 1; i < impl_->meshes.size(); i++) destroyMesh((u32)i);
+  pbrShutdown(*impl_);
+  postShutdown(*impl_);
+  assets().shutdown();   // models and textures still referenced by the scene must not touch GL after this
   delete impl_;
   impl_ = nullptr;
 }
@@ -287,10 +252,11 @@ void Renderer::reloadShaders() {
   auto& I = *impl_;
   std::string log;
   int ok = 0;
-  for (Shader* s : {&I.voxel, &I.lines, &I.post}) ok += compileShader(*s, log);
+  auto all = I.shaders();
+  for (Shader* s : all) ok += compileShader(*s, log);
   shaderLog_ = log;
   if (!log.empty()) KERR("%s", log.c_str());
-  KLOG("shaders: %d/3 compiled", ok);
+  KLOG("shaders: %d/%d compiled", ok, (int)all.size());
 }
 
 void Renderer::pollShaderChanges() {
@@ -299,13 +265,13 @@ void Renderer::pollShaderChanges() {
   double t = nowSeconds();
   if (t < I.nextPoll) return;
   I.nextPoll = t + 0.3;
-  for (Shader* s : {&I.voxel, &I.lines, &I.post})
+  for (Shader* s : I.shaders())
     for (size_t i = 0; i < s->files.size(); i++)
       if (fileMTime(s->files[i]) != s->mtimes[i]) {
         std::string log;
         bool ok = compileShader(*s, log);
         shaderLog_ = log;
-        if (ok) KLOG("shader %s reloaded", s->name.c_str());
+        if (ok) KLOG("shader %s%s%s reloaded", s->name.c_str(), s->defs.empty() ? "" : ":", s->defs.c_str());
         else KERR("%s", log.c_str());
         break;
       }
@@ -329,6 +295,7 @@ u32 Renderer::createMesh(const MeshData& m) {
   glNamedBufferStorage(g.ibo, m.indices.size() * 4, m.indices.data(), 0);
   g.count = (u32)m.indices.size();
   g.solid = m.solidIndexCount ? m.solidIndexCount : g.count;
+  g.bmin = m.bmin, g.bmax = m.bmax;
   g.bytes = m.verts.size() * sizeof(VoxelVertex) + m.indices.size() * 4;
   g.live = true;
   meshBytes_ += g.bytes;
@@ -376,52 +343,50 @@ void Renderer::endFrame() {
 }
 
 // ---- rendering ------------------------------------------------------------------------------------------------------
-struct Frustum {
-  vec4 pl[6];
-  void from(const mat4& m) {
-    for (int i = 0; i < 4; i++) {
-      pl[0][i] = m[i][3] + m[i][0];
-      pl[1][i] = m[i][3] - m[i][0];
-      pl[2][i] = m[i][3] + m[i][1];
-      pl[3][i] = m[i][3] - m[i][1];
-      pl[4][i] = m[i][3] - m[i][2];   // reversed-Z near plane (z <= w)
-      pl[5][i] = m[i][2];             // far: z >= 0 (infinite, never culls much)
-    }
-    for (auto& p : pl) p /= glm::length(vec3(p));
-  }
-  bool sphere(vec3 c, float r) const {
-    for (int i = 0; i < 5; i++)
-      if (glm::dot(vec3(pl[i]), c) + pl[i].w < -r) return false;
-    return true;
-  }
-};
-
 void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, const RenderSettings& rs) {
   if (!impl_) return;
   auto& I = *impl_;
   if (materials().version() != I.matVersion) uploadMaterials(I);
-  double lastGpu = stats.gpuMs;
+  RenderStats last = stats;
   stats = RenderStats{};
-  stats.gpuMs = lastGpu;
-  // GPU time of the previous use of this query
-  int q = I.qi;
-  I.qi ^= 1;
-  if (I.qpending[q]) {
-    GLuint64 ns = 0;
+  stats.gpuMs = last.gpuMs, stats.shadowMs = last.shadowMs, stats.opaqueMs = last.opaqueMs, stats.postMs = last.postMs;
+  stats.exposure = last.exposure;
+  // GPU time per stage (shadows + light culling, scene, post): elapsed-time queries one after another, read back
+  // 4 renders later (never stalls). Their sum is the view's GPU time.
+  int sf = I.stampFrame;
+  I.stampFrame = (sf + 1) % 4;
+  if (I.stampPending[sf]) {
     GLint avail = 0;
-    glGetQueryObjectiv(I.query[q], GL_QUERY_RESULT_AVAILABLE, &avail);
+    glGetQueryObjectiv(I.stamps[sf][2], GL_QUERY_RESULT_AVAILABLE, &avail);
     if (avail) {
-      glGetQueryObjectui64v(I.query[q], GL_QUERY_RESULT, &ns);
-      stats.gpuMs = ns / 1e6;
-      I.qpending[q] = false;
+      GLuint64 t[3];
+      for (int k = 0; k < 3; k++) glGetQueryObjectui64v(I.stamps[sf][k], GL_QUERY_RESULT, &t[k]);
+      stats.shadowMs = t[0] / 1e6, stats.opaqueMs = t[1] / 1e6, stats.postMs = t[2] / 1e6;
+      stats.gpuMs = stats.shadowMs + stats.opaqueMs + stats.postMs;
+      I.stampPending[sf] = false;
     }
   }
-  if (!I.qpending[q]) glBeginQuery(GL_TIME_ELAPSED, I.query[q]);
+  bool stamping = !I.stampPending[sf];
+  auto stage = [&](int k) {   // end stage k-1, begin stage k (3 = done)
+    if (!stamping) return;
+    if (k > 0) glEndQuery(GL_TIME_ELAPSED);
+    if (k < 3) glBeginQuery(GL_TIME_ELAPSED, I.stamps[sf][k]);
+  };
+  stage(0);
+  double cpu0 = nowSeconds();
 
   float aspect = vt.size.x / float(std::max(vt.size.y, 1));
   mat4 P = cam.proj(aspect), V = cam.view(), VP = P * V;
-  Frustum fr;
-  fr.from(VP);
+  FrameCtx f;
+  f.cam = &cam, f.sc = &sc, f.rs = &rs, f.vt = &vt;
+  f.aspect = aspect, f.P = P, f.V = V, f.VP = VP;
+  f.fr.from(VP);
+  Frustum& fr = f.fr;
+  pbrPrepare(I, f, stats);   // the sun, lights -> clusters, model instances
+  double cpu1 = nowSeconds();
+  pbrShadows(I, f, stats);   // sun cascades
+  stats.cpuPrepMs = (cpu1 - cpu0) * 1000, stats.cpuShadowMs = (nowSeconds() - cpu1) * 1000;
+  stage(1);
   glBindFramebuffer(GL_FRAMEBUFFER, vt.fbo);
   glViewport(0, 0, vt.size.x, vt.size.y);
   float clearC[4] = {0, 0, 0, 1}, clearD = 0.0f;
@@ -434,12 +399,13 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   glDisable(GL_BLEND);
   if (rs.wireframe) glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
 
-  const StarDraw* sun = sc.stars.empty() ? nullptr : &sc.stars[0];
+  const StarDraw* sun = f.hasSun ? &f.sunStar : nullptr;
   vec3 sunCol = sun ? sun->color * sun->intensity : vec3(0);
   Shader& S = I.voxel;
   glUseProgram(S.prog);
   glBindVertexArray(I.vao);
   glBindBufferBase(GL_UNIFORM_BUFFER, 0, I.matUbo);
+  pbrBindFrame(I);   // shadows + clustered lights for every lit shader
   S.set("uViewProj", VP);
   S.set("uSunColor", sunCol * 0.05f);
   S.set("uAmbient", rs.ambient);
@@ -523,6 +489,8 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
     S.set("uSelected", md.entity && md.entity == sc.selected ? 1.0f : 0.0f);
     drawMesh(md.mesh, false);
   }
+  pbrDrawModels(I, f, stats, false);   // glTF models, opaque and alpha-tested
+  pbrDrawModels(I, f, stats, true);    // then alpha-blended, far to near
   if (rs.wireframe) glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 
   // debug lines
@@ -553,8 +521,9 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
     glDisable(GL_BLEND);
   }
 
-  // post: sky, oceans, atmospheres, tonemap -> outTex
-  glBindFramebuffer(GL_FRAMEBUFFER, vt.outFbo);
+  stage(2);
+  // post: sky, oceans, atmospheres -> hdrTex; then bloom, eye adaptation, tonemap, FXAA -> outTex (render_post.cpp)
+  glBindFramebuffer(GL_FRAMEBUFFER, vt.hdrFbo);
   glDisable(GL_DEPTH_TEST);
   glDisable(GL_CULL_FACE);
   Shader& Pp = I.post;
@@ -566,6 +535,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   Pp.set("uTan", vec2(th * aspect, th));
   Pp.set("uNear", cam.nearZ);
   Pp.set("uExposure", rs.exposure);
+  Pp.set("uHdrOut", 1);
   Pp.set("uStars", rs.stars ? 1 : 0);
   Pp.set("uAtmos", rs.atmosphere ? 1 : 0);
   Pp.set("uTime", (float)std::fmod(sc.time, 10000.0));
@@ -604,10 +574,45 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   }
   glBindVertexArray(I.emptyVao);
   glDrawArrays(GL_TRIANGLES, 0, 3);
+  postRun(I, f, stats);
+  stage(3);
+  stats.cpuMs = (nowSeconds() - cpu0) * 1000;
+  if (stamping) I.stampPending[sf] = true;
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  if (!I.qpending[q]) {
-    glEndQuery(GL_TIME_ELAPSED);
-    I.qpending[q] = true;
+}
+
+// terrain chunks into one shadow map (a sun cascade or a spot light). Positions chunks exactly like the terrain loop
+// in render() (keep the two in step); the chunk set is collected once per view and reused by every shadow map.
+void drawTerrainShadows(Renderer::Impl& I, FrameCtx& f, const mat4& lightVP, RenderStats& st, const std::function<bool(vec3, float)>& keep) {
+  const Camera& cam = *f.cam;
+  if (!f.chunksCollected) {
+    std::vector<TerrainDraw> td;
+    for (auto& pd : f.sc->planets) {
+      if (!pd.terrain) continue;
+      td.clear();
+      pd.terrain->collect(td);
+      for (auto& t : td) f.shadowChunks.push_back({&pd, t});
+    }
+    f.chunksCollected = true;
+  }
+  Shader& S = I.voxelShadow;
+  S.set("uLightVP", lightVP);
+  glBindVertexArray(I.vao);
+  for (auto& [pp, t] : f.shadowChunks) {
+    const PlanetDraw& pd = *pp;
+    mat3 R = mat3(glm::mat3_cast(pd.terrainRot));
+    dvec3 originW = pd.terrainPos + pd.terrainRot * t.origin - cam.pos;
+    mat4 M = mat4(R);
+    M[3] = vec4(vec3(originW), 1.0f);
+    vec3 bc = vec3(M * vec4((t.bmin + t.bmax) * 0.5f, 1.0f));
+    float br = glm::length(t.bmax - t.bmin) * 0.5f;
+    if (!t.mesh || t.mesh >= I.meshes.size() || !keep(bc, br)) continue;
+    GpuMesh& g = I.meshes[t.mesh];
+    S.set("uModel", M);
+    glVertexArrayVertexBuffer(I.vao, 0, g.vbo, 0, sizeof(VoxelVertex));
+    glVertexArrayElementBuffer(I.vao, g.ibo);
+    glDrawElements(GL_TRIANGLES, g.solid, GL_UNSIGNED_INT, nullptr);
+    st.shadowDraws++;
   }
 }
 

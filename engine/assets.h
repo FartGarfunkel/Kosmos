@@ -1,0 +1,156 @@
+// assets.h: textures and models loaded from files, cached by path, shared, loaded in the background, hot-reloaded.
+//  - assets().texture(path, srgb) / assets().model(path) return a shared handle at once; the file is parsed and
+//    decoded on the job system and uploaded on the main thread (state goes Loading -> Ready or Failed). A handle that
+//    is not ready yet simply does not draw (textures fall back to white / flat normal), so nothing ever waits.
+//  - Models are glTF 2.0 (.gltf + .bin + images, or .glb): meshes with normals, tangents (generated when missing),
+//    UV0, joints/weights; PBR metallic-roughness materials; the node hierarchy; skins; animation clips.
+//  - Hot reload: when a file (or any file a model pulled in) changes on disk it is loaded again and swapped into the
+//    SAME handle (version bumps), so every MeshRenderer using it updates without being touched.
+// Paths are relative to paths::root() (absolute paths work too).
+#pragma once
+#include "core.h"
+
+namespace kosmos {
+
+enum class AssetState : u8 { Loading, Ready, Failed };
+
+struct Texture {
+  std::string path;                  // file, or "model.glb#image3" for an image embedded in a model
+  u32 id = 0;                        // GL texture, 0 until uploaded
+  ivec2 size{0};
+  bool srgb = false;                 // colour data (base colour, emissive) vs linear data (normals, roughness...)
+  std::atomic<AssetState> state{AssetState::Loading};
+  size_t bytes = 0;
+  ~Texture();
+};
+using TextureRef = std::shared_ptr<Texture>;
+
+enum class AlphaMode : u8 { Opaque, Mask, Blend };
+struct PbrMaterial {
+  std::string name;
+  vec4 baseColor{1};
+  float metallic = 1, roughness = 1;
+  vec3 emissive{0};                  // already multiplied by KHR_materials_emissive_strength
+  float normalScale = 1, occlusionStrength = 1;
+  float alphaCutoff = 0.5f;
+  AlphaMode alpha = AlphaMode::Opaque;
+  bool doubleSided = false;
+  bool unlit = false;                // KHR_materials_unlit
+  TextureRef baseTex, mrTex, normalTex, occlusionTex, emissiveTex;
+};
+
+// one interleaved vertex for every model (44 bytes): packed normal/tangent keep big scenes small
+struct ModelVertex {
+  vec3 pos;
+  u32 normal;      // GL_INT_2_10_10_10_REV, w = 0
+  u32 tangent;     // GL_INT_2_10_10_10_REV, w = handedness (+1/-1)
+  vec2 uv;
+  u16 joints[4];
+  u16 weights[4];  // unorm16
+};
+static_assert(sizeof(ModelVertex) == 44);
+
+struct Primitive {
+  u32 firstIndex = 0, indexCount = 0;
+  i32 baseVertex = 0;
+  int material = -1;                 // -1: default material
+  bool skinned = false;
+  vec3 bmin{0}, bmax{0};             // mesh space
+};
+struct ModelMesh {
+  std::string name;
+  std::vector<Primitive> prims;
+};
+struct ModelNode {
+  std::string name;
+  int parent = -1;
+  std::vector<int> children;
+  int mesh = -1, skin = -1;
+  vec3 t{0};                         // rest pose (local)
+  quat r{1, 0, 0, 0};
+  vec3 s{1};
+  mat4 global{1};                    // rest pose, model space
+};
+struct Skin {
+  std::string name;
+  std::vector<int> joints;           // node indices
+  std::vector<mat4> inverseBind;
+};
+enum class AnimPath : u8 { Translation, Rotation, Scale };
+enum class Interp : u8 { Linear, Step, Cubic };
+struct AnimChannel {
+  int node = 0;
+  AnimPath path = AnimPath::Translation;
+  Interp interp = Interp::Linear;
+  std::vector<float> times;
+  std::vector<vec4> values;          // cubic: 3 per key (in-tangent, value, out-tangent); rotations are x,y,z,w
+};
+struct AnimClip {
+  std::string name;
+  float duration = 0;
+  std::vector<AnimChannel> channels;
+};
+
+struct Model {
+  std::string path;                  // as asked for (cache key)
+  std::atomic<AssetState> state{AssetState::Loading};
+  std::string error;
+  u64 version = 0;                   // bumps on every (re)load: poses and caches rebuild
+  u32 vbo = 0, ibo = 0;              // GL buffers: every primitive lives in these two
+  std::vector<ModelMesh> meshes;
+  std::vector<PbrMaterial> materials;
+  std::vector<ModelNode> nodes;
+  std::vector<int> drawNodes;        // nodes with a mesh
+  std::vector<Skin> skins;
+  std::vector<int> skinOffset;       // first joint of each skin in a joint-matrix array
+  int jointCount = 0;
+  std::vector<mat4> restJoints;      // joint matrices in the rest pose
+  std::vector<AnimClip> clips;
+  vec3 bmin{0}, bmax{0};             // rest pose bounds, model space (skinned models are padded)
+  bool skinned = false;
+  size_t gpuBytes = 0;
+  u32 vertexCount = 0, triangleCount = 0;
+  std::vector<std::string> files;    // every file this model read (hot reload watches them)
+  std::vector<i64> mtimes;
+  bool ready() const { return state.load() == AssetState::Ready; }
+  int clipIndex(const std::string& name) const;   // -1 if none; "" = the first clip
+  ~Model();
+};
+using ModelRef = std::shared_ptr<Model>;
+
+// ---- animation: local TRS per node, sampled from clips, blended, turned into matrices -------------------------------
+struct Pose {
+  std::vector<vec3> t, s;
+  std::vector<quat> r;
+};
+void restPose(const Model& m, Pose& p);
+void sampleClip(const AnimClip& c, float time, Pose& p);           // writes the nodes the clip animates
+void blendPose(Pose& a, const Pose& b, float w);                    // a = mix(a, b, w)
+// node globals (model space) and every skin's joint matrices (skinOffset layout) for a pose
+void poseMatrices(const Model& m, const Pose& p, std::vector<mat4>& nodes, std::vector<mat4>& joints);
+
+// ---- the cache ------------------------------------------------------------------------------------------------------
+struct AssetStats {
+  int textures = 0, models = 0, loading = 0, failed = 0;
+  size_t gpuBytes = 0;
+};
+class Assets {
+ public:
+  TextureRef texture(const std::string& path, bool srgb);
+  ModelRef model(const std::string& path);
+  std::string resolve(const std::string& path) const;   // relative -> absolute (paths::root())
+  void update();                     // main thread, every frame: hot-reload checks (spread over frames)
+  void reload(const std::string& path = "");            // force: one asset, or everything
+  void shutdown();                   // GL is going away: free everything now, later frees skip GL
+  AssetStats stats() const;
+  std::vector<ModelRef> models() const;
+  float anisotropy = 16.0f;
+  struct Impl;
+  Impl* impl_access();               // internal (assets.cpp)
+ private:
+  Impl* impl_ = nullptr;
+};
+Assets& assets();
+bool assetsGlAlive();                // false after Assets::shutdown (destructors must not call GL)
+
+}  // namespace kosmos

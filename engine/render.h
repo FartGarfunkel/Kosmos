@@ -6,10 +6,15 @@
 // renders one view per player. Sky, sun, stars, oceans and atmospheres are drawn per pixel in the post pass from the
 // depth buffer (analytic spheres: seamless from orbit to the beach). Shaders live in shaders/*.glsl (one file holds
 // all stages, #include allowed) and hot-reload when saved.
+// Models (glTF, assets.h) are drawn instanced with a PBR forward+ shader: point/spot lights are culled into view-space
+// clusters on the GPU, the sun casts 4 stabilised shadow cascades, and the HDR result goes through bloom, eye
+// adaptation, ACES and FXAA (render_pbr.cpp, render_post.cpp).
 #pragma once
 #include "voxel.h"
 
 namespace kosmos {
+
+struct Model;   // assets.h
 
 struct Camera {
   dvec3 pos{0};
@@ -27,6 +32,12 @@ struct ViewTarget {
   ivec2 size{0};
   u32 fbo = 0, color = 0, depth = 0;   // HDR scene
   u32 outFbo = 0, outTex = 0;          // tonemapped result (RGBA8)
+  u32 hdrFbo = 0, hdrTex = 0;          // after sky/ocean/atmosphere (HDR), before bloom and tonemap
+  u32 ldrFbo = 0, ldrTex = 0;          // tonemapped, luma in alpha (FXAA reads it)
+  u32 bloomTex = 0, bloomFbo[8] = {};  // bloom chain (mip i = 1/2^(i+1) size)
+  int bloomLevels = 0;
+  u32 exposureBuf = 0;                 // eye adaptation state (histogram + exposure), per view
+  double exposureTime = 0;
   void resize(ivec2 s);
   void destroy();
 };
@@ -65,29 +76,77 @@ struct MeshDraw {   // a grid or a prop
   vec4 tint{1};
   u64 entity = 0;
 };
+struct ModelDraw {   // one MeshRenderer: draws of the same model are instanced together
+  const Model* model = nullptr;
+  dvec3 pos{0};
+  dquat rot{1, 0, 0, 0};
+  vec3 scale{1};
+  vec4 tint{1};
+  bool castShadows = true;
+  u64 entity = 0;
+  const mat4* nodes = nullptr;    // animated pose: model-space matrix per node (null: rest pose)
+  const mat4* joints = nullptr;   // animated pose: joint matrices, Model::jointCount (null: rest pose)
+};
+enum class LightType : u8 { Directional, Point, Spot };
+struct LightDraw {
+  LightType type = LightType::Point;
+  dvec3 pos{0};
+  vec3 dir{0, 0, -1};             // where it shines (world)
+  vec3 color{1};                  // colour * intensity
+  float range = 10;
+  float innerCos = 0.95f, outerCos = 0.85f;
+  bool castShadows = false;       // a directional light that casts shadows is the sun when there is no star
+  u64 entity = 0;
+};
 struct FrameScene {
   std::vector<PlanetDraw> planets;
   std::vector<StarDraw> stars;   // [0] is the lit sun
   std::vector<MeshDraw> meshes;
+  std::vector<ModelDraw> models;
+  std::vector<LightDraw> lights;
   double time = 0;
   u64 selected = 0;              // entity to outline in the editor
 };
 
 struct RenderSettings {
-  int debugView = 0;             // 0 lit, 1 normals, 2 LOD levels, 3 AO, 4 materials
+  // 0 lit, 1 normals, 2 LOD levels, 3 AO, 4 materials, 5 faces, 6 albedo, 7 metallic/roughness, 8 light count,
+  // 9 shadow cascades
+  int debugView = 0;
   bool wireframe = false;
   bool skirts = true;
   bool atmosphere = true;
   bool stars = true;
-  float exposure = 1.0f;
+  float exposure = 1.0f;         // manual exposure; with auto exposure on, a multiplier on top (compensation)
   float ambient = 0.12f;
   bool showChunkBounds = false;
+  // sun shadows: 4 cascades over shadowDistance
+  bool shadows = true;
+  int shadowRes = 2048;
+  float shadowDistance = 150;    // metres
+  float cascadeSplit = 0.8f;     // 0 even splits .. 1 logarithmic
+  float shadowBias = 1.0f;       // scales the slope and normal-offset bias
+  float shadowSoftness = 1.0f;   // PCF radius in texels
+  int terrainShadowCascades = 4; // terrain chunks cast into the first N cascades (cost)
+  // post
+  bool bloom = true;
+  float bloomStrength = 0.05f;
+  float bloomRadius = 1.0f;
+  bool autoExposure = true;
+  float exposureKey = 0.28f;     // average scene brightness after exposure
+  float exposureMinEV = -2.0f, exposureMaxEV = 2.0f;
+  float adaptSpeed = 1.5f;       // 1/s
+  bool fxaa = true;
 };
 
 struct RenderStats {
   int drawCalls = 0, chunksDrawn = 0, chunksCulled = 0;
   size_t triangles = 0;
   double gpuMs = 0;
+  int models = 0, modelsDrawn = 0, modelsCulled = 0, modelBatches = 0;   // instances / instanced draw calls
+  int lights = 0, lightsVisible = 0, shadowDraws = 0, spotShadows = 0;
+  double shadowMs = 0, opaqueMs = 0, postMs = 0;                         // GPU time per stage
+  double cpuMs = 0, cpuPrepMs = 0, cpuShadowMs = 0;                      // CPU time to submit the view
+  float exposure = 1;                                                    // what eye adaptation chose
 };
 
 class Renderer {
