@@ -2,6 +2,7 @@
 // engine commands.
 #include "app.h"
 #include "audio.h"
+#include "net.h"
 
 #include <SDL.h>
 #include <glad/gl.h>
@@ -96,33 +97,38 @@ bool Engine::init(int argc, char** argv) {
   int hw = (int)std::thread::hardware_concurrency();
   jobs().start(std::max(2, hw - 3));
 
-  std::string size = argValue(argc, argv, "--size", "1600x900");
-  int w = 1600, h = 900;
-  sscanf(size.c_str(), "%dx%d", &w, &h);
-  if (!window.open("Kosmos", w, h, argFlag(argc, argv, "--hidden"))) return false;
-  window.setVsync(settings().value("vsync", true));
+  server = argFlag(argc, argv, "--server");
+  if (!server) {   // (a dedicated server has no window, GPU or UI)
+    std::string size = argValue(argc, argv, "--size", "1600x900");
+    int w = 1600, h = 900;
+    sscanf(size.c_str(), "%dx%d", &w, &h);
+    if (!window.open("Kosmos", w, h, argFlag(argc, argv, "--hidden"))) return false;
+    window.setVsync(settings().value("vsync", true));
 
-  IMGUI_CHECKVERSION();
-  ImGui::CreateContext();
-  ImGuiIO& io = ImGui::GetIO();
-  io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
-  impl->imguiIni = paths::userFile("imgui.ini");
-  io.IniFilename = impl->imguiIni.c_str();
-  loadFonts(*this);
-  applyTheme();
-  ImGui_ImplSDL2_InitForOpenGL(window.sdl(), window.glContext());
-  ImGui_ImplOpenGL3_Init("#version 450 core");
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+    impl->imguiIni = paths::userFile("imgui.ini");
+    io.IniFilename = impl->imguiIni.c_str();
+    loadFonts(*this);
+    applyTheme();
+    ImGui_ImplSDL2_InitForOpenGL(window.sdl(), window.glContext());
+    ImGui_ImplOpenGL3_Init("#version 450 core");
+  }
 
   materials().load();
   impl->watcher.watch(paths::data("materials.json"), [] { materials().load(); });
   actions().load();
   impl->watcher.watch(paths::data("input.json"), [] { actions().load(); });
   if (!paths::project().empty()) impl->watcher.watch(paths::projectFile("data/input.json"), [] { actions().load(); });
-  if (!renderer().init()) KERR("renderer: some shaders failed (see the console); fix and save, they hot-reload");
+  if (!server && !renderer().init()) KERR("renderer: some shaders failed (see the console); fix and save, they hot-reload");
   physics().init();
   registerBuiltinComponents();
   registerBuiltinBehaviours();
+  if (server) setenv("KOSMOS_AUDIO", "off", 1);   // a dedicated server plays no sound
   registerAudioComponents();   // audio.h: the device and mixer, audio components, audio.* commands, the Audio panel
+  registerNetComponents();     // net.h: sessions, replication, the Network panel
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));
@@ -149,9 +155,10 @@ bool Engine::init(int argc, char** argv) {
   }
   editorInit();
   loadGameModule();
-  if (!argFlag(argc, argv, "--no-live")) liveStart(atoi(argValue(argc, argv, "--live-port", "7878").c_str()));
+  if (!argFlag(argc, argv, "--no-live")) liveStart(atoi(argValue(argc, argv, "--live-port", server ? "7870" : "7878").c_str()));
 
   spawnPlanet = (u32)atoi(argValue(argc, argv, "--focus", "0").c_str());
+  if (server) return true;
   if (argFlag(argc, argv, "--game")) {   // the game alone (Run in window, or an exported game)
     std::string wn = argValue(argc, argv, "--world");
     if (!wn.empty()) newWorld(wn, std::stoull(argValue(argc, argv, "--seed", "0")));
@@ -172,15 +179,19 @@ void Engine::shutdown() {
   if (impl->unload) impl->unload(this);
   editorShutdown();
   scene.clear();
-  for (auto& p : players) p.view.destroy();
-  editorView.destroy();
+  if (!server) {
+    for (auto& p : players) p.view.destroy();
+    editorView.destroy();
+  }
   physics().shutdown();
   jobs().stop();
-  renderer().shutdown();
-  ImGui_ImplOpenGL3_Shutdown();
-  ImGui_ImplSDL2_Shutdown();
-  ImGui::DestroyContext();
-  window.close();
+  if (!server) {
+    renderer().shutdown();
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplSDL2_Shutdown();
+    ImGui::DestroyContext();
+    window.close();
+  }
   saveSettings();
 }
 
@@ -306,6 +317,11 @@ int Engine::run(int argc, char** argv) {
     liveStop();
     jobs().stop();
     return 1;
+  }
+  if (server) {   // net_server.cpp: fixed tick, console on stdin
+    int rc = runServer();
+    shutdown();
+    return rc;
   }
   double last = nowSeconds();
   while (!quit) {
@@ -511,7 +527,7 @@ void Engine::updatePlay(double dtp) {
   std::sort(ids.begin(), ids.end());
   for (u32 id : ids) {
     Entity* e = scene.get(id);
-    if (!e || !e->enabled) continue;
+    if (!e || !e->enabled || (simulates && !simulates(*e))) continue;
     Script* s = e->get<Script>();
     const Behaviour* b = findBehaviour(s->behaviour);
     if (!b) continue;
@@ -525,6 +541,11 @@ void Engine::updatePlay(double dtp) {
   // bodies back to entities; physics viewers (terrain colliders follow them)
   scene.physicsViewers.clear();
   Terrain* frameT = frameE ? frameE->get<Terrain>() : nullptr;
+  std::erase_if(impl->chars, [this](auto& kv) {   // characters whose entity is gone (deleted, a player who left)
+    if (scene.get(kv.first)) return false;
+    physics().destroyCharacter(kv.second);
+    return true;
+  });
   for (auto& [id, c] : impl->chars) {
     // safety net: a character more than half a metre inside solid ground (it tunnelled, or the ground's colliders
     // were not built yet while it fell fast) is lifted back onto the surface instead of falling to the core
@@ -894,6 +915,21 @@ void Engine::frameOnce() {
     if (!smokeShot.empty()) requestScreenshot(smokeShot, -2);
   }
   if (smokeFrames > 0 && (int)frame >= smokeFrames + 1) quit = true;
+}
+
+// one step of the world without input or drawing: the dedicated server calls this at its fixed tick
+void Engine::tick(double dtp) {
+  dt = dtp;
+  impl->watcher.poll();
+  if (time - impl->lastModuleCheck > 0.5) {   // the game module was rebuilt: swap it in
+    impl->lastModuleCheck = time;
+    if (impl->game.loaded() && impl->game.changedOnDisk() && !building) reloadGameModule();
+  }
+  jobs().pumpMain();
+  livePump();
+  scene.update(paused ? 0 : dtp);
+  if (playing()) updatePlay(dtp);
+  for (auto& [m, fn] : impl->updates) fn(dtp);
 }
 
 // ---- game UI (HUD + pause menu) -------------------------------------------------------------------------------------

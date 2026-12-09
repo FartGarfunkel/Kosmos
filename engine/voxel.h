@@ -122,6 +122,7 @@ class VoxelGrid {
   bool raycast(vec3 origin, vec3 dir, float maxDist, ivec3& hit, ivec3& before) const;
   json toJson() const;              // run-length encoded
   void fromJson(const json& j);
+  std::shared_ptr<std::vector<std::pair<ivec3, u8>>> journal;   // when set, set() logs each change here (network sync)
  private:
   struct Chunk { u8 v[GC * GC * GC] = {}; int n = 0; };
   std::unordered_map<u64, std::unique_ptr<Chunk>> chunks_;

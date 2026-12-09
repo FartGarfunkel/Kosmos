@@ -112,6 +112,7 @@ class PlanetTerrain {
   void edit(const SdfEdit& e);
   bool undoEdit();
   int editCount() const;
+  std::vector<SdfEdit> editsFrom(int first) const;   // edits [first, count): what is new since (network sync)
   json editsToJson() const;
   void editsFromJson(const json& j);
   void clearEdits();

@@ -20,6 +20,7 @@ owner keeps the editor open and sees every change an agent makes. Read `docs/REA
 | `engine/app.*` | the `Engine`: main loop, editor/game modes, play/stop, run-in-window, session restart, game-module loading, engine commands |
 | `engine/editor.cpp` | the editor UI (dockable panels, gizmos, brushes, files + code editor, console) |
 | `engine/live.cpp` | the live API: HTTP on 127.0.0.1 (commands, screenshots, log) |
+| `engine/net*.{h,cpp}` | multiplayer (ENet): sessions, commands, Network panel and the protocol notes (`net.cpp`), replication (`net_repl.cpp`), interpolation/LAN/UPnP (`net_util.cpp`), dedicated server loop (`net_server.cpp`) |
 | `engine/kosmos.h` | the one header game code includes |
 | `engine/main.cpp` | `main()` (+ re-exec for session restarts) |
 | `engine/project.cpp` | projects: list/open/create, template worlds (flat, space, empty), the new-project game code template |

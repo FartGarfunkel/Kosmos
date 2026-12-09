@@ -36,6 +36,7 @@ class Engine {
   Mode mode = Mode::Editor;
   bool quit = false;
   bool headless = false;
+  bool server = false;              // dedicated server (--server): no window, GPU or UI; runServer() drives tick()
   double dt = 0, fps = 0, frameMs = 0, time = 0;
   u64 frame = 0;
   std::string worldName;            // the save the game plays (user()/worlds/<name>/scene.json)
@@ -60,6 +61,7 @@ class Engine {
   u32 spawnPlayer(int local);      // a Player entity on spawnPlanet (else the planet in view), on land, in daylight
   u32 spawnPlanet = 0;
   Character* character(u32 entity, bool create = true);   // engine-owned, survives game-module reloads
+  std::function<bool(const Entity&)> simulates;   // multiplayer: false = another machine runs its behaviours (net.cpp)
 
   // projects: one game at a time (projects/<name>/); switching restarts into the other project
   json project;                    // its project.json
@@ -104,6 +106,7 @@ class Engine {
   std::atomic<int> building{0};   // 0 idle, 1 building
 
   int run(int argc, char** argv);
+  void tick(double dt);            // one step without input or drawing (the dedicated server's loop)
   std::vector<std::string> args;
   // test hooks
   int smokeFrames = 0;

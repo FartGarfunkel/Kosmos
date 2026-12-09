@@ -346,6 +346,7 @@ void VoxelGrid::set(ivec3 p, u8 m) {
   count_ += delta;
   v = m;
   dirty_ = true;
+  if (journal && journal->size() < 65536) journal->push_back({p, m});
   if (it->second->n == 0) chunks_.erase(it);
 }
 void VoxelGrid::fillBox(ivec3 a, ivec3 b, u8 m) {

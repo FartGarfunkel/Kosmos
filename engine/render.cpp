@@ -283,6 +283,7 @@ void Renderer::shutdown() {
 }
 
 void Renderer::reloadShaders() {
+  if (!impl_) return;   // (no GL context: a dedicated server)
   auto& I = *impl_;
   std::string log;
   int ok = 0;
@@ -293,6 +294,7 @@ void Renderer::reloadShaders() {
 }
 
 void Renderer::pollShaderChanges() {
+  if (!impl_) return;
   auto& I = *impl_;
   double t = nowSeconds();
   if (t < I.nextPoll) return;
@@ -310,7 +312,7 @@ void Renderer::pollShaderChanges() {
 }
 
 u32 Renderer::createMesh(const MeshData& m) {
-  if (m.indices.empty()) return 0;
+  if (m.indices.empty() || !impl_) return 0;
   auto& I = *impl_;
   u32 h;
   if (!I.freeSlots.empty()) {
@@ -344,7 +346,9 @@ void Renderer::destroyMesh(u32 h) {
 }
 
 // ---- debug lines ----------------------------------------------------------------------------------------------------
-void Renderer::line(dvec3 a, dvec3 b, vec4 c) { impl_->dlines.push_back({a, b, c}); }
+void Renderer::line(dvec3 a, dvec3 b, vec4 c) {
+  if (impl_) impl_->dlines.push_back({a, b, c});
+}
 void Renderer::box(dvec3 center, dquat rot, vec3 h, vec4 c) {
   dvec3 p[8];
   for (int i = 0; i < 8; i++) p[i] = center + rot * dvec3((i & 1) ? h.x : -h.x, (i & 2) ? h.y : -h.y, (i & 4) ? h.z : -h.z);
@@ -367,7 +371,9 @@ void Renderer::polyline(const std::vector<dvec3>& pts, vec4 c, bool closed) {
   for (size_t i = 1; i < pts.size(); i++) line(pts[i - 1], pts[i], c);
   if (closed && pts.size() > 2) line(pts.back(), pts.front(), c);
 }
-void Renderer::endFrame() { impl_->dlines.clear(); }
+void Renderer::endFrame() {
+  if (impl_) impl_->dlines.clear();
+}
 
 // ---- rendering ------------------------------------------------------------------------------------------------------
 struct Frustum {
@@ -391,6 +397,7 @@ struct Frustum {
 };
 
 void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, const RenderSettings& rs) {
+  if (!impl_) return;
   auto& I = *impl_;
   if (materials().version() != I.matVersion) uploadMaterials(I);
   double lastGpu = stats.gpuMs;
@@ -605,11 +612,12 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
 }
 
 void Renderer::blitToScreen(const ViewTarget& vt, ivec2 screen, ivec4 r) {
+  if (!impl_) return;
   glBlitNamedFramebuffer(vt.outFbo, 0, 0, 0, vt.size.x, vt.size.y, r.x, r.y, r.x + r.z, r.y + r.w, GL_COLOR_BUFFER_BIT, GL_LINEAR);
 }
 
 bool Renderer::screenshot(const ViewTarget& vt, const std::string& path) {
-  if (!vt.outTex) return false;
+  if (!impl_ || !vt.outTex) return false;
   int w = vt.size.x, h = vt.size.y;
   std::vector<u8> px((size_t)w * h * 4), flip((size_t)w * h * 4);
   glGetTextureImage(vt.outTex, 0, GL_RGBA, GL_UNSIGNED_BYTE, (GLsizei)px.size(), px.data());
