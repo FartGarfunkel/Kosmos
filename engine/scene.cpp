@@ -304,7 +304,9 @@ void registerBuiltinComponents() {
                 enumField(KFIELD(RigidBody, motion, FieldType::Enum), kMotion),
                 KFIELD(RigidBody, density, FieldType::Float, 1, 20000, "kg/m3"),
                 KFIELD(RigidBody, friction, FieldType::Float, 0, 2), KFIELD(RigidBody, restitution, FieldType::Float, 0, 1),
-                KFIELD(RigidBody, color, FieldType::Color)};
+                KFIELD(RigidBody, color, FieldType::Color),
+                enumField(KFIELD(RigidBody, layer, FieldType::Enum), {"Auto", "Static", "Dynamic", "Character", "Vehicle", "Trigger", "Debris"}),
+                KFIELD(RigidBody, isSensor, FieldType::Bool, 0, 0, "trigger volume: reports overlaps, nothing collides")};
     registerComponentType(t);
   }
   {
@@ -510,7 +512,7 @@ void Scene::buildFrame(FrameScene& fs) const {
       md.entity = id;
       fs.meshes.push_back(md);
     }
-    if (RigidBody* rb = e->get<RigidBody>()) {
+    if (RigidBody* rb = e->get<RigidBody>(); rb && !(rb->isSensor && playing)) {
       MeshDraw md;
       md.mesh = rb->shape == PropShape::Box ? renderer().unitBox() : renderer().unitSphere();
       md.pos = xf.pos;
@@ -520,6 +522,7 @@ void Scene::buildFrame(FrameScene& fs) const {
       md.entity = id;
       fs.meshes.push_back(md);
     }
+    for (auto& c : e->comps) c->draw(*this, xf, fs);
   }
   // the brightest star lights the scene
   std::sort(fs.stars.begin(), fs.stars.end(), [](auto& a, auto& b) { return a.intensity > b.intensity; });

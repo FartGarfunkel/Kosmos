@@ -330,6 +330,7 @@ KOSMOS_GAME_EXPORT int kosmos_game_api() { return KOSMOS_GAME_API; }
 KOSMOS_GAME_EXPORT void kosmos_game_load(Engine* en, bool reload) {
   registerBehaviour({"Player", "A player: walks round planets, multitool, builder, hands, jetpack.", playerStart, nullptr, playerUpdate});
   en->addHud(hud);
+  void kosmosRegisterVehicles(Engine*); kosmosRegisterVehicles(en);   // game/vehicles.cpp: Car behaviour, vehicle.* commands
   registerCommand("player.info", "where the first player is and what it is doing", [](auto&) {
     Engine& en = engine();
     if (en.players.empty()) return json{{"error", "no players"}};

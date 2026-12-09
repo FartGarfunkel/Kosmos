@@ -17,6 +17,7 @@ namespace kosmos {
 
 class Entity;
 class Scene;
+struct WorldXf;
 
 // ---- reflection -----------------------------------------------------------------------------------------------------
 enum class FieldType : u8 { Bool, Int, Float, Double, U64, Vec3, Color, DVec3, String, Enum, Angle };
@@ -48,6 +49,7 @@ struct Component {
   virtual void update(Scene&, double dt) {}         // every frame, editing or playing
   virtual void save(json&) const {}                 // extra data beyond the fields
   virtual void load(Scene&, const json&) {}
+  virtual void draw(const Scene&, const WorldXf&, FrameScene&) const {}   // extra things to draw (buildFrame)
 };
 struct ComponentType {
   std::string name, category, help;
@@ -155,6 +157,8 @@ struct RigidBody : Component {
   Motion motion = Motion::Dynamic;
   float density = 600, friction = 0.6f, restitution = 0.2f;
   vec3 color{0.8f, 0.5f, 0.2f};
+  PhysLayer layer = PhysLayer::Auto;   // collision layer (physics.h)
+  bool isSensor = false;               // trigger volume: overlap events, no collision (hidden while playing)
   BodyId body = NO_BODY;
   void onRemove(Scene&) override;
 };
@@ -178,6 +182,8 @@ struct Behaviour {
   std::string name, help;
   std::function<void(Scene&, Entity&, Script&)> start, stop;
   std::function<void(Scene&, Entity&, Script&, double dt)> update;
+  std::function<void(Scene&, Entity&, Script&, const ContactEvent&)> contact;   // optional: physics events (userA = self)
+  std::function<void(Scene&, Entity&, Script&, double dt)> lateUpdate;          // optional: after the physics step
   int module = 0;
 };
 void registerBehaviour(Behaviour b);
