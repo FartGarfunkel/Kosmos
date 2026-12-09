@@ -2,6 +2,7 @@
 #pragma once
 #include "app.h"
 #include "core.h"
+#include "nav.h"
 #include "physics.h"
 #include "planet.h"
 #include "platform.h"

@@ -357,22 +357,38 @@ PlanetTerrain::Chunk* PlanetTerrain::touch(int level, ivec3 c) {
   }
   Chunk* ch = it->second.get();
   ch->lastUsed = frame_;
-  if (ch->maySurface < 0) {
-    // where is the ground under this node? The height function (no caves, no warp) at its centre, with a margin
-    // for slopes inside the node, the warp, detail and a few voxels. Nodes clearly above it are all air; nodes clearly
-    // below it are rock (caves only matter at the finest levels, near the viewer: select() lets those through).
-    double S = c0_ * double(1 << level);
-    dvec3 centre = (dvec3(c) + 0.5) * S;
-    bool plane = params_.shape == TerrainShape::Plane;
-    double rc = plane ? centre.y : glm::length(centre), half = S * 0.8660254;
-    double surf = plane ? gen_->heightAt(dvec3(centre.x, 0, centre.z)) : params_.radius + gen_->height(glm::normalize(centre));
-    double margin = S * 1.2 + params_.warp * 22.0 + params_.detailHeight + params_.voxel * double(1 << level) * 4;
-    if (rc - half > surf + margin) ch->maySurface = 0;
-    else if (rc + half < surf - margin) ch->maySurface = 2;   // under the ground: only caves
-    else ch->maySurface = 1;
-  }
+  if (ch->maySurface < 0) ch->maySurface = (i8)field().surfaceClass(level, c);
   return ch;
 }
+
+int TerrainField::surfaceClass(int level, ivec3 c) const {
+  // where is the ground under this node? The height function (no caves, no warp) at its centre, with a margin
+  // for slopes inside the node, the warp, detail and a few voxels. Nodes clearly above it are all air; nodes clearly
+  // below it are rock (caves only matter at the finest levels, near the viewer: select() lets those through).
+  const PlanetParams& p = gen->params();
+  double S = chunkSize(level);
+  dvec3 centre = (dvec3(c) + 0.5) * S;
+  bool plane = p.shape == TerrainShape::Plane;
+  double rc = plane ? centre.y : glm::length(centre), half = S * 0.8660254;
+  double surf = plane ? gen->heightAt(dvec3(centre.x, 0, centre.z)) : p.radius + gen->height(glm::normalize(centre));
+  double margin = S * 1.2 + p.warp * 22.0 + p.detailHeight + p.voxel * double(1 << level) * 4;
+  if (rc - half > surf + margin) return 0;
+  if (rc + half < surf - margin) return 2;   // under the ground: only caves
+  return 1;
+}
+
+bool TerrainField::meshChunk(int level, ivec3 c, MeshData& out) const {
+  out.clear();
+  thread_local std::unique_ptr<VoxelSamples> samples;
+  if (!samples) samples = std::make_unique<VoxelSamples>();
+  float voxel = gen->params().voxel * float(1 << level);
+  if (!gen->fillChunk(*samples, dvec3(c) * chunkSize(level), voxel, edits.get())) return false;
+  if (gen->params().style == TerrainStyle::Blocks) meshBlocks(*samples, voxel, out);
+  else meshSurfaceNets(*samples, voxel, false, out);
+  return !out.empty();
+}
+
+const std::vector<SdfEdit>& TerrainField::editList() const { return edits->v; }
 
 bool PlanetTerrain::ready(int level, ivec3 c) const {
   auto it = chunks_.find(nodeKey(level, c));
