@@ -726,6 +726,7 @@ static void panel() {
   ImGui::Text("Wanted %d   queued %d   building %d   built %d so far", st.wanted, st.queued, st.building, st.tilesBuilt);
   ImGui::Text("Tile build: last %.0f ms   avg %.0f (terrain %.0f, Recast %.0f)   max %.0f", st.lastBuildMs, st.avgBuildMs, st.avgTerrainMs, st.avgRecastMs, st.maxBuildMs);
   ImGui::Text("Agents %d (%d moving, %d waiting)   crowd %.2f ms   all agents %.2f ms", st.agents, st.agentsMoving, st.agentsWaiting, st.crowdMs, st.tickMs);
+  ImGui::Text("Scheduler %.2f ms per frame", st.schedMs);
   ImGui::Text("Terrain chunk cache: %d chunks, %s", st.cacheChunks, fmtBytes((double)st.cacheBytes).c_str());
   ImGui::Separator();
   ImGui::Checkbox("Show navmesh", &showMesh());
@@ -986,6 +987,28 @@ void registerNavComponents() {
     j["neighbours"] = ca->nneis;
     return j;
   });
+  registerCommand("nav.query", "nav.query ray x y z x y z | closest x y z [r] | random x y z r: navmesh queries (world points, terrain in view)", [](auto& a) {
+    Scene& sc = engine().scene;
+    u32 f = viewTerrain();
+    if (!f || a.size() < 5) return fail("nav.query ray x y z x y z | closest x y z [r] | random x y z r");
+    WorldXf fx = sc.world(f);
+    auto P = [&](size_t i) { return fx.toLocal(dvec3(std::stod(a[i]), std::stod(a[i + 1]), std::stod(a[i + 2]))); };
+    auto J = [&](dvec3 p) { dvec3 w = fx.toWorld(p); return json::array({w.x, w.y, w.z}); };
+    dvec3 out;
+    if (a[1] == "ray" && a.size() >= 8) {
+      bool blocked = navRaycast(f, P(2), P(5), &out);
+      return json{{"blocked", blocked}, {"hit", J(out)}};
+    }
+    if (a[1] == "closest") {
+      bool ok = navClosestPoint(f, P(2), out, a.size() > 5 ? std::stof(a[5]) : 4.0f);
+      return ok ? json{{"point", J(out)}} : fail("no navmesh near (yet)");
+    }
+    if (a[1] == "random" && a.size() >= 6) {
+      bool ok = navRandomPoint(f, P(2), std::stof(a[5]), out);
+      return ok ? json{{"point", J(out)}} : fail("no navmesh there (yet)");
+    }
+    return fail("nav.query ray|closest|random ...");
+  });
   registerCommand("nav.rebuild", "nav.rebuild: drop every navmesh and build again", [](auto&) {
     rebuildAll();
     return json("rebuilding");
@@ -1014,7 +1037,7 @@ void registerNavComponents() {
     json j{{"regions", s.regions}, {"tiles", s.tiles}, {"polys", s.polys}, {"wanted", s.wanted}, {"queued", s.queued}, {"building", s.building},
            {"tilesBuilt", s.tilesBuilt}, {"lastBuildMs", s.lastBuildMs}, {"lastRecastMs", s.lastRecastMs}, {"avgBuildMs", s.avgBuildMs}, {"avgTerrainMs", s.avgTerrainMs}, {"avgRecastMs", s.avgRecastMs}, {"lastChunks", s.lastChunks}, {"lastMeshed", s.lastMeshed},
            {"maxBuildMs", s.maxBuildMs}, {"agents", s.agents}, {"moving", s.agentsMoving}, {"waiting", s.agentsWaiting}, {"arrived", arrived},
-           {"crowdMs", s.crowdMs}, {"agentsMs", s.tickMs}, {"cacheChunks", s.cacheChunks}, {"cacheBytes", s.cacheBytes},
+           {"crowdMs", s.crowdMs}, {"agentsMs", s.tickMs}, {"schedMs", s.schedMs}, {"cacheChunks", s.cacheChunks}, {"cacheBytes", s.cacheBytes},
            {"config", c.toJson()}};
     if (!list.empty()) j["list"] = list;
     return j;

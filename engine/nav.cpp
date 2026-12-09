@@ -781,6 +781,10 @@ void update(double) {
   State& s = S();
   Scene& sc = engine().scene;
   double now = nowSeconds();
+  struct Timer {   // the scheduler's own cost, whichever way it returns
+    double t0 = nowSeconds();
+    ~Timer() { S().stats.schedMs = S().stats.schedMs * 0.9 + (nowSeconds() - t0) * 100.0; }
+  } timer;
   integrate(s);
   // the build settings in effect (auto agent size); a different tile grid needs new regions
   Config e = s.cfg;
@@ -1087,9 +1091,18 @@ bool navRandomPoint(u32 frame, dvec3 center, float radius, dvec3& out) {
   dtPolyRef ref, rr = 0;
   vec3 q, pt;
   if (!r || !placeOn(*r, frame, center, vec3(2, 4, 2), ref, q)) return false;
-  if (dtStatusFailed(r->query->findRandomPointAroundCircle(ref, glm::value_ptr(q), radius, &filter(), frand, &rr, glm::value_ptr(pt))) || !rr) return false;
-  out = r->toFrame(pt);
-  return true;
+  // Detour picks a polygon touching the circle, then a point anywhere in it: keep the ones inside the circle; failing
+  // that, slide from the centre toward the last one, as far as the radius allows (still reachable, inside the circle)
+  for (int tries = 0; tries < 12; tries++) {
+    if (dtStatusFailed(r->query->findRandomPointAroundCircle(ref, glm::value_ptr(q), radius, &filter(), frand, &rr, glm::value_ptr(pt))) || !rr) continue;
+    float d = glm::distance(vec2(pt.x, pt.z), vec2(q.x, q.z));
+    if (d <= radius) {
+      out = r->toFrame(pt);
+      return true;
+    }
+    if (tries == 11) return navMoveAlong(frame, center, r->toFrame(q + (pt - q) * (radius / d)), out);
+  }
+  return false;
 }
 
 bool navMoveAlong(u32 frame, dvec3 from, dvec3 to, dvec3& out) {

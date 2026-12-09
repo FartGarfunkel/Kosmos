@@ -90,6 +90,7 @@ struct NavStats {
   double avgTerrainMs = 0, avgRecastMs = 0;   // per tile: meshing terrain chunks (cache misses), Recast/Detour
   int lastChunks = 0, lastMeshed = 0;         // terrain chunks the last tile read, and how many were not cached
   double crowdMs = 0, tickMs = 0;  // main thread per frame: crowd steering, all agent logic
+  double schedMs = 0;              // main thread per frame: tile scheduling, change watching, adding built tiles
   int cacheChunks = 0;
   size_t cacheBytes = 0;
 };
