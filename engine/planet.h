@@ -1,0 +1,132 @@
+// planet.h: smooth voxel planets.
+//  - PlanetParams: everything that shapes a planet (all live-editable in the inspector; a change regenerates).
+//  - PlanetGen: the signed-distance generator (continents, ridged mountains, hills, 3D-warped cliffs and overhangs,
+//    spaghetti caves, ore veins, surface materials). Thread-safe (const), used by worker jobs.
+//  - PlanetTerrain: the runtime. An octree of 32^3-cell chunks over the planet volume; nodes near the camera split
+//    down to the finest voxel (PlanetParams::voxel), far ones stay coarse, so the same planet is seen from orbit and
+//    from its surface. Chunks are generated and meshed on worker threads; the drawn LOD0 meshes are also the physics
+//    colliders. Edits (SdfEdit) are kept as an ordered log applied during generation, so every level of detail
+//    shows them, saves are tiny (seed + edits) and edits replicate over the network as small messages.
+// All positions here are in the planet's local frame: origin at its centre, rotating with it.
+#pragma once
+#include "voxel.h"
+
+namespace kosmos {
+
+struct PlanetParams {
+  u64 seed = 1;
+  double radius = 2000;          // metres (sea-level-ish base radius)
+  float voxel = 0.25f;           // finest cell size, metres
+  float maxHeight = 320;         // envelope above the radius (culling and the octree shell)
+  float maxDepth = 120;          // how deep caves and digging can reach below the radius
+  bool ocean = true;
+  float seaLevel = 0;            // ocean surface relative to the radius
+  float continentFreq = 1.0f;
+  float continentHeight = 70;
+  float mountainFreq = 1.0f;
+  float mountainHeight = 200;
+  float hillHeight = 18;
+  float detailHeight = 1.2f;
+  float warp = 0.35f;            // 3D warp: cliffs, overhangs, arches
+  float caves = 0.5f;            // 0 none .. 1 many
+  float ores = 0.5f;
+  float snowLine = 170;          // metres above the radius
+  float soilDepth = 1.6f;
+  float lodDistance = 4.0f;      // a node splits when the camera is closer than this many node sizes
+  // palette (the shader paints soil/grass/rock/sand/snow from these; ores use their own material colours)
+  vec3 grassColor{0.30f, 0.42f, 0.16f}, soilColor{0.36f, 0.26f, 0.16f}, rockColor{0.42f, 0.40f, 0.38f};
+  vec3 sandColor{0.76f, 0.68f, 0.48f}, snowColor{0.92f, 0.94f, 0.97f};
+  json toJson() const;
+  void fromJson(const json& j);
+};
+
+struct EditList;   // ordered edit log (copy-on-write snapshots shared with worker jobs)
+
+class PlanetGen {
+ public:
+  explicit PlanetGen(const PlanetParams& p);
+  ~PlanetGen();
+  const PlanetParams& params() const { return p_; }
+  // terrain height (metres above the radius) along a unit direction: no caves, no 3D warp
+  float height(dvec3 dir) const;
+  // full density at one point (base + detail + caves + edits): raycasts, spawning, tools
+  float density(dvec3 p, const EditList* edits) const;
+  u8 materialAt(dvec3 p, const EditList* edits) const;
+  // fill a chunk's samples. origin = position of sample (0,0,0). Returns false if the chunk is uniform (nothing to mesh)
+  bool fillChunk(VoxelSamples& s, dvec3 origin, float voxel, const EditList* edits) const;
+ private:
+  struct Noise;
+  PlanetParams p_;
+  std::unique_ptr<Noise> n_;
+  float baseField(dvec3 p, float* oreOut, float* soilOut, float voxel = 0) const;
+  float detail(dvec3 p) const;
+  u8 pickMaterial(dvec3 p, float d, float ore, int oreType, float voxel = 0) const;
+  int oreTypeAt(dvec3 p) const;
+};
+
+struct TerrainStats {
+  int chunks = 0, drawn = 0, queued = 0, colliders = 0;
+  size_t triangles = 0, gpuBytes = 0;
+  int edits = 0;
+  double lastGenMs = 0;
+};
+
+struct TerrainDraw {   // one chunk to draw: the renderer adds the planet's transform
+  u32 mesh;            // renderer mesh handle
+  dvec3 origin;        // chunk origin, planet-local
+  float voxel;
+  int level;
+  vec3 bmin, bmax;     // mesh bounds relative to origin
+};
+
+class PlanetTerrain {
+ public:
+  PlanetTerrain();
+  ~PlanetTerrain();
+  void setParams(const PlanetParams& p);         // regenerates everything (meshes stay until replaced)
+  const PlanetParams& params() const { return params_; }
+  const PlanetGen& gen() const { return *gen_; }
+  // Per frame: `lodViewers` drive detail (cameras), `physicsViewers` drive colliders (players, dynamic bodies).
+  void update(const std::vector<dvec3>& lodViewers, const std::vector<dvec3>& physicsViewers, bool physics);
+  void collect(std::vector<TerrainDraw>& out) const;   // the chunk set to draw this frame (no holes during LOD changes)
+  // queries (planet-local)
+  float density(dvec3 p) const;
+  bool raycast(dvec3 origin, dvec3 dir, double maxDist, dvec3& hit, dvec3* normal = nullptr) const;
+  double surfaceRadius(dvec3 dir) const;         // radius of the ground along a direction (searches the real field)
+  // edits
+  void edit(const SdfEdit& e);
+  bool undoEdit();
+  int editCount() const;
+  json editsToJson() const;
+  void editsFromJson(const json& j);
+  void clearEdits();
+  const TerrainStats& stats() const { return stats_; }
+  void dropColliders();                           // when the physics world goes away
+  int colliderCount() const;
+ private:
+  struct Chunk;
+  struct Shared;
+  PlanetParams params_;
+  std::shared_ptr<const PlanetGen> gen_;
+  std::shared_ptr<const EditList> edits_;
+  std::shared_ptr<Shared> shared_;
+  std::unordered_map<u64, std::unique_ptr<Chunk>> chunks_;
+  std::vector<u64> drawSet_;
+  TerrainStats stats_;
+  u32 version_ = 1;
+  u64 frame_ = 0;
+  int rootLevel_ = 0;
+  double c0_ = 8;   // LOD0 chunk size, metres
+  Chunk* touch(int level, ivec3 c);
+  void request(Chunk& ch, double dist);
+  void select(int level, ivec3 c, dvec3 cam, std::vector<std::pair<double, Chunk*>>& want, int depth);
+  bool shellHit(int level, ivec3 c) const;
+  bool wanted(const Chunk& ch, double dist) const;
+  bool ready(int level, ivec3 c) const;
+  void drawSubtree(int level, ivec3 c);
+  void applyResults();
+  void updateColliders(const std::vector<dvec3>& viewers, bool physics);
+  void freeChunk(Chunk& ch);
+};
+
+}  // namespace kosmos

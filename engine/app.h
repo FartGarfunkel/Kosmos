@@ -1,0 +1,147 @@
+// app.h: the Engine object: one window, one main loop. Kosmos is an engine first: it opens into the editor.
+//   Editor: the live editor (editor.cpp). Play runs the game inside the viewport (Stop restores the scene); Run starts
+//           the game in its own window (a second process, like an exported game). Engine code rebuilt while it is
+//           open -> it saves its session and restarts into the same state; game code rebuilt -> hot-swapped in place.
+//   Game:   the game alone, full-window, local players in split-screen views (`kosmos --game`; what an export runs).
+// The game module (game/*.cpp -> libkosmos_game.so) is loaded at start and hot-reloaded whenever it is rebuilt; it
+// programs against this header (through kosmos.h) and registers behaviours, commands, tools and HUD drawing.
+#pragma once
+#include "platform.h"
+#include "scene.h"
+
+struct ImFont;
+
+namespace kosmos {
+
+enum class Mode : u8 { Editor, Game };
+
+struct LocalPlayer {      // one local player: a camera, a view and an input source (split-screen ready)
+  int index = 0;
+  int pad = -1;           // gamepad slot, -1 = keyboard and mouse
+  u32 entity = 0;
+  Camera cam;
+  ViewTarget view;
+  ivec4 rect{0};          // where its view goes on the window (x, y from bottom-left, w, h)
+};
+
+using HudFn = std::function<void(LocalPlayer&, ivec4 rectTopLeft)>;   // draw with ImGui's foreground list
+
+class Engine {
+ public:
+  Window window;
+  Input input;
+  Scene scene;
+  Galaxy galaxy;
+  RenderSettings rs;
+  Mode mode = Mode::Editor;
+  bool quit = false;
+  bool headless = false;
+  double dt = 0, fps = 0, frameMs = 0, time = 0;
+  u64 frame = 0;
+  std::string worldName;            // the save the game plays (user()/worlds/<name>/scene.json)
+  ImFont* uiFont = nullptr, *monoFont = nullptr, *bigFont = nullptr;
+
+  // cameras and views
+  Camera editorCam;
+  ViewTarget editorView;
+  std::vector<LocalPlayer> players;
+  LocalPlayer& addLocalPlayer(int pad);
+  void layoutPlayers(ivec2 area);
+
+  // modes and play
+  void setMode(Mode m);
+  void play();                     // start play mode (scripts + physics), spawning a player if the scene has none
+  void stop();                     // back to the scene as it was when play started
+  bool playing() const { return scene.playing; }
+  bool paused = false;
+  bool gameInput = false;          // the game may read keyboard/mouse this frame (not typing in UI, not paused)
+  void updatePlay(double dt);      // behaviours + physics (called by game mode and the editor's play mode)
+  void drawHud(LocalPlayer& p, ivec4 rectTopLeft);
+  u32 spawnPlayer(int local);      // a Player entity on spawnPlanet (else the planet in view), on land, in daylight
+  u32 spawnPlanet = 0;
+  Character* character(u32 entity, bool create = true);   // engine-owned, survives game-module reloads
+
+  // scenes and worlds
+  void newSystem(const StarInfo& star);
+  void newWorld(const std::string& name, u64 seed);
+  bool saveScene(const std::string& path);
+  bool loadScene(const std::string& path);
+  bool saveWorld();
+
+  // the game module
+  void loadGameModule();
+  void reloadGameModule();
+  std::string gameModuleStatus;
+  void addHud(HudFn fn);           // tagged with the current module (dropped on reload)
+  // per-frame hooks for subsystems (audio, network...) and the game module: called after the scene updates, in every
+  // mode. Shutdown hooks run before the engine tears down. Both are dropped with their module.
+  void addUpdateHook(std::function<void(double dt)> fn);
+  void addShutdownHook(std::function<void()> fn);
+
+  // focus helpers
+  u32 focusPlanet() const;         // the planet the editor camera is nearest
+  bool pickRay(const Camera& cam, vec2 ndc, dvec3& origin, dvec3& dir) const;
+  bool raycastWorld(dvec3 origin, dvec3 dir, double maxDist, dvec3& hit, dvec3& normal, u32& entity) const;
+
+  // live collaboration: what an agent (live API) did last, shown in the editor
+  std::string agentLast;
+  double agentTime = -100;
+  // restart into the same session (engine code changed): scene, camera, selection survive
+  bool restartRequested = false;
+  bool autoRestart = true;
+  void requestRestart(const std::string& why);
+  // run the game in its own window (a child process on the current scene)
+  bool runGameWindow();
+  bool gameWindowRunning();
+  void stopGameWindow();
+  // build the game module from inside the editor (then it hot-swaps)
+  void buildGame();
+  std::atomic<int> building{0};   // 0 idle, 1 building
+
+  int run(int argc, char** argv);
+  std::vector<std::string> args;
+  // test hooks
+  int smokeFrames = 0;
+  std::string smokeShot;
+  std::string lastScreenshot;
+  bool requestScreenshot(const std::string& path, int view = -1);   // taken at the end of this frame
+
+  struct Impl;
+  Impl* impl = nullptr;
+ private:
+  bool init(int argc, char** argv);
+  void shutdown();
+  void frameOnce();
+  void drawGameUi();
+  bool resumeSession();
+  void registerCommands();
+};
+Engine& engine();
+
+// game module ABI (game/game.cpp implements these)
+#define KOSMOS_GAME_API 1
+extern "C" {
+typedef int (*KosmosGameApiFn)();
+typedef void (*KosmosGameLoadFn)(Engine*, bool reload);
+typedef void (*KosmosGameUnloadFn)(Engine*);
+}
+
+// the editor (editor.cpp)
+void editorInit();
+void editorFrame();      // draws the whole editor UI and renders its viewport
+void editorShutdown();
+u32& editorSelection();
+// a dockable editor panel from any subsystem or the game module (View menu lists it); dropped with its module
+void editorAddPanel(const std::string& name, std::function<void()> draw);
+void editorDropModulePanels(int module);
+void editorPushUndo(const char* what);   // snapshot the scene before a change
+bool editorUndo();
+bool editorRedo();
+void applyTheme();
+// the live API server (live.cpp): HTTP on 127.0.0.1 for tools and AI agents (tools/kctl)
+bool liveStart(int port);
+void livePump();         // main thread, once per frame
+void liveStop();
+int livePort();
+
+}  // namespace kosmos

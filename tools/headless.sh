@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Run Kosmos without a window (offscreen GPU rendering) with the live API on, for agents and tests.
+#   tools/headless.sh [userdir] [extra kosmos args...]      e.g. tools/headless.sh /tmp/kud --editor
+# Then drive it with tools/kctl (kctl wait-ready, kctl shot out.png, kctl quit). Log: <userdir>/engine.log
+set -e
+here="$(cd "$(dirname "$0")/.." && pwd)"
+ud="${1:-${TMPDIR:-/tmp}/kosmos-headless}"; shift || true
+mkdir -p "$ud"
+SDL_HINT_EGL_DEVICE=1 SDL_VIDEODRIVER=offscreen exec "$here/build/bin/kosmos" --userdir "$ud" --size 1600x900 "${@:---editor}" > "$ud/engine.log" 2>&1

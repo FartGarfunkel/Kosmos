@@ -1,0 +1,77 @@
+# Kosmos work log (project memory)
+
+Newest first. One entry per work session: what changed, what was measured, what is open. Agents: read the top entry
+before starting, add yours when done.
+
+## 2026-12-09 (later): first real window
+- The owner's first launch (double-clicked in Dolphin) ran with no window. The OS had been reinstalled and had no
+  X11/Wayland/GL development headers, so the vendored SDL2 built with only its offscreen and dummy drivers. All of my
+  tests used offscreen rendering, which hid the problem.
+- Fix: installed the `-devel` packages (the list is in README.md) and rebuilt clean. SDL now has X11, Wayland, OpenGL,
+  GLX and EGL.
+- Guards so it can't come back silently:
+  - CMake stops if SDL lacks X11/Wayland or desktop GL (`-DKOSMOS_HEADLESS_ONLY=ON` overrides).
+  - The program refuses to run on the offscreen driver unless `SDL_VIDEODRIVER` asked for it, and logs its driver.
+- Launching it from a terminal-less double-click writes the log to `~/.local/share/Kosmos/kosmos.log` when it is
+  started as `kosmos > that file`. A desktop shortcut was offered to the owner.
+
+## 2026-12-09 (later): DokuQuest ownership
+- The owner confirmed that all of DokuQuest is their own work (several rewrites, many AI collaborators), so everything
+  in it may be used. `REUSE.md` was corrected: its earlier "do not import" list is gone, and the sound/music profiles,
+  space data tables and ship models are listed as available.
+
+## 2026-12-09: the engine and editor from scratch
+**Done**
+- Started Kosmos next to DokuQuest-Smooth (read-only reference). Two background surveys: the old code
+  (`REUSE.md`) and the reference games and tech (`RESEARCH.md`).
+- Built the engine and editor and the first game module; see ROADMAP Phase 0. About 8,700 lines in 26 code files
+  (largest: app.cpp and editor.cpp at about 1,150 lines each). The project is 45 files, not counting build/ and
+  third_party/.
+- No git repository yet: no git identity is set on this PC. Ask the owner before committing.
+- Owner direction mid-session:
+  - Kosmos is an engine, not a game with a main menu. It opens into the editor.
+  - The owner wants to see the agent's edits live.
+  - The launcher is for after the game is released.
+  - The launcher screen was removed, and the following were added:
+    - Run in window (F6) and in-editor game builds (F7).
+    - AI activity in the console and viewport.
+    - Automatic restart into the same session when the engine is rebuilt.
+
+**Bugs found and fixed while testing through the live API**
+- Terraced, faceted planets at coarse levels of detail. Two causes:
+  - The lattice interpolated |p| itself. Now it stores only the offset from the sphere.
+  - The cave estimate flattened the field's depth everywhere. Now caves carve only near a real tunnel, and only at
+    voxels of 1.5 m or less.
+- Distant planets looked grey: their surface took the rock under it. The surface layer now thickens with voxel size.
+- On its first frame the editor camera snapped into the star. Camera moves made outside the editor are now re-synced.
+- Thousands of empty chunks. Each node now estimates where the ground is: 9,597 chunks became 7,022 at 150 m altitude.
+- Dark dotted seams between detail levels. The cause was skirts seen from behind, plus back-face culling switched off
+  for whole chunks. Now:
+  - Surfaces are drawn culled and skirts in a second draw.
+  - Skirts are shaded as the ground they hang from and hang toward the planet centre.
+- In the run-in-window game the player spawned on the wrong planet. The editor now passes `--focus`.
+
+**Measured (RX 6950 XT, offscreen, 1600x900 editor)**
+| Situation | Numbers |
+|---|---|
+| Orbit view | ~3,700 fps, 0.25M triangles |
+| 150 m above ground | 840 fps, 1.28M triangles, 0.97 ms GPU, ~520 draws, 115 MB terrain meshes |
+| Chunk job | ~1.4-2.5 ms each |
+| Teleport from 4 km to 150 m | ground fully loaded in 2.5 s |
+
+**Verified**
+- Every item below was driven through the live API:
+  - The player spawns on land in daylight and walks.
+  - Digging makes a smooth crater and collects soil, with 43 terrain colliders live.
+  - Hot-swap of the game module.
+  - Engine rebuild leads to an automatic restart into the same session, with the edited mountain height kept.
+  - Run in window starts a separate game process with its own API on port 7880.
+
+**Open**
+- The owner should playtest in the real window and tune the feel.
+- A dark patch was seen on one fresh crater wall. It is probably a neighbour chunk not yet rebuilt when the screenshot
+  was taken; check it.
+- The home planet "Ritymi" rolled without an atmosphere or ocean. Try other systems (Universe panel), or add an
+  Atmosphere component in the inspector.
+- No shadows yet. Terrain colours are saturated.
+- Not started yet: networking, split-screen UI, audio, water, creatures.

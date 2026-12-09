@@ -1,0 +1,232 @@
+// scene.h: entities, components and reflection.
+// An Entity has a name, a parent, a local transform (double position, quaternion) and components. Components describe
+// their fields once (Field list in their ComponentType); from that one description come the inspector, saving and
+// loading, undo, play-mode restore and the live API's get/set. The game module registers its own behaviours (Script)
+// and components the same way; everything it registers is dropped when it hot-reloads.
+//
+// Frames: a child's transform is in its parent's frame (a player on a planet lives in the planet's rotating frame).
+// Exception: a Body orbiting another Body is placed by its orbit in the parent's *inertial* frame (moons do not spin
+// with their planet).
+#pragma once
+#include "planet.h"
+#include "physics.h"
+#include "render.h"
+#include "space.h"
+
+namespace kosmos {
+
+class Entity;
+class Scene;
+
+// ---- reflection -----------------------------------------------------------------------------------------------------
+enum class FieldType : u8 { Bool, Int, Float, Double, U64, Vec3, Color, DVec3, String, Enum, Angle };
+struct Field {
+  std::string name;
+  FieldType type = FieldType::Float;
+  std::function<void*(void*)> ptr;   // component -> field address
+  float min = 0, max = 0;            // slider range (0,0 = free drag)
+  std::string tip;
+  std::vector<std::string> enumNames;
+  std::string group;                 // inspector section
+};
+json fieldGet(void* comp, const Field& f);
+bool fieldSet(void* comp, const Field& f, const json& v);
+// KFIELD(Type, member.path, FieldType, min, max, "tip") -> a Field reading comp->member.path
+#define KFIELD(T, member, ftype, ...) \
+  ::kosmos::makeField(#member, ftype, [](void* o) -> void* { return &static_cast<T*>(o)->member; }, ##__VA_ARGS__)
+Field makeField(const char* path, FieldType t, std::function<void*(void*)> p, float mn = 0, float mx = 0, const char* tip = "");
+Field enumField(Field f, std::vector<std::string> names);
+Field inGroup(Field f, const char* group);
+
+struct Component {
+  virtual ~Component() = default;
+  virtual const char* typeName() const = 0;
+  Entity* entity = nullptr;
+  virtual void onAdd(Scene&) {}
+  virtual void onRemove(Scene&) {}
+  virtual void onEdited(Scene&, const Field&) {}   // a field changed (inspector, API, undo)
+  virtual void update(Scene&, double dt) {}         // every frame, editing or playing
+  virtual void save(json&) const {}                 // extra data beyond the fields
+  virtual void load(Scene&, const json&) {}
+};
+struct ComponentType {
+  std::string name, category, help;
+  std::vector<Field> fields;
+  std::function<std::unique_ptr<Component>()> make;
+  bool addable = true;
+  int module = 0;
+};
+void registerComponentType(ComponentType t);
+const std::vector<ComponentType>& componentTypes();
+const ComponentType* componentType(const std::string& name);
+void dropModuleComponentTypes(int module);
+
+// ---- entities -------------------------------------------------------------------------------------------------------
+class Entity {
+ public:
+  u32 id = 0;
+  std::string name;
+  u32 parent = 0;
+  std::vector<u32> children;
+  dvec3 pos{0};
+  dquat rot{1, 0, 0, 0};
+  vec3 scale{1};
+  bool enabled = true;
+  std::vector<std::unique_ptr<Component>> comps;
+  Component* get(const std::string& type) const;
+  template <class T> T* get() const {
+    for (auto& c : comps)
+      if (c->typeName() == T::TYPE || strcmp(c->typeName(), T::TYPE) == 0) return static_cast<T*>(c.get());
+    return nullptr;
+  }
+};
+struct WorldXf {
+  dvec3 pos{0};
+  dquat rot{1, 0, 0, 0};
+  dvec3 toWorld(dvec3 local) const { return pos + rot * local; }
+  dvec3 toLocal(dvec3 world) const { return glm::inverse(rot) * (world - pos); }
+};
+
+// ---- built-in components --------------------------------------------------------------------------------------------
+enum class BodyKind : u8 { Star, Planet, Moon, GasGiant, Asteroid };
+struct Body : Component {
+  static constexpr const char* TYPE = "Body";
+  const char* typeName() const override { return TYPE; }
+  BodyKind kind = BodyKind::Planet;
+  double radius = 2000;
+  double mu = 3.9e7;           // gravitational parameter G*M (m^3/s^2): surface gravity = mu / r^2
+  Orbit orbit;                 // around the parent entity's Body (none if the parent has no Body)
+  Spin spin;
+  bool onRails = true;
+  double surfaceGravity() const { return mu / (radius * radius); }
+  dvec3 gravityAt(dvec3 local) const;   // planet-local position -> acceleration
+  void update(Scene&, double dt) override;
+};
+struct Terrain : Component {
+  static constexpr const char* TYPE = "Terrain";
+  const char* typeName() const override { return TYPE; }
+  PlanetParams p;
+  vec3 waterColor{0.02f, 0.13f, 0.21f};
+  std::unique_ptr<PlanetTerrain> rt;
+  void onAdd(Scene&) override;
+  void onEdited(Scene&, const Field&) override;
+  void update(Scene&, double dt) override;
+  void save(json& j) const override;
+  void load(Scene&, const json& j) override;
+};
+struct Atmosphere : Component {
+  static constexpr const char* TYPE = "Atmosphere";
+  const char* typeName() const override { return TYPE; }
+  float height = 400;                 // metres above the radius
+  vec3 rayleigh{0.18f, 0.42f, 1.0f};
+  float density = 1.0f, mie = 0.4f;
+};
+struct Star : Component {
+  static constexpr const char* TYPE = "Star";
+  const char* typeName() const override { return TYPE; }
+  float temperature = 5800;
+  float intensity = 20;
+  u64 starId = 0;
+  StarClass cls = StarClass::G;
+};
+enum class GridPhysics : u8 { None, Static, Dynamic };
+struct Grid : Component {
+  static constexpr const char* TYPE = "Grid";
+  const char* typeName() const override { return TYPE; }
+  VoxelGrid grid;
+  GridPhysics physicsMode = GridPhysics::Static;
+  float voxelSize = 0.25f;
+  u8 style = 0;                // 0 cubes, 1 smooth
+  u32 mesh = 0;
+  BodyId body = NO_BODY;
+  vec3 com{0};                 // centre of mass offset (dynamic grids)
+  void onEdited(Scene&, const Field&) override;
+  void update(Scene&, double dt) override;
+  void onRemove(Scene&) override;
+  void save(json& j) const override;
+  void load(Scene&, const json& j) override;
+};
+enum class PropShape : u8 { Box, Sphere, Capsule };
+struct RigidBody : Component {
+  static constexpr const char* TYPE = "RigidBody";
+  const char* typeName() const override { return TYPE; }
+  PropShape shape = PropShape::Box;
+  vec3 size{0.5f};             // box half extents / radius in x / capsule (radius, half height)
+  Motion motion = Motion::Dynamic;
+  float density = 600, friction = 0.6f, restitution = 0.2f;
+  vec3 color{0.8f, 0.5f, 0.2f};
+  BodyId body = NO_BODY;
+  void onRemove(Scene&) override;
+};
+struct Script : Component {   // a game-module behaviour bound by name (survives hot reload)
+  static constexpr const char* TYPE = "Script";
+  const char* typeName() const override { return TYPE; }
+  std::string behaviour;
+  json props = json::object();
+  bool started = false;
+  void save(json& j) const override { j["props"] = props; }
+  void load(Scene&, const json& j) override { if (j.contains("props")) props = j["props"]; }
+};
+struct SpawnPoint : Component {
+  static constexpr const char* TYPE = "SpawnPoint";
+  const char* typeName() const override { return TYPE; }
+  int team = 0;
+};
+
+// behaviours: game code attached to entities through Script
+struct Behaviour {
+  std::string name, help;
+  std::function<void(Scene&, Entity&, Script&)> start, stop;
+  std::function<void(Scene&, Entity&, Script&, double dt)> update;
+  int module = 0;
+};
+void registerBehaviour(Behaviour b);
+const Behaviour* findBehaviour(const std::string& name);
+const std::vector<Behaviour>& behaviours();
+void dropModuleBehaviours(int module);
+
+// ---- the scene ------------------------------------------------------------------------------------------------------
+class Scene {
+ public:
+  std::string name = "Untitled";
+  std::string path;                 // file it was loaded from / saved to
+  double time = 0;                  // simulation clock, seconds (orbits, spins)
+  double timeScale = 1;
+  bool paused = false;
+  bool playing = false;             // play mode: scripts and physics run
+  u32 activeFrame = 0;              // the entity (a planet) physics simulates in
+  u64 starId = 0;
+  std::vector<dvec3> lodViewers;    // world positions that drive terrain detail this frame (cameras)
+  std::vector<std::pair<u32, dvec3>> physicsViewers;   // (frame entity, local pos): players and bodies near terrain
+  u64 revision = 0;                 // bumps on any structural change (editor caches)
+
+  Entity* create(const std::string& name, u32 parent = 0);
+  void destroy(u32 id);
+  Entity* get(u32 id) const;
+  Entity* find(const std::string& name) const;
+  std::vector<u32> roots() const;
+  void setParent(u32 id, u32 parent, bool keepWorld = true);
+  WorldXf world(u32 id) const;
+  WorldXf world(const Entity* e) const;
+  Component* addComponent(Entity* e, const std::string& type);
+  template <class T> T* add(Entity* e) { return static_cast<T*>(addComponent(e, T::TYPE)); }
+  void removeComponent(Entity* e, Component* c);
+  u32 bodyOf(u32 id) const;          // nearest ancestor (or self) that is a Body
+  u32 planetAt(dvec3 worldPos) const;   // the Body whose sphere of influence holds the point (0 = deep space)
+
+  void update(double dt);
+  void buildFrame(FrameScene& fs) const;
+  json save() const;
+  void load(const json& j);          // updates in place where it can (fast undo / play-stop restore)
+  void clear();
+  const std::unordered_map<u32, std::unique_ptr<Entity>>& entities() const { return ents_; }
+  u32 nextId = 1;
+ private:
+  std::unordered_map<u32, std::unique_ptr<Entity>> ents_;
+  void loadEntity(const json& je);
+};
+
+json entityToJson(const Entity& e);
+void registerBuiltinComponents();
+
+}  // namespace kosmos

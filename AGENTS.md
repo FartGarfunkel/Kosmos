@@ -1,0 +1,88 @@
+# Kosmos: map and rules for AI agents (and people)
+
+Kosmos is a game engine with a live editor and the space-sandbox game built in it: smooth voxel planets (no cubes)
+you can see from orbit and walk on, Astroneer-style terrain tools, optional cube building (2.5 cm .. 1 m voxels),
+Jolt physics, real Kepler orbits, an endless procedural galaxy. The owner and agents build it **together, live**: the
+owner keeps the editor open and sees every change an agent makes. Read `docs/README.md` for the documents.
+`CLAUDE.md` is a link to this file.
+
+## Layout (few files, each one subsystem; keep every file under ~1500 lines; split by feature only when needed)
+| Path | What |
+|---|---|
+| `engine/core.*` | types (glm), logging (ring buffer the console shows), paths, files, JSON, RNG/hash, job system, command registry, settings |
+| `engine/platform.*` | SDL2 window + GL 4.5 context, input (keys, mouse, gamepads, rumble), file watcher, hot-reload module loader |
+| `engine/voxel.*` | materials (`data/materials.json`), surface-nets mesher (+LOD skirts), greedy cube mesher, `VoxelGrid` building grids, `SdfEdit` brushes |
+| `engine/planet.*` | `PlanetParams`, `PlanetGen` (SDF generator), `PlanetTerrain` (octree LOD, worker jobs, edit log, colliders, raycast) |
+| `engine/space.*` | Kepler `Orbit`, `Spin`, `Galaxy` (stars from 64-bit ids), star-system generation |
+| `engine/physics.*` | Jolt behind a small API (no Jolt types outside physics.cpp): bodies, shapes, planet gravity, walking characters |
+| `engine/render.*` | GL renderer: camera-relative doubles, reversed-Z infinite depth, terrain/grid drawing, debug lines, post (sky, sun, stars, oceans, atmospheres, tonemap), screenshots |
+| `engine/scene.*` | entities, components, reflection (`KFIELD`), save/load (in-place, used by undo and play/stop), built-in components |
+| `engine/app.*` | the `Engine`: main loop, editor/game modes, play/stop, run-in-window, session restart, game-module loading, engine commands |
+| `engine/editor.cpp` | the editor UI (dockable panels, gizmos, brushes, files + code editor, console) |
+| `engine/live.cpp` | the live API: HTTP on 127.0.0.1 (commands, screenshots, log) |
+| `engine/kosmos.h` | the one header game code includes |
+| `engine/main.cpp` | `main()` (+ re-exec for session restarts) |
+| `game/game.cpp` | **the game module** (hot-swapped): Player behaviour, multitool, builder, HUD, `player.*` commands |
+| `shaders/*.glsl` | one file per program, all stages inside (`#ifdef VERTEX/GEOMETRY/FRAGMENT`), `#include "common.glsl"`; hot-reload on save |
+| `data/` | `materials.json`, `scenes/*.json` (hot-reload / load from the Files panel) |
+| `assets/fonts/` | Roboto (Apache-2.0), Noto Sans Mono (OFL) |
+| `tools/kctl` | live API client (python3, stdlib) · `tools/headless.sh` runs the engine offscreen |
+| `third_party/` | vendored: SDL2, Dear ImGui (docking) + ImGuizmo, glad, Jolt, ENet, miniz, miniaudio, glm, nlohmann json, stb, FastNoiseLite (`third_party/VERSIONS.md`) |
+| `docs/` | VISION, ARCHITECTURE, ROADMAP, LOG (memory), RESEARCH, REUSE |
+
+The old game (`../DokuQuest-Smooth/`) is the owner's own work and **all of it may be used**. Treat its folder as
+read-only (copy from it, don't edit it), and see `docs/REUSE.md` for what fits Kosmos and what would tie it back to
+the block world.
+
+## Build and run
+```
+cmake -S . -B build -G Ninja            # RelWithDebInfo by default
+ninja -C build                          # build/bin/kosmos, libkosmos_engine.so, libkosmos_game.so
+build/bin/kosmos                        # opens the editor (default scene: last saved, else the home star system)
+build/bin/kosmos --game                 # the game alone (what "Run in window" / a released build runs)
+```
+12 threads, so plain `ninja` is fine. Shaders and data are read from the source tree (edits hot-reload).
+
+## The live workflow (how agents work with the owner)
+- The owner's editor listens on **127.0.0.1:7878**. Talk to it with `tools/kctl <command>` (e.g. `tools/kctl help`,
+  `tools/kctl ent.list`, `tools/kctl shot out.png --window`). Everything an agent sends shows in the owner's console
+  as `AI > ...` and in the viewport's AI badge. Don't run destructive commands (scene.load, ent.delete, terrain.clear)
+  on the owner's session without being asked; `undo` exists.
+- What reloads how:
+  - `shaders/*.glsl`, `data/materials.json`: save the file -> live.
+  - `game/*.cpp`: `ninja -C build kosmos_game` (or `tools/kctl game.build`, or F7 in the editor) -> hot-swapped in
+    place, scene and play state kept.
+  - `engine/*`: `ninja -C build` -> every open editor **restarts itself into the same session** (scene incl. unsaved
+    edits, camera, selection) about 1.5 s after the build settles. Tell the owner when you are about to do this.
+- Your own test instance: `tools/headless.sh <userdir> --live-port 7900` then `KOSMOS_PORT=7900 tools/kctl ...`.
+  Never use the owner's user folder (`~/.local/share/Kosmos`) for tests; use a scratch `--userdir`.
+- Checking your work: `kctl wait-ready`, `kctl shot file.png [--window]` and look at it; `kctl stats`; `kctl log`.
+- Gameplay tests: `play` (or `mode game` + `play`), then `input.key W 120`, `input.mouse left 30`, `input.look dx dy n`,
+  `player.look yaw pitch`, `player.tool n`, `player.info`. `run` starts a game window (its API is on 7880).
+
+## Design facts to keep straight
+- Density: `d < 0` solid, `d > 0` air, metres. ONE SDF + ONE material channel; the meshed triangles are what is drawn
+  AND collided with (the old game's two-sources-of-truth bug: `docs/REUSE.md`).
+- Planet frame: origin at the planet centre, rotating with it. Terrain, physics and anything on a planet live there.
+  World frame = star system, doubles. GPU gets camera-relative floats. A Body orbiting a Body is placed in its parent's
+  inertial frame (moons don't spin with planets); everything else inherits the parent's rotation.
+- Terrain edits are an ordered log (`SdfEdit`), applied during chunk generation at every LOD: saves are seed + edits,
+  and edits are tiny network messages.
+- Chunk = 32^3 cells; LOD0 cell = `PlanetParams::voxel` (0.25 m); octree node level L has cells 0.25 * 2^L m.
+- Reflection: describe fields once with `KFIELD`; the inspector, saving, undo, play/stop restore and `ent.get/ent.set`
+  all use it. Game-defined components are re-created through it on hot reload.
+- Registrations made by the game module (commands, behaviours, component types, HUD) are dropped on unload: never
+  keep pointers into the module elsewhere. Engine-owned state the game needs across reloads (characters) lives in the
+  engine (`Engine::character`). Per-player state goes in `Script::props` (JSON).
+
+## Rules
+- Read only what the task needs; targeted edits; don't reprint files you didn't write. A build error that survives two
+  fixes: stop and report it.
+- Few, large-ish files; no file over ~1500 lines; no new folders without a reason. New engine `.cpp` files need no CMake
+  edit (glob), but prefer adding to the subsystem's file.
+- After a work session add a dated entry to `docs/LOG.md` (what changed, what you measured, what's open) and tick
+  `docs/ROADMAP.md`. Big decisions go in `docs/ARCHITECTURE.md`.
+- New material agents add is original. Genre mechanics are fine; no copying another game's names, art, data or look.
+  (DokuQuest's material is the owner's own and is free to use.)
+- Never push, tag or release without the owner's OK. Commit locally with clear messages.
+- Owner's rules (from DokuQuest; confirm if unsure): full controller support everywhere; no hunger mechanic.

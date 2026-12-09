@@ -1,0 +1,56 @@
+# Kosmos roadmap
+
+Status: `[x]` done · `[~]` started · `[ ]` to do. Keep items short; details go in ARCHITECTURE (design) or LOG (history).
+
+## Phase 0: engine and editor foundation (2026-12-09)
+- [x] Project layout, vendored dependencies, CMake (engine lib + hot-swapped game module + one program)
+- [x] Core: logging, paths, JSON, job system, commands, settings
+- [x] Window/GL 4.5, input (keyboard, mouse, gamepads + rumble), file watcher, module loader
+- [x] Smooth voxel planets: SDF generator, octree LOD, threaded meshing, skirts, edits log, raycast
+- [x] Materials (data/materials.json), ore hard edges, planet palettes
+- [x] Building grids 2.5 cm .. 1 m (cubes / smooth), static and dynamic physics
+- [x] Kepler orbits, spin, galaxy with real star classes, star-system generation
+- [x] Jolt physics: radial gravity, characters that walk round planets, terrain colliders from the drawn mesh
+- [x] Renderer: camera-relative doubles, reversed-Z, sky/sun/stars, analytic oceans, atmospheres, tonemap, screenshots
+- [x] Scene: entities, components, reflection, save/load in place, undo
+- [x] Editor: dockable panels, hierarchy, inspector, gizmos, terrain brushes, build tool, universe browser, console,
+      stats, render settings, files + code editor, play in viewport, run in window
+- [x] Live collaboration: live API + kctl, AI activity in the editor, game-code hot swap, engine rebuild -> restart
+      into the same session, input injection for tests
+- [x] Game module: player (walk, sprint, jump, jetpack), multitool dig/add/flatten/paint, builder, hands, crates, HUD
+
+## Phase 1: make the planet feel good (next)
+- [ ] Owner playtest in the real window; tune controls, speeds, brush feel, LOD distance, colours
+- [ ] Shadows (cascaded shadow maps) and better lighting (sky ambient from the atmosphere, specular)
+- [ ] Port DokuQuest post (bloom, auto exposure) and volumetric clouds (spherical shell)
+- [ ] Terrain: sharp features (QEF vertex from DokuQuest's `landDualVertex`) for cliffs and dug edges; smooth brush
+      on baked data; check the dark patch seen on a fresh crater wall (chunk rebuild order)
+- [ ] Performance: multi-draw indirect for chunks, frustum + horizon culling per node, memory budget, chunk cache
+- [ ] Biomes (temperature/moisture), vegetation (instanced, physics-free grass; trees as meshes)
+- [ ] Mining yields and inventory; pickaxe with levels; multitool upgrades (heat, charge from DokuQuest's multitool)
+- [ ] Free placement of items with physics (dropped items, torches on any surface)
+
+## Phase 2: multiplayer and co-op
+- [ ] Port net transport (ENet, LAN discovery, UPnP, TCP relay) from DokuQuest
+- [ ] Replication: server-authoritative entities, snapshot interpolation (DokuQuest `net_interp`), prediction,
+      terrain edits as messages, grids as deltas
+- [ ] Dedicated server (headless `kosmos --server`)
+- [ ] Split-screen: per-player views exist; add per-player UI, join/leave, controller menus
+- [ ] Audio: port DokuQuest's synth (dsp, music, song, ambience beds)
+
+## Phase 3: space
+- [ ] Ships (grid-built), flight model (DokuQuest's ship_flight ideas), thrust + numeric gravity, patched conics
+- [ ] Leaving a planet: physics frame switching, atmosphere entry, landing
+- [ ] Galaxy map, travel between systems, stations
+- [ ] Gas giant rendering upgrades, rings, asteroid belts
+
+## Phase 4: life and water
+- [ ] Local water simulation (height field / cellular) near players, buoyancy
+- [ ] Procedural creatures (part trees, palettes, procedural walking), flora (L-systems / space colonisation)
+
+## Later
+- [ ] The launcher for the released game (news, updater, servers; ideas from DokuQuest's launcher)
+- [ ] Mods (QuickJS sandbox with time budgets, versioned native ABI; DokuQuest ideas)
+- [ ] Windows build (spawn/run-in-window and restart use POSIX today)
+- [ ] MCP server wrapping the live API (so any MCP client can drive the editor)
+- [ ] Vulkan renderer (only if GL limits us)

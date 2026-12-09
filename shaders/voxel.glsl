@@ -1,0 +1,164 @@
+// voxel.glsl: terrain chunks, building grids and props (one vertex format: VoxelVertex).
+// The geometry stage hands every pixel its triangle's three materials and its barycentric weights, so soil, rock and
+// sand blend smoothly while ores keep a hard edge (an ore vein never bleeds colour into the ground round it).
+#include "common.glsl"
+
+layout(std140, binding = 0) uniform Materials {
+  vec4 matColor[64];    // rgb, a = roughness
+  vec4 matColor2[64];   // rgb, a = emissive
+  vec4 matParams[64];   // x = noise scale, y = ore, z = planet tint, w = hardness
+};
+
+uniform mat4 uViewProj;
+uniform mat4 uModel;          // rotation + camera-relative translation
+uniform vec3 uLocalOrigin;    // chunk/grid origin in its body's local frame (for noise that sticks to the ground)
+uniform vec3 uPlanetCenter;   // camera-relative (for "up")
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyColor;
+uniform float uAmbient;
+uniform vec3 uPalette[5];     // grass, soil, rock, sand, snow
+uniform int uDebugView;
+uniform int uLevel;
+uniform int uMode;            // 0 terrain, 1 grid / prop
+uniform vec4 uTint;
+uniform float uSelected;
+
+#ifdef VERTEX
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec4 aNormal;
+layout(location = 2) in uvec4 aMat;   // material, ao, flags, pad
+out VS {
+  vec3 worldRel;
+  vec3 localPos;
+  vec3 normal;
+  float ao;
+  flat uint mat;
+  flat uint flags;
+} vo;
+void main() {
+  vec4 w = uModel * vec4(aPos, 1.0);
+  vo.worldRel = w.xyz;
+  vo.localPos = uLocalOrigin + aPos;
+  vo.normal = normalize(mat3(uModel) * aNormal.xyz);
+  vo.ao = float(aMat.y) / 255.0;
+  vo.mat = aMat.x;
+  vo.flags = aMat.z;
+  gl_Position = uViewProj * w;
+}
+#endif
+
+#ifdef GEOMETRY
+layout(triangles) in;
+layout(triangle_strip, max_vertices = 3) out;
+in VS {
+  vec3 worldRel;
+  vec3 localPos;
+  vec3 normal;
+  float ao;
+  flat uint mat;
+  flat uint flags;
+} gi[];
+out GS {
+  vec3 worldRel;
+  vec3 localPos;
+  vec3 normal;
+  float ao;
+  vec3 bary;
+  flat uvec3 mats;
+  flat uint skirt;
+} go;
+void main() {
+  uvec3 m = uvec3(gi[0].mat, gi[1].mat, gi[2].mat);
+  uint sk = (gi[0].flags | gi[1].flags | gi[2].flags) & 1u;
+  for (int i = 0; i < 3; i++) {
+    go.worldRel = gi[i].worldRel;
+    go.localPos = gi[i].localPos;
+    go.normal = gi[i].normal;
+    go.ao = gi[i].ao;
+    go.bary = vec3(i == 0, i == 1, i == 2);
+    go.mats = m;
+    go.skirt = sk;
+    gl_Position = gl_in[i].gl_Position;
+    EmitVertex();
+  }
+  EndPrimitive();
+}
+#endif
+
+#ifdef FRAGMENT
+in GS {
+  vec3 worldRel;
+  vec3 localPos;
+  vec3 normal;
+  float ao;
+  vec3 bary;
+  flat uvec3 mats;
+  flat uint skirt;
+} fi;
+layout(location = 0) out vec4 outColor;
+
+vec3 materialColor(uint m, vec3 lp, float slope) {
+  vec4 p = matParams[m];
+  float n = fbm3(lp / max(p.x, 0.05));
+  float n2 = vnoise(lp * 3.1 / max(p.x, 0.05));
+  vec3 c;
+  if (p.z > 0.5) {   // planet palette
+    vec3 rock = uPalette[2] * (0.8 + 0.4 * n);
+    if (m == 1u) {         // soil: grass on gentle slopes
+      float g = smoothstep(0.78, 0.9, slope + (n - 0.5) * 0.12);
+      c = mix(uPalette[1] * (0.85 + 0.3 * n2), uPalette[0] * (0.8 + 0.4 * n), g);
+      c = mix(rock, c, smoothstep(0.5, 0.68, slope));
+    } else if (m == 3u) {  // sand
+      c = mix(rock, uPalette[3] * (0.9 + 0.2 * n2), smoothstep(0.45, 0.62, slope));
+    } else if (m == 4u) {  // snow sticks to flat ground
+      c = mix(rock, uPalette[4] * (0.94 + 0.06 * n), smoothstep(0.55, 0.75, slope));
+    } else if (m == 5u) {  // deep rock
+      c = rock * 0.6;
+    } else c = rock;
+  } else {
+    c = mix(matColor[m].rgb, matColor2[m].rgb, smoothstep(0.3, 0.7, n)) * (0.9 + 0.2 * n2);
+  }
+  return c;
+}
+
+void main() {
+  vec3 N = normalize(fi.normal);
+  // a skirt (the short wall hung off a chunk's border to hide level-of-detail seams) is shaded as the ground it hangs
+  // from, whichever side shows: where one peeks out it looks like the land beside it, not a dark wall
+  if (!gl_FrontFacing && fi.skirt == 0u) N = -N;
+  vec3 up = normalize(fi.worldRel - uPlanetCenter);
+  float slope = dot(N, up);
+  vec3 lp = fi.localPos;
+
+  // three materials, barycentric weights; sharpen when an ore takes part
+  vec3 w = fi.bary;
+  bool ore = matParams[fi.mats.x].y > 0.5 || matParams[fi.mats.y].y > 0.5 || matParams[fi.mats.z].y > 0.5;
+  if (ore) { w = pow(w, vec3(8.0)); }
+  w /= max(w.x + w.y + w.z, 1e-5);
+  vec3 albedo;
+  if (uMode == 1 && fi.mats.x == 0u) albedo = uTint.rgb;   // props: tinted
+  else albedo = materialColor(fi.mats.x, lp, slope) * w.x + materialColor(fi.mats.y, lp, slope) * w.y + materialColor(fi.mats.z, lp, slope) * w.z;
+  float emissive = matColor2[fi.mats.x].a * w.x + matColor2[fi.mats.y].a * w.y + matColor2[fi.mats.z].a * w.z;
+
+  // light: sun (fades at dusk, reddens near the horizon) + sky ambient + ground bounce, all darkened by AO
+  vec3 L = normalize(uSunDir);
+  float sunUp = dot(up, L);
+  float day = smoothstep(-0.12, 0.08, sunUp);
+  vec3 sunCol = uSunColor * mix(vec3(1.0, 0.45, 0.2), vec3(1.0), smoothstep(0.0, 0.35, sunUp)) * day;
+  float ndl = max(dot(N, L), 0.0);
+  vec3 sky = uSkyColor * (0.55 + 0.45 * slope) * (0.08 + 0.92 * smoothstep(-0.25, 0.2, sunUp));
+  vec3 bounce = albedo * uSunColor * 0.04 * max(-slope, 0.0) * day;
+  float ao = fi.ao;
+  vec3 col = albedo * (sunCol * ndl + sky * uAmbient * 6.0 + vec3(0.015)) * mix(0.35, 1.0, ao) + bounce;
+  col += albedo * emissive * 4.0;
+
+  if (uDebugView == 1) col = N * 0.5 + 0.5;
+  else if (uDebugView == 2) col = hash33(vec3(float(uLevel) * 7.0, 3.0, 1.0)) * (0.4 + 0.6 * ndl);
+  else if (uDebugView == 3) col = vec3(ao);
+  else if (uDebugView == 4) col = hash33(vec3(float(fi.mats.x), 1.0, 2.0)) * (0.5 + 0.5 * ndl);
+  else if (uDebugView == 5) col = gl_FrontFacing ? (fi.skirt != 0u ? vec3(0, 0, 1) : vec3(0, 1, 0)) : vec3(1, 0, 0);
+  if (uSelected > 0.5) col = mix(col, vec3(1.0, 0.6, 0.1), 0.25);
+  outColor = vec4(col, 1.0);
+}
+#endif

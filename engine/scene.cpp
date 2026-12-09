@@ -1,0 +1,660 @@
+// scene.cpp: reflection helpers, the built-in components, behaviours and the Scene. See scene.h.
+#include "scene.h"
+
+#include <algorithm>
+
+namespace kosmos {
+
+// ---- reflection -----------------------------------------------------------------------------------------------------
+Field makeField(const char* path, FieldType t, std::function<void*(void*)> p, float mn, float mx, const char* tip) {
+  Field f;
+  std::string s(path);
+  auto dot = s.find_last_of('.');
+  f.name = dot == std::string::npos ? s : s.substr(dot + 1);
+  f.type = t;
+  f.ptr = std::move(p);
+  f.min = mn;
+  f.max = mx;
+  f.tip = tip ? tip : "";
+  return f;
+}
+Field enumField(Field f, std::vector<std::string> names) {
+  f.type = FieldType::Enum;
+  f.enumNames = std::move(names);
+  return f;
+}
+Field inGroup(Field f, const char* g) {
+  f.group = g;
+  return f;
+}
+
+json fieldGet(void* c, const Field& f) {
+  void* p = f.ptr(c);
+  switch (f.type) {
+    case FieldType::Bool: return *(bool*)p;
+    case FieldType::Int: return *(int*)p;
+    case FieldType::Enum: return f.enumNames.empty() ? json(*(u8*)p) : json(f.enumNames[std::min<size_t>(*(u8*)p, f.enumNames.size() - 1)]);
+    case FieldType::Float: return *(float*)p;
+    case FieldType::Double:
+    case FieldType::Angle: return *(double*)p;
+    case FieldType::U64: return *(u64*)p;
+    case FieldType::Vec3:
+    case FieldType::Color: { vec3 v = *(vec3*)p; return json::array({v.x, v.y, v.z}); }
+    case FieldType::DVec3: { dvec3 v = *(dvec3*)p; return json::array({v.x, v.y, v.z}); }
+    case FieldType::String: return *(std::string*)p;
+  }
+  return nullptr;
+}
+
+bool fieldSet(void* c, const Field& f, const json& v) {
+  void* p = f.ptr(c);
+  try {
+    switch (f.type) {
+      case FieldType::Bool: *(bool*)p = v.is_boolean() ? v.get<bool>() : v.get<double>() != 0; break;
+      case FieldType::Int: *(int*)p = v.get<int>(); break;
+      case FieldType::Enum:
+        if (v.is_string()) {
+          auto it = std::find(f.enumNames.begin(), f.enumNames.end(), v.get<std::string>());
+          if (it == f.enumNames.end()) return false;
+          *(u8*)p = (u8)(it - f.enumNames.begin());
+        } else *(u8*)p = (u8)v.get<int>();
+        break;
+      case FieldType::Float: *(float*)p = v.get<float>(); break;
+      case FieldType::Double:
+      case FieldType::Angle: *(double*)p = v.get<double>(); break;
+      case FieldType::U64: *(u64*)p = v.is_string() ? std::stoull(v.get<std::string>()) : v.get<u64>(); break;
+      case FieldType::Vec3:
+      case FieldType::Color: *(vec3*)p = vec3(v[0].get<float>(), v[1].get<float>(), v[2].get<float>()); break;
+      case FieldType::DVec3: *(dvec3*)p = dvec3(v[0].get<double>(), v[1].get<double>(), v[2].get<double>()); break;
+      case FieldType::String: *(std::string*)p = v.get<std::string>(); break;
+    }
+    return true;
+  } catch (std::exception&) {
+    return false;
+  }
+}
+
+static std::vector<ComponentType>& typeList() {
+  static std::vector<ComponentType> v;
+  return v;
+}
+void registerComponentType(ComponentType t) {
+  t.module = currentModule();
+  auto& v = typeList();
+  v.erase(std::remove_if(v.begin(), v.end(), [&](auto& x) { return x.name == t.name; }), v.end());
+  v.push_back(std::move(t));
+}
+const std::vector<ComponentType>& componentTypes() { return typeList(); }
+const ComponentType* componentType(const std::string& name) {
+  for (auto& t : typeList())
+    if (t.name == name) return &t;
+  return nullptr;
+}
+void dropModuleComponentTypes(int m) {
+  auto& v = typeList();
+  v.erase(std::remove_if(v.begin(), v.end(), [&](auto& x) { return x.module == m; }), v.end());
+}
+
+static std::vector<Behaviour>& behList() {
+  static std::vector<Behaviour> v;
+  return v;
+}
+void registerBehaviour(Behaviour b) {
+  b.module = currentModule();
+  auto& v = behList();
+  v.erase(std::remove_if(v.begin(), v.end(), [&](auto& x) { return x.name == b.name; }), v.end());
+  v.push_back(std::move(b));
+}
+const Behaviour* findBehaviour(const std::string& name) {
+  for (auto& b : behList())
+    if (b.name == name) return &b;
+  return nullptr;
+}
+const std::vector<Behaviour>& behaviours() { return behList(); }
+void dropModuleBehaviours(int m) {
+  auto& v = behList();
+  v.erase(std::remove_if(v.begin(), v.end(), [&](auto& x) { return x.module == m; }), v.end());
+}
+
+// ---- components -----------------------------------------------------------------------------------------------------
+dvec3 Body::gravityAt(dvec3 local) const {
+  double r2 = std::max(glm::length2(local), radius * radius * 0.25);
+  return -glm::normalize(local) * (mu / r2);
+}
+
+void Body::update(Scene& s, double dt) {
+  if (!entity) return;
+  Entity* par = s.get(entity->parent);
+  Body* pb = par ? par->get<Body>() : nullptr;
+  if (pb && onRails) entity->pos = orbit.position(s.time, pb->mu);
+  entity->rot = spin.rotation(s.time);
+}
+
+void Terrain::onAdd(Scene&) {
+  rt = std::make_unique<PlanetTerrain>();
+  if (entity)
+    if (auto* b = entity->get<Body>()) p.radius = b->radius;
+  rt->setParams(p);
+}
+void Terrain::onEdited(Scene&, const Field&) {
+  if (entity)
+    if (auto* b = entity->get<Body>()) b->radius = p.radius;
+  rt->setParams(p);
+}
+void Terrain::update(Scene& s, double) {
+  if (!rt || !entity) return;
+  WorldXf xf = s.world(entity);
+  std::vector<dvec3> lod, phys;
+  for (auto& v : s.lodViewers) lod.push_back(xf.toLocal(v));
+  for (auto& [frame, local] : s.physicsViewers)
+    if (frame == entity->id) phys.push_back(local);
+  rt->update(lod, phys, s.playing && s.activeFrame == entity->id && physics().ready());
+}
+void Terrain::save(json& j) const { j["edits"] = rt ? rt->editsToJson() : json::array(); }
+void Terrain::load(Scene&, const json& j) {
+  if (!rt) rt = std::make_unique<PlanetTerrain>();
+  if (j.contains("edits")) rt->editsFromJson(j["edits"]);
+}
+
+void Grid::onEdited(Scene&, const Field&) {
+  grid.voxel = std::clamp(voxelSize, 0.025f, 2.0f);
+  grid.style = (GridStyle)style;
+  grid.markDirty();
+  if (body != NO_BODY && physics().ready()) {
+    physics().remove(body);
+    body = NO_BODY;
+  }
+  if (mesh) {
+    renderer().destroyMesh(mesh);
+    mesh = 0;
+  }
+}
+void Grid::update(Scene& s, double) {
+  grid.voxel = std::clamp(voxelSize, 0.025f, 2.0f);
+  grid.style = (GridStyle)style;
+  bool rebuild = grid.dirty() || !mesh;
+  if (rebuild && grid.count() > 0) {
+    MeshData md;
+    grid.mesh(md);
+    if (mesh) renderer().destroyMesh(mesh);
+    mesh = renderer().createMesh(md);
+    grid.clearDirty();
+    if (body != NO_BODY) {   // the shape changed
+      physics().remove(body);
+      body = NO_BODY;
+    }
+  } else if (rebuild && mesh) {
+    renderer().destroyMesh(mesh);
+    mesh = 0;
+    grid.clearDirty();
+  }
+  // physics in play mode, inside the active frame
+  if (s.playing && physics().ready() && body == NO_BODY && physicsMode != GridPhysics::None && grid.count() > 0 && entity &&
+      s.bodyOf(entity->id) == s.activeFrame) {
+    BodyDesc d;
+    if (physicsMode == GridPhysics::Dynamic) {
+      d.shape = makeGridShape(grid, &com);
+      d.motion = Motion::Dynamic;
+    } else {
+      MeshData md;
+      grid.mesh(md);
+      d.shape = makeMeshShape(md);
+      d.motion = Motion::Static;
+    }
+    d.pos = entity->pos;
+    d.rot = entity->rot;
+    d.user = entity->id;
+    if (d.shape) body = physics().add(d);
+  }
+}
+void Grid::onRemove(Scene&) {
+  if (mesh) renderer().destroyMesh(mesh);
+  if (body != NO_BODY && physics().ready()) physics().remove(body);
+  mesh = 0;
+  body = NO_BODY;
+}
+void Grid::save(json& j) const { j["voxels"] = grid.toJson(); }
+void Grid::load(Scene&, const json& j) {
+  if (j.contains("voxels")) grid.fromJson(j["voxels"]);
+  voxelSize = grid.voxel;
+  style = (int)grid.style;
+}
+
+void RigidBody::onRemove(Scene&) {
+  if (body != NO_BODY && physics().ready()) physics().remove(body);
+  body = NO_BODY;
+}
+
+static const std::vector<std::string> kMotion = {"Static", "Kinematic", "Dynamic"};
+
+void registerBuiltinComponents() {
+  {
+    ComponentType t{"Body", "Space", "A celestial body: orbit (Kepler), spin, mass.", {}, [] { return std::make_unique<Body>(); }};
+    t.fields = {
+        enumField(KFIELD(Body, kind, FieldType::Enum), {"Star", "Planet", "Moon", "GasGiant", "Asteroid"}),
+        KFIELD(Body, radius, FieldType::Double, 10, 1e6, "metres"),
+        KFIELD(Body, mu, FieldType::Double, 0, 0, "gravitational parameter G*M (m^3/s^2)"),
+        KFIELD(Body, onRails, FieldType::Bool),
+        inGroup(KFIELD(Body, orbit.a, FieldType::Double, 0, 0, "semi-major axis (m)"), "Orbit"),
+        inGroup(KFIELD(Body, orbit.e, FieldType::Double, 0, 0.99f, "eccentricity"), "Orbit"),
+        inGroup(KFIELD(Body, orbit.inc, FieldType::Angle, -180, 180, "inclination"), "Orbit"),
+        inGroup(KFIELD(Body, orbit.lan, FieldType::Angle, 0, 360, "ascending node"), "Orbit"),
+        inGroup(KFIELD(Body, orbit.argp, FieldType::Angle, 0, 360, "argument of periapsis"), "Orbit"),
+        inGroup(KFIELD(Body, orbit.M0, FieldType::Angle, 0, 360, "mean anomaly at t=0"), "Orbit"),
+        inGroup(KFIELD(Body, spin.period, FieldType::Double, 0, 0, "seconds per turn"), "Spin"),
+        inGroup(KFIELD(Body, spin.tilt, FieldType::Angle, -90, 90, "axial tilt"), "Spin"),
+        inGroup(KFIELD(Body, spin.phase, FieldType::Angle, 0, 360), "Spin"),
+    };
+    registerComponentType(t);
+  }
+  {
+    ComponentType t{"Terrain", "Space", "Smooth voxel planet surface (edits are saved).", {}, [] { return std::make_unique<Terrain>(); }};
+    t.fields = {
+        KFIELD(Terrain, p.seed, FieldType::U64),
+        KFIELD(Terrain, p.radius, FieldType::Double, 100, 50000, "metres"),
+        KFIELD(Terrain, p.voxel, FieldType::Float, 0.1f, 2.0f, "finest voxel size (m)"),
+        KFIELD(Terrain, p.lodDistance, FieldType::Float, 1.2f, 8.0f, "detail distance (node sizes)"),
+        inGroup(KFIELD(Terrain, p.continentFreq, FieldType::Float, 0.2f, 4.0f), "Shape"),
+        inGroup(KFIELD(Terrain, p.continentHeight, FieldType::Float, 0, 400), "Shape"),
+        inGroup(KFIELD(Terrain, p.mountainFreq, FieldType::Float, 0.2f, 6.0f), "Shape"),
+        inGroup(KFIELD(Terrain, p.mountainHeight, FieldType::Float, 0, 800), "Shape"),
+        inGroup(KFIELD(Terrain, p.hillHeight, FieldType::Float, 0, 100), "Shape"),
+        inGroup(KFIELD(Terrain, p.detailHeight, FieldType::Float, 0, 6), "Shape"),
+        inGroup(KFIELD(Terrain, p.warp, FieldType::Float, 0, 2, "cliffs, overhangs, arches"), "Shape"),
+        inGroup(KFIELD(Terrain, p.maxHeight, FieldType::Float, 10, 2000, "envelope above radius"), "Shape"),
+        inGroup(KFIELD(Terrain, p.maxDepth, FieldType::Float, 10, 1000, "caves/digging depth"), "Shape"),
+        inGroup(KFIELD(Terrain, p.caves, FieldType::Float, 0, 1), "Underground"),
+        inGroup(KFIELD(Terrain, p.ores, FieldType::Float, 0, 1), "Underground"),
+        inGroup(KFIELD(Terrain, p.soilDepth, FieldType::Float, 0, 10), "Underground"),
+        inGroup(KFIELD(Terrain, p.ocean, FieldType::Bool), "Water"),
+        inGroup(KFIELD(Terrain, p.seaLevel, FieldType::Float, -200, 200), "Water"),
+        inGroup(KFIELD(Terrain, waterColor, FieldType::Color), "Water"),
+        inGroup(KFIELD(Terrain, p.snowLine, FieldType::Float, -100, 1000), "Look"),
+        inGroup(KFIELD(Terrain, p.grassColor, FieldType::Color), "Look"),
+        inGroup(KFIELD(Terrain, p.soilColor, FieldType::Color), "Look"),
+        inGroup(KFIELD(Terrain, p.rockColor, FieldType::Color), "Look"),
+        inGroup(KFIELD(Terrain, p.sandColor, FieldType::Color), "Look"),
+        inGroup(KFIELD(Terrain, p.snowColor, FieldType::Color), "Look"),
+    };
+    registerComponentType(t);
+  }
+  {
+    ComponentType t{"Atmosphere", "Space", "Scattering sky (seen from the ground and from space).", {}, [] { return std::make_unique<Atmosphere>(); }};
+    t.fields = {KFIELD(Atmosphere, height, FieldType::Float, 10, 5000, "metres above radius"),
+                KFIELD(Atmosphere, rayleigh, FieldType::Color, 0, 0, "sky colour (scattering per channel)"),
+                KFIELD(Atmosphere, density, FieldType::Float, 0, 5), KFIELD(Atmosphere, mie, FieldType::Float, 0, 4, "haze")};
+    registerComponentType(t);
+  }
+  {
+    ComponentType t{"Star", "Space", "Light source of a system.", {}, [] { return std::make_unique<Star>(); }};
+    t.fields = {KFIELD(Star, temperature, FieldType::Float, 1500, 40000, "K"), KFIELD(Star, intensity, FieldType::Float, 0, 100)};
+    registerComponentType(t);
+  }
+  {
+    ComponentType t{"Grid", "Building", "Voxel building grid (2.5 cm .. 2 m voxels, cubes or smooth).", {}, [] { return std::make_unique<Grid>(); }};
+    t.fields = {KFIELD(Grid, voxelSize, FieldType::Float, 0.025f, 2.0f, "metres"),
+                enumField(KFIELD(Grid, style, FieldType::Enum), {"Cubes", "Smooth"}),
+                enumField(KFIELD(Grid, physicsMode, FieldType::Enum), {"None", "Static", "Dynamic"})};
+    registerComponentType(t);
+  }
+  {
+    ComponentType t{"RigidBody", "Physics", "A physical prop (box, sphere, capsule).", {}, [] { return std::make_unique<RigidBody>(); }};
+    t.fields = {enumField(KFIELD(RigidBody, shape, FieldType::Enum), {"Box", "Sphere", "Capsule"}),
+                KFIELD(RigidBody, size, FieldType::Vec3, 0.01f, 50),
+                enumField(KFIELD(RigidBody, motion, FieldType::Enum), kMotion),
+                KFIELD(RigidBody, density, FieldType::Float, 1, 20000, "kg/m3"),
+                KFIELD(RigidBody, friction, FieldType::Float, 0, 2), KFIELD(RigidBody, restitution, FieldType::Float, 0, 1),
+                KFIELD(RigidBody, color, FieldType::Color)};
+    registerComponentType(t);
+  }
+  {
+    ComponentType t{"Script", "Game", "Runs a game-module behaviour.", {}, [] { return std::make_unique<Script>(); }};
+    t.fields = {KFIELD(Script, behaviour, FieldType::String)};
+    registerComponentType(t);
+  }
+  {
+    ComponentType t{"SpawnPoint", "Game", "Where players appear.", {}, [] { return std::make_unique<SpawnPoint>(); }};
+    t.fields = {KFIELD(SpawnPoint, team, FieldType::Int, 0, 8)};
+    registerComponentType(t);
+  }
+}
+
+// ---- entities -------------------------------------------------------------------------------------------------------
+Component* Entity::get(const std::string& type) const {
+  for (auto& c : comps)
+    if (type == c->typeName()) return c.get();
+  return nullptr;
+}
+
+Entity* Scene::create(const std::string& nm, u32 parent) {
+  auto e = std::make_unique<Entity>();
+  e->id = nextId++;
+  e->name = nm;
+  Entity* r = e.get();
+  ents_[r->id] = std::move(e);
+  if (parent && get(parent)) {
+    r->parent = parent;
+    get(parent)->children.push_back(r->id);
+  }
+  revision++;
+  return r;
+}
+
+void Scene::destroy(u32 id) {
+  Entity* e = get(id);
+  if (!e) return;
+  auto kids = e->children;
+  for (u32 k : kids) destroy(k);
+  for (auto& c : e->comps) c->onRemove(*this);
+  if (Entity* p = get(e->parent)) p->children.erase(std::remove(p->children.begin(), p->children.end(), id), p->children.end());
+  ents_.erase(id);
+  revision++;
+}
+
+Entity* Scene::get(u32 id) const {
+  auto it = ents_.find(id);
+  return it == ents_.end() ? nullptr : it->second.get();
+}
+Entity* Scene::find(const std::string& nm) const {
+  for (auto& [id, e] : ents_)
+    if (e->name == nm) return e.get();
+  return nullptr;
+}
+std::vector<u32> Scene::roots() const {
+  std::vector<u32> r;
+  for (auto& [id, e] : ents_)
+    if (!e->parent) r.push_back(id);
+  std::sort(r.begin(), r.end());
+  return r;
+}
+
+void Scene::setParent(u32 id, u32 parent, bool keepWorld) {
+  Entity* e = get(id);
+  if (!e || id == parent) return;
+  for (u32 p = parent; p; p = get(p) ? get(p)->parent : 0)
+    if (p == id) return;   // no cycles
+  WorldXf w = world(e);
+  if (Entity* op = get(e->parent)) op->children.erase(std::remove(op->children.begin(), op->children.end(), id), op->children.end());
+  e->parent = get(parent) ? parent : 0;
+  if (e->parent) get(e->parent)->children.push_back(id);
+  if (keepWorld) {
+    WorldXf pw = e->parent ? world(e->parent) : WorldXf{};
+    e->pos = pw.toLocal(w.pos);
+    e->rot = glm::inverse(pw.rot) * w.rot;
+  }
+  revision++;
+}
+
+WorldXf Scene::world(u32 id) const { return world(get(id)); }
+WorldXf Scene::world(const Entity* e) const {
+  if (!e) return {};
+  if (!e->parent) return {e->pos, e->rot};
+  const Entity* p = get(e->parent);
+  WorldXf pw = world(p);
+  if (e->get<Body>() && p && p->get<Body>()) return {pw.pos + e->pos, e->rot};   // orbits are inertial
+  return {pw.pos + pw.rot * e->pos, pw.rot * e->rot};
+}
+
+Component* Scene::addComponent(Entity* e, const std::string& type) {
+  if (!e) return nullptr;
+  if (Component* c = e->get(type)) return c;
+  const ComponentType* t = componentType(type);
+  if (!t) return nullptr;
+  auto c = t->make();
+  c->entity = e;
+  Component* r = c.get();
+  e->comps.push_back(std::move(c));
+  r->onAdd(*this);
+  revision++;
+  return r;
+}
+void Scene::removeComponent(Entity* e, Component* c) {
+  if (!e || !c) return;
+  c->onRemove(*this);
+  e->comps.erase(std::remove_if(e->comps.begin(), e->comps.end(), [&](auto& x) { return x.get() == c; }), e->comps.end());
+  revision++;
+}
+
+u32 Scene::bodyOf(u32 id) const {
+  for (const Entity* e = get(id); e; e = get(e->parent))
+    if (e->get<Body>()) return e->id;
+  return 0;
+}
+
+u32 Scene::planetAt(dvec3 wp) const {
+  // the innermost body whose sphere of influence contains the point (stars count as the outermost)
+  u32 best = 0;
+  double bestR = 1e300;
+  for (auto& [id, e] : ents_) {
+    Body* b = e->get<Body>();
+    if (!b || b->kind == BodyKind::Star) continue;
+    const Entity* par = get(e->parent);
+    Body* pb = par ? par->get<Body>() : nullptr;
+    double soi = pb ? sphereOfInfluence(b->orbit.a, b->mu, pb->mu) : b->radius * 20;
+    soi = std::max(soi, b->radius * 3);
+    double d = glm::distance(world(e.get()).pos, wp);
+    if (d < soi && soi < bestR) best = id, bestR = soi;
+  }
+  return best;
+}
+
+void Scene::update(double dt) {
+  if (!paused) time += dt * timeScale;
+  // bodies first (parents before children: sort by depth)
+  std::vector<std::pair<int, Entity*>> order;
+  order.reserve(ents_.size());
+  for (auto& [id, e] : ents_) {
+    int d = 0;
+    for (Entity* p = get(e->parent); p; p = get(p->parent)) d++;
+    order.push_back({d, e.get()});
+  }
+  std::sort(order.begin(), order.end(), [](auto& a, auto& b) { return a.first != b.first ? a.first < b.first : a.second->id < b.second->id; });
+  for (auto& [d, e] : order)
+    if (auto* b = e->get<Body>()) b->update(*this, dt);
+  for (auto& [d, e] : order) {
+    if (!e->enabled) continue;
+    for (auto& c : e->comps)
+      if (strcmp(c->typeName(), Body::TYPE) != 0) c->update(*this, dt);
+  }
+}
+
+void Scene::buildFrame(FrameScene& fs) const {
+  fs.planets.clear();
+  fs.stars.clear();
+  fs.meshes.clear();
+  fs.time = time;
+  for (auto& [id, e] : ents_) {
+    if (!e->enabled) continue;
+    WorldXf xf = world(e.get());
+    if (Star* st = e->get<Star>()) {
+      StarDraw sd;
+      sd.center = xf.pos;
+      if (Body* b = e->get<Body>()) sd.radius = b->radius;
+      sd.color = blackbodyColor(st->temperature);
+      sd.intensity = st->intensity;
+      fs.stars.push_back(sd);
+      continue;
+    }
+    if (Body* b = e->get<Body>()) {
+      PlanetDraw pd;
+      pd.entity = id;
+      pd.center = xf.pos;
+      pd.rot = xf.rot;
+      pd.radius = b->radius;
+      pd.gasGiant = b->kind == BodyKind::GasGiant;
+      if (Terrain* t = e->get<Terrain>()) {
+        pd.terrain = t->rt.get();
+        pd.ocean = t->p.ocean;
+        pd.seaRadius = t->p.radius + t->p.seaLevel;
+        pd.waterColor = t->waterColor;
+        pd.palette[0] = t->p.grassColor;
+        pd.palette[1] = t->p.soilColor;
+        pd.palette[2] = t->p.rockColor;
+        pd.palette[3] = t->p.sandColor;
+        pd.palette[4] = t->p.snowColor;
+      }
+      if (Atmosphere* a = e->get<Atmosphere>()) {
+        pd.atmosphere = true;
+        pd.atmoRadius = b->radius + a->height;
+        pd.rayleigh = a->rayleigh;
+        pd.atmoDensity = a->density;
+        pd.mie = a->mie;
+      }
+      fs.planets.push_back(pd);
+    }
+    if (Grid* g = e->get<Grid>(); g && g->mesh) {
+      MeshDraw md;
+      md.mesh = g->mesh;
+      md.pos = xf.pos;
+      md.rot = xf.rot;
+      md.entity = id;
+      fs.meshes.push_back(md);
+    }
+    if (RigidBody* rb = e->get<RigidBody>()) {
+      MeshDraw md;
+      md.mesh = rb->shape == PropShape::Box ? renderer().unitBox() : renderer().unitSphere();
+      md.pos = xf.pos;
+      md.rot = xf.rot;
+      md.scale = rb->shape == PropShape::Box ? rb->size : vec3(rb->size.x);
+      md.tint = vec4(rb->color, 1);
+      md.entity = id;
+      fs.meshes.push_back(md);
+    }
+  }
+  // the brightest star lights the scene
+  std::sort(fs.stars.begin(), fs.stars.end(), [](auto& a, auto& b) { return a.intensity > b.intensity; });
+}
+
+// ---- save / load ----------------------------------------------------------------------------------------------------
+json entityToJson(const Entity& e) {
+  json j;
+  j["id"] = e.id;
+  j["name"] = e.name;
+  j["parent"] = e.parent;
+  j["pos"] = {e.pos.x, e.pos.y, e.pos.z};
+  j["rot"] = {e.rot.w, e.rot.x, e.rot.y, e.rot.z};
+  j["scale"] = {e.scale.x, e.scale.y, e.scale.z};
+  j["enabled"] = e.enabled;
+  json cs = json::object();
+  for (auto& c : e.comps) {
+    json cj = json::object();
+    if (const ComponentType* t = componentType(c->typeName()))
+      for (auto& f : t->fields) cj[f.name] = fieldGet(c.get(), f);
+    c->save(cj);
+    cs[c->typeName()] = cj;
+  }
+  j["components"] = cs;
+  return j;
+}
+
+json Scene::save() const {
+  json j;
+  j["format"] = "kosmos.scene/1";
+  j["name"] = name;
+  j["time"] = time;
+  j["timeScale"] = timeScale;
+  j["starId"] = std::to_string(starId);
+  j["nextId"] = nextId;
+  j["activeFrame"] = activeFrame;
+  json es = json::array();
+  std::vector<u32> ids;
+  for (auto& [id, e] : ents_) ids.push_back(id);
+  std::sort(ids.begin(), ids.end());
+  for (u32 id : ids) es.push_back(entityToJson(*get(id)));
+  j["entities"] = es;
+  return j;
+}
+
+void Scene::loadEntity(const json& je) {
+  u32 id = je.value("id", 0u);
+  Entity* e = get(id);
+  if (!e) {
+    auto ne = std::make_unique<Entity>();
+    ne->id = id;
+    e = ne.get();
+    ents_[id] = std::move(ne);
+  }
+  e->name = je.value("name", "Entity");
+  e->parent = je.value("parent", 0u);
+  if (je.contains("pos")) e->pos = dvec3(je["pos"][0].get<double>(), je["pos"][1].get<double>(), je["pos"][2].get<double>());
+  if (je.contains("rot")) e->rot = dquat(je["rot"][0].get<double>(), je["rot"][1].get<double>(), je["rot"][2].get<double>(), je["rot"][3].get<double>());
+  if (je.contains("scale")) e->scale = vec3(je["scale"][0].get<float>(), je["scale"][1].get<float>(), je["scale"][2].get<float>());
+  e->enabled = je.value("enabled", true);
+  const json& cs = je.contains("components") ? je["components"] : json::object();
+  // drop components not in the file
+  for (size_t i = 0; i < e->comps.size();) {
+    if (!cs.contains(e->comps[i]->typeName())) {
+      e->comps[i]->onRemove(*this);
+      e->comps.erase(e->comps.begin() + i);
+    } else i++;
+  }
+  for (auto& [type, cj] : cs.items()) {
+    const ComponentType* t = componentType(type);
+    if (!t) {
+      KWARN("scene: unknown component '%s' on '%s' (skipped)", type.c_str(), e->name.c_str());
+      continue;
+    }
+    Component* c = e->get(type);
+    bool fresh = !c;
+    json before;
+    if (!fresh)
+      for (auto& f : t->fields) before[f.name] = fieldGet(c, f);
+    if (fresh) {
+      auto nc = t->make();
+      nc->entity = e;
+      c = nc.get();
+      e->comps.push_back(std::move(nc));
+    }
+    const Field* changed = nullptr;
+    for (auto& f : t->fields)
+      if (cj.contains(f.name)) {
+        fieldSet(c, f, cj[f.name]);
+        if (!fresh && before[f.name] != cj[f.name]) changed = &f;
+      }
+    if (fresh) c->onAdd(*this);
+    else if (changed) c->onEdited(*this, *changed);
+    c->load(*this, cj);
+  }
+}
+
+void Scene::load(const json& j) {
+  name = j.value("name", "Untitled");
+  time = j.value("time", 0.0);
+  timeScale = j.value("timeScale", 1.0);
+  starId = std::stoull(j.value("starId", std::string("0")));
+  activeFrame = j.value("activeFrame", 0u);
+  std::unordered_map<u32, bool> keep;
+  if (j.contains("entities"))
+    for (auto& je : j["entities"]) keep[je.value("id", 0u)] = true;
+  std::vector<u32> gone;
+  for (auto& [id, e] : ents_)
+    if (!keep.count(id)) gone.push_back(id);
+  for (u32 id : gone)
+    if (Entity* e = get(id)) {
+      for (auto& c : e->comps) c->onRemove(*this);
+      ents_.erase(id);
+    }
+  if (j.contains("entities"))
+    for (auto& je : j["entities"]) loadEntity(je);
+  for (auto& [id, e] : ents_) e->children.clear();
+  for (auto& [id, e] : ents_)
+    if (Entity* p = get(e->parent)) p->children.push_back(id);
+    else e->parent = 0;
+  for (auto& [id, e] : ents_) std::sort(e->children.begin(), e->children.end());
+  u32 maxId = 0;
+  for (auto& [id, e] : ents_) maxId = std::max(maxId, id);
+  nextId = std::max(j.value("nextId", 1u), maxId + 1);
+  revision++;
+}
+
+void Scene::clear() {
+  for (auto& [id, e] : ents_)
+    for (auto& c : e->comps) c->onRemove(*this);
+  ents_.clear();
+  nextId = 1;
+  time = 0;
+  activeFrame = 0;
+  revision++;
+}
+
+}  // namespace kosmos

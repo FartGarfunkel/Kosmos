@@ -1,0 +1,28 @@
+// main.cpp: the one program. `kosmos` opens the editor. Options: --game (the game alone), --scene FILE, --play,
+// --world NAME --seed S, --system STAR_ID, --userdir DIR, --live-port P, --no-live, --size WxH, --hidden,
+// --smoke-frames N --smoke-shot f.png (tests), --resume (used by restarts). See AGENTS.md.
+#include <string>
+#include <vector>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+
+#include "app.h"
+
+int main(int argc, char** argv) {
+  int rc = kosmos::engine().run(argc, argv);
+#ifndef _WIN32
+  if (kosmos::engine().restartRequested) {   // engine code changed: become the new build, same session
+    std::vector<std::string> a;
+    for (int i = 0; i < argc; i++)
+      if (std::string(argv[i]) != "--resume") a.push_back(argv[i]);
+    a.push_back("--resume");
+    std::vector<char*> av;
+    for (auto& s : a) av.push_back(s.data());
+    av.push_back(nullptr);
+    std::string exe = kosmos::paths::exeDir() + "/kosmos";
+    execv(exe.c_str(), av.data());
+  }
+#endif
+  return rc;
+}

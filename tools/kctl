@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""kctl: talk to a running Kosmos (editor, game or launcher) through its live API.
+
+  tools/kctl help                         every command the engine knows
+  tools/kctl ent.list                     any console command, words as usual
+  tools/kctl "terrain.brush dig 3"        (quote it or not)
+  tools/kctl shot out.png [--window]      screenshot of the view (or the whole window with the UI)
+  tools/kctl log [since-id]               log lines
+  tools/kctl wait-ready [seconds]         wait until the engine answers and terrain jobs are done
+
+Options: --port N (default $KOSMOS_PORT or 7878). Only talks to 127.0.0.1. Standard library only.
+"""
+import json, os, sys, time, urllib.request, urllib.parse
+
+def main():
+    args = sys.argv[1:]
+    port = int(os.environ.get("KOSMOS_PORT", "7878"))
+    if "--port" in args:
+        i = args.index("--port"); port = int(args[i + 1]); del args[i:i + 2]
+    base = f"http://127.0.0.1:{port}"
+    if not args:
+        print(__doc__); return 0
+
+    def get(path, timeout=120):
+        with urllib.request.urlopen(base + path, timeout=timeout) as r:
+            return r.read()
+    def cmd(line, timeout=120):
+        req = urllib.request.Request(base + "/cmd", data=line.encode(), method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read() or b"null")
+        except urllib.error.HTTPError as e:
+            return json.loads(e.read() or b"null")
+
+    if args[0] == "shot":
+        out = args[1] if len(args) > 1 and not args[1].startswith("--") else "kosmos_shot.png"
+        q = "?window=1" if "--window" in args else ""
+        data = get("/screenshot" + q)
+        with open(out, "wb") as f: f.write(data)
+        print(os.path.abspath(out)); return 0
+    if args[0] == "log":
+        since = args[1] if len(args) > 1 else "0"
+        for l in json.loads(get("/log?since=" + since)):
+            print(f"{l['id']:6d} {l['text']}")
+        return 0
+    if args[0] == "wait-ready":
+        limit = float(args[1]) if len(args) > 1 else 60
+        t0 = time.time(); calm = 0
+        while time.time() - t0 < limit:
+            try:
+                s = cmd("stats", timeout=5)
+                q = s.get("jobsQueued", 1) + sum(t.get("queued", 0) for t in s.get("terrain", []))
+                calm = calm + 1 if q == 0 else 0
+                if calm >= 3: print("ready"); return 0
+            except Exception:
+                pass
+            time.sleep(0.3)
+        print("timed out"); return 1
+    # words with spaces (paths like "AI Projects/...") go quoted: the engine splits commands on spaces
+    r = cmd(" ".join(f'"{a}"' if (" " in a or a == "") else a for a in args))
+    print(r if isinstance(r, str) else json.dumps(r, indent=2))
+    return 1 if isinstance(r, dict) and "error" in r else 0
+
+if __name__ == "__main__":
+    sys.exit(main())

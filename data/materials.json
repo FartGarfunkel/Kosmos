@@ -1,0 +1,28 @@
+// Materials for terrain, ores and building. Hot-reloaded when saved.
+// The first six must stay in this order (the planet generator uses their ids): air, soil, rock, sand, snow, deeprock.
+// planetTint: the colour comes from the planet's palette (each planet looks different). ore: drawn with a hard edge.
+// color/color2: base and variation colour (0..1), noiseScale: size of the variation in metres, hardness: dig time.
+{
+  "materials": [
+    {"name": "air"},
+    {"name": "soil",     "planetTint": true, "hardness": 0.6, "noiseScale": 2.5},
+    {"name": "rock",     "planetTint": true, "hardness": 1.5, "noiseScale": 4.0},
+    {"name": "sand",     "planetTint": true, "hardness": 0.4, "noiseScale": 1.5},
+    {"name": "snow",     "planetTint": true, "hardness": 0.3, "noiseScale": 3.0},
+    {"name": "deeprock", "planetTint": true, "hardness": 2.5, "noiseScale": 5.0},
+
+    {"name": "iron_ore",   "ore": true, "color": [0.52, 0.30, 0.22], "color2": [0.36, 0.20, 0.16], "hardness": 2.0, "noiseScale": 0.6},
+    {"name": "copper_ore", "ore": true, "color": [0.22, 0.55, 0.48], "color2": [0.55, 0.38, 0.22], "hardness": 1.8, "noiseScale": 0.5},
+    {"name": "gold_ore",   "ore": true, "color": [0.90, 0.72, 0.25], "color2": [0.55, 0.45, 0.25], "hardness": 1.6, "noiseScale": 0.4},
+    {"name": "crystal",    "ore": true, "color": [0.45, 0.85, 1.00], "color2": [0.70, 0.45, 1.00], "hardness": 2.4, "noiseScale": 0.3, "emissive": 0.35},
+
+    {"name": "concrete",   "color": [0.62, 0.62, 0.60], "color2": [0.55, 0.55, 0.53], "hardness": 2.0, "noiseScale": 0.8},
+    {"name": "metal",      "color": [0.55, 0.58, 0.62], "color2": [0.45, 0.48, 0.52], "roughness": 0.4, "hardness": 3.0, "noiseScale": 2.0},
+    {"name": "dark_metal", "color": [0.20, 0.22, 0.25], "color2": [0.16, 0.17, 0.20], "roughness": 0.5, "hardness": 3.0, "noiseScale": 2.0},
+    {"name": "wood",       "color": [0.55, 0.38, 0.22], "color2": [0.45, 0.30, 0.17], "hardness": 1.0, "noiseScale": 0.25},
+    {"name": "brick",      "color": [0.62, 0.30, 0.22], "color2": [0.50, 0.25, 0.20], "hardness": 1.8, "noiseScale": 0.15},
+    {"name": "white",      "color": [0.90, 0.91, 0.92], "color2": [0.85, 0.86, 0.88], "hardness": 1.0, "noiseScale": 1.0},
+    {"name": "glow",       "color": [1.00, 0.85, 0.55], "color2": [1.00, 0.75, 0.45], "hardness": 1.0, "noiseScale": 1.0, "emissive": 1.0},
+    {"name": "glass_blue", "color": [0.35, 0.55, 0.75], "color2": [0.30, 0.50, 0.70], "roughness": 0.1, "hardness": 0.8, "noiseScale": 1.0}
+  ]
+}

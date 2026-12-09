@@ -1,0 +1,108 @@
+# Kosmos architecture
+
+How the engine is built and why. Decisions are backed by `RESEARCH.md` (section numbers in brackets).
+Update this file when a design decision changes.
+
+## 1. Programs and modules
+- `kosmos` (one executable) + `libkosmos_engine.so` (everything engine) + `libkosmos_game.so` (gameplay, hot-swapped).
+- The program opens the **editor**. `--game` runs the game alone (the editor's "Run in window" starts this as a second
+  process on the current scene; a released build runs the same). The player-facing **launcher** (news, updater,
+  servers) is a separate program for the released game, built later (`ROADMAP.md`).
+- ImGui, SDL2, Jolt, glad are linked into the engine library once (ImGui whole-archive); the game module uses the
+  engine's copies through `engine/kosmos.h`. A second static ImGui inside the game module would have no context.
+
+## 2. Live editing (person and AI together) [13]
+| Change | What happens |
+|---|---|
+| Inspector / console / live API edit | applied to the running scene at once (reflection); undo = scene snapshots |
+| `shaders/*.glsl` saved | recompiled next frame; on error the old program keeps running, errors in the Render panel |
+| `data/materials.json` saved | reloaded, re-uploaded |
+| `game/*.cpp` rebuilt (F7, `game.build`, or ninja) | module copied, swapped: game components saved through reflection, module unloaded (its commands, behaviours, HUD, component types dropped), new one loaded, components re-created. Scene, play state, physics untouched |
+| `engine/*` rebuilt | each open editor writes `session.json` (edit-mode scene, camera, selection), exits cleanly and `execv`s the new build with `--resume` (~1-2 s) |
+- Live API: HTTP on 127.0.0.1 only (7878; the next free port if taken). Requests queue to the main thread and run
+  between frames through the same command registry as the console. Answers can wait frames (`_deferFrames`:
+  screenshots, `wait`, injected input). Agent commands are logged at level `Agent` and shown in the editor.
+- Play (F5) runs behaviours + physics inside the viewport and restores the scene on Stop (in-place load: terrain
+  keeps its chunks, only changed edits rebuild). Run in window (F6) is a separate process.
+
+## 3. Coordinates and scale [10]
+- Galaxy: stars in 10-light-year cells addressed by 64-bit ids (3 x 20-bit cell + 4-bit index); any star regenerates
+  from its id. Star system: doubles in metres, origin at the star. Planet frame: origin at the planet centre, rotating
+  with it; terrain, physics and the player live there. GPU: camera-relative floats.
+- Reversed-Z, infinite far plane, 32-bit float depth: centimetres to astronomical distances in one depth buffer.
+- Scale (`SpaceScale`): real mechanics, play-sized numbers. 1 AU = 600 km; a 1 AU orbit round a 1 solar-mass star
+  takes 4 h; rocky planets 0.9-3.5 km radius; surface gravity ~9.81 m/s2 (mu = g r^2, so planets are very dense);
+  days 20-90 min; a star's radius keeps its real ratio to the AU (the sun looks the right size in the sky).
+  These are the dials toward realism.
+
+## 4. Orbits [10]
+- Planets and moons are on rails: Kepler elements (a, e, i, node, periapsis, M0) solved per frame from the sim clock
+  (Newton on Kepler's equation). Exact at any time; time warp is free. Spin = period + axial tilt (moons tidally locked).
+- Next: ships integrate gravity numerically when thrusting (patched conics + sphere of influence, `sphereOfInfluence()`),
+  switch to rails when coasting.
+
+## 5. Terrain: smooth voxel planets [2][3][8]
+- **Field**: one signed distance (`d < 0` solid, metres) + one material per sample. Generator (`PlanetGen`): continents
+  (FBm), ridged mountains masked inland, hills, all on the sphere's direction; a 3D warp of the lookup point gives
+  cliffs, overhangs and arches; spaghetti caves where two noise sheets cross; ore veins; materials by depth, altitude,
+  sea level, snow line. Fine detail noise only near the surface.
+- **Fast fill**: the smooth part is evaluated on a lattice every 4 samples and interpolated; the lattice stores only the
+  terrain's *offset from the sphere* and each sample adds its exact sphere distance back (interpolating |p| itself
+  made facets and terraces at coarse LOD). Caves are carved only where a tunnel really is, and skipped at levels with
+  voxels over 1.5 m (an un-carved cave estimate flattens the field and coarse meshes turn to stairs).
+- **Octree LOD**: root covers the planet; each node is a 32^3-cell chunk; level L voxel = 0.25 m * 2^L. A node splits
+  when the camera is closer than `lodDistance` (4) node sizes. Each node first estimates the ground under it (height
+  function + margin): clearly-air and clearly-rock nodes are never generated (underground nodes only near the viewer, for
+  caves). A parent stays drawn until all its children are ready (no holes during refinement or merging).
+- **Meshing**: naive surface nets (vertex = mean of edge crossings; normals = trilinear central-difference gradient, so
+  same-size neighbours match exactly). Quads are owned by edges starting inside the chunk. **Skirts** hang off the open
+  border straight toward the planet centre (3 voxels), drawn double-sided in a second draw and shaded as the ground
+  they hang from (a peeking skirt looks like the land, not a dark wall). Transvoxel stays the upgrade path [8].
+- **Materials in the shader**: a geometry stage hands each pixel the triangle's 3 materials + barycentrics; soil, rock,
+  sand, snow blend smoothly; ores use sharpened weights (hard edges: a vein never bleeds into the land round it).
+  Grass/soil/rock follow slope; planet palettes tint soil/rock/sand/snow.
+- **Edits**: `SdfEdit` (dig, add, flatten, paint, smooth-ish; sphere/cube/cylinder; smooth min/max) kept as an ordered,
+  copy-on-write log shared with worker jobs; applied during generation at every LOD; touched chunks rebuild, the finest
+  first. Saves are seed + edits; network sync will send edits. (Notch's JordGlob also saves seed + deltas [1].)
+- **Threads**: chunk generation + meshing (+ Jolt mesh shapes for LOD0) on the job pool; results uploaded on the main
+  thread within a 6 ms budget.
+
+## 6. Building [4][5][6][7]
+- `Grid` entities hold a sparse `VoxelGrid` (16^3 chunks of material ids) with any voxel size 2.5 cm .. 2 m, meshed as
+  greedy cubes or smooth (surface nets over voxel centres). Static grids collide as meshes; dynamic grids are compounds
+  of greedy boxes (they fall and tumble). Grids are children of a planet (or of nothing, in space).
+- Planned: chiselled cells (Vintage Story-style sub-voxels) for very fine detail without huge grids; shapes (slopes).
+
+## 7. Physics [14]
+- Jolt, double precision, one world = the active frame (the player's planet). Gravity is ours: radial, inverse square,
+  applied per body in a step listener. Characters are `CharacterVirtual` capsules whose up follows gravity
+  (walk all round a planet), with an inner body so props collide with players.
+- Terrain colliders: LOD0 chunk meshes (exactly what is drawn) within 14 m of each character/awake body, built on worker
+  threads, swapped with `SetShape` when edited (nearby bodies woken).
+- Planned: per-planet worlds or frame switching when leaving a planet; buoyancy (`ApplyBuoyancyImpulse`) for water.
+
+## 8. Rendering
+- GL 4.5 DSA. Per view: HDR target -> geometry -> post pass (stars + galaxy band, sun, gas giants, analytic oceans with
+  waves/fresnel/shore foam, single-scattering atmospheres from the ground and from space, ACES, dither) -> RGBA8.
+- Views are offscreen: the editor shows one in a panel; the game blits one per local player (split-screen layout:
+  side by side if wide, else stacked; quads for 3-4).
+- Next: shadows (cascaded), clouds (port DokuQuest's volumetric clouds), bloom/auto-exposure (port DokuQuest post),
+  texture arrays for materials, multi-draw indirect for chunks.
+
+## 9. Scene, components, reflection
+- Entities: id, name, parent, local double transform, components. Component fields described once (`KFIELD`), so the
+  inspector, JSON save/load, undo snapshots, play/stop restore and `ent.get/ent.set` need no per-component code.
+- `Scene::load` updates in place (same ids keep their component objects; `onEdited` only when a field changed), which
+  makes undo and Stop cheap.
+- Built-in components: Body, Terrain, Atmosphere, Star, Grid, RigidBody, Script, SpawnPoint. Behaviours (game code)
+  attach through `Script` by name, with JSON props.
+
+## 10. Planned subsystems
+- **Networking** (port from DokuQuest, `REUSE.md`): ENet transport, UPnP/LAN/TCP relay kept; new replication:
+  server-authoritative entities with snapshot interpolation (the old `net_interp` algorithm), client prediction for the
+  player, terrain as edit messages.
+- **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
+- **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular
+  simulation near players for dug-out pools and rivers [9].
+- **Creatures and flora**: part-tree recombination + palettes (ideas from DokuQuest), procedural gait/IK [12].
+- **Audio**: port DokuQuest's synth (`dsp`, `music`, `song`, `bed`).

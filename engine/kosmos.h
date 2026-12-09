@@ -1,0 +1,19 @@
+// kosmos.h: the one header game code includes. Everything the engine offers to the game module.
+#pragma once
+#include "app.h"
+#include "core.h"
+#include "physics.h"
+#include "planet.h"
+#include "platform.h"
+#include "render.h"
+#include "scene.h"
+#include "space.h"
+#include "voxel.h"
+
+#include <imgui.h>
+
+#if defined(_WIN32)
+#define KOSMOS_GAME_EXPORT extern "C" __declspec(dllexport)
+#else
+#define KOSMOS_GAME_EXPORT extern "C" __attribute__((visibility("default")))
+#endif
