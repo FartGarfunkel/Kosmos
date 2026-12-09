@@ -34,6 +34,8 @@ struct NavAgentRt {
   dvec3 goal{0};            // frame-local
   dvec3 snapped{0};         // the goal's nearest point on the mesh (what the crowd steers to)
   bool snapFinal = false;   // ... and the goal's own tile was built when it was found (else it may move)
+  bool via = false;         // heading for a waypoint on the way (the goal's tiles are not built yet)
+  float reach = 0;          // extra mesh round it while it looks for a way round (stuck at the end of a partial path)
   double wallStuck = 0;     // seconds held still by a wall that is no wall (see the write-back loop)
   double waitUntil = 0, requested = 0, retryAt = 0;
   double bestDist = 1e30, bestTime = 0;   // progress toward the goal (stalls: crowds, partial paths)
@@ -99,7 +101,7 @@ void join(NavAgent* a, Region& r) {
   dtCrowdAgentParams ap = crowdParams(*a);
   int idx = r.crowd->addAgent(glm::value_ptr(q), &ap);
   if (idx < 0) {
-    a->status = "crowd full (256 agents per region)";
+    a->status = strf("crowd full (%d agents per region)", MAX_AGENTS_PER_REGION);
     return;
   }
   rt.idx = idx;
@@ -138,25 +140,44 @@ bool near(Region& r, dvec3 a, dvec3 b, float dist, float height) {
   return d.x * d.x + d.z * d.z <= dist * dist && std::abs(d.y) <= std::max(height, 1.0f);
 }
 
+// Ask the crowd for a path to `goal`. When the goal's tile is not built yet (far away, or out of this region on a
+// planet), head for the furthest built ground on the way instead (a waypoint): more tiles come in, the agent moves on,
+// and on a planet it is handed to the next region; each new request gets closer.
 bool request(NavAgent* a, Region& r, dvec3 goal) {
   NavAgentRt& rt = *a->rt;
   rt.hasGoal = true;
   rt.goal = goal;
   dtPolyRef ref;
   vec3 np, q = r.toNav(goal);
-  if (!nearestPoly(r, q, vec3(2, 4, 2), ref, np) && !nearestPoly(r, q, vec3(8, 16, 8), ref, np)) {
-    a->status = "waiting for the navmesh at its target";
-    rt.retryAt = clock_ + 0.5;
-    if (rt.moving) r.crowd->resetMoveTarget(rt.idx);
-    rt.moving = false;
-    return false;
+  bool direct = tileBuilt(r, q) && (nearestPoly(r, q, vec3(2, 4, 2), ref, np) || nearestPoly(r, q, vec3(8, 16, 8), ref, np));
+  rt.via = false;
+  if (!direct) {
+    vec3 from = r.toNav(a->entity->pos);
+    vec2 d(q.x - from.x, q.z - from.z);
+    float len = glm::length(d), W = config().tileWidth();
+    for (float t = len - W * 0.5f; t > W * 0.5f && !rt.via; t -= W * 0.5f) {
+      vec3 p = from + vec3(d.x, q.y - from.y, d.y) * (t / len);
+      if (glm::length(vec2(p.x, p.z)) > r.radius || !tileBuilt(r, p)) continue;
+      rt.via = nearestPoly(r, p, vec3(W * 0.25f, 64.0f, W * 0.25f), ref, np);
+    }
+    if (!rt.via) {
+      a->status = "waiting for the navmesh toward its target";
+      rt.retryAt = clock_ + 0.5;
+      if (rt.moving) r.crowd->resetMoveTarget(rt.idx);
+      rt.moving = false;
+      return false;
+    }
   }
   r.crowd->requestMoveTarget(rt.idx, ref, glm::value_ptr(np));
+  dvec3 snapped = r.toFrame(np);
+  if (!rt.moving || glm::distance(snapped, rt.snapped) > 1.0) {   // a new point to make progress toward (else keep timing the stall)
+    rt.bestTime = clock_;
+    rt.bestDist = 1e30;
+  }
   rt.moving = true;
-  rt.snapped = r.toFrame(np);
-  rt.snapFinal = tileBuilt(r, q);
-  rt.requested = rt.bestTime = clock_;
-  rt.bestDist = 1e30;
+  rt.snapped = snapped;
+  rt.snapFinal = direct;
+  rt.requested = clock_;
   return true;
 }
 
@@ -171,10 +192,8 @@ bool stuck(NavAgent* a, Region& r, dvec3 goal) {
   NavAgentRt& rt = *a->rt;
   const dtCrowdAgent* ag = r.crowd->getAgent(rt.idx);
   if (ag->targetState == DT_CROWDAGENT_TARGET_REQUESTING || ag->targetState == DT_CROWDAGENT_TARGET_WAITING_FOR_QUEUE ||
-      ag->targetState == DT_CROWDAGENT_TARGET_WAITING_FOR_PATH) {
-    rt.bestTime = clock_;
-    return false;
-  }
+      ag->targetState == DT_CROWDAGENT_TARGET_WAITING_FOR_PATH)
+    return false;   // a path is on its way
   double d = glm::distance(a->entity->pos, goal);
   if (d < rt.bestDist - 0.2) {
     rt.bestDist = d;
@@ -216,6 +235,7 @@ void behave(Scene& sc, NavAgent* a, Region& r) {
     rt.homeSet = false;
     rt.waitUntil = rt.retryAt = 0;
     rt.replans = 0;
+    rt.reach = 0;
     rt.unreachableSent = false;
     rt.hasGoal = false;
     a->arrived = false;
@@ -244,6 +264,7 @@ void behave(Scene& sc, NavAgent* a, Region& r) {
       rt.goal = goal;
       // there: at the goal, or at its nearest point on the mesh when that is close to it, or queued behind others there
       if (rt.moving && !rt.snapFinal && tileBuilt(r, r.toNav(goal))) request(a, r, goal);   // its tile came in: aim at the real thing
+      else if (rt.moving && rt.via && clock_ - rt.requested > (near(r, pos, rt.snapped, 2.0f, a->height) ? 0.5 : 3.0)) request(a, r, goal);   // further on
       bool snapOk = rt.moving && rt.snapFinal && near(r, rt.snapped, goal, a->arrivalDistance + 2.0f, 1e9f);   // the goal was off the mesh (in the air, underground, a wall)
       const char* why = near(r, pos, goal, a->arrivalDistance, a->height)                        ? "arrived"
                         : snapOk && near(r, pos, rt.snapped, a->arrivalDistance, a->height) ? "arrived (at the nearest point on the mesh)"
@@ -263,6 +284,7 @@ void behave(Scene& sc, NavAgent* a, Region& r) {
           rt.waitUntil = clock_ + a->pause;
         }
         rt.replans = 0;
+        rt.reach = 0;
         break;
       }
       if (clock_ < rt.waitUntil) {
@@ -270,7 +292,8 @@ void behave(Scene& sc, NavAgent* a, Region& r) {
         break;
       }
       if (!rt.moving) {
-        if (clock_ >= rt.retryAt && request(a, r, goal)) a->status = a->mode == NavMode::MoveTo ? "moving to its target" : "patrolling";
+        if (clock_ >= rt.retryAt && request(a, r, goal))
+          a->status = rt.via ? "on its way (more mesh is being built ahead)" : a->mode == NavMode::MoveTo ? "moving to its target" : "patrolling";
         break;
       }
       if (stuck(a, r, rt.snapped)) {
@@ -280,14 +303,22 @@ void behave(Scene& sc, NavAgent* a, Region& r) {
           if (clock_ - rt.requested > 6.0) request(a, r, goal);   // a fresh path now and then
           break;
         }
-        // the path ends short of the goal: tiles may have come in since, try again; then give up for a while
-        if (rt.replans < 3) {
+        rt.bestTime = clock_;   // each step below gets its own two seconds
+        if (rt.reach < 200.0f) rt.bestTime += 2.0;   // ... and time for the wider mesh to be built
+        // the path ends short of the goal: build the mesh wider round it (a way round may lie outside the tiles built
+        // along the straight line), try again; then give up for a while
+        if (rt.reach < 200.0f) {
+          rt.reach = std::min(200.0f, std::max(rt.reach, config().buildRadius) * 1.6f);
+          a->status = strf("looking for a way round (mesh out to %.0f m)", rt.reach);
+          request(a, r, goal);
+        } else if (rt.replans < 3) {
           rt.replans++;
           request(a, r, goal);
         } else {
           halt(a, r);
-          rt.retryAt = clock_ + 5.0;
+          rt.retryAt = clock_ + 15.0;   // the world may change (edits, grids): look again now and then
           rt.replans = 0;
+          rt.reach = 0;
           a->status = strf("can't get closer (%.1f m away)", glm::distance(pos, goal));
           if (!rt.unreachableSent) emit(a, NavEventKind::Unreachable);
           rt.unreachableSent = true;
@@ -528,7 +559,7 @@ void agentDemands(Scene& sc, std::vector<Demand>& out) {
     n++;
     Region* r = regionById(a->rt->region);
     if (!r) continue;
-    Demand d{r->id, r->toNav(a->entity->pos), R};
+    Demand d{r->id, r->toNav(a->entity->pos), std::max(R, a->rt->reach)};
     if (a->rt->hasGoal) {
       d.hasTarget = true;
       d.target = r->toNav(a->rt->goal);
@@ -679,8 +710,14 @@ static bool viewGround(u32 frame, dvec3& out) {
 }
 static bool isTestAgent(const Entity& e) { return e.get<NavAgent>() && e.name.rfind("Nav test agent", 0) == 0; }
 
+static bool panelFront = false;
 static void panel() {
   Scene& sc = engine().scene;
+  ImGuiViewport* vp = ImGui::GetMainViewport();   // first use: a floating window at the right, over the inspector
+  ImGui::SetWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 470, vp->WorkPos.y + 60), panelFront ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
+  ImGui::SetWindowSize(ImVec2(450, 560), panelFront ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
+  if (panelFront) ImGui::SetWindowFocus();
+  panelFront = false;
   NavStats st = navStats();
   bool anyAgents = false;
   for (NavAgent* a : agents()) anyAgents |= a->entity && sc.get(a->entity->id) == a->entity;
@@ -777,6 +814,10 @@ void registerNavComponents() {
     float r = a.size() > 1 ? std::stof(a[1]) : 48.0f;
     pinArea(f, g, r, 600);
     return json{{"frame", f}, {"center", {g.x, g.y, g.z}}, {"radius", r}};
+  });
+  registerCommand("nav.panel", "nav.panel: bring the Navigation panel to the front (View menu opens it)", [](auto&) {
+    panelFront = true;
+    return json("ok");
   });
   registerCommand("nav.debug", "nav.debug on|off|mesh|paths|agents: show the navmesh (and paths, agents)", [](auto& a) {
     std::string w = a.size() > 1 ? a[1] : "on";
@@ -887,6 +928,19 @@ void registerNavComponents() {
     if (!ag) return fail("nav.agent <entity id>");
     Region* r = regionById(ag->rt->region);
     json j{{"status", ag->status}, {"region", ag->rt->region}, {"slot", ag->rt->idx}};
+    if (r) {
+      vec3 q = r->toNav(ag->entity->pos);
+      j["navPos"] = {q.x, q.y, q.z};
+      j["regionAnchor"] = {r->anchor.x, r->anchor.y, r->anchor.z};
+      json tl = json::array();
+      for (auto& [k, t] : r->tiles)
+        if (t.ref) tl.push_back({t.tx, t.tz, t.polys});
+      j["tiles"] = tl;
+      const dtNavMesh* m = r->mesh;
+      for (int i = 0; i < m->getMaxTiles() && !j.contains("tileBounds"); i++)
+        if (const dtMeshTile* t = m->getTile(i); t && t->header)
+          j["tileBounds"] = {t->header->x, t->header->y, t->header->bmin[0], t->header->bmin[1], t->header->bmin[2], t->header->bmax[0], t->header->bmax[1], t->header->bmax[2]};
+    }
     if (!r || ag->rt->idx < 0) return j;
     const dtCrowdAgent* ca = r->crowd->getAgent(ag->rt->idx);
     const dtNavMesh* m = r->mesh;

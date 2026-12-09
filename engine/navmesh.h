@@ -11,6 +11,8 @@
 namespace kosmos::navi {
 
 // Build settings (the Navigation panel edits them; saved in settings()["nav"]).
+constexpr int MAX_AGENTS_PER_REGION = 512;   // one DetourCrowd per region
+
 struct Config {
   float cellSize = 0.25f, cellHeight = 0.1f;   // voxelisation of the walkable space (metres)
   float agentRadius = 0.4f, agentHeight = 1.8f, agentClimb = 0.45f, agentSlope = 45.0f;

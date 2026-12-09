@@ -462,7 +462,7 @@ Region* makeRegion(u32 frame, dvec3 p, const Terrain& t) {
   r->query = dtAllocNavMeshQuery();
   r->crowd = dtAllocCrowd();
   if (!r->mesh || dtStatusFailed(r->mesh->init(&np)) || !r->query || dtStatusFailed(r->query->init(r->mesh, 8192)) || !r->crowd ||
-      !r->crowd->init(256, std::max(1.0f, s.eff.agentRadius * 2), r->mesh)) {
+      !r->crowd->init(MAX_AGENTS_PER_REGION, std::max(1.0f, s.eff.agentRadius * 2), r->mesh)) {
     KERR("nav: could not make a navmesh region");
     freeRegion(*r);
     return nullptr;
@@ -478,7 +478,7 @@ Region* makeRegion(u32 frame, dvec3 p, const Terrain& t) {
     r->crowd->setObstacleAvoidanceParams(i, &ap);
   }
   r->lastUsed = nowSeconds();
-  KLOG("nav: region %d on %u (%s) anchored at %.1f %.1f %.1f", r->id, frame, r->sphere ? "tangent frame" : "flat", p.x, p.y, p.z);
+  KLOG("nav: region %d on %u (%s) anchored at %.1f %.1f %.1f", r->id, frame, r->sphere ? "tangent frame" : "flat", r->anchor.x, r->anchor.y, r->anchor.z);
   s.regions.push_back(std::move(r));
   return s.regions.back().get();
 }
