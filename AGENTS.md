@@ -22,9 +22,12 @@ owner keeps the editor open and sees every change an agent makes. Read `docs/REA
 | `engine/live.cpp` | the live API: HTTP on 127.0.0.1 (commands, screenshots, log) |
 | `engine/kosmos.h` | the one header game code includes |
 | `engine/main.cpp` | `main()` (+ re-exec for session restarts) |
-| `game/game.cpp` | **the game module** (hot-swapped): Player behaviour, multitool, builder, HUD, `player.*` commands |
+| `engine/project.cpp` | projects: list/open/create, template worlds (flat, space, empty), the new-project game code template |
+| `engine/controllers.cpp` | built-in behaviours: "Character" (walk/run/jump, first/third person, pad) so new projects play with no code |
+| `projects/<name>/` | **a game**: `project.json`, `game/*.cpp` (its module, `libgame_<name>.so`, hot-swapped), `scenes/`, `prefabs/`, `assets/`, `data/` (overrides: `input.json`, `materials.json`) |
+| `projects/kosmos/` | the space voxel sandbox (Player behaviour, multitool, builder, HUD, `player.*` commands) |
 | `shaders/*.glsl` | one file per program, all stages inside (`#ifdef VERTEX/GEOMETRY/FRAGMENT`), `#include "common.glsl"`; hot-reload on save |
-| `data/` | `materials.json`, `scenes/*.json` (hot-reload / load from the Files panel) |
+| `data/` | engine defaults: `materials.json`, `input.json` (actions), sample content (hot-reload) |
 | `assets/fonts/` | Roboto (Apache-2.0), Noto Sans Mono (OFL) |
 | `tools/kctl` | live API client (python3, stdlib) · `tools/headless.sh` runs the engine offscreen |
 | `third_party/` | vendored: SDL2, Dear ImGui (docking) + ImGuizmo, glad, Jolt, ENet, miniz, miniaudio, glm, nlohmann json, stb, FastNoiseLite (`third_party/VERSIONS.md`) |
@@ -38,7 +41,8 @@ the block world.
 ```
 cmake -S . -B build -G Ninja            # RelWithDebInfo by default
 ninja -C build                          # build/bin/kosmos, libkosmos_engine.so, libkosmos_game.so
-build/bin/kosmos                        # opens the editor (default scene: last saved, else the home star system)
+build/bin/kosmos                        # opens the editor on the last project (else projects/kosmos)
+build/bin/kosmos --project <name|dir>   # open a given project
 build/bin/kosmos --game                 # the game alone (what "Run in window" / a released build runs)
 ```
 12 threads, so plain `ninja` is fine. Shaders and data are read from the source tree (edits hot-reload).
@@ -49,9 +53,9 @@ build/bin/kosmos --game                 # the game alone (what "Run in window" /
   as `AI > ...` and in the viewport's AI badge. Don't run destructive commands (scene.load, ent.delete, terrain.clear)
   on the owner's session without being asked; `undo` exists.
 - What reloads how:
-  - `shaders/*.glsl`, `data/materials.json`: save the file -> live.
-  - `game/*.cpp`: `ninja -C build kosmos_game` (or `tools/kctl game.build`, or F7 in the editor) -> hot-swapped in
-    place, scene and play state kept.
+  - `shaders/*.glsl`, `data/materials.json`, `data/input.json` (and the project's `data/` copies): save the file -> live.
+  - `projects/<p>/game/*.cpp`: `ninja -C build game_<p>` (or `tools/kctl game.build`, or F7 in the editor) ->
+    hot-swapped in place, scene and play state kept. A brand-new project needs `cmake -S . -B build` once (F7 does it).
   - `engine/*`: `ninja -C build` -> every open editor **restarts itself into the same session** (scene incl. unsaved
     edits, camera, selection) about 1.5 s after the build settles. Tell the owner when you are about to do this.
 - Your own test instance: `tools/headless.sh <userdir> --live-port 7900` then `KOSMOS_PORT=7900 tools/kctl ...`.
@@ -59,6 +63,14 @@ build/bin/kosmos --game                 # the game alone (what "Run in window" /
 - Checking your work: `kctl wait-ready`, `kctl shot file.png [--window]` and look at it; `kctl stats`; `kctl log`.
 - Gameplay tests: `play` (or `mode game` + `play`), then `input.key W 120`, `input.mouse left 30`, `input.look dx dy n`,
   `player.look yaw pitch`, `player.tool n`, `player.info`. `run` starts a game window (its API is on 7880).
+
+## Projects, worlds, prefabs, input
+- One engine, many games: `project.list`, `project.open <name>` (restarts the editor into it), `project.new <name>
+  flat|space|empty`. Editor: Project menu. Scenes save into the open project (`scene.save`).
+- Worlds: a Terrain is a planet (shape Sphere, with a Body for orbit/gravity) or an endless flat world (shape Plane,
+  gravity from the `World` component, a sun with `DayCycle`). `world.flat [seed]` makes one. Same tools and LOD.
+- Prefabs: `prefab.save <entity> [name]`, `prefab.spawn <name|path> [x y z]`; Assets panel drag-and-drop.
+- Input: named actions in `data/input.json` (+ project override); code reads `actions().value/down/pressed(name, input, pad)`.
 
 ## Design facts to keep straight
 - Density: `d < 0` solid, `d > 0` air, metres. ONE SDF + ONE material channel; the meshed triangles are what is drawn
