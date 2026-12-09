@@ -73,6 +73,10 @@ struct VoxelSamples {
 // skirtDown: the direction skirts hang (terrain: toward the planet's centre); zero = into the surface (-normal).
 void meshSurfaceNets(const VoxelSamples& s, float voxel, bool skirts, MeshData& out, vec3 skirtDown = vec3(0));
 
+// Cube meshing of the same samples: the voxel at sample (x,y,z) is a cube centred there, solid where d < 0. Faces
+// between solid and air only, with per-corner ambient occlusion (the classic block look). Cells 0..CHUNK-1.
+void meshBlocks(const VoxelSamples& s, float voxel, MeshData& out);
+
 // ---- edits (brushes) ------------------------------------------------------------------------------------------------
 enum class EditKind : u8 { Add, Dig, Flatten, Paint, Smooth };
 enum class BrushShape : u8 { Sphere, Cube, Cylinder };

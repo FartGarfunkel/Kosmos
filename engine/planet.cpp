@@ -19,7 +19,7 @@ static json v3j(vec3 v) { return json::array({v.x, v.y, v.z}); }
 static vec3 jv3(const json& j, vec3 d) { return j.is_array() && j.size() == 3 ? vec3(j[0].get<float>(), j[1].get<float>(), j[2].get<float>()) : d; }
 
 json PlanetParams::toJson() const {
-  return {{"shape", (int)shape}, {"seed", std::to_string(seed)}, {"radius", radius}, {"voxel", voxel}, {"maxHeight", maxHeight}, {"maxDepth", maxDepth},
+  return {{"shape", (int)shape}, {"style", (int)style}, {"seed", std::to_string(seed)}, {"radius", radius}, {"voxel", voxel}, {"maxHeight", maxHeight}, {"maxDepth", maxDepth},
           {"ocean", ocean}, {"seaLevel", seaLevel}, {"continentFreq", continentFreq}, {"continentHeight", continentHeight},
           {"mountainFreq", mountainFreq}, {"mountainHeight", mountainHeight}, {"hillHeight", hillHeight},
           {"detailHeight", detailHeight}, {"warp", warp}, {"caves", caves}, {"ores", ores}, {"snowLine", snowLine},
@@ -29,6 +29,7 @@ json PlanetParams::toJson() const {
 void PlanetParams::fromJson(const json& j) {
   PlanetParams d;
   shape = (TerrainShape)j.value("shape", 0);
+  style = (TerrainStyle)j.value("style", 0);
   seed = std::stoull(j.value("seed", std::string("1")));
   radius = j.value("radius", d.radius);
   voxel = j.value("voxel", d.voxel);
@@ -473,7 +474,10 @@ void PlanetTerrain::request(Chunk& ch, double cost) {
         r.key = key;
         r.version = version;
         vec3 down = gen->flat() ? vec3(0, -1, 0) : vec3(-glm::normalize(origin + dvec3(CHUNK * 0.5 * voxel)));
-        if (gen->fillChunk(*samples, origin, voxel, edits.get())) meshSurfaceNets(*samples, voxel, true, r.mesh, down);
+        if (gen->fillChunk(*samples, origin, voxel, edits.get())) {
+          if (gen->params().style == TerrainStyle::Blocks) meshBlocks(*samples, voxel, r.mesh);
+          else meshSurfaceNets(*samples, voxel, true, r.mesh, down);
+        }
         if (level == 0 && r.mesh.solidIndexCount) r.shape = makeMeshShape(r.mesh);
         r.ms = (nowSeconds() - t0) * 1000;
         std::lock_guard lk(sh->mu);

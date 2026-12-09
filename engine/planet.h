@@ -17,8 +17,13 @@ namespace kosmos {
 // driving games, RPG worlds, survival maps; same generator, same tools, same LOD, endless in x and z.
 enum class TerrainShape : u8 { Sphere, Plane };
 
+// Smooth: surface nets (Astroneer, No Man's Sky). Blocks: cubes of `voxel` size (Minecraft, Ace of Spades), same
+// generator, edits and physics.
+enum class TerrainStyle : u8 { Smooth, Blocks };
+
 struct PlanetParams {
   TerrainShape shape = TerrainShape::Sphere;
+  TerrainStyle style = TerrainStyle::Smooth;
   u64 seed = 1;
   double radius = 2000;          // metres (sea-level-ish base radius); on a plane: the size of continents
   float voxel = 0.25f;           // finest cell size, metres

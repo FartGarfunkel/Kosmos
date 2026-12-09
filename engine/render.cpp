@@ -468,6 +468,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
     S.set("uSunDir", sunDir);
     S.set("uSkyColor", (pd.atmosphere ? pd.rayleigh * 0.35f + vec3(0.05f) : vec3(0.03f)) * (sun ? sun->intensity * 0.05f : 0.0f));
     glProgramUniform3fv(S.prog, S.loc("uPalette"), 5, &pd.palette[0].x);
+    S.set("uBlocks", pd.terrain->params().style == TerrainStyle::Blocks ? 1 : 0);
     mat3 R = mat3(glm::mat3_cast(pd.terrainRot));
     td.clear();
     pd.terrain->collect(td);
@@ -494,6 +495,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   }
   // grids and props
   S.set("uMode", 1);
+  S.set("uBlocks", 0);
   for (auto& md : sc.meshes) {
     if (!md.mesh) continue;
     const PlanetDraw* near = nullptr;

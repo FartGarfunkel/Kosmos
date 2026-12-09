@@ -260,6 +260,7 @@ void registerBuiltinComponents() {
     ComponentType t{"Terrain", "Space", "Smooth voxel planet surface (edits are saved).", {}, [] { return std::make_unique<Terrain>(); }};
     t.fields = {
         enumField(KFIELD(Terrain, p.shape, FieldType::Enum), {"Sphere (planet)", "Plane (endless flat world)"}),
+        enumField(KFIELD(Terrain, p.style, FieldType::Enum), {"Smooth", "Blocks"}),
         KFIELD(Terrain, p.seed, FieldType::U64),
         KFIELD(Terrain, p.radius, FieldType::Double, 100, 50000, "metres (on a plane: the size of continents)"),
         KFIELD(Terrain, p.voxel, FieldType::Float, 0.1f, 2.0f, "finest voxel size (m)"),

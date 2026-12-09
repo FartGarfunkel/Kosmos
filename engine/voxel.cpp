@@ -198,6 +198,59 @@ void meshSurfaceNets(const VoxelSamples& s, float voxel, bool skirts, MeshData& 
   }
 }
 
+// ---- block meshing ---------------------------------------------------------------------------------------------------
+void meshBlocks(const VoxelSamples& s, float voxel, MeshData& out) {
+  out.clear();
+  auto solid = [&](int x, int y, int z) { return s.at(x, y, z) < 0; };
+  for (int dir = 0; dir < 6; dir++) {
+    int a = dir >> 1, sgn = (dir & 1) ? -1 : 1;
+    int b = (a + 1) % 3, c = (a + 2) % 3;
+    ivec3 ea(0), eb(0), ec(0);
+    ea[a] = sgn;
+    eb[b] = 1;
+    ec[c] = 1;
+    vec3 n(0);
+    n[a] = (float)sgn;
+    u32 pn = packNormal(n);
+    for (int z = 0; z < CHUNK; z++)
+      for (int y = 0; y < CHUNK; y++)
+        for (int x = 0; x < CHUNK; x++) {
+          ivec3 p(x, y, z);
+          if (!solid(x, y, z)) continue;
+          ivec3 q = p + ea;
+          if (solid(q.x, q.y, q.z)) continue;
+          u8 mat = s.m[VoxelSamples::idx(x, y, z)];
+          // the face's 4 corners (b,c) in {-,+}; ambient occlusion from the 3 cells touching each corner on the air side
+          vec3 centre = vec3(p) + vec3(ea) * 0.5f;
+          u32 base = (u32)out.verts.size();
+          float aoC[4];
+          for (int k = 0; k < 4; k++) {
+            int sb = (k == 1 || k == 2) ? 1 : -1, sc = (k >= 2) ? 1 : -1;
+            ivec3 s1 = q + eb * sb, s2 = q + ec * sc, cr = q + eb * sb + ec * sc;
+            int o1 = solid(s1.x, s1.y, s1.z), o2 = solid(s2.x, s2.y, s2.z), o3 = solid(cr.x, cr.y, cr.z);
+            int occ = (o1 && o2) ? 3 : o1 + o2 + o3;
+            aoC[k] = 1.0f - occ * 0.22f;
+            vec3 pos = (centre + vec3(eb) * (0.5f * sb) + vec3(ec) * (0.5f * sc)) * voxel;
+            out.verts.push_back({pos.x, pos.y, pos.z, pn, mat, (u8)(aoC[k] * 255), 0, 0});
+            out.bmin = glm::min(out.bmin, pos);
+            out.bmax = glm::max(out.bmax, pos);
+          }
+          // flip the quad's diagonal toward the darker corners (no AO "bow tie")
+          bool flip = aoC[0] + aoC[2] < aoC[1] + aoC[3];
+          u32 i0 = base, i1 = base + 1, i2 = base + 2, i3 = base + 3;
+          bool ccw = sgn > 0;
+          if (!flip) {
+            if (ccw) out.indices.insert(out.indices.end(), {i0, i1, i2, i0, i2, i3});
+            else out.indices.insert(out.indices.end(), {i0, i2, i1, i0, i3, i2});
+          } else {
+            if (ccw) out.indices.insert(out.indices.end(), {i1, i2, i3, i1, i3, i0});
+            else out.indices.insert(out.indices.end(), {i1, i3, i2, i1, i0, i3});
+          }
+        }
+  }
+  out.solidIndexCount = (u32)out.indices.size();
+}
+
 // ---- edits ----------------------------------------------------------------------------------------------------------
 static float brushSdf(const SdfEdit& e, vec3 p) {
   switch (e.shape) {

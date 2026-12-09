@@ -21,6 +21,7 @@ uniform vec3 uPalette[5];     // grass, soil, rock, sand, snow
 uniform int uDebugView;
 uniform int uLevel;
 uniform int uMode;            // 0 terrain, 1 grid / prop
+uniform int uBlocks;          // terrain meshed as cubes: tops and sides keep their own material (grass top, soil sides)
 uniform vec4 uTint;
 uniform float uSelected;
 
@@ -105,7 +106,13 @@ vec3 materialColor(uint m, vec3 lp, float slope) {
   vec3 c;
   if (p.z > 0.5) {   // planet palette
     vec3 rock = uPalette[2] * (0.8 + 0.4 * n);
-    if (m == 1u) {         // soil: grass on gentle slopes
+    if (uBlocks != 0) {    // blocks: grass only on top faces, no rock on steep sides
+      if (m == 1u) c = slope > 0.7 ? uPalette[0] * (0.8 + 0.4 * n) : uPalette[1] * (0.85 + 0.3 * n2);
+      else if (m == 3u) c = uPalette[3] * (0.9 + 0.2 * n2);
+      else if (m == 4u) c = slope > 0.7 ? uPalette[4] : uPalette[1] * (0.85 + 0.3 * n2);
+      else if (m == 5u) c = rock * 0.6;
+      else c = rock;
+    } else if (m == 1u) {  // soil: grass on gentle slopes
       float g = smoothstep(0.78, 0.9, slope + (n - 0.5) * 0.12);
       c = mix(uPalette[1] * (0.85 + 0.3 * n2), uPalette[0] * (0.8 + 0.4 * n), g);
       c = mix(rock, c, smoothstep(0.5, 0.68, slope));

@@ -172,11 +172,11 @@ void shadeWater(int i, vec3 p, vec3 up, vec3 lp, vec3 rd, float tHit, vec3 sunDi
   float depth = sceneT - tHit;
   float day = smoothstep(-0.15, 0.15, dot(up, sunDir));
   vec3 lit = uSunColor * 0.05 * (0.15 + 0.85 * day);
-  vec3 deep = wc * lit * 4.0;
+  vec3 deep = wc * lit * 2.2;
   vec3 under = mix(col, deep, 1.0 - exp(-depth * 0.12));
   under = mix(under, deep, 0.35 * (1.0 - exp(-depth * 0.02)));
   float fres = 0.02 + 0.98 * pow(1.0 - max(dot(-rd, n), 0.0), 5.0);
-  vec3 skyRefl = uRayleigh[i].rgb * lit * 3.0 + vec3(0.02) * day;
+  vec3 skyRefl = (uRayleigh[i].rgb * 0.45 + vec3(0.12)) * lit * 1.3 + vec3(0.01) * day;   // a darker, deeper sea
   float spec = pow(max(dot(reflect(rd, n), sunDir), 0.0), 600.0) * day;
   col = mix(under, skyRefl, fres) + uSunColor * spec * 0.6;
   // shoreline foam
