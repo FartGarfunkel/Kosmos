@@ -3,12 +3,16 @@
 //   left stick steer, Space (pad X) is the handbrake, F again gets out (on the driver's side). The player is disabled
 //   while driving and rides along with the car; the chase camera swings behind the car, the mouse / right stick orbit it.
 // Commands: vehicle.spawn [car|truck|bike|tank] (in front of the player, or of the editor camera), vehicle.info [entity],
-// vehicle.enter [entity], vehicle.exit. Registered from game.cpp (kosmosRegisterVehicles).
+// vehicle.enter [entity], vehicle.exit. Built into the engine (registerVehicleBehaviours), so every project can drive.
 #include <SDL.h>
 
 #include <algorithm>
 
 #include "kosmos.h"
+
+namespace kosmos {
+void registerVehicleBehaviours(Engine* en);
+}
 
 using namespace kosmos;
 
@@ -340,7 +344,7 @@ Entity* entArg(Scene& sc, const std::string& s) {
 }  // namespace
 
 // declared inside kosmos_game_load (an extern "C" function), so it has C linkage
-extern "C" void kosmosRegisterVehicles(Engine* en) {
+void kosmos::registerVehicleBehaviours(Engine* en) {
   registerBehaviour({"Car", "A drivable vehicle: F to get in/out, WASD drive, Space handbrake, chase camera.", carStart, nullptr, carUpdate,
                      carContact, carLate});
   registerBehaviour({"Checkpoint", "A trigger zone (RigidBody, isSensor on): counts who enters and leaves.", nullptr, nullptr, nullptr,

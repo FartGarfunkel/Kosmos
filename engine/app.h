@@ -136,6 +136,8 @@ void buildEmptyWorld(Scene& sc);
 bool exportProject(const std::string& outDir, std::string& err);   // a standalone folder with play.sh
 // built-in behaviours (controllers.cpp): "Character" (walk/run/jump, first or third person, keyboard or pad)
 void registerBuiltinBehaviours();
+class Engine;
+void registerVehicleBehaviours(Engine* en);   // vehicles.cpp: "Car" (drive any Vehicle), "Checkpoint" (trigger example)
 
 // game module ABI (projects/<name>/game/*.cpp implement these)
 #define KOSMOS_GAME_API 1

@@ -1,0 +1,191 @@
+{
+  "activeFrame": 2,
+  "entities": [
+    {
+      "components": {
+        "World": {
+          "gravity": [
+            0.0,
+            -9.8100004196167,
+            0.0
+          ]
+        }
+      },
+      "enabled": true,
+      "id": 1,
+      "name": "World",
+      "parent": 0,
+      "pos": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Atmosphere": {
+          "density": 1.0,
+          "height": 60000.0,
+          "mie": 0.5,
+          "rayleigh": [
+            0.18000000715255737,
+            0.41999998688697815,
+            1.0
+          ]
+        },
+        "Terrain": {
+          "caves": 0.5,
+          "continentFreq": 1.0,
+          "continentHeight": 25.0,
+          "detailHeight": 1.2000000476837158,
+          "edits": [],
+          "grassColor": [
+            0.30000001192092896,
+            0.41999998688697815,
+            0.1599999964237213
+          ],
+          "hillHeight": 10.0,
+          "lodDistance": 4.0,
+          "maxDepth": 120.0,
+          "maxHeight": 220.0,
+          "mountainFreq": 0.800000011920929,
+          "mountainHeight": 120.0,
+          "ocean": true,
+          "ores": 0.5,
+          "radius": 2500.0,
+          "rockColor": [
+            0.41999998688697815,
+            0.4000000059604645,
+            0.3799999952316284
+          ],
+          "sandColor": [
+            0.7599999904632568,
+            0.6800000071525574,
+            0.47999998927116394
+          ],
+          "seaLevel": -8.0,
+          "seed": 2382771462659140283,
+          "shape": "Plane (endless flat world)",
+          "snowColor": [
+            0.9200000166893005,
+            0.9399999976158142,
+            0.9700000286102295
+          ],
+          "snowLine": 150.0,
+          "soilColor": [
+            0.36000001430511475,
+            0.25999999046325684,
+            0.1599999964237213
+          ],
+          "soilDepth": 1.600000023841858,
+          "style": "Smooth",
+          "voxel": 0.25,
+          "warp": 0.3499999940395355,
+          "waterColor": [
+            0.019999999552965164,
+            0.12999999523162842,
+            0.20999999344348907
+          ]
+        }
+      },
+      "enabled": true,
+      "id": 2,
+      "name": "Land",
+      "parent": 0,
+      "pos": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "DayCycle": {
+          "dayLength": 1200.0,
+          "distance": 150000000000.0,
+          "tilt": 0.45,
+          "timeOfDay": 0.32
+        },
+        "Star": {
+          "intensity": 20.0,
+          "temperature": 5800.0
+        }
+      },
+      "enabled": true,
+      "id": 3,
+      "name": "Sun",
+      "parent": 0,
+      "pos": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "SpawnPoint": {
+          "team": 0
+        }
+      },
+      "enabled": true,
+      "id": 4,
+      "name": "Spawn",
+      "parent": 2,
+      "pos": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    }
+  ],
+  "format": "kosmos.scene/1",
+  "name": "Sandbox",
+  "nextId": 5,
+  "starId": "0",
+  "time": 0.0,
+  "timeScale": 1.0
+}

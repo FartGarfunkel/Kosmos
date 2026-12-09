@@ -1,0 +1,6 @@
+{
+  "description": "An endless smooth voxel world.",
+  "name": "Sandbox",
+  "startScene": "scenes/main.json",
+  "template": "flat"
+}

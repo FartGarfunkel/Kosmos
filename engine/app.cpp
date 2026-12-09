@@ -128,6 +128,7 @@ bool Engine::init(int argc, char** argv) {
   physics().init();
   registerBuiltinComponents();
   registerBuiltinBehaviours();
+  registerVehicleBehaviours(this);   // vehicles.cpp: "Car" and "Checkpoint" behaviours, vehicle.* commands, the car HUD
   if (server) setenv("KOSMOS_AUDIO", "off", 1);   // a dedicated server plays no sound
   registerAudioComponents();   // audio.h: the device and mixer, audio components, audio.* commands, the Audio panel
   registerNetComponents();     // net.h: sessions, replication, the Network panel
