@@ -114,6 +114,9 @@ bool Engine::init(int argc, char** argv) {
 
   materials().load();
   impl->watcher.watch(paths::data("materials.json"), [] { materials().load(); });
+  actions().load();
+  impl->watcher.watch(paths::data("input.json"), [] { actions().load(); });
+  if (!paths::project().empty()) impl->watcher.watch(paths::projectFile("data/input.json"), [] { actions().load(); });
   if (!renderer().init()) KERR("renderer: some shaders failed (see the console); fix and save, they hot-reload");
   physics().init();
   registerBuiltinComponents();

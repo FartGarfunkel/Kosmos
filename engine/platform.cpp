@@ -179,6 +179,80 @@ void Input::handle(const SDL_Event& e) {
   }
 }
 
+// ---- actions ------------------------------------------------------------------------------------------------------
+Actions& actions() {
+  static Actions a;
+  return a;
+}
+void Actions::load() {
+  map_ = json::object();
+  for (std::string f : {paths::data("input.json"), paths::projectFile("data/input.json")}) {
+    json j;
+    if (!paths::project().empty() || f == paths::data("input.json"))
+      if (loadJson(f, j) && j.contains("actions"))
+        for (auto& [k, v] : j["actions"].items()) map_[k] = v;
+  }
+  KLOG("input: %d actions", (int)map_.size());
+}
+bool Actions::save() { return saveJson(paths::projectFile("data/input.json"), json{{"actions", map_}}); }
+
+static int padButtonByName(const std::string& n) {
+  static const char* names[] = {"A", "B", "X", "Y", "Back", "Guide", "Start", "LS", "RS", "LB", "RB", "Up", "Down", "Left", "Right"};
+  for (int i = 0; i < 15; i++)
+    if (n == names[i]) return i;
+  return -1;
+}
+
+float Actions::one(const std::string& b, const Input& in, int pad, bool prev) const {
+  auto colon = b.find(':');
+  if (colon == std::string::npos) return 0;
+  std::string kind = b.substr(0, colon), name = b.substr(colon + 1);
+  if (pad < 0) {
+    if (kind == "key") {
+      SDL_Scancode sc = SDL_GetScancodeFromName(name.c_str());
+      return sc != SDL_SCANCODE_UNKNOWN && (prev ? in.keyPrev[sc] : in.key[sc]) ? 1.f : 0.f;
+    }
+    if (kind == "mouse") {
+      int mb = name == "right" ? SDL_BUTTON_RIGHT : name == "middle" ? SDL_BUTTON_MIDDLE : SDL_BUTTON_LEFT;
+      return (prev ? in.mousePrev[mb] : in.mouse[mb]) ? 1.f : 0.f;
+    }
+    return 0;
+  }
+  if (pad >= (int)in.pads.size()) return 0;
+  const Gamepad& p = in.pads[pad];
+  if (kind == "pad") {
+    int i = padButtonByName(name);
+    return i >= 0 && (prev ? p.prev[i] : p.btn[i]) ? 1.f : 0.f;
+  }
+  if (kind == "axis" && !prev) {   // "LX+", "LY-", "LT", "RT"
+    static const char* ax[] = {"LX", "LY", "RX", "RY", "LT", "RT"};
+    for (int i = 0; i < 6; i++)
+      if (name.rfind(ax[i], 0) == 0) {
+        float v = p.axis[i];
+        if (name.size() > 2 && name[2] == '-') v = -v;
+        return std::max(0.f, v);
+      }
+  }
+  return 0;
+}
+float Actions::value(const std::string& action, const Input& in, int pad) const {
+  auto it = map_.find(action);
+  if (it == map_.end()) return 0;
+  float v = 0;
+  for (auto& b : *it) v = std::max(v, one(b.get<std::string>(), in, pad, false));
+  return v;
+}
+bool Actions::pressed(const std::string& action, const Input& in, int pad) const {
+  auto it = map_.find(action);
+  if (it == map_.end()) return false;
+  bool now = false, before = false;
+  for (auto& b : *it) {
+    now |= one(b.get<std::string>(), in, pad, false) > 0.5f;
+    before |= one(b.get<std::string>(), in, pad, true) > 0.5f;
+  }
+  return now && !before;
+}
+
 // ---- file watcher ---------------------------------------------------------------------------------------------------
 void FileWatcher::watch(const std::string& path, std::function<void()> cb) { files_.push_back({path, fileMTime(path), std::move(cb)}); }
 void FileWatcher::watchDir(const std::string& dir, const std::string& ext, std::function<void(const std::string&)> cb) {

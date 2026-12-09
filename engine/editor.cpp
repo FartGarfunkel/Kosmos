@@ -148,7 +148,41 @@ void applyTheme() {
   c[ImGuiCol_TextSelectedBg] = ImVec4(0.3f, 0.5f, 0.8f, 0.4f);
 }
 
-void editorInit() {}
+void editorInit() {
+  editorAddPanel("Input", [] {   // action bindings: edit, then save into the project
+    json& m = actions().bindings();
+    ImGui::TextDisabled("key:<SDL key name>  mouse:left|right|middle  pad:A..Start/LB/RB/Up..  axis:LX+ LY- RX+ RY- LT RT");
+    if (ImGui::BeginTable("acts", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable)) {
+      for (auto& [name, list] : m.items()) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(name.c_str());
+        ImGui::TableNextColumn();
+        std::string joined;
+        for (auto& b : list) joined += (joined.empty() ? "" : ", ") + b.get<std::string>();
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::InputText(("##" + name).c_str(), &joined, ImGuiInputTextFlags_EnterReturnsTrue)) {
+          json nl = json::array();
+          size_t p = 0;
+          while (p < joined.size()) {
+            size_t e = joined.find(',', p);
+            if (e == std::string::npos) e = joined.size();
+            std::string b = joined.substr(p, e - p);
+            b.erase(0, b.find_first_not_of(' '));
+            b.erase(b.find_last_not_of(' ') + 1);
+            if (!b.empty()) nl.push_back(b);
+            p = e + 1;
+          }
+          list = nl;
+        }
+      }
+      ImGui::EndTable();
+    }
+    if (ImGui::Button("Save to project")) actions().save();
+    ImGui::SameLine();
+    if (ImGui::Button("Reload")) actions().load();
+  });
+}
 void editorShutdown() {}
 
 // ---- camera ---------------------------------------------------------------------------------------------------------

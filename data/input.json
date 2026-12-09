@@ -1,0 +1,29 @@
+// Engine default input actions. A project overrides any of them in projects/<p>/data/input.json (the editor's Input
+// panel writes that file). Bindings: key:<SDL key name>, mouse:left|right|middle, pad:<button>, axis:<LX+|LX-|LY+|LY-|RX+|RX-|RY+|RY-|LT|RT>.
+{
+  "actions": {
+    "move_forward": ["key:W", "key:Up", "axis:LY-"],
+    "move_back":    ["key:S", "key:Down", "axis:LY+"],
+    "move_left":    ["key:A", "key:Left", "axis:LX-"],
+    "move_right":   ["key:D", "key:Right", "axis:LX+"],
+    "look_left":    ["axis:RX-"],
+    "look_right":   ["axis:RX+"],
+    "look_up":      ["axis:RY-"],
+    "look_down":    ["axis:RY+"],
+    "jump":         ["key:Space", "pad:A"],
+    "run":          ["key:Left Shift", "pad:LS"],
+    "crouch":       ["key:Left Ctrl", "pad:RS"],
+    "use":          ["mouse:left", "axis:RT"],
+    "alt_use":      ["mouse:right", "axis:LT"],
+    "interact":     ["key:E", "pad:X"],
+    "toggle_view":  ["key:V", "pad:Back"],
+    "next_tool":    ["pad:RB"],
+    "prev_tool":    ["pad:LB"],
+    "menu":         ["key:Escape", "pad:Start"],
+    "throttle":     ["key:W", "axis:RT"],
+    "brake":        ["key:S", "axis:LT"],
+    "steer_left":   ["key:A", "axis:LX-"],
+    "steer_right":  ["key:D", "axis:LX+"],
+    "handbrake":    ["key:Space", "pad:B"]
+  }
+}

@@ -67,6 +67,25 @@ struct Input {
   bool relative_ = false;
 };
 
+// Named actions bound to keys, mouse buttons and gamepad buttons/axes, from data/input.json (engine defaults) and
+// projects/<p>/data/input.json (the game's, overriding by action). Bindings: "key:W", "key:Left Shift", "mouse:left",
+// "mouse:right", "pad:A" (A B X Y Back Start LS RS LB RB Up Down Left Right), "axis:LX+" "axis:LY-" "axis:RT" ...
+// pad = -1 reads keyboard and mouse, 0.. reads that gamepad.
+class Actions {
+ public:
+  void load();
+  float value(const std::string& action, const Input& in, int pad = -1) const;   // 0..1
+  bool down(const std::string& action, const Input& in, int pad = -1) const { return value(action, in, pad) > 0.5f; }
+  bool pressed(const std::string& action, const Input& in, int pad = -1) const;
+  float axis(const std::string& neg, const std::string& pos, const Input& in, int pad = -1) const { return value(pos, in, pad) - value(neg, in, pad); }
+  json& bindings() { return map_; }   // {"action": ["key:W", "axis:LY-"], ...}
+  bool save();                        // into the project's data/input.json
+ private:
+  json map_ = json::object();
+  float one(const std::string& b, const Input& in, int pad, bool prev) const;
+};
+Actions& actions();
+
 // Polls file modification times (cheap: a handful of files, every 0.25 s) and calls back on change.
 class FileWatcher {
  public:

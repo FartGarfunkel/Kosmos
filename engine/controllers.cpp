@@ -38,20 +38,14 @@ static void characterUpdate(Scene& sc, Entity& e, Script& s, double dt) {
   vec2 move(0), look(0);
   bool jump = false, run = false, toggleView = false;
   Input& in = en.input;
-  if (lp.pad < 0 && en.gameInput && dt > 0) {
-    move.y = (in.down(SDL_SCANCODE_W) ? 1.f : 0.f) - (in.down(SDL_SCANCODE_S) ? 1.f : 0.f);
-    move.x = (in.down(SDL_SCANCODE_D) ? 1.f : 0.f) - (in.down(SDL_SCANCODE_A) ? 1.f : 0.f);
-    look = glm::clamp(in.mouseDelta, vec2(-150), vec2(150)) * settings().value("mouseSensitivity", 0.12f) * 0.0174533f;
-    jump = in.pressed(SDL_SCANCODE_SPACE);
-    run = in.down(SDL_SCANCODE_LSHIFT);
-    toggleView = in.pressed(SDL_SCANCODE_V);
-  } else if (lp.pad >= 0 && lp.pad < (int)in.pads.size() && dt > 0) {
-    Gamepad& p = in.pads[lp.pad];
-    move = vec2(p.axis[PAD_LX], -p.axis[PAD_LY]);
-    look = vec2(p.axis[PAD_RX], p.axis[PAD_RY]) * (float)dt * 2.6f;
-    jump = p.pressed(PAD_A);
-    run = p.btn[PAD_LS];
-    toggleView = p.pressed(PAD_RS);
+  Actions& A = actions();   // data/input.json (rebind in the editor's Input panel)
+  if ((lp.pad >= 0 || en.gameInput) && dt > 0) {
+    move = vec2(A.axis("move_left", "move_right", in, lp.pad), A.axis("move_back", "move_forward", in, lp.pad));
+    if (lp.pad < 0) look = glm::clamp(in.mouseDelta, vec2(-150), vec2(150)) * settings().value("mouseSensitivity", 0.12f) * 0.0174533f;
+    else look = vec2(A.axis("look_left", "look_right", in, lp.pad), A.axis("look_up", "look_down", in, lp.pad)) * (float)dt * 2.6f;
+    jump = A.pressed("jump", in, lp.pad);
+    run = A.down("run", in, lp.pad);
+    toggleView = A.pressed("toggle_view", in, lp.pad);
   }
   if (toggleView) s.props["thirdPerson"] = !s.props.value("thirdPerson", false);
 
