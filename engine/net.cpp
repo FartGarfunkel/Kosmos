@@ -291,6 +291,7 @@ void leave(const std::string& why) {
       sendTo(p.peer, CH_EVENT, w);
       enet_peer_disconnect_later(p.peer, 0);
     }
+    for (auto& p : std::vector<Peer>(st.peers)) peerGone(p);   // their players leave with them (we may play on alone)
   } else if (st.server) enet_peer_disconnect(st.server, 0);
   if (st.host) {   // a moment for the goodbyes to go out
     ENetEvent ev;
