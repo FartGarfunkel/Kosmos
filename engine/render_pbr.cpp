@@ -17,7 +17,7 @@ struct GpuLight {   // std430, shaders/lighting.glsl
   vec4 posRange;    // camera-relative position, range
   vec4 colorType;   // colour * intensity, type (0 directional, 1 point, 2 spot)
   vec4 dirCos;      // direction the light shines, cos(outer cone)
-  vec4 extra;       // x cos(inner cone)
+  vec4 extra;       // x cos(inner cone), y spot shadow map (-1 none), z shadow texel size per metre of distance
 };
 struct GpuInstance {   // std430, shaders/pbr.glsl
   mat4 model;       // camera-relative
@@ -36,7 +36,7 @@ struct Renderer::Impl::PbrState {
   std::vector<GpuLight> lights;
   std::vector<GpuInstance> inst;
   std::vector<mat4> joints;
-  std::vector<Batch> main, shadow[SHADOW_CASCADES];
+  std::vector<Batch> main, shadow[SHADOW_CASCADES], spot[MAX_SPOT_SHADOWS];
   struct Item {   // one visible-or-shadowing MeshRenderer this frame
     const ModelDraw* d;
     mat4 M;                   // entity, camera-relative, scaled
@@ -88,9 +88,10 @@ void pbrInit(Renderer::Impl& I) {
 void pbrShutdown(Renderer::Impl& I) {
   GLuint bufs[] = {I.frameUbo, I.lightBuf, I.clusterBuf, I.indexBuf, I.counterBuf, I.instBuf, I.jointBuf};
   glDeleteBuffers(7, bufs);
-  GLuint tex[] = {I.shadowTex, I.whiteTex, I.normalTex};
-  glDeleteTextures(3, tex);
+  GLuint tex[] = {I.shadowTex, I.whiteTex, I.normalTex, I.spotShadowTex};
+  glDeleteTextures(4, tex);
   glDeleteFramebuffers(SHADOW_CASCADES, I.shadowFbo);
+  glDeleteFramebuffers(MAX_SPOT_SHADOWS, I.spotShadowFbo);
   glDeleteVertexArrays(1, &I.modelVao);
   delete I.pbrState;
   I.pbrState = nullptr;
@@ -108,23 +109,27 @@ static void upload(GLuint& buf, size_t& cap, const void* data, size_t bytes) {
   if (data) glNamedBufferSubData(buf, 0, bytes, data);
 }
 
+// a depth texture array (compare mode on) with one framebuffer per layer
+static void makeShadowArray(GLuint& tex, GLuint* fbos, int layers, int res) {
+  if (tex) glDeleteTextures(1, &tex);
+  glDeleteFramebuffers(layers, fbos);
+  glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &tex);
+  glTextureStorage3D(tex, 1, GL_DEPTH_COMPONENT32F, res, res, layers);
+  glTextureParameteri(tex, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTextureParameteri(tex, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTextureParameteri(tex, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTextureParameteri(tex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glTextureParameteri(tex, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+  glTextureParameteri(tex, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+  glCreateFramebuffers(layers, fbos);
+  for (int c = 0; c < layers; c++) {
+    glNamedFramebufferTextureLayer(fbos[c], GL_DEPTH_ATTACHMENT, tex, 0, c);
+    glNamedFramebufferDrawBuffer(fbos[c], GL_NONE);
+  }
+}
 static void ensureShadowMap(Renderer::Impl& I, int res) {
   if (I.shadowTex && I.shadowRes == res) return;
-  if (I.shadowTex) glDeleteTextures(1, &I.shadowTex);
-  glDeleteFramebuffers(SHADOW_CASCADES, I.shadowFbo);
-  glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &I.shadowTex);
-  glTextureStorage3D(I.shadowTex, 1, GL_DEPTH_COMPONENT32F, res, res, SHADOW_CASCADES);
-  glTextureParameteri(I.shadowTex, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-  glTextureParameteri(I.shadowTex, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glTextureParameteri(I.shadowTex, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTextureParameteri(I.shadowTex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  glTextureParameteri(I.shadowTex, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
-  glTextureParameteri(I.shadowTex, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
-  glCreateFramebuffers(SHADOW_CASCADES, I.shadowFbo);
-  for (int c = 0; c < SHADOW_CASCADES; c++) {
-    glNamedFramebufferTextureLayer(I.shadowFbo[c], GL_DEPTH_ATTACHMENT, I.shadowTex, 0, c);
-    glNamedFramebufferDrawBuffer(I.shadowFbo[c], GL_NONE);
-  }
+  makeShadowArray(I.shadowTex, I.shadowFbo, SHADOW_CASCADES, res);
   I.shadowRes = res;
 }
 
@@ -175,15 +180,35 @@ void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     if (l.type == LightType::Directional && &l != dirSun && (int)S.lights.size() < MAX_DIR_LIGHTS)
       S.lights.push_back({vec4(0), vec4(l.color, 0), vec4(glm::normalize(l.dir), -1), vec4(1)});
   f.dirLights = (int)S.lights.size();
+  std::vector<std::pair<float, int>> shadowed;   // spot lights that want shadows: (distance, index in S.lights)
   for (auto& l : sc.lights) {
     if (l.type == LightType::Directional) continue;
     st.lights++;
     vec3 p = vec3(l.pos - cam.pos);
     if (glm::length(p) - l.range > CL_FAR || !f.fr.sphere(p, l.range)) continue;
-    S.lights.push_back({vec4(p, l.range), vec4(l.color, l.type == LightType::Spot ? 2 : 1),
-                        vec4(glm::normalize(l.dir), l.type == LightType::Spot ? l.outerCos : -1.0f), vec4(l.innerCos, 0, 0, 0)});
+    bool spot = l.type == LightType::Spot;
+    if (spot && l.castShadows && rs.shadows) shadowed.push_back({glm::length(p), (int)S.lights.size()});
+    S.lights.push_back({vec4(p, l.range), vec4(l.color, spot ? 2 : 1), vec4(glm::normalize(l.dir), spot ? l.outerCos : -1.0f),
+                        vec4(l.innerCos, -1, 0, 0)});
   }
   st.lights += f.dirLights;
+  // the nearest shadowed spots get a perspective shadow map each
+  std::sort(shadowed.begin(), shadowed.end());
+  f.spotShadows = 0;
+  for (auto& [dist, li] : shadowed) {
+    if (f.spotShadows >= MAX_SPOT_SHADOWS) break;
+    GpuLight& gl = S.lights[li];
+    vec3 p = vec3(gl.posRange), d = vec3(gl.dirCos);
+    float fov = std::min(2.0f * std::acos(std::clamp(gl.dirCos.w, -1.0f, 1.0f)) * 1.05f, glm::radians(170.0f));
+    mat4 V = glm::lookAt(p, p + d, std::abs(d.y) < 0.99f ? vec3(0, 1, 0) : vec3(1, 0, 0));
+    mat4 P = glm::perspective(fov, 1.0f, std::max(0.05f, gl.posRange.w * 0.002f), gl.posRange.w);
+    int k = f.spotShadows++;
+    f.spotVP[k] = P * V;
+    f.spotSphere[k] = gl.posRange;
+    gl.extra.y = (float)k;
+    gl.extra.z = 2.0f * std::tan(fov * 0.5f) / SPOT_SHADOW_RES;
+  }
+  st.spotShadows = f.spotShadows;
   f.pointLights = (int)S.lights.size() - f.dirLights;
   st.lightsVisible = (int)S.lights.size();
   upload(I.lightBuf, I.lightCap, S.lights.data(), S.lights.size() * sizeof(GpuLight));
@@ -351,19 +376,75 @@ static void computeCascades(FrameCtx& f) {
   }
 }
 
+// every caster whose bounding sphere passes `keep` into the bound shadow map: terrain (optional), grids/props, models
+template <class Keep>
+static void drawCasters(Renderer::Impl& I, FrameCtx& f, RenderStats& st, const mat4& VP, bool terrain, Keep keep,
+                        const std::vector<Renderer::Impl::Batch>& batches) {
+  Shader& V = I.voxelShadow;
+  glUseProgram(V.prog);
+  if (terrain) drawTerrainShadows(I, f, VP, st, keep);
+  V.set("uLightVP", VP);
+  glBindVertexArray(I.vao);
+  for (auto& md : f.sc->meshes) {
+    if (!md.mesh || md.mesh >= I.meshes.size() || !I.meshes[md.mesh].live) continue;
+    GpuMesh& g = I.meshes[md.mesh];
+    mat4 M = glm::scale(mat4(mat3(glm::mat3_cast(md.rot))), md.scale);
+    M[3] = vec4(vec3(md.pos - f.cam->pos), 1.0f);
+    float r = glm::length(g.bmax - g.bmin) * 0.5f * std::max({md.scale.x, md.scale.y, md.scale.z});
+    if (!keep(vec3(M * vec4((g.bmin + g.bmax) * 0.5f, 1)), r)) continue;
+    V.set("uModel", M);
+    glVertexArrayVertexBuffer(I.vao, 0, g.vbo, 0, sizeof(VoxelVertex));
+    glVertexArrayElementBuffer(I.vao, g.ibo);
+    glDrawElements(GL_TRIANGLES, g.solid, GL_UNSIGNED_INT, nullptr);
+    st.shadowDraws++;
+  }
+  Shader& P = I.pbrShadow;
+  glUseProgram(P.prog);
+  P.set("uViewProj", VP);
+  glBindVertexArray(I.modelVao);
+  glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, I.instBuf);
+  glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, I.jointBuf);
+  for (auto& b : batches) {
+    const Model& m = *b.model;
+    glVertexArrayVertexBuffer(I.modelVao, 0, m.vbo, 0, sizeof(ModelVertex));
+    glVertexArrayElementBuffer(I.modelVao, m.ibo);
+    P.set("uInstanceBase", (int)b.first);
+    for (auto& pr : m.meshes[m.nodes[b.node].mesh].prims) {
+      const PbrMaterial* mat = pr.material >= 0 && pr.material < (int)m.materials.size() ? &m.materials[pr.material] : nullptr;
+      if (mat && mat->alpha == AlphaMode::Blend) continue;   // see-through things cast no shadow
+      bool mask = mat && mat->alpha == AlphaMode::Mask;
+      P.set("uAlphaMode", mask ? 1 : 0);
+      if (mask) {
+        P.set("uBaseColor", mat->baseColor);
+        P.set("uEmissive", vec4(0, 0, 0, mat->alphaCutoff));
+        glBindTextureUnit(0, mat->baseTex && mat->baseTex->id ? mat->baseTex->id : I.whiteTex);
+      }
+      glDrawElementsInstancedBaseVertex(GL_TRIANGLES, pr.indexCount, GL_UNSIGNED_INT, (void*)(uintptr_t)(pr.firstIndex * 4), b.count, pr.baseVertex);
+      st.shadowDraws++;
+    }
+  }
+}
+
 void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   auto& S = *I.pbrState;
   const RenderSettings& rs = *f.rs;
-  f.shadowsOn = rs.shadows && f.hasSun && I.voxelShadow.prog && I.pbrShadow.prog;
+  bool progs = I.voxelShadow.prog && I.pbrShadow.prog;
+  f.shadowsOn = rs.shadows && f.hasSun && progs;
   if (f.shadowsOn) computeCascades(f);
+  if (!progs) f.spotShadows = 0;
+  auto inSpot = [&](int k) {   // casters inside a spot light's range
+    return [&f, k](vec3 c, float r) { return glm::distance(c, vec3(f.spotSphere[k])) < f.spotSphere[k].w + r; };
+  };
 
-  // instances for the view, then for each cascade; one upload
+  // instances for the view, then for each shadow map; one upload
   S.inst.clear();
   buildBatches(S, S.main, [](auto& it) { return it.visible; }, f.sc->selected);
   for (int c = 0; c < SHADOW_CASCADES; c++) {
     if (!f.shadowsOn) { S.shadow[c].clear(); continue; }
     buildBatches(S, S.shadow[c], [&](auto& it) { return it.d->castShadows && shadowCaster(f, c, it.c, it.r); }, 0);
   }
+  for (int k = 0; k < f.spotShadows; k++)
+    buildBatches(S, S.spot[k], [&](auto& it) { return it.d->castShadows && inSpot(k)(it.c, it.r); }, 0);
   st.modelBatches = 0;
   upload(I.instBuf, I.instCap, S.inst.data(), S.inst.size() * sizeof(GpuInstance));
   upload(I.jointBuf, I.jointCap, S.joints.data(), S.joints.size() * sizeof(mat4));
@@ -376,71 +457,40 @@ void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     u.cascadeTexel = f.texel;
     u.shadowParams = vec4(rs.shadowSoftness, 1.0f / rs.shadowRes, rs.shadowDistance * 0.85f, 0);
   }
+  for (int k = 0; k < f.spotShadows; k++) u.spotVP[k] = f.spotVP[k];
   glNamedBufferSubData(I.frameUbo, 0, sizeof(FrameUbo), &u);
-  if (!f.shadowsOn) return;
+  if (!f.shadowsOn && !f.spotShadows) return;
 
-  ensureShadowMap(I, rs.shadowRes);
-  glViewport(0, 0, rs.shadowRes, rs.shadowRes);
   glEnable(GL_DEPTH_TEST);
   glDepthFunc(GL_LESS);
   glDepthMask(GL_TRUE);
-  glEnable(GL_DEPTH_CLAMP);   // casters between the box and the sun are flattened onto its face, not lost
   glDisable(GL_CULL_FACE);    // terrain chunks are open sheets; thin props need both sides
   glDisable(GL_BLEND);
   glEnable(GL_POLYGON_OFFSET_FILL);
   glPolygonOffset(1.5f * rs.shadowBias, 2.0f * rs.shadowBias);
   float one = 1.0f;
-  for (int c = 0; c < SHADOW_CASCADES; c++) {
-    glBindFramebuffer(GL_FRAMEBUFFER, I.shadowFbo[c]);
-    glClearNamedFramebufferfv(I.shadowFbo[c], GL_DEPTH, 0, &one);
-    // terrain and voxel meshes (grids, props)
-    Shader& V = I.voxelShadow;
-    glUseProgram(V.prog);
-    if (c < rs.terrainShadowCascades) drawTerrainShadows(I, f, c, f.shadowVP[c], st);
-    V.set("uLightVP", f.shadowVP[c]);
-    glBindVertexArray(I.vao);
-    for (auto& md : f.sc->meshes) {
-      if (!md.mesh || md.mesh >= I.meshes.size() || !I.meshes[md.mesh].live) continue;
-      GpuMesh& g = I.meshes[md.mesh];
-      mat4 M = glm::scale(mat4(mat3(glm::mat3_cast(md.rot))), md.scale);
-      M[3] = vec4(vec3(md.pos - f.cam->pos), 1.0f);
-      float r = glm::length(g.bmax - g.bmin) * 0.5f * std::max({md.scale.x, md.scale.y, md.scale.z});
-      if (!shadowCaster(f, c, vec3(M * vec4((g.bmin + g.bmax) * 0.5f, 1)), r)) continue;
-      V.set("uModel", M);
-      glVertexArrayVertexBuffer(I.vao, 0, g.vbo, 0, sizeof(VoxelVertex));
-      glVertexArrayElementBuffer(I.vao, g.ibo);
-      glDrawElements(GL_TRIANGLES, g.solid, GL_UNSIGNED_INT, nullptr);
-      st.shadowDraws++;
+  if (f.shadowsOn) {
+    ensureShadowMap(I, rs.shadowRes);
+    glViewport(0, 0, rs.shadowRes, rs.shadowRes);
+    glEnable(GL_DEPTH_CLAMP);   // casters between the box and the sun are flattened onto its face, not lost
+    for (int c = 0; c < SHADOW_CASCADES; c++) {
+      glBindFramebuffer(GL_FRAMEBUFFER, I.shadowFbo[c]);
+      glClearNamedFramebufferfv(I.shadowFbo[c], GL_DEPTH, 0, &one);
+      drawCasters(I, f, st, f.shadowVP[c], c < rs.terrainShadowCascades, [&](vec3 p, float r) { return shadowCaster(f, c, p, r); },
+                  S.shadow[c]);
     }
-    // models
-    Shader& P = I.pbrShadow;
-    glUseProgram(P.prog);
-    P.set("uViewProj", f.shadowVP[c]);
-    glBindVertexArray(I.modelVao);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, I.instBuf);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, I.jointBuf);
-    for (auto& b : S.shadow[c]) {
-      const Model& m = *b.model;
-      glVertexArrayVertexBuffer(I.modelVao, 0, m.vbo, 0, sizeof(ModelVertex));
-      glVertexArrayElementBuffer(I.modelVao, m.ibo);
-      P.set("uInstanceBase", (int)b.first);
-      for (auto& pr : m.meshes[m.nodes[b.node].mesh].prims) {
-        const PbrMaterial* mat = pr.material >= 0 && pr.material < (int)m.materials.size() ? &m.materials[pr.material] : nullptr;
-        if (mat && mat->alpha == AlphaMode::Blend) continue;   // see-through things cast no shadow
-        bool mask = mat && mat->alpha == AlphaMode::Mask;
-        P.set("uAlphaMode", mask ? 1 : 0);
-        if (mask) {
-          P.set("uBaseColor", mat->baseColor);
-          P.set("uEmissive", vec4(0, 0, 0, mat->alphaCutoff));
-          glBindTextureUnit(0, mat->baseTex && mat->baseTex->id ? mat->baseTex->id : I.whiteTex);
-        }
-        glDrawElementsInstancedBaseVertex(GL_TRIANGLES, pr.indexCount, GL_UNSIGNED_INT, (void*)(uintptr_t)(pr.firstIndex * 4), b.count, pr.baseVertex);
-        st.shadowDraws++;
-      }
+    glDisable(GL_DEPTH_CLAMP);
+  }
+  if (f.spotShadows) {
+    if (!I.spotShadowTex) makeShadowArray(I.spotShadowTex, I.spotShadowFbo, MAX_SPOT_SHADOWS, SPOT_SHADOW_RES);
+    glViewport(0, 0, SPOT_SHADOW_RES, SPOT_SHADOW_RES);
+    for (int k = 0; k < f.spotShadows; k++) {
+      glBindFramebuffer(GL_FRAMEBUFFER, I.spotShadowFbo[k]);
+      glClearNamedFramebufferfv(I.spotShadowFbo[k], GL_DEPTH, 0, &one);
+      drawCasters(I, f, st, f.spotVP[k], true, inSpot(k), S.spot[k]);
     }
   }
   glDisable(GL_POLYGON_OFFSET_FILL);
-  glDisable(GL_DEPTH_CLAMP);
   glEnable(GL_CULL_FACE);
 }
 
@@ -450,6 +500,7 @@ void pbrBindFrame(Renderer::Impl& I) {
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, I.clusterBuf);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, I.indexBuf);
   glBindTextureUnit(8, I.shadowTex);
+  glBindTextureUnit(9, I.spotShadowTex);
 }
 
 // ---- models ---------------------------------------------------------------------------------------------------------

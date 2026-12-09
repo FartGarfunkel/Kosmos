@@ -140,7 +140,7 @@ struct RenderStats {
   size_t triangles = 0;
   double gpuMs = 0;
   int models = 0, modelsDrawn = 0, modelsCulled = 0, modelBatches = 0;   // instances / instanced draw calls
-  int lights = 0, lightsVisible = 0, shadowDraws = 0;
+  int lights = 0, lightsVisible = 0, shadowDraws = 0, spotShadows = 0;
   double shadowMs = 0, opaqueMs = 0, postMs = 0;                         // GPU time per stage
   double cpuMs = 0, cpuPrepMs = 0, cpuShadowMs = 0;                      // CPU time to submit the view
   float exposure = 1;                                                    // what eye adaptation chose

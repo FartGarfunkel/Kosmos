@@ -2,7 +2,8 @@
 //  - MeshRenderer: draws a glTF model (assets.h) at the entity (scale = the entity's scale). Many MeshRenderers of
 //    one model are drawn instanced.
 //  - Light: directional, point or spot. A directional light that casts shadows becomes the sun in a scene with no
-//    star. Point/spot lights are culled per view cluster (hundreds are fine).
+//    star; the 8 nearest shadow-casting spot lights get a shadow map each. Point/spot lights are culled per view
+//    cluster (hundreds are fine).
 //  - Animator: plays one of the model's clips (by name or index) with speed/loop, cross-fading when the clip changes.
 //    Game code switches animations by setting `clip` (e.g. "Walk" -> "Run").
 #pragma once
@@ -31,7 +32,7 @@ struct Light : Component {
   float intensity = 10;        // point/spot: about the brightness of the sun at 3 m; directional: 1 = the sun
   float range = 12;            // metres (point/spot fade to nothing here)
   double innerCone = 0.35, outerCone = 0.6;   // spot half-angles (radians)
-  bool castShadows = false;    // directional: be the sun (cascaded shadows) when the scene has no star
+  bool castShadows = false;    // directional: be the sun (cascades) when there is no star; spot: own shadow map
 };
 
 struct Animator : Component {

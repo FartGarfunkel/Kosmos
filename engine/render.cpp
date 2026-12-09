@@ -564,9 +564,9 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
-// terrain chunks into one sun shadow cascade. Positions chunks exactly like the terrain loop in render() (keep the
-// two in step); the chunk set is collected once per view and reused by every cascade.
-void drawTerrainShadows(Renderer::Impl& I, FrameCtx& f, int cascade, const mat4& lightVP, RenderStats& st) {
+// terrain chunks into one shadow map (a sun cascade or a spot light). Positions chunks exactly like the terrain loop
+// in render() (keep the two in step); the chunk set is collected once per view and reused by every shadow map.
+void drawTerrainShadows(Renderer::Impl& I, FrameCtx& f, const mat4& lightVP, RenderStats& st, const std::function<bool(vec3, float)>& keep) {
   const Camera& cam = *f.cam;
   if (!f.chunksCollected) {
     std::vector<TerrainDraw> td;
@@ -589,7 +589,7 @@ void drawTerrainShadows(Renderer::Impl& I, FrameCtx& f, int cascade, const mat4&
     M[3] = vec4(vec3(originW), 1.0f);
     vec3 bc = vec3(M * vec4((t.bmin + t.bmax) * 0.5f, 1.0f));
     float br = glm::length(t.bmax - t.bmin) * 0.5f;
-    if (!t.mesh || t.mesh >= I.meshes.size() || !shadowCaster(f, cascade, bc, br)) continue;
+    if (!t.mesh || t.mesh >= I.meshes.size() || !keep(bc, br)) continue;
     GpuMesh& g = I.meshes[t.mesh];
     S.set("uModel", M);
     glVertexArrayVertexBuffer(I.vao, 0, g.vbo, 0, sizeof(VoxelVertex));

@@ -76,6 +76,8 @@ constexpr int CL_INDEX_CAP = CL_COUNT * 48;    // shared index list capacity
 constexpr float CL_NEAR = 0.1f, CL_FAR = 2000.0f;
 constexpr int MAX_DIR_LIGHTS = 4;
 constexpr int SHADOW_CASCADES = 4;
+constexpr int MAX_SPOT_SHADOWS = 8;            // spot lights with castShadows nearest the camera get a shadow map
+constexpr int SPOT_SHADOW_RES = 1024;
 
 // std140 per-view data every lit shader reads (shaders/lighting.glsl: FrameData)
 struct FrameUbo {
@@ -90,6 +92,7 @@ struct FrameUbo {
   ivec4 misc;                      // x debug view, y shadow res, z light count, w 0
   vec4 screen;                     // w, h, 1/w, 1/h
   vec4 shadowParams;               // x PCF radius (texels), y 1/res, z fade start, w 0
+  mat4 spotVP[MAX_SPOT_SHADOWS];   // camera-relative world -> spot shadow clip space
 };
 
 // per-view frame state passed between the stages
@@ -115,6 +118,9 @@ struct FrameCtx {
   vec4 cascadeCenter[SHADOW_CASCADES];   // camera-relative centre + radius (culling)
   vec3 lightX{1, 0, 0}, lightY{0, 1, 0}, lightZ{0, 0, 1};   // light-space basis (world)
   int dirLights = 0, pointLights = 0;
+  int spotShadows = 0;
+  mat4 spotVP[MAX_SPOT_SHADOWS];
+  vec4 spotSphere[MAX_SPOT_SHADOWS];     // camera-relative position, range (caster culling)
   std::vector<std::pair<const PlanetDraw*, TerrainDraw>> shadowChunks;   // terrain chunks, collected once per view
   bool chunksCollected = false;
 };
@@ -136,6 +142,7 @@ struct Renderer::Impl {
   size_t lightCap = 0, instCap = 0, jointCap = 0;
   GLuint shadowTex = 0, shadowFbo[SHADOW_CASCADES] = {};
   int shadowRes = 0;
+  GLuint spotShadowTex = 0, spotShadowFbo[MAX_SPOT_SHADOWS] = {};
   GLuint whiteTex = 0, normalTex = 0;
   struct Batch;                    // render_pbr.cpp
   struct PbrState;
@@ -159,7 +166,8 @@ struct Renderer::Impl {
 };
 
 bool compileShader(Shader& sh, std::string& log);
-void drawTerrainShadows(Renderer::Impl& I, FrameCtx& f, int cascade, const mat4& lightVP, RenderStats& st);   // render.cpp
+// terrain chunks into a shadow map; `keep` decides by bounding sphere (camera-relative centre, radius). render.cpp
+void drawTerrainShadows(Renderer::Impl& I, FrameCtx& f, const mat4& lightVP, RenderStats& st, const std::function<bool(vec3, float)>& keep);
 
 // render_pbr.cpp
 void pbrInit(Renderer::Impl& I);

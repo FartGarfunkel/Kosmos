@@ -351,7 +351,7 @@ static void registerCommands() {
       dvec3 dir = l->type == LightType::Spot ? -up : glm::normalize(activeCamera().forward() - up * 0.8);
       dvec3 z = -dir, x = glm::normalize(glm::cross(std::abs(glm::dot(up, z)) < 0.99 ? up : dvec3(1, 0, 0), z)), y = glm::cross(z, x);
       e->rot = glm::normalize(glm::inverse(pxf.rot) * glm::quat_cast(dmat3(x, y, z)));
-      l->castShadows = l->type == LightType::Directional;
+      l->castShadows = true;   // a spot gets its own shadow map; a directional light becomes the sun when there is no star
     }
     editorSelection() = e->id;
     return json{{"id", e->id}};
@@ -442,7 +442,7 @@ static void registerCommands() {
     AssetStats as = assets().stats();
     return json{{"gpuMs", s.gpuMs}, {"shadowMs", s.shadowMs}, {"opaqueMs", s.opaqueMs}, {"postMs", s.postMs}, {"drawCalls", s.drawCalls},
                 {"triangles", s.triangles}, {"models", s.models}, {"modelsDrawn", s.modelsDrawn}, {"modelsCulled", s.modelsCulled},
-                {"modelBatches", s.modelBatches}, {"lights", s.lights}, {"lightsVisible", s.lightsVisible}, {"shadowDraws", s.shadowDraws},
+                {"modelBatches", s.modelBatches}, {"lights", s.lights}, {"lightsVisible", s.lightsVisible}, {"spotShadows", s.spotShadows}, {"shadowDraws", s.shadowDraws},
                 {"exposure", s.exposure}, {"cpuMs", s.cpuMs}, {"cpuPrepMs", s.cpuPrepMs}, {"cpuShadowMs", s.cpuShadowMs}, {"fps", engine().fps}, {"frameMs", engine().frameMs},
                 {"assets", {{"models", as.models}, {"textures", as.textures}, {"loading", as.loading}, {"failed", as.failed}, {"gpuMB", as.gpuBytes / 1048576.0}}}};
   });
@@ -455,7 +455,8 @@ static void panelRendering() {
   auto& s = renderer().stats;
   ImGui::Text("GPU %.2f ms  (shadows %.2f, scene %.2f, post %.2f)", s.gpuMs, s.shadowMs, s.opaqueMs, s.postMs);
   ImGui::Text("models %d (drawn %d, culled %d) in %d instanced draws", s.models, s.modelsDrawn, s.modelsCulled, s.modelBatches);
-  ImGui::Text("lights %d (%d in view)  |  shadow draws %d  |  exposure %.2f", s.lights, s.lightsVisible, s.shadowDraws, s.exposure);
+  ImGui::Text("lights %d (%d in view, %d spot shadows)  |  shadow draws %d  |  exposure %.2f", s.lights, s.lightsVisible, s.spotShadows,
+              s.shadowDraws, s.exposure);
   const char* views[] = {"Lit", "Normals", "LOD levels", "Ambient occlusion", "Materials", "Faces", "Albedo", "Metallic / roughness",
                          "Light count (clusters)", "Shadow cascades"};
   ImGui::Combo("Debug view", &rs.debugView, views, IM_ARRAYSIZE(views));
@@ -542,7 +543,7 @@ void registerGraphicsComponents() {
                 KFIELD(Light, range, FieldType::Float, 0.1f, 200, "metres"),
                 KFIELD(Light, innerCone, FieldType::Angle, 0, 89, "spot: full brightness inside"),
                 KFIELD(Light, outerCone, FieldType::Angle, 1, 89, "spot: dark outside"),
-                KFIELD(Light, castShadows, FieldType::Bool, 0, 0, "directional: the sun's cascaded shadows (scenes without a star)")};
+                KFIELD(Light, castShadows, FieldType::Bool, 0, 0, "directional: the sun's cascades (scenes without a star); spot: its own shadow map (the 8 nearest); point: not yet")};
     registerComponentType(t);
   }
   {
