@@ -466,7 +466,11 @@ static void handle(ENetEvent& ev) {
       steady(ev.peer);
       st.peers.push_back(p);
     } else if (ev.type == ENET_EVENT_TYPE_RECEIVE) {
-      if (Peer* p = peerOf(ev.peer); p && ev.packet->dataLength > 0) onServerPacket(*p, ev.packet->data, ev.packet->dataLength);
+      try {
+        if (Peer* p = peerOf(ev.peer); p && ev.packet->dataLength > 0) onServerPacket(*p, ev.packet->data, ev.packet->dataLength);
+      } catch (std::exception& e) {   // (a malformed message is dropped, never the game)
+        KWARN("net: bad %s from %s: %s", msgName(ev.packet->data[0]), peerAddress(ev.peer).c_str(), e.what());
+      }
       st.msgsIn++;
       enet_packet_destroy(ev.packet);
     } else if (ev.type == ENET_EVENT_TYPE_DISCONNECT) {
@@ -491,7 +495,11 @@ static void handle(ENetEvent& ev) {
     st.cstate = 1;
     KLOG("net: connected to %s, saying hello", st.address.c_str());
   } else if (ev.type == ENET_EVENT_TYPE_RECEIVE) {
-    if (ev.packet->dataLength > 0) onClientPacket(ev.packet->data, ev.packet->dataLength);
+    try {
+      if (ev.packet->dataLength > 0) onClientPacket(ev.packet->data, ev.packet->dataLength);
+    } catch (std::exception& e) {
+      KWARN("net: bad %s from the server: %s", msgName(ev.packet->data[0]), e.what());
+    }
     st.msgsIn++;
     if (ev.packet) enet_packet_destroy(ev.packet);
   } else if (ev.type == ENET_EVENT_TYPE_DISCONNECT) {

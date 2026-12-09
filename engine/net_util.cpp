@@ -72,7 +72,9 @@ QState quantize(u32 id, u32 parent, dvec3 p, dquat q) {
   QState s;
   s.id = id;
   s.parent = parent;
-  for (int i = 0; i < 3; i++) s.p[i] = (i64)std::llround(p[i] * 1000.0);
+  if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) p = dvec3(0);   // (a body physics lost)
+  for (int i = 0; i < 3; i++) s.p[i] = (i64)std::llround(std::clamp(p[i], -9e12, 9e12) * 1000.0);
+  if (!std::isfinite(q.w) || !std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z) || glm::length(q) < 1e-9) q = dquat(1, 0, 0, 0);
   q = glm::normalize(q);
   if (q.w < 0) q = -q;   // one sign for one rotation (so an unchanged rotation is the same bytes)
   double c[4] = {q.w, q.x, q.y, q.z};
