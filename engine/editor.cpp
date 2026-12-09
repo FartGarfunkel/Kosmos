@@ -58,7 +58,8 @@ struct EditorState {
   std::vector<StarInfo> nearStars;
   u64 nearFor = ~0ULL;
   int gizmoOp = 0;
-  bool showFiles = true, showCode = true;
+  bool showFiles = true, showCode = true, showAssets = true;
+  std::string assetDir;   // the folder the Assets panel shows
   struct Doc { std::string path, text, saved; };
   std::vector<Doc> docs;
   int activeDoc = -1;
@@ -352,6 +353,7 @@ static void hierarchyNode(u32 id) {
       sc.load(full);
       E.selected = d->id;
     }
+    if (ImGui::MenuItem("Save as prefab")) savePrefab(id, e->name);
     if (ImGui::MenuItem("Delete", "Del")) { editorPushUndo("delete"); sc.destroy(id); E.selected = 0; }
     ImGui::EndPopup();
   }
@@ -865,6 +867,136 @@ static void drawOverlays() {
   }
 }
 
+static void openDoc(const std::string& path);
+
+// ---- assets: prefabs, models, scenes; spawning them into the world ------------------------------------------------------
+static bool setFieldByName(Component* c, const std::string& want, const json& v) {
+  const ComponentType* t = componentType(c->typeName());
+  if (!t) return false;
+  for (auto& f : t->fields)
+    if (f.name == want || (f.type == FieldType::String && f.name.find(want) != std::string::npos)) return fieldSet(c, f, v);
+  return false;
+}
+
+// where to put something dropped at a world point: the terrain/planet under it (its local frame), else the world
+static u32 frameFor(u32 hitEntity, dvec3 world, dvec3& local) {
+  Scene& sc = engine().scene;
+  u32 f = 0;
+  if (Entity* he = sc.get(hitEntity); he && he->get<Terrain>()) f = he->id;
+  else if (u32 fp = engine().focusPlanet()) f = fp;
+  local = f ? sc.world(f).toLocal(world) : world;
+  return f;
+}
+
+u32 spawnAsset(const std::string& path, dvec3 world, u32 hitEntity) {
+  Scene& sc = engine().scene;
+  dvec3 local;
+  u32 frame = frameFor(hitEntity, world, local);
+  std::string rel = path.rfind(paths::project() + "/", 0) == 0 ? path.substr(paths::project().size() + 1) : path;
+  std::string name = rel.substr(rel.find_last_of('/') + 1);
+  name = name.substr(0, name.find('.'));
+  editorPushUndo("spawn asset");
+  if (path.ends_with(".prefab.json")) {
+    json pf;
+    if (!loadJson(path, pf)) return 0;
+    u32 id = sc.instantiate(pf, frame, local);
+    if (Entity* e = sc.get(id)) {
+      if (frame) {   // stand it upright on the ground it was dropped on
+        if (Terrain* t = sc.get(frame)->get<Terrain>()) {
+          dvec3 up = t->rt->upAt(local);
+          e->rot = glm::normalize(glm::rotation(e->rot * dvec3(0, 1, 0), up) * e->rot);
+        }
+      }
+      if (Component* c = sc.addComponent(e, "PrefabLink")) setFieldByName(c, "path", rel);
+    }
+    E.selected = id;
+    return id;
+  }
+  if (path.ends_with(".gltf") || path.ends_with(".glb")) {
+    Entity* e = sc.create(name, frame);
+    e->pos = local;
+    if (Component* c = sc.addComponent(e, "MeshRenderer")) setFieldByName(c, "model", rel);
+    else KWARN("MeshRenderer is not in this build yet (the renderer branch adds it)");
+    E.selected = e->id;
+    return e->id;
+  }
+  return 0;
+}
+
+bool savePrefab(u32 id, const std::string& name) {
+  Scene& sc = engine().scene;
+  if (!sc.get(id)) return false;
+  json pf = sc.saveSubtree(id);
+  std::string f = paths::projectFile("prefabs/" + name + ".prefab.json");
+  bool ok = saveJson(f, pf);
+  if (ok) KLOG("prefab saved: %s", f.c_str());
+  return ok;
+}
+
+static const char* assetKind(const std::string& f) {
+  if (f.ends_with(".prefab.json")) return "PREFAB";
+  if (f.ends_with(".gltf") || f.ends_with(".glb")) return "MODEL";
+  if (f.ends_with(".png") || f.ends_with(".jpg") || f.ends_with(".tga") || f.ends_with(".ktx2")) return "IMAGE";
+  if (f.ends_with(".wav") || f.ends_with(".ogg") || f.ends_with(".mp3") || f.ends_with(".flac")) return "SOUND";
+  if (f.ends_with(".json")) return "DATA";
+  if (f.ends_with(".glsl")) return "SHADER";
+  if (f.ends_with(".cpp") || f.ends_with(".h")) return "CODE";
+  return "FILE";
+}
+
+static void panelAssets() {
+  if (!E.showAssets) return;
+  if (ImGui::Begin("Assets", &E.showAssets)) {
+    if (E.assetDir.empty() || !fileExists(E.assetDir)) E.assetDir = paths::project();
+    // breadcrumbs: project, its folders, the engine's sample content
+    if (ImGui::SmallButton(paths::projectName().c_str())) E.assetDir = paths::project();
+    for (auto d : {"assets", "prefabs", "scenes", "data"}) {
+      ImGui::SameLine();
+      if (fileExists(paths::projectFile(d)) && ImGui::SmallButton(d)) E.assetDir = paths::projectFile(d);
+    }
+    if (fileExists(paths::data("samples"))) {
+      ImGui::SameLine();
+      if (ImGui::SmallButton("engine samples")) E.assetDir = paths::data("samples");
+    }
+    ImGui::TextDisabled("%s", E.assetDir.c_str());
+    if (E.assetDir != paths::project() && ImGui::Selectable(".. (up)")) E.assetDir = E.assetDir.substr(0, E.assetDir.find_last_of('/'));
+    float cell = 96;
+    int cols = std::max(1, (int)(ImGui::GetContentRegionAvail().x / (cell + 8)));
+    int n = 0;
+    for (auto& d : listDir(E.assetDir, true)) {
+      if (d[0] == '.') continue;
+      if (n++ % cols) ImGui::SameLine();
+      if (ImGui::Button((d + "/").c_str(), ImVec2(cell, 56))) E.assetDir += "/" + d;
+    }
+    for (auto& f : listDir(E.assetDir)) {
+      if (f[0] == '.') continue;
+      if (n++ % cols) ImGui::SameLine();
+      std::string path = E.assetDir + "/" + f;
+      ImGui::PushID(path.c_str());
+      ImGui::BeginGroup();
+      ImGui::Button(assetKind(f), ImVec2(cell, 40));
+      if (ImGui::BeginDragDropSource()) {   // drag into the viewport to place it
+        ImGui::SetDragDropPayload("ASSET", path.c_str(), path.size() + 1);
+        ImGui::Text("%s", f.c_str());
+        ImGui::EndDragDropSource();
+      }
+      if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) {
+        Engine& en = engine();
+        if (f.ends_with(".prefab.json") || f.ends_with(".gltf") || f.ends_with(".glb"))
+          spawnAsset(path, en.editorCam.pos + en.editorCam.forward() * 6.0, 0);
+        else if (f.ends_with(".json") && E.assetDir.ends_with("/scenes")) en.loadScene(path);
+        else openDoc(path);
+      }
+      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + cell);
+      ImGui::TextUnformatted(f.c_str());
+      ImGui::PopTextWrapPos();
+      ImGui::EndGroup();
+      ImGui::PopID();
+    }
+  }
+  ImGui::End();
+}
+
 // ---- files and the code editor --------------------------------------------------------------------------------------
 // The project's editable text: data (JSON), shaders, game code, docs. Saving a shader or data file hot-reloads it;
 // saving game code and pressing Build (F7) rebuilds the game module, which swaps in while everything keeps running.
@@ -1008,6 +1140,17 @@ static void panelViewport() {
   ImGui::Image((ImTextureID)(intptr_t)vt->outTex, avail, ImVec2(0, 1), ImVec2(1, 0));
   E.viewportHovered = ImGui::IsItemHovered();
   E.viewportFocused = ImGui::IsWindowFocused();
+  if (ImGui::BeginDragDropTarget()) {   // an asset dropped on the world lands where the mouse points
+    if (auto* pl = ImGui::AcceptDragDropPayload("ASSET")) {
+      dvec3 o, d, hit, n;
+      u32 id = 0;
+      if (mouseRay(o, d)) {
+        if (!en.raycastWorld(o, d, 1e6, hit, n, id)) hit = o + d * 6.0;
+        spawnAsset((const char*)pl->Data, hit, id);
+      }
+    }
+    ImGui::EndDragDropTarget();
+  }
   if (en.playing()) {
     if (E.viewportHovered && ImGui::IsMouseClicked(0) && !en.input.relativeMouse()) en.input.setRelativeMouse(true);
     if (en.input.relativeMouse() && en.input.pressed(SDL_SCANCODE_ESCAPE)) en.input.setRelativeMouse(false);
@@ -1041,6 +1184,7 @@ static void defaultLayout(ImGuiID dock) {
   ImGui::DockBuilderDockWindow("Render", rightBottom);
   ImGui::DockBuilderDockWindow("Stats", rightBottom);
   ImGui::DockBuilderDockWindow("Console", bottom);
+  ImGui::DockBuilderDockWindow("Assets", bottom);
   ImGui::DockBuilderFinish(dock);
 }
 
@@ -1111,6 +1255,7 @@ static void menuBar() {
     ImGui::MenuItem("Stats", nullptr, &E.showStats);
     ImGui::MenuItem("Render", nullptr, &E.showRender);
     ImGui::MenuItem("Files", nullptr, &E.showFiles);
+    ImGui::MenuItem("Assets", nullptr, &E.showAssets);
     ImGui::MenuItem("Code", nullptr, &E.showCode);
     for (auto& p : extPanels()) ImGui::MenuItem(p.name.c_str(), nullptr, &p.open);
     ImGui::MenuItem("ImGui demo", nullptr, &E.showDemo);
@@ -1188,6 +1333,7 @@ void editorFrame() {
   panelStats();
   panelRender();
   panelFiles();
+  panelAssets();
   for (auto& p : extPanels())
     if (p.open) {
       if (ImGui::Begin(p.name.c_str(), &p.open)) p.draw();

@@ -1154,6 +1154,21 @@ void Engine::registerCommands() {
     editorPushUndo("add component");
     return json{{"ok", engine().scene.addComponent(e, a[2]) != nullptr}};
   });
+  registerCommand("prefab.save", "prefab.save <entity> [name]: save it (and its children) as a prefab", [](auto& a) {
+    Entity* e = a.size() > 1 ? entArg(a[1]) : nullptr;
+    if (!e) return fail("no such entity");
+    return json{{"saved", savePrefab(e->id, a.size() > 2 ? a[2] : e->name)}};
+  });
+  registerCommand("prefab.spawn", "prefab.spawn <name or path> [x y z]: place a prefab or model (default: in front of the editor camera)", [](auto& a) {
+    if (a.size() < 2) return fail("prefab.spawn <name|path> [x y z]");
+    std::string p = a[1];
+    if (!fileExists(p)) p = paths::projectFile("prefabs/" + a[1] + ".prefab.json");
+    if (!fileExists(p)) p = paths::projectFile(a[1]);
+    if (!fileExists(p)) return fail("no such prefab/model");
+    Engine& en = engine();
+    dvec3 at = a.size() > 4 ? dvec3(std::stod(a[2]), std::stod(a[3]), std::stod(a[4])) : en.editorCam.pos + en.editorCam.forward() * 6.0;
+    return json{{"id", spawnAsset(p, at, 0)}};
+  });
   registerCommand("select", "select <entity>", [](auto& a) {
     Entity* e = a.size() > 1 ? entArg(a[1]) : nullptr;
     editorSelection() = e ? e->id : 0;

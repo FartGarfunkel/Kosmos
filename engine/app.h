@@ -148,6 +148,8 @@ u32& editorSelection();
 // a dockable editor panel from any subsystem or the game module (View menu lists it); dropped with its module
 void editorAddPanel(const std::string& name, std::function<void()> draw);
 void editorDropModulePanels(int module);
+u32 spawnAsset(const std::string& path, dvec3 world, u32 hitEntity);   // prefab or model at a world point
+bool savePrefab(u32 entity, const std::string& name);                   // projects/<p>/prefabs/<name>.prefab.json
 void editorPushUndo(const char* what);   // snapshot the scene before a change
 bool editorUndo();
 bool editorRedo();

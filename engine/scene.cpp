@@ -334,6 +334,12 @@ void registerBuiltinComponents() {
     registerComponentType(t);
   }
   {
+    ComponentType t{"PrefabLink", "World", "Made from a prefab file.", {}, [] { return std::make_unique<PrefabLink>(); }};
+    t.fields = {KFIELD(PrefabLink, path, FieldType::String, 0, 0, "project-relative prefab file")};
+    t.addable = false;
+    registerComponentType(t);
+  }
+  {
     ComponentType t{"SpawnPoint", "Game", "Where players appear.", {}, [] { return std::make_unique<SpawnPoint>(); }};
     t.fields = {KFIELD(SpawnPoint, team, FieldType::Int, 0, 8)};
     registerComponentType(t);
@@ -673,6 +679,43 @@ void Scene::load(const json& j) {
   for (auto& [id, e] : ents_) maxId = std::max(maxId, id);
   nextId = std::max(j.value("nextId", 1u), maxId + 1);
   revision++;
+}
+
+json Scene::saveSubtree(u32 root) const {
+  json es = json::array();
+  std::vector<u32> stack{root};
+  while (!stack.empty()) {
+    u32 id = stack.back();
+    stack.pop_back();
+    const Entity* e = get(id);
+    if (!e) continue;
+    es.push_back(entityToJson(*e));
+    for (u32 k : e->children) stack.push_back(k);
+  }
+  return json{{"format", "kosmos.prefab/1"}, {"root", root}, {"entities", es}};
+}
+
+u32 Scene::instantiate(const json& pf, u32 parent, dvec3 pos) {
+  if (!pf.contains("entities")) return 0;
+  std::unordered_map<u32, u32> remap;   // prefab ids -> fresh ids
+  for (auto& je : pf["entities"]) remap[je.value("id", 0u)] = nextId++;
+  u32 oldRoot = pf.value("root", 0u);
+  std::vector<u32> made;
+  for (auto je : pf["entities"]) {   // only the new entities load (the rest of the scene is untouched)
+    u32 oid = je.value("id", 0u);
+    je["id"] = remap[oid];
+    if (oid == oldRoot) {
+      je["parent"] = get(parent) ? parent : 0;
+      je["pos"] = {pos.x, pos.y, pos.z};
+    } else je["parent"] = remap.count(je.value("parent", 0u)) ? remap[je.value("parent", 0u)] : parent;
+    loadEntity(je);
+    made.push_back(remap[oid]);
+  }
+  for (u32 id : made)
+    if (Entity* e = get(id))
+      if (Entity* p = get(e->parent)) p->children.push_back(id);
+  revision++;
+  return remap[oldRoot];
 }
 
 void Scene::clear() {

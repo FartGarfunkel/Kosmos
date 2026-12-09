@@ -184,6 +184,12 @@ struct DayCycle : Component {
   double now(const Scene& s) const;   // 0..1
   void update(Scene&, double dt) override;
 };
+// Marks an entity made from a prefab file (for "open prefab" / "update from prefab").
+struct PrefabLink : Component {
+  static constexpr const char* TYPE = "PrefabLink";
+  const char* typeName() const override { return TYPE; }
+  std::string path;   // project-relative
+};
 struct SpawnPoint : Component {
   static constexpr const char* TYPE = "SpawnPoint";
   const char* typeName() const override { return TYPE; }
@@ -235,6 +241,9 @@ class Scene {
   void buildFrame(FrameScene& fs) const;
   json save() const;
   void load(const json& j);          // updates in place where it can (fast undo / play-stop restore)
+  // prefabs: an entity and everything under it, as JSON (projects/<p>/prefabs/*.prefab.json)
+  json saveSubtree(u32 root) const;
+  u32 instantiate(const json& prefab, u32 parent, dvec3 pos);   // new ids; returns the new root
   void clear();
   const std::unordered_map<u32, std::unique_ptr<Entity>>& entities() const { return ents_; }
   u32 nextId = 1;
