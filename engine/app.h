@@ -113,6 +113,7 @@ class Engine {
   std::string smokeShot;
   std::string lastScreenshot;
   bool requestScreenshot(const std::string& path, int view = -1);   // taken at the end of this frame
+  void injectInput(int kind, int code, int frames, vec2 delta);     // tests/agents: 0 key, 1 mouse button, 2 look
 
   struct Impl;
   Impl* impl = nullptr;
