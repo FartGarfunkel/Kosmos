@@ -23,11 +23,11 @@ Status: `[x]` done · `[~]` started · `[ ]` to do. Keep items short; details go
 - [x] Projects (one engine, many games), templates flat/space/empty, Project menu, per-project game modules
 - [x] Endless flat worlds (plane terrain, World gravity, DayCycle sun, flat sea and sky), block-style terrain
 - [x] Built-in Character controller, input actions + Input panel, prefabs + Assets panel (drag into the viewport)
-- [~] Renderer: glTF models, PBR, lights, cascaded shadows, bloom/exposure/FXAA, skeletal animation (agent branch `renderer`)
-- [~] Audio: 3D sound, buses, the owner's procedural synth and music ported (agent branch `audio`)
-- [~] Physics: vehicles (Jolt), joints, triggers/events, queries, layers, buoyancy (agent branch `physics`)
-- [~] Networking: ENet sessions, replication, interpolation, edits over the net, dedicated server (agent branch `net`)
-- [~] Research Part 2: full-engine feature matrix, libraries, driving/MMO/RPG/voxel-FPS needs (docs/RESEARCH.md §16+)
+- [x] Renderer: glTF models, PBR, lights, cascaded shadows, bloom/exposure/FXAA, skeletal animation (agent branch `renderer`)
+- [x] Audio: 3D sound, buses, the owner's procedural synth and music ported (agent branch `audio`)
+- [x] Physics: vehicles (Jolt), joints, triggers/events, queries, layers, buoyancy (agent branch `physics`)
+- [x] Networking: ENet sessions, replication, interpolation, edits over the net, dedicated server (agent branch `net`)
+- [x] Research Part 2: full-engine feature matrix, libraries, driving/MMO/RPG/voxel-FPS needs (docs/RESEARCH.md §16+)
 - [x] Export: `project.export` / Project > Export makes a standalone folder with play.sh
 - [~] Navigation: Recast/Detour tiled navmesh, NavAgent crowds (agent branch `nav`)
 - [ ] Next, in the order RESEARCH.md §27 recommends:

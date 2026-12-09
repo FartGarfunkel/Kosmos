@@ -14,8 +14,17 @@ owner keeps the editor open and sees every change an agent makes. Read `docs/REA
 | `engine/voxel.*` | materials (`data/materials.json`), surface-nets mesher (+LOD skirts), greedy cube mesher, `VoxelGrid` building grids, `SdfEdit` brushes |
 | `engine/planet.*` | `PlanetParams`, `PlanetGen` (SDF generator), `PlanetTerrain` (octree LOD, worker jobs, edit log, colliders, raycast) |
 | `engine/space.*` | Kepler `Orbit`, `Spin`, `Galaxy` (stars from 64-bit ids), star-system generation |
-| `engine/physics.*` | Jolt behind a small API (no Jolt types outside physics.cpp): bodies, shapes, planet gravity, walking characters |
-| `engine/render.*` | GL renderer: camera-relative doubles, reversed-Z infinite depth, terrain/grid drawing, debug lines, post (sky, sun, stars, oceans, atmospheres, tonemap), screenshots |
+| `engine/physics.*` | Jolt behind a small API (no Jolt types outside physics.cpp): bodies, shapes, planet gravity, characters, vehicles, joints, layers, sensors/contact events, queries, buoyancy, debug draw |
+| `engine/physics_components.*` | Vehicle and Joint components, post-step glue (vehicle/joint creation, events to behaviours), Physics panel, `physics.*` commands |
+| `engine/render.*`, `render_impl.h` | GL renderer core: camera-relative doubles, reversed-Z infinite depth, terrain/grid drawing, debug lines, the sky/ocean/atmosphere post pass, screenshots |
+| `engine/render_pbr.cpp` | models (PBR forward+, clustered point/spot lights), cascaded sun shadows, spot shadows, terrain shadows, instancing, skinning |
+| `engine/render_post.cpp` | bloom, eye adaptation, ACES tonemap, FXAA |
+| `engine/assets.*` | asset cache: glTF models (cgltf: meshes, PBR materials, skins, animations), textures (stb), async loading, hot reload |
+| `engine/graphics.*` | MeshRenderer, Light, Animator components, `model.*`/`light.*`/`anim.*` commands, Rendering panel |
+| `engine/audio.*`, `audio_scene.cpp` | audio engine (miniaudio): voices, buses, 3D, streaming, music director; AudioSource/AmbienceBed/MusicZone/AudioListener, `audio.*`, Audio panel |
+| `engine/synth.*`, `music.*` | the owner's procedural synth (DSP kit, 714 sounds, ambience beds) and composer (41 instruments, 78 styles), from DokuQuest |
+| `engine/net*.cpp`, `net.h`, `net_internal.h` | multiplayer: ENet transport, handshake, replication (snapshots, field patches, edits), interpolation, LAN/UPnP, dedicated server (`--server`), `net.*`, Network panel |
+| `engine/commands.cpp` | the engine's console/live API commands |
 | `engine/scene.*` | entities, components, reflection (`KFIELD`), save/load (in-place, used by undo and play/stop), built-in components |
 | `engine/app.*` | the `Engine`: main loop, editor/game modes, play/stop, run-in-window, session restart, game-module loading, engine commands |
 | `engine/editor.cpp` | the editor UI (dockable panels, gizmos, brushes, files + code editor, console) |
@@ -28,10 +37,10 @@ owner keeps the editor open and sees every change an agent makes. Read `docs/REA
 | `projects/<name>/` | **a game**: `project.json`, `game/*.cpp` (its module, `libgame_<name>.so`, hot-swapped), `scenes/`, `prefabs/`, `assets/`, `data/` (overrides: `input.json`, `materials.json`) |
 | `projects/kosmos/` | the space voxel sandbox (Player behaviour, multitool, builder, HUD, `player.*` commands) |
 | `shaders/*.glsl` | one file per program, all stages inside (`#ifdef VERTEX/GEOMETRY/FRAGMENT`), `#include "common.glsl"`; hot-reload on save |
-| `data/` | engine defaults: `materials.json`, `input.json` (actions), sample content (hot-reload) |
 | `assets/fonts/` | Roboto (Apache-2.0), Noto Sans Mono (OFL) |
 | `tools/kctl` | live API client (python3, stdlib) · `tools/headless.sh` runs the engine offscreen |
-| `third_party/` | vendored: SDL2, Dear ImGui (docking) + ImGuizmo, glad, Jolt, ENet, miniz, miniaudio, glm, nlohmann json, stb, FastNoiseLite (`third_party/VERSIONS.md`) |
+| `third_party/` | vendored: SDL2, Dear ImGui (docking) + ImGuizmo, glad, Jolt, ENet, miniupnpc, miniz, miniaudio (+stb_vorbis), cgltf, glm, nlohmann json, stb, FastNoiseLite (`third_party/VERSIONS.md`) |
+| `data/` | engine defaults: `materials.json`, `input.json`, `audio/` (synth recipes, music styles), `samples/` (glTF test models, attributed) |
 | `docs/` | VISION, ARCHITECTURE, ROADMAP, LOG (memory), RESEARCH, REUSE |
 
 The old game (`../DokuQuest-Smooth/`) is the owner's own work and **all of it may be used**. Treat its folder as
@@ -64,6 +73,10 @@ build/bin/kosmos --game                 # the game alone (what "Run in window" /
 - Checking your work: `kctl wait-ready`, `kctl shot file.png [--window]` and look at it; `kctl stats`; `kctl log`.
 - Gameplay tests: `play` (or `mode game` + `play`), then `input.key W 120`, `input.mouse left 30`, `input.look dx dy n`,
   `player.look yaw pitch`, `player.tool n`, `player.info`. `run` starts a game window (its API is on 7880).
+  Headless runs at ~400 fps, so 120 frames is ~0.3 s. `input.*` answers after its frames have passed.
+- Subsystem commands: `model.spawn <path> [scale]`, `light.spawn`, `anim.play`; `vehicle.spawn car|truck|bike|tank`,
+  `vehicle.enter`, `vehicle.info`; `physics.debug`, `physics.ray`; `audio.play synth:<name>`, `audio.music <mood>`;
+  `net.host`, `net.join <addr>`, `net.status`; a dedicated server is `kosmos --server` (live API on 7870).
 
 ## Projects, worlds, prefabs, input
 - One engine, many games: `project.list`, `project.open <name>` (restarts the editor into it), `project.new <name>

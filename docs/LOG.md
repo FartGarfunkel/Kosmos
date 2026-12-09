@@ -3,6 +3,46 @@
 Newest first. One entry per work session: what changed, what was measured, what is open. Agents: read the top entry
 before starting, add yours when done.
 
+## 2026-12-09 (evening): toward a full engine
+Owner: "a full-fledged game engine, versatile, no limits", for many games: the space sandbox, driving games (The Long
+Drive, Arctic Drive, Drive Beyond Horizons), BattleSpades, a D&D RPG, a RuneScape/WoW-style world. The work was split
+into git branches with parallel agents, each in its own worktree and build.
+
+**Main**
+- Projects (`projects/<name>`, per-project game modules, Project menu, templates flat/space/empty, export to a
+  standalone folder).
+- Endless flat worlds: plane terrain, World gravity, DayCycle, flat sea and sky through a virtual planet.
+- Block-style terrain.
+- Built-in Character controller.
+- Input actions + Input panel.
+- Prefabs + Assets panel (drag into the viewport).
+- Camera fixes:
+  - It rides its planet after the planet moves.
+  - Flying is gentler (a quarter of the altitude per second, eased) with a 60° field of view; mouse spikes are clamped.
+- Ground safety net for characters.
+- Commands moved to `commands.cpp`.
+
+**Merged branches:** audio, net, physics, renderer. Their numbers are in their ARCHITECTURE sections. Fixed while
+merging:
+- Vehicles and buoyancy assumed round planets; they now handle flat worlds too.
+- The renderer's terrain shadows and cascade snapping now use the terrain's frame and flat-world "up".
+
+**Research Part 2** (§16-27) gives the build order for what comes next (ROADMAP).
+
+**Lessons**
+- Headless tests hid a broken window build (SDL without X11/GL headers on the fresh OS). CMake and the program now
+  refuse such builds.
+- `flat` is a GLSL keyword.
+- Ask agents to send the full report as their final message: one report got lost and had to be requested again.
+
+**Open**
+- The navigation branch is still running.
+- Car HUD vs walking HUD while driving.
+- Point-light shadows.
+- Render settings are not saved.
+- Movement prediction for the shooter.
+- The sand/grass boundary shows a jagged edge on flat worlds.
+
 ## 2026-12-09 (later): first real window
 - The owner's first launch (double-clicked in Dolphin) ran with no window. The OS had been reinstalled and had no
   X11/Wayland/GL development headers, so the vendored SDL2 built with only its offscreen and dummy drivers. All of my

@@ -124,12 +124,50 @@ Update this file when a design decision changes.
 - Built-in components: Body, Terrain, Atmosphere, Star, Grid, RigidBody, Script, SpawnPoint. Behaviours (game code)
   attach through `Script` by name, with JSON props.
 
+## 9b. Rendering v2 (merged 2026-12-09)
+- Models: glTF 2.0 via cgltf (meshes, metallic-roughness materials, alpha modes, skins, animations), textures with
+  mipmaps and anisotropy, async parse on jobs and upload on the main thread, hot reload in place.
+- PBR forward+: GGX, normal/occlusion/emissive maps; point/spot lights culled into a 16x9x24 cluster grid by a compute
+  shader (hundreds of lights). The terrain shader receives the same lights and shadows.
+- Shadows: 4 cascaded sun maps, texel-snapped in the frame of the planet or flat land under the camera (no shimmer as
+  it turns); spot-light shadow maps (up to 8). Models, grids, props and terrain all cast.
+- Post: bloom chain, GPU histogram eye adaptation, ACES, FXAA. Instanced draws per (model, node) with per-instance
+  culling (10k skinned foxes: 7 ms per frame). GPU skinning with cross-fades.
+
+## 9c. Audio (merged 2026-12-09)
+- miniaudio device; the game thread sends commands over a lock-free queue and the callback only mixes. 128 voices,
+  6 buses, reverb send, ducking, limiter. Files decode on jobs into a cache; music and files over 8 MB stream.
+- 3D: listener = the active camera; distance falloff, panning, air absorption, doppler. Sounds placed on a planet stay
+  in the planet's frame.
+- The owner's synth (DokuQuest DSP kit, 714 recipe sounds, 17 ambience beds) and composer (41 instruments, 78 styles,
+  moods with crossfading decks). Components: AudioSource, AmbienceBed, MusicZone, AudioListener. The editor is quiet
+  unless preview is on.
+
+## 9d. Physics features (merged 2026-12-09)
+- Vehicles on Jolt's VehicleConstraint (wheeled 1-8 axles, motorcycle, tracked) with per-vehicle gravity override, so
+  they drive round planets; cylinder-cast wheels.
+- Joints (fixed, point, hinge, slider, distance, cone; limits, springs, motors, break force).
+- Layers (Static, Dynamic, Character, Vehicle, Trigger, Debris) with a mask table. Sensors. Contact events (Begin, End,
+  Hit, TriggerEnter/Exit, JointBreak) delivered on the main thread to `Behaviour::contact`. Queries (multi-ray, sphere
+  and box casts, overlaps).
+- Buoyancy on planet oceans and flat seas, by each body's density.
+
+## 9e. Networking (merged 2026-12-09)
+- ENet with 3 channels: world (reliable), events (reliable), move (unreliable sequenced). Binary messages (varints).
+  The scene goes as compressed msgpack on join.
+- Server-authoritative replication:
+  - 30 Hz transform snapshots, delta against the client's last ack, filtered by interest radius.
+  - 10 Hz reflected field patches; spawn/destroy messages.
+  - Terrain and voxel edits are ordered by the server.
+  - Remote entities interpolate with the DokuQuest algorithm.
+- Movement is client-authoritative for now, with a server speed check. Prediction and lag compensation come with the
+  shooter.
+- Dedicated server `--server`: no window or GL, fixed tick, stdin console. The path to MMO scale is in
+  RESEARCH.md §22 and the net report in LOG.md.
+
 ## 10. Planned subsystems
-- **Networking** (port from DokuQuest, `REUSE.md`): ENet transport, UPnP/LAN/TCP relay kept; new replication:
-  server-authoritative entities with snapshot interpolation (the old `net_interp` algorithm), client prediction for the
-  player, terrain as edit messages.
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular
   simulation near players for dug-out pools and rivers [9].
 - **Creatures and flora**: part-tree recombination + palettes (ideas from DokuQuest), procedural gait/IK [12].
-- **Audio**: port DokuQuest's synth (`dsp`, `music`, `song`, `bed`).
+- **Navigation**: Recast/Detour tiled navmesh and NavAgent crowds (agent branch `nav`).
