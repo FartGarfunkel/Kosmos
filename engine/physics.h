@@ -112,14 +112,14 @@ struct VehicleDesc {
   u64 user = 0;
   float mass = 1300;                     // kg
   vec3 halfSize{0.9f, 0.35f, 2.1f};      // chassis box
-  vec3 comOffset{0, -0.25f, 0};          // centre of mass relative to the box centre (low = stable)
+  vec3 comOffset{0, -0.35f, 0};          // centre of mass relative to the box centre (low = stable; here: the floor)
   float friction = 0.5f;                 // chassis friction
   // wheels: `axles` rows from frontAxle (m ahead of the centre) to rearAxle (m behind), at +-trackWidth, wheelY high
   int axles = 2;
   float frontAxle = 1.35f, rearAxle = 1.3f, trackWidth = 0.85f, wheelY = -0.05f;
   float wheelRadius = 0.36f, wheelWidth = 0.25f;
   float suspMin = 0.12f, suspMax = 0.38f, suspFrequency = 1.5f, suspDamping = 0.5f;
-  float antiRoll = 1000;                 // N/m per axle, 0 = none
+  float antiRoll = 2500;                 // N/m per axle, 0 = none
   float grip = 1.0f;                     // tyre friction multiplier (longitudinal and lateral)
   float maxSteer = 0.55f;                // radians (front axle; rear axles of 3+ axle trucks don't steer)
   float brakeTorque = 1500, handbrakeTorque = 4000;   // N m per wheel (handbrake: rear axle)
