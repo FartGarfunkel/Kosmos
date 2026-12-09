@@ -211,7 +211,7 @@ bool host(int port, bool upnp, bool dedicated) {
   st.port = port;
   st.startedAt = nowSeconds();
   st.lastError.clear();
-  if (st.sessionName.empty()) st.sessionName = dedicated ? sc().name : st.name + "'s game";
+  if (!dedicated || st.sessionName.empty()) st.sessionName = dedicated ? sc().name : st.name + "'s game";   // (--name names a server)
   replStart();
   st.lan = std::make_unique<LanBeacon>();
   if (upnp) {
@@ -792,7 +792,20 @@ void registerNetComponents() {
     }
     net::frame(dt);
   });
-  en.addShutdownHook([] { net::leave("shutting down"); });
+  en.addShutdownHook([] {
+    // restarting (the engine was rebuilt) while a client: the session to come back to is this machine's own scene
+    auto& st = net::S();
+    if (engine().restartRequested && st.role == NetRole::Client && st.restore) {
+      json j;
+      std::string f = paths::userFile("session.json");
+      if (loadJson(f, j)) {
+        j["path"] = st.restoreScene.value("_path", "");
+        j["scene"] = st.restoreScene;
+        saveJson(f, j);
+      }
+    }
+    net::leave("shutting down");
+  });
 }
 
 }  // namespace kosmos

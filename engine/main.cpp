@@ -1,6 +1,7 @@
 // main.cpp: the one program. `kosmos` opens the editor. Options: --game (the game alone), --scene FILE, --play,
 // --world NAME --seed S, --system STAR_ID, --userdir DIR, --live-port P, --no-live, --size WxH, --hidden,
-// --smoke-frames N --smoke-shot f.png (tests), --resume (used by restarts). See AGENTS.md.
+// --smoke-frames N --smoke-shot f.png (tests), --resume (used by restarts). Multiplayer: --host [PORT], --join ADDR,
+// --name NAME; --server [--port N --rate HZ --upnp] runs a dedicated server (no window; net_server.cpp). See AGENTS.md.
 #include <string>
 #include <vector>
 #ifndef _WIN32
