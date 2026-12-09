@@ -1,0 +1,1529 @@
+{
+ "_doc": "The music the engine composes (engine/music.cpp; ported from DokuQuest). `audio.music <mood>` looks the mood up in \"moods\" (a key -> its styles, weighted; a key not here falls back to a shorter one: \"world:frozen:cave\" -> \"world:*:cave\" -> \"world:frozen\" -> \"world\"; a \":night\" suffix with no key of its own darkens the style: slower, minor), or plays a style by its name. Mood keys: menu; surface, surface:<land> (plains forest jungle desert savanna frost peaks swamp ocean village redlands glacier mossmire highlands seasonal thornscrub tundra meadow) with :night :rain :snow :sand; underwater; cave; deep; core; sky; inferno(:<land>); void; abyss; space; ship; station; world:<kind> (lush arid frozen ocean volcanic toxic crystal fungal barren dead exotic stormy airless dusty) and world:<kind>:underwater / :cave; battle(:<where>); boss:beast, boss:eerie. styles: the composer's settings over its built-in ones of that name (or over \"extends\"): form (song band dance ambient battle), modes (major lydian mixolydian dorian aeolian phrygian harmonic hijaz penta minpenta whole), roots (MIDI), reg (semitones), tempo [lo, hi] bpm, density, progs (scale degrees), bell, drone, arp; instruments: lead, lead2, lh, pad, perc (frame hand shaker), bellIns; layers: bass, pulse, counter; the hall: wet, width. Instruments: piano pad bell drone harp flute strings choir horn brass marimba kalimba musicbox celesta pluck clarinet cello taiko timpani snare hand frame shaker cymbal dulcimer bass ubass guitar bombard tremolo mandolin dulcbow bandora sawfiddle fiddle strumbo zeppelin kazoo gurdy dronelow mezzo.",
+ "moods": {
+  "menu": "menu",
+  "default": {
+   "plains": 2,
+   "surface_day": 1
+  },
+  "surface": {
+   "surface_day": 2,
+   "plains": 1,
+   "dance": 1
+  },
+  "surface:plains": {
+   "plains": 3,
+   "surface_day": 2,
+   "dance": 1
+  },
+  "surface:forest": {
+   "forest": 3,
+   "surface_day": 1,
+   "dance": 1
+  },
+  "surface:jungle": {
+   "jungle": 3,
+   "dance": 1
+  },
+  "surface:desert": {
+   "desert": 3,
+   "dance_minor": 1
+  },
+  "surface:savanna": {
+   "savanna": 3,
+   "surface_day": 1
+  },
+  "surface:frost": {
+   "frost": 3,
+   "dance_minor": 1
+  },
+  "surface:peaks": {
+   "peaks": 3,
+   "highlands": 1
+  },
+  "surface:swamp": {
+   "swamp": 3,
+   "mossmire": 1
+  },
+  "surface:ocean": {
+   "shore": 3,
+   "ocean": 2
+  },
+  "surface:village": {
+   "village": 3,
+   "surface_day": 1
+  },
+  "surface:redlands": {
+   "redlands": 3,
+   "dance": 1
+  },
+  "surface:glacier": {
+   "glacier": 3,
+   "snowfall": 1
+  },
+  "surface:mossmire": {
+   "mossmire": 3,
+   "swamp": 1
+  },
+  "surface:highlands": {
+   "highlands": 3,
+   "peaks": 1
+  },
+  "surface:seasonal": {
+   "seasonal": 3,
+   "dance": 1
+  },
+  "surface:thornscrub": {
+   "thornscrub": 3,
+   "desert": 1
+  },
+  "surface:tundra": {
+   "tundra": 3,
+   "snowfall": 1
+  },
+  "surface:meadow": {
+   "meadow": 3,
+   "surface_day": 1,
+   "dance": 1
+  },
+  "surface:plains:night": {
+   "plains:night": 2,
+   "surface_night": 2,
+   "dance_minor:night": 1
+  },
+  "surface:forest:night": {
+   "forest:night": 2,
+   "surface_night": 2
+  },
+  "surface:meadow:night": {
+   "meadow:night": 2,
+   "surface_night": 2
+  },
+  "surface:ocean:night": {
+   "shore:night": 2,
+   "surface_night": 1
+  },
+  "surface:*:rain": "rain",
+  "surface:*:snow": "snowfall",
+  "surface:*:sand": "sandstorm",
+  "underwater": {
+   "underwater": 3,
+   "deep": 1
+  },
+  "cave": {
+   "cave_drip": 2,
+   "cave": 1,
+   "cave2": 1
+  },
+  "deep": {
+   "deep_under": 2,
+   "cave2": 1
+  },
+  "core": "core",
+  "sky": {
+   "sky": 1,
+   "sky2": 1,
+   "sky_edm": 1
+  },
+  "inferno": {
+   "depths": 1,
+   "depths2": 1,
+   "forge_edm": 1
+  },
+  "inferno:crag": {
+   "crag": 2,
+   "depths2": 1
+  },
+  "inferno:volcanic": {
+   "forge": 2,
+   "depths": 1
+  },
+  "inferno:sulfur": {
+   "sulfur": 2,
+   "forge_edm": 1
+  },
+  "inferno:crystal": {
+   "glass_caverns": 2,
+   "forge_edm": 1
+  },
+  "inferno:crystal_plains": {
+   "glass_caverns": 1,
+   "forge_edm": 1
+  },
+  "inferno:oldworld": {
+   "ruins": 2,
+   "depths2": 1
+  },
+  "inferno:old_desert": {
+   "ruins": 1,
+   "desert:night": 1
+  },
+  "inferno:shelf": {
+   "crag": 1,
+   "forge_edm": 1,
+   "depths2": 1
+  },
+  "void": {
+   "void_drift": 2,
+   "void_edm": 1,
+   "void": 1
+  },
+  "abyss": "abyss",
+  "space": {
+   "space": 3,
+   "space2": 2,
+   "space_far": 1
+  },
+  "ship": {
+   "ship": 5,
+   "ship_quiet": 2,
+   "space2": 2
+  },
+  "station": {
+   "station": 3,
+   "station_lounge": 1
+  },
+  "world": "world_lush",
+  "world:lush": "world_lush",
+  "world:arid": "world_dusty",
+  "world:dusty": "world_dusty",
+  "world:frozen": "world_frozen",
+  "world:ocean": "world_ocean",
+  "world:volcanic": "world_volcanic",
+  "world:toxic": "world_toxic",
+  "world:crystal": "world_crystal",
+  "world:fungal": "world_fungal",
+  "world:barren": {
+   "world_airless": 2,
+   "space": 1
+  },
+  "world:airless": {
+   "world_airless": 65,
+   "space": 35
+  },
+  "world:dead": "world_dead",
+  "world:exotic": "world_exotic",
+  "world:stormy": "world_stormy",
+  "world:*:underwater": "underwater",
+  "world:*:cave": {
+   "cave_drip": 1,
+   "cave2": 1
+  },
+  "world:*:rain": "world_stormy",
+  "world:*:snow": "world_frozen",
+  "world:*:sand": "world_dusty",
+  "battle": "battle",
+  "battle:inferno": "battle_fire",
+  "battle:void": "battle_void",
+  "battle:abyss": "battle_void",
+  "battle:world": "battle_space",
+  "battle:space": "battle_space",
+  "battle:ship": "battle_space",
+  "battle:station": "battle_space",
+  "battle:cave": "battle_deep",
+  "battle:deep": "battle_deep",
+  "battle:core": "battle_deep",
+  "boss:beast": "boss_beast",
+  "boss:eerie": "boss_eerie"
+ },
+ "styles": {
+  "surface_day": {
+   "form": "band",
+   "modes": [
+    "major",
+    "mixolydian"
+   ],
+   "roots": [
+    50,
+    52,
+    55
+   ],
+   "reg": 2,
+   "tempo": [
+    72,
+    84
+   ],
+   "density": 0.62,
+   "progs": [
+    [
+     0,
+     4,
+     5,
+     3
+    ],
+    [
+     0,
+     3,
+     4,
+     0
+    ],
+    [
+     0,
+     5,
+     3,
+     4
+    ]
+   ],
+   "bell": 0.15,
+   "lead": "guitar",
+   "lead2": "flute",
+   "lh": "harp",
+   "pad": "strings",
+   "perc": "shaker",
+   "bellIns": "celesta",
+   "bass": "ubass",
+   "counter": "fiddle",
+   "wet": 0.5,
+   "width": 0.6
+  },
+  "surface_night": {
+   "form": "band",
+   "modes": [
+    "lydian",
+    "dorian"
+   ],
+   "roots": [
+    45,
+    48
+   ],
+   "reg": -1,
+   "tempo": [
+    50,
+    58
+   ],
+   "density": 0.4,
+   "progs": [
+    [
+     0,
+     5,
+     3,
+     4
+    ],
+    [
+     0,
+     3,
+     6,
+     4
+    ],
+    [
+     0,
+     1,
+     4,
+     0
+    ]
+   ],
+   "bell": 0.4,
+   "lead": "piano",
+   "lead2": "celesta",
+   "lh": "harp",
+   "pad": "pad",
+   "bellIns": "musicbox",
+   "counter": "strings",
+   "wet": 0.7,
+   "width": 0.7
+  },
+  "shore": {
+   "form": "band",
+   "modes": [
+    "lydian",
+    "major"
+   ],
+   "roots": [
+    50,
+    53
+   ],
+   "reg": 2,
+   "tempo": [
+    60,
+    70
+   ],
+   "density": 0.5,
+   "progs": [
+    [
+     0,
+     4,
+     1,
+     4
+    ],
+    [
+     0,
+     3,
+     4,
+     0
+    ],
+    [
+     0,
+     5,
+     3,
+     4
+    ]
+   ],
+   "bell": 0.3,
+   "arp": true,
+   "lead": "flute",
+   "lead2": "harp",
+   "lh": "harp",
+   "pad": "choir",
+   "bellIns": "bell",
+   "bass": "bass",
+   "wet": 0.75,
+   "width": 0.9
+  },
+  "rain": {
+   "form": "band",
+   "modes": [
+    "aeolian",
+    "dorian"
+   ],
+   "roots": [
+    45,
+    48
+   ],
+   "tempo": [
+    54,
+    62
+   ],
+   "density": 0.42,
+   "progs": [
+    [
+     0,
+     5,
+     3,
+     4
+    ],
+    [
+     0,
+     3,
+     6,
+     4
+    ],
+    [
+     0,
+     6,
+     5,
+     4
+    ]
+   ],
+   "bell": 0.35,
+   "lead": "piano",
+   "lead2": "clarinet",
+   "lh": "harp",
+   "pad": "strings",
+   "bellIns": "musicbox",
+   "counter": "cello",
+   "wet": 0.65,
+   "width": 0.6
+  },
+  "snowfall": {
+   "form": "ambient",
+   "modes": [
+    "lydian",
+    "aeolian"
+   ],
+   "roots": [
+    52,
+    55
+   ],
+   "reg": 3,
+   "tempo": [
+    48,
+    56
+   ],
+   "density": 0.3,
+   "progs": [
+    [
+     0,
+     5,
+     3,
+     4
+    ],
+    [
+     0,
+     1,
+     4,
+     0
+    ]
+   ],
+   "bell": 0.7,
+   "lead": "celesta",
+   "lead2": "flute",
+   "lh": "musicbox",
+   "pad": "strings",
+   "bellIns": "celesta",
+   "counter": "choir",
+   "wet": 0.9,
+   "width": 0.9
+  },
+  "sandstorm": {
+   "form": "band",
+   "modes": [
+    "hijaz",
+    "phrygian"
+   ],
+   "roots": [
+    50,
+    52
+   ],
+   "tempo": [
+    80,
+    92
+   ],
+   "density": 0.55,
+   "progs": [
+    [
+     0,
+     1,
+     0,
+     6
+    ],
+    [
+     0,
+     6,
+     1,
+     0
+    ]
+   ],
+   "drone": true,
+   "lead": "pluck",
+   "lead2": "sawfiddle",
+   "lh": "bandora",
+   "pad": "pad",
+   "perc": "frame",
+   "pulse": "bombard",
+   "wet": 0.5,
+   "width": 0.6
+  },
+  "cave_drip": {
+   "form": "ambient",
+   "modes": [
+    "whole",
+    "aeolian",
+    "phrygian"
+   ],
+   "roots": [
+    40,
+    43
+   ],
+   "reg": -2,
+   "tempo": [
+    42,
+    50
+   ],
+   "density": 0.22,
+   "progs": [
+    [
+     0,
+     1,
+     0,
+     6
+    ],
+    [
+     0,
+     5,
+     6,
+     0
+    ]
+   ],
+   "bell": 0.5,
+   "drone": true,
+   "lead": "musicbox",
+   "lead2": "kalimba",
+   "lh": "kalimba",
+   "pad": "pad",
+   "bellIns": "bell",
+   "wet": 1.0,
+   "width": 0.8
+  },
+  "deep_under": {
+   "form": "ambient",
+   "modes": [
+    "phrygian",
+    "whole"
+   ],
+   "roots": [
+    38,
+    40
+   ],
+   "reg": -3,
+   "tempo": [
+    40,
+    48
+   ],
+   "density": 0.25,
+   "progs": [
+    [
+     0,
+     1,
+     0,
+     4
+    ],
+    [
+     0,
+     5,
+     1,
+     0
+    ]
+   ],
+   "bell": 0.3,
+   "drone": true,
+   "lead": "cello",
+   "lead2": "mezzo",
+   "lh": "harp",
+   "pad": "dronelow",
+   "bellIns": "musicbox",
+   "bass": "bass",
+   "wet": 0.95,
+   "width": 0.8
+  },
+  "core": {
+   "form": "band",
+   "modes": [
+    "harmonic",
+    "phrygian"
+   ],
+   "roots": [
+    36,
+    38
+   ],
+   "reg": -2,
+   "tempo": [
+    48,
+    56
+   ],
+   "density": 0.4,
+   "progs": [
+    [
+     0,
+     1,
+     0,
+     4
+    ],
+    [
+     0,
+     5,
+     1,
+     4
+    ],
+    [
+     0,
+     1,
+     6,
+     0
+    ]
+   ],
+   "bell": 0,
+   "drone": true,
+   "lead": "horn",
+   "lead2": "cello",
+   "lh": "pluck",
+   "pad": "pad",
+   "pulse": "bombard",
+   "bass": "bass",
+   "counter": "choir",
+   "wet": 0.7,
+   "width": 0.6
+  },
+  "underwater": {
+   "form": "ambient",
+   "modes": [
+    "lydian",
+    "major",
+    "dorian"
+   ],
+   "roots": [
+    41,
+    43,
+    46
+   ],
+   "reg": 2,
+   "tempo": [
+    50,
+    58
+   ],
+   "density": 0.35,
+   "progs": [
+    [
+     0,
+     4,
+     1,
+     4
+    ],
+    [
+     0,
+     5,
+     3,
+     4
+    ],
+    [
+     0,
+     1,
+     0,
+     5
+    ]
+   ],
+   "bell": 0.55,
+   "drone": true,
+   "lead": "sawfiddle",
+   "lead2": "harp",
+   "lh": "kalimba",
+   "pad": "strings",
+   "bellIns": "musicbox",
+   "bass": "bass",
+   "counter": "choir",
+   "wet": 1.1,
+   "width": 1.0
+  },
+  "forge": {
+   "form": "band",
+   "modes": [
+    "harmonic",
+    "phrygian"
+   ],
+   "roots": [
+    40,
+    41
+   ],
+   "reg": -3,
+   "tempo": [
+    66,
+    76
+   ],
+   "density": 0.5,
+   "progs": [
+    [
+     0,
+     1,
+     0,
+     4
+    ],
+    [
+     0,
+     5,
+     1,
+     4
+    ]
+   ],
+   "drone": true,
+   "lead": "horn",
+   "lead2": "cello",
+   "lh": "bandora",
+   "pad": "pad",
+   "perc": "frame",
+   "pulse": "taiko",
+   "bass": "ubass",
+   "wet": 0.55,
+   "width": 0.6
+  },
+  "sulfur": {
+   "form": "band",
+   "modes": [
+    "whole",
+    "phrygian"
+   ],
+   "roots": [
+    41,
+    43
+   ],
+   "reg": -2,
+   "tempo": [
+    56,
+    64
+   ],
+   "density": 0.4,
+   "progs": [
+    [
+     0,
+     1,
+     6,
+     0
+    ],
+    [
+     0,
+     5,
+     1,
+     0
+    ]
+   ],
+   "bell": 0.2,
+   "lead": "clarinet",
+   "lead2": "mezzo",
+   "lh": "pluck",
+   "pad": "pad",
+   "perc": "hand",
+   "bellIns": "musicbox",
+   "counter": "sawfiddle",
+   "wet": 0.65,
+   "width": 0.7
+  },
+  "glass_caverns": {
+   "form": "ambient",
+   "modes": [
+    "lydian",
+    "whole"
+   ],
+   "roots": [
+    43,
+    45
+   ],
+   "tempo": [
+    52,
+    60
+   ],
+   "density": 0.3,
+   "progs": [
+    [
+     0,
+     4,
+     1,
+     4
+    ],
+    [
+     0,
+     1,
+     0,
+     5
+    ]
+   ],
+   "bell": 0.6,
+   "lead": "celesta",
+   "lead2": "choir",
+   "lh": "dulcimer",
+   "pad": "pad",
+   "bellIns": "celesta",
+   "bass": "bass",
+   "wet": 0.9,
+   "width": 0.9
+  },
+  "ruins": {
+   "form": "band",
+   "modes": [
+    "dorian",
+    "aeolian",
+    "hijaz"
+   ],
+   "roots": [
+    43,
+    45
+   ],
+   "tempo": [
+    58,
+    68
+   ],
+   "density": 0.45,
+   "progs": [
+    [
+     0,
+     6,
+     0,
+     4
+    ],
+    [
+     0,
+     3,
+     1,
+     0
+    ]
+   ],
+   "drone": true,
+   "lead": "gurdy",
+   "lead2": "fiddle",
+   "lh": "dulcimer",
+   "pad": "strings",
+   "perc": "frame",
+   "bass": "ubass",
+   "wet": 0.6,
+   "width": 0.6
+  },
+  "crag": {
+   "form": "band",
+   "modes": [
+    "phrygian",
+    "hijaz"
+   ],
+   "roots": [
+    40,
+    42
+   ],
+   "tempo": [
+    70,
+    80
+   ],
+   "density": 0.5,
+   "progs": [
+    [
+     0,
+     1,
+     0,
+     6
+    ],
+    [
+     0,
+     6,
+     1,
+     0
+    ],
+    [
+     0,
+     1,
+     0,
+     4
+    ]
+   ],
+   "drone": true,
+   "lead": "pluck",
+   "lead2": "cello",
+   "lh": "bandora",
+   "pad": "pad",
+   "perc": "frame",
+   "pulse": "bombard",
+   "wet": 0.55,
+   "width": 0.6
+  },
+  "void": {
+   "form": "ambient",
+   "modes": [
+    "whole",
+    "phrygian"
+   ],
+   "roots": [
+    38,
+    40
+   ],
+   "reg": -2,
+   "tempo": [
+    40,
+    46
+   ],
+   "density": 0.2,
+   "progs": [
+    [
+     0,
+     1,
+     0,
+     4
+    ],
+    [
+     0,
+     5,
+     1,
+     0
+    ]
+   ],
+   "bell": 0.4,
+   "drone": true,
+   "lead": "mezzo",
+   "lead2": "choir",
+   "lh": "musicbox",
+   "pad": "dronelow",
+   "bellIns": "bell",
+   "wet": 1.1,
+   "width": 1.0
+  },
+  "space_far": {
+   "form": "ambient",
+   "modes": [
+    "lydian",
+    "dorian"
+   ],
+   "roots": [
+    43,
+    45
+   ],
+   "tempo": [
+    46,
+    54
+   ],
+   "density": 0.3,
+   "progs": [
+    [
+     0,
+     4,
+     1,
+     4
+    ],
+    [
+     0,
+     6,
+     3,
+     4
+    ]
+   ],
+   "bell": 0.45,
+   "drone": true,
+   "lead": "flute",
+   "lead2": "strings",
+   "lh": "harp",
+   "pad": "pad",
+   "bellIns": "celesta",
+   "bass": "bass",
+   "counter": "choir",
+   "wet": 1.0,
+   "width": 1.0
+  },
+  "ship_quiet": {
+   "form": "band",
+   "modes": [
+    "major",
+    "mixolydian"
+   ],
+   "roots": [
+    48,
+    50
+   ],
+   "tempo": [
+    64,
+    72
+   ],
+   "density": 0.45,
+   "progs": [
+    [
+     0,
+     4,
+     5,
+     3
+    ],
+    [
+     0,
+     3,
+     4,
+     0
+    ]
+   ],
+   "bell": 0.2,
+   "lead": "guitar",
+   "lead2": "kalimba",
+   "lh": "guitar",
+   "pad": "strings",
+   "bellIns": "musicbox",
+   "bass": "ubass",
+   "wet": 0.3,
+   "width": 0.4
+  },
+  "station_lounge": {
+   "form": "band",
+   "modes": [
+    "dorian",
+    "mixolydian"
+   ],
+   "roots": [
+    50,
+    53
+   ],
+   "tempo": [
+    88,
+    98
+   ],
+   "density": 0.55,
+   "progs": [
+    [
+     0,
+     3,
+     4,
+     0
+    ],
+    [
+     0,
+     5,
+     3,
+     4
+    ]
+   ],
+   "bell": 0.15,
+   "lead": "piano",
+   "lead2": "marimba",
+   "lh": "pluck",
+   "pad": "pad",
+   "perc": "shaker",
+   "bellIns": "celesta",
+   "bass": "ubass",
+   "wet": 0.55,
+   "width": 0.6
+  },
+  "world_ocean": {
+   "form": "ambient",
+   "modes": [
+    "lydian",
+    "major"
+   ],
+   "roots": [
+    50,
+    53
+   ],
+   "reg": 2,
+   "tempo": [
+    56,
+    64
+   ],
+   "density": 0.4,
+   "progs": [
+    [
+     0,
+     4,
+     1,
+     4
+    ],
+    [
+     0,
+     3,
+     4,
+     0
+    ]
+   ],
+   "bell": 0.45,
+   "arp": true,
+   "lead": "flute",
+   "lead2": "harp",
+   "lh": "harp",
+   "pad": "choir",
+   "bellIns": "bell",
+   "bass": "bass",
+   "wet": 0.85,
+   "width": 1.0
+  },
+  "world_crystal": {
+   "form": "ambient",
+   "modes": [
+    "whole",
+    "lydian"
+   ],
+   "roots": [
+    52,
+    55
+   ],
+   "reg": 3,
+   "tempo": [
+    48,
+    56
+   ],
+   "density": 0.3,
+   "progs": [
+    [
+     0,
+     1,
+     4,
+     0
+    ],
+    [
+     0,
+     5,
+     3,
+     4
+    ]
+   ],
+   "bell": 0.7,
+   "lead": "celesta",
+   "lead2": "musicbox",
+   "lh": "dulcimer",
+   "pad": "strings",
+   "bellIns": "celesta",
+   "counter": "choir",
+   "wet": 1.0,
+   "width": 1.0
+  },
+  "world_fungal": {
+   "form": "band",
+   "modes": [
+    "dorian",
+    "phrygian"
+   ],
+   "roots": [
+    43,
+    45
+   ],
+   "tempo": [
+    64,
+    74
+   ],
+   "density": 0.5,
+   "progs": [
+    [
+     0,
+     6,
+     0,
+     4
+    ],
+    [
+     0,
+     3,
+     1,
+     0
+    ]
+   ],
+   "bell": 0.2,
+   "lead": "clarinet",
+   "lead2": "sawfiddle",
+   "lh": "kalimba",
+   "pad": "pad",
+   "perc": "hand",
+   "bellIns": "musicbox",
+   "bass": "strumbo",
+   "wet": 0.7,
+   "width": 0.8
+  },
+  "world_dead": {
+   "form": "ambient",
+   "modes": [
+    "aeolian",
+    "phrygian"
+   ],
+   "roots": [
+    40,
+    43
+   ],
+   "reg": -2,
+   "tempo": [
+    38,
+    46
+   ],
+   "density": 0.18,
+   "progs": [
+    [
+     0,
+     5,
+     6,
+     0
+    ],
+    [
+     0,
+     1,
+     0,
+     4
+    ]
+   ],
+   "bell": 0.25,
+   "drone": true,
+   "lead": "piano",
+   "lead2": "cello",
+   "lh": "piano",
+   "pad": "pad",
+   "bellIns": "bell",
+   "wet": 0.9,
+   "width": 0.8
+  },
+  "world_exotic": {
+   "form": "band",
+   "modes": [
+    "hijaz",
+    "whole"
+   ],
+   "roots": [
+    44,
+    46
+   ],
+   "tempo": [
+    60,
+    70
+   ],
+   "density": 0.45,
+   "progs": [
+    [
+     0,
+     1,
+     0,
+     6
+    ],
+    [
+     0,
+     5,
+     1,
+     0
+    ]
+   ],
+   "bell": 0.3,
+   "drone": true,
+   "lead": "mezzo",
+   "lead2": "sawfiddle",
+   "lh": "dulcbow",
+   "pad": "choir",
+   "perc": "frame",
+   "bellIns": "celesta",
+   "counter": "gurdy",
+   "wet": 0.85,
+   "width": 0.9
+  },
+  "battle": {
+   "form": "battle",
+   "modes": [
+    "harmonic"
+   ],
+   "roots": [
+    45,
+    50,
+    52
+   ],
+   "tempo": [
+    142,
+    150
+   ],
+   "progs": [
+    [
+     0,
+     5,
+     3,
+     4
+    ],
+    [
+     0,
+     3,
+     5,
+     4
+    ],
+    [
+     0,
+     5,
+     6,
+     4
+    ],
+    [
+     0,
+     1,
+     0,
+     4
+    ]
+   ],
+   "bell": 0.7,
+   "lead": "strings",
+   "lh": "strings",
+   "perc": "taiko",
+   "pad": "brass",
+   "bellIns": "choir"
+  },
+  "battle_fire": {
+   "form": "battle",
+   "modes": [
+    "hijaz",
+    "phrygian"
+   ],
+   "roots": [
+    40,
+    41
+   ],
+   "reg": 5,
+   "tempo": [
+    132,
+    140
+   ],
+   "progs": [
+    [
+     0,
+     1,
+     0,
+     4
+    ],
+    [
+     0,
+     5,
+     1,
+     4
+    ],
+    [
+     0,
+     1,
+     6,
+     4
+    ]
+   ],
+   "bell": 0.6,
+   "lead": "horn",
+   "lh": "cello",
+   "perc": "taiko",
+   "pad": "brass",
+   "bellIns": "choir"
+  },
+  "battle_space": {
+   "form": "battle",
+   "modes": [
+    "aeolian",
+    "harmonic"
+   ],
+   "roots": [
+    43,
+    45
+   ],
+   "tempo": [
+    124,
+    134
+   ],
+   "progs": [
+    [
+     0,
+     5,
+     6,
+     4
+    ],
+    [
+     0,
+     3,
+     5,
+     4
+    ],
+    [
+     0,
+     6,
+     5,
+     4
+    ]
+   ],
+   "bell": 0.5,
+   "lead": "mezzo",
+   "lh": "ubass",
+   "perc": "bombard",
+   "pad": "brass",
+   "bellIns": "choir"
+  },
+  "battle_deep": {
+   "form": "battle",
+   "modes": [
+    "phrygian"
+   ],
+   "roots": [
+    38,
+    40
+   ],
+   "reg": 5,
+   "tempo": [
+    120,
+    128
+   ],
+   "progs": [
+    [
+     0,
+     1,
+     0,
+     4
+    ],
+    [
+     0,
+     1,
+     6,
+     0
+    ]
+   ],
+   "bell": 0.6,
+   "lead": "cello",
+   "lh": "cello",
+   "perc": "timpani",
+   "pad": "horn",
+   "bellIns": "choir"
+  },
+  "battle_void": {
+   "form": "battle",
+   "modes": [
+    "whole"
+   ],
+   "roots": [
+    40,
+    42
+   ],
+   "reg": 5,
+   "tempo": [
+    128,
+    134
+   ],
+   "progs": [
+    [
+     0,
+     1,
+     0,
+     4
+    ],
+    [
+     0,
+     5,
+     1,
+     4
+    ]
+   ],
+   "bell": 1.0,
+   "lead": "mezzo",
+   "lh": "strings",
+   "perc": "timpani",
+   "pad": "brass",
+   "bellIns": "choir"
+  },
+  "boss_beast": {
+   "form": "battle",
+   "modes": [
+    "harmonic"
+   ],
+   "roots": [
+    50
+   ],
+   "tempo": [
+    124,
+    124
+   ],
+   "progs": [
+    [
+     0,
+     5,
+     3,
+     4
+    ],
+    [
+     0,
+     3,
+     5,
+     4
+    ],
+    [
+     0,
+     5,
+     6,
+     4
+    ],
+    [
+     0,
+     1,
+     0,
+     4
+    ]
+   ],
+   "bell": 1.0,
+   "lead": "horn",
+   "lh": "strings",
+   "perc": "timpani",
+   "pad": "brass",
+   "bellIns": "choir"
+  },
+  "boss_eerie": {
+   "form": "battle",
+   "modes": [
+    "harmonic"
+   ],
+   "roots": [
+    45
+   ],
+   "tempo": [
+    132,
+    132
+   ],
+   "progs": [
+    [
+     0,
+     1,
+     0,
+     4
+    ],
+    [
+     0,
+     5,
+     1,
+     4
+    ],
+    [
+     0,
+     1,
+     6,
+     4
+    ]
+   ],
+   "bell": 1.0,
+   "lead": "horn",
+   "lh": "strings",
+   "perc": "timpani",
+   "pad": "brass",
+   "bellIns": "choir"
+  }
+ }
+}

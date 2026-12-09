@@ -1,6 +1,7 @@
 // app.cpp: the Engine: start-up, the main loop, game mode, play/stop, run-in-window, session restart, the game module,
 // engine commands.
 #include "app.h"
+#include "audio.h"
 
 #include <SDL.h>
 #include <glad/gl.h>
@@ -121,6 +122,7 @@ bool Engine::init(int argc, char** argv) {
   physics().init();
   registerBuiltinComponents();
   registerBuiltinBehaviours();
+  registerAudioComponents();   // audio.h: the device and mixer, audio components, audio.* commands, the Audio panel
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));
@@ -522,7 +524,16 @@ void Engine::updatePlay(double dtp) {
   if (step > 0) physics().step((float)step);
   // bodies back to entities; physics viewers (terrain colliders follow them)
   scene.physicsViewers.clear();
+  Terrain* frameT = frameE ? frameE->get<Terrain>() : nullptr;
   for (auto& [id, c] : impl->chars) {
+    // safety net: a character more than half a metre inside solid ground (it tunnelled, or the ground's colliders
+    // were not built yet while it fell fast) is lifted back onto the surface instead of falling to the core
+    if (frameT && frameT->rt->density(c->position()) < -0.5f) {
+      dvec3 g = frameT->rt->groundBelow(c->position());
+      c->setPosition(g + frameT->rt->upAt(g) * (double)(c->height * 0.5f + 0.1f));
+      c->setVelocity(vec3(0));
+      KWARN("character %u was inside the ground: put back on the surface", id);
+    }
     if (Entity* e = scene.get(id)) e->pos = c->position();
     scene.physicsViewers.push_back({scene.activeFrame, c->position()});
   }

@@ -1,6 +1,7 @@
 // kosmos.h: the one header game code includes. Everything the engine offers to the game module.
 #pragma once
 #include "app.h"
+#include "audio.h"
 #include "core.h"
 #include "physics.h"
 #include "planet.h"

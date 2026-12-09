@@ -325,11 +325,14 @@ void hud(LocalPlayer& lp, ivec4 r) {
 
 }  // namespace
 
+void registerGameSounds(Engine* en);   // sounds.cpp
+
 KOSMOS_GAME_EXPORT int kosmos_game_api() { return KOSMOS_GAME_API; }
 
 KOSMOS_GAME_EXPORT void kosmos_game_load(Engine* en, bool reload) {
   registerBehaviour({"Player", "A player: walks round planets, multitool, builder, hands, jetpack.", playerStart, nullptr, playerUpdate});
   en->addHud(hud);
+  registerGameSounds(en);
   registerCommand("player.info", "where the first player is and what it is doing", [](auto&) {
     Engine& en = engine();
     if (en.players.empty()) return json{{"error", "no players"}};
