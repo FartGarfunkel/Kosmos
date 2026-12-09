@@ -73,6 +73,17 @@ if(NOT MSVC)
   target_compile_options(Jolt PRIVATE -w)
 endif()
 
+# miniaudio (audio device + WAV/MP3/FLAC decoders) with stb_vorbis (Ogg Vorbis): the implementation in one C file
+add_library(kosmos_miniaudio STATIC miniaudio/miniaudio_impl.c)
+target_include_directories(kosmos_miniaudio PUBLIC miniaudio)
+target_link_libraries(kosmos_miniaudio PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
+if(NOT MSVC)
+  target_compile_options(kosmos_miniaudio PRIVATE -w)
+endif()
+if(UNIX)
+  target_link_libraries(kosmos_miniaudio PUBLIC m)
+endif()
+
 # header-only libraries: glm, nlohmann json, stb, miniaudio, FastNoiseLite
 add_library(kosmos_headers INTERFACE)
 target_include_directories(kosmos_headers SYSTEM INTERFACE glm json stb miniaudio fastnoise)

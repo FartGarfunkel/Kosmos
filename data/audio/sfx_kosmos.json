@@ -1,0 +1,33 @@
+{
+ "_doc": "Kosmos's own synth sounds, in the format of sfx.json \"names\" (live ops: tone, nh, voice, swell, pad, air, crackle, creak, clank; see engine/synth.h). Entries here add to and override sfx.json. Loops (jetpack, multitool) are flat (att/rel 0): the engine folds their tail into their head. Saved -> hot-reloaded.",
+ "names": {
+  "jetpack": {"gap": 0, "peak": 0.55, "live": [[
+   ["air", {"dur": 3, "type": "lowpass", "fr": [[0, 420], [1, 420]], "q": 0, "gain": 0.55, "att": 0, "rel": 0, "brown": true, "am": [11, 0.12]}],
+   ["air", {"dur": 3, "type": "bandpass", "fr": [[0, 1600], [0.5, 1750], [1, 1600]], "q": 0.6, "gain": 0.16, "att": 0, "rel": 0, "am": [17, 0.18]}],
+   ["air", {"dur": 3, "type": "highpass", "fr": [[0, 6000], [1, 6000]], "q": 0.7, "gain": 0.04, "att": 0, "rel": 0}]
+  ]]},
+  "jetpack_ignite": {"gap": 0.2, "peak": 0.6, "live": [[
+   ["nh", 0, 0.25, 900, 0.8, 0.5, "bandpass"],
+   ["air", {"dur": 0.45, "type": "bandpass", "fr": [[0, 400], [1, 1800]], "q": 0.7, "gain": 0.3, "att": 0.03, "rel": 0.3}],
+   ["tone", 0, 90, 0.3, "sine", 0.4, 50]
+  ]]},
+  "jetpack_sputter": {"gap": 0.5, "peak": 0.5, "live": [[
+   ["crackle", {"dur": 0.6, "rate": 30, "f": 1200, "q": 1, "gain": 0.4}],
+   ["nh", 0.05, 0.08, 500, 1, 0.5, "lowpass"], ["nh", 0.25, 0.07, 450, 1, 0.4, "lowpass"], ["nh", 0.42, 0.06, 400, 1, 0.3, "lowpass"]
+  ]]},
+  "multitool": {"gap": 0, "peak": 0.45, "live": [[
+   ["pad", {"dur": 2, "f": [[0, 140], [1, 140]], "harm": [[1, 1], [2, 0.6], [3, 0.35], [4, 0.2], [6, 0.1]], "wave": "sawtooth", "lp": 1400, "gain": 0.14, "att": 0, "rel": 0, "am": [24, 0.3]}],
+   ["pad", {"dur": 2, "f": [[0, 1180], [1, 1180]], "gain": 0.025, "att": 0, "rel": 0, "vib": [6, 12]}],
+   ["air", {"dur": 2, "type": "bandpass", "fr": [[0, 2600], [1, 2600]], "q": 1.2, "gain": 0.07, "att": 0, "rel": 0, "am": [7, 0.4]}]
+  ]]},
+  "multitool_on": {"gap": 0.1, "peak": 0.4, "live": [[
+   ["tone", 0, 300, 0.14, "triangle", 0.3, 900], ["nh", 0, 0.03, 3000, 1.5, 0.3, "bandpass"]
+  ]]},
+  "multitool_off": {"gap": 0.1, "peak": 0.35, "live": [[
+   ["tone", 0, 700, 0.18, "triangle", 0.3, 200]
+  ]]},
+  "pickup_chime": {"gap": 0.08, "peak": 0.35, "live": [[
+   ["tone", 0, 880, 0.25, "sine", 0.25, 0], ["tone", 0.07, 1320, 0.3, "sine", 0.2, 0]
+  ]]}
+ }
+}
