@@ -3,6 +3,7 @@
 #include "app.h"
 #include "audio.h"
 #include "net.h"
+#include "physics_components.h"
 
 #include <SDL.h>
 #include <glad/gl.h>
@@ -129,6 +130,7 @@ bool Engine::init(int argc, char** argv) {
   if (server) setenv("KOSMOS_AUDIO", "off", 1);   // a dedicated server plays no sound
   registerAudioComponents();   // audio.h: the device and mixer, audio components, audio.* commands, the Audio panel
   registerNetComponents();     // net.h: sessions, replication, the Network panel
+  registerPhysicsComponents();
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));
@@ -394,7 +396,7 @@ Character* Engine::character(u32 entity, bool create) {
   if (!create || !physics().ready()) return nullptr;
   Entity* e = scene.get(entity);
   if (!e) return nullptr;
-  Character* c = physics().createCharacter(e->pos);
+  Character* c = physics().createCharacter(e->pos, 1.8f, 0.35f, entity);
   impl->chars[entity] = c;
   return c;
 }
@@ -517,6 +519,8 @@ void Engine::updatePlay(double dtp) {
     d.density = rb->density;
     d.friction = rb->friction;
     d.restitution = rb->restitution;
+    d.layer = rb->layer;
+    d.sensor = rb->isSensor;
     d.user = id;
     rb->body = physics().add(d);
   }
@@ -566,6 +570,7 @@ void Engine::updatePlay(double dtp) {
     physics().transform(b, e->pos, e->rot);
     if (physics().isActive(b)) scene.physicsViewers.push_back({scene.activeFrame, e->pos});
   }
+  physicsAfterStep(scene, step);   // vehicles, joints, contact events, lateUpdate, water, debug draw
 }
 
 // ---- scenes and worlds ----------------------------------------------------------------------------------------------

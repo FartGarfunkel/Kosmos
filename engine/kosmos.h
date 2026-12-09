@@ -4,6 +4,7 @@
 #include "audio.h"
 #include "core.h"
 #include "physics.h"
+#include "physics_components.h"
 #include "planet.h"
 #include "platform.h"
 #include "render.h"

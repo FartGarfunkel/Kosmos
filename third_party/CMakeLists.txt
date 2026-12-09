@@ -85,7 +85,7 @@ set(USE_LZCNT ON)
 set(USE_TZCNT ON)
 set(USE_F16C ON)
 set(USE_FMADD ON)
-set(DEBUG_RENDERER_IN_DEBUG_AND_RELEASE ON)
+set(DEBUG_RENDERER_IN_DISTRIBUTION ON)   # all configs (RelWithDebInfo, our default, is not in Jolt's "debug and release" list): physics.debug
 set(PROFILER_IN_DEBUG_AND_RELEASE OFF)
 set(ENABLE_OBJECT_STREAM OFF)
 include(${PHYSICS_REPO_ROOT}/Jolt/Jolt.cmake)
