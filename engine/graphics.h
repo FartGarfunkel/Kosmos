@@ -55,6 +55,8 @@ struct Animator : Component {
 };
 
 void registerGraphicsComponents();                 // components, model./light./anim. commands, Rendering panel
+// ray against the entity's model bounds (an oriented box; animated models are padded). Updates best/hit/normal.
+bool raycastModel(const Entity& e, const WorldXf& xf, dvec3 origin, dvec3 dir, double& best, dvec3& hit, dvec3& normal);
 void graphicsBuildFrame(const Scene& sc, FrameScene& fs);   // models + lights of every enabled entity
 
 }  // namespace kosmos

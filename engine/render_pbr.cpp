@@ -223,6 +223,7 @@ void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   // model instances: entity matrices, bounds, view culling, joint palettes
   S.items.clear();
   S.joints.clear();
+  std::unordered_map<const Model*, u32> restBase;   // un-animated copies of a model share one rest-pose palette
   for (auto& d : sc.models) {
     const Model* m = d.model;
     if (!m || !m->ready() || !m->vbo) continue;
@@ -243,9 +244,14 @@ void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     else st.modelsDrawn++;
     it.jointBase = 0xffffffffu;
     if (m->jointCount > 0) {
-      it.jointBase = (u32)S.joints.size();
-      const mat4* src = d.joints ? d.joints : m->restJoints.data();
-      S.joints.insert(S.joints.end(), src, src + m->jointCount);
+      auto rb = d.joints ? restBase.end() : restBase.find(m);
+      if (rb != restBase.end()) it.jointBase = rb->second;
+      else {
+        it.jointBase = (u32)S.joints.size();
+        const mat4* src = d.joints ? d.joints : m->restJoints.data();
+        S.joints.insert(S.joints.end(), src, src + m->jointCount);
+        if (!d.joints) restBase[m] = it.jointBase;
+      }
     }
     S.items.push_back(it);
   }

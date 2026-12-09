@@ -129,7 +129,7 @@ struct RenderSettings {
   float bloomStrength = 0.05f;
   float bloomRadius = 1.0f;
   bool autoExposure = true;
-  float exposureKey = 0.35f;     // average scene brightness after exposure
+  float exposureKey = 0.28f;     // average scene brightness after exposure
   float exposureMinEV = -2.0f, exposureMaxEV = 2.0f;
   float adaptSpeed = 1.5f;       // 1/s
   bool fxaa = true;

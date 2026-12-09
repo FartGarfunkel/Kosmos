@@ -666,6 +666,7 @@ bool Engine::raycastWorld(dvec3 o, dvec3 dir, double maxDist, dvec3& hit, dvec3&
         if (d < best) best = d, hit = xf.toWorld(h), normal = xf.rot * glm::normalize(dvec3(before - c)), entity = id, any = true;
       }
     }
+    if (raycastModel(*e, xf, o, dir, best, hit, normal)) entity = id, any = true;   // MeshRenderer bounds
     if (RigidBody* rb = e->get<RigidBody>()) {   // bounding sphere
       double r = glm::length(rb->size);
       dvec3 oc = o - xf.pos;

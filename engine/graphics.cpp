@@ -118,6 +118,56 @@ void graphicsBuildFrame(const Scene& sc, FrameScene& fs) {
       fs.lights.push_back(ld);
     }
   }
+  // the selected light's reach, drawn in the editor (lights have no mesh to click on otherwise)
+  Engine& en = engine();
+  Entity* sel = en.mode == Mode::Editor && !en.playing() ? sc.get(editorSelection()) : nullptr;
+  if (Light* l = sel ? sel->get<Light>() : nullptr) {
+    WorldXf xf = sc.world(sel);
+    dvec3 fwd = xf.rot * dvec3(0, 0, -1), up = xf.rot * dvec3(0, 1, 0), right = xf.rot * dvec3(1, 0, 0);
+    vec4 c(l->color, 0.9f);
+    if (l->type == LightType::Point) {
+      for (dvec3 n : {right, up, fwd}) renderer().circle(xf.pos, n, l->range, c);
+    } else if (l->type == LightType::Spot) {
+      double r = l->range * std::tan(std::clamp(l->outerCone, 0.01, 1.5)), ri = l->range * std::tan(std::clamp(l->innerCone, 0.0, 1.5));
+      dvec3 end = xf.pos + fwd * (double)l->range;
+      renderer().circle(end, fwd, r, c);
+      renderer().circle(end, fwd, ri, c * vec4(1, 1, 1, 0.5f));
+      for (dvec3 s : {right, -right, up, -up}) renderer().line(xf.pos, end + s * r, c);
+    } else {
+      renderer().line(xf.pos, xf.pos + fwd * 3.0, c);
+      renderer().line(xf.pos + fwd * 3.0, xf.pos + fwd * 2.5 + right * 0.3, c);
+      renderer().line(xf.pos + fwd * 3.0, xf.pos + fwd * 2.5 - right * 0.3, c);
+    }
+  }
+}
+
+bool raycastModel(const Entity& e, const WorldXf& xf, dvec3 o, dvec3 dir, double& best, dvec3& hit, dvec3& normal) {
+  MeshRenderer* mr = e.get<MeshRenderer>();
+  if (!mr || !mr->ref || !mr->ref->ready()) return false;
+  const Model& m = *mr->ref;
+  dvec3 s = glm::max(glm::abs(dvec3(e.scale)), dvec3(1e-6));
+  dquat ri = glm::inverse(xf.rot);
+  dvec3 lo = ri * (o - xf.pos) / s, ld = ri * dir / s;   // same ray parameter t as in world space
+  double t0 = 0, t1 = best;
+  int axis = -1;
+  for (int i = 0; i < 3; i++) {
+    if (std::abs(ld[i]) < 1e-12) {
+      if (lo[i] < m.bmin[i] || lo[i] > m.bmax[i]) return false;
+      continue;
+    }
+    double ta = (m.bmin[i] - lo[i]) / ld[i], tb = (m.bmax[i] - lo[i]) / ld[i];
+    if (ta > tb) std::swap(ta, tb);
+    if (ta > t0) t0 = ta, axis = i;
+    t1 = std::min(t1, tb);
+    if (t0 > t1) return false;
+  }
+  if (axis < 0 || t0 >= best) return false;   // starting inside the box: not a hit
+  dvec3 nl(0);
+  nl[axis] = ld[axis] > 0 ? -1 : 1;
+  best = t0;
+  hit = o + dir * t0;
+  normal = glm::normalize(xf.rot * (nl / s));
+  return true;
 }
 
 // ---- helpers for commands -------------------------------------------------------------------------------------------
