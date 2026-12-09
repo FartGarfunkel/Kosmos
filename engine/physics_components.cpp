@@ -3,6 +3,7 @@
 #include "physics_components.h"
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <algorithm>
 #include <deque>
@@ -139,6 +140,13 @@ bool rayArgs(const std::vector<std::string>& a, size_t& i, dvec3& o, vec3& d) {
 }
 
 void panel() {
+  static bool placed = false;   // first time, unless imgui.ini knows better: a tab next to Stats (not floating)
+  if (!placed) {
+    placed = true;
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    ImGuiWindow* stats = ImGui::FindWindowByName("Stats");
+    if (w && w->DockId == 0 && !ImGui::FindWindowSettingsByWindow(w) && stats && stats->DockId) ImGui::DockBuilderDockWindow(w->Name, stats->DockId);
+  }
   auto& D = physicsDebug();
   Physics& P = physics();
   ImGui::Checkbox("Debug draw", &D.on);
@@ -222,7 +230,9 @@ void Vehicle::onEdited(Scene& s, const Field&) {
   if (alive()) physics().remove(body);   // rebuilt after the next step with the new settings
   body = NO_BODY;
 }
+static void vehicleOutline(const Vehicle& v, const WorldXf& xf);
 void Vehicle::draw(const Scene&, const WorldXf& xf, FrameScene& fs) const {
+  if (physicsDebug().on && !alive()) vehicleOutline(*this, xf);   // editor: chassis, wheels, suspension travel
   u64 id = entity ? entity->id : 0;
   auto add = [&](u32 mesh, vec3 c, quat r, vec3 scale, vec4 tint) {
     MeshDraw m;
@@ -265,6 +275,39 @@ void Vehicle::draw(const Scene&, const WorldXf& xf, FrameScene& fs) const {
   for (auto& w : *ws) {
     add(ball, w.localPos, w.localRot, vec3(w.radius, w.width * 0.5f, w.radius), dark);
     add(box, w.localPos, w.localRot, vec3(w.radius * 0.72f, w.width * 0.52f, w.radius * 0.13f), vec4(0.55f, 0.56f, 0.6f, 1));
+  }
+}
+
+// ---- editor outlines (physics.debug while not playing; in play Jolt draws the real bodies) ---------------------------
+void RigidBody::draw(const Scene& s, const WorldXf& xf, FrameScene&) const {
+  if (s.playing || !physicsDebug().on) return;
+  vec4 c = isSensor ? vec4(1, 0.85f, 0.2f, 1) : motion == Motion::Static ? vec4(0.65f, 0.65f, 0.7f, 1) : motion == Motion::Kinematic ? vec4(0.3f, 0.6f, 1, 1) : vec4(0.3f, 1, 0.4f, 1);
+  if (shape == PropShape::Box) {
+    renderer().box(xf.pos, xf.rot, size, c);
+    return;
+  }
+  double r = size.x, hh = shape == PropShape::Capsule ? size.y : 0.0;
+  dvec3 X = xf.rot * dvec3(1, 0, 0), Y = xf.rot * dvec3(0, 1, 0), Z = xf.rot * dvec3(0, 0, 1);
+  for (double h : {-hh, hh}) {
+    renderer().circle(xf.pos + Y * h, Y, r, c, 32);
+    renderer().circle(xf.pos + Y * h, X, r, c, 32);
+    renderer().circle(xf.pos + Y * h, Z, r, c, 32);
+  }
+  if (hh > 0)
+    for (dvec3 side : {X, -X, Z, -Z}) renderer().line(xf.pos + side * r - Y * hh, xf.pos + side * r + Y * hh, c);
+}
+static void vehicleOutline(const Vehicle& v, const WorldXf& xf) {
+  vec4 c(0.3f, 0.8f, 1, 1), w(1, 0.6f, 0.2f, 1);
+  renderer().box(xf.toWorld(dvec3(v.d.comOffset)), xf.rot, vec3(0.08f), w);   // centre of mass
+  renderer().box(xf.pos, xf.rot, v.d.halfSize, c);
+  std::vector<WheelState> ws;
+  restWheels(v.d, ws);
+  dvec3 axle = xf.rot * dvec3(1, 0, 0), up = xf.rot * dvec3(0, 1, 0);
+  for (auto& s : ws) {
+    dvec3 p = xf.toWorld(dvec3(s.localPos));
+    renderer().circle(p, axle, s.radius, w, 24);
+    double mount = v.d.wheelY - s.localPos.y;   // suspension travel: mount .. max droop
+    renderer().line(p + up * mount, p + up * (mount - std::max(v.d.suspMin, v.d.suspMax)), c);
   }
 }
 
@@ -598,6 +641,31 @@ void registerPhysicsComponents() {
         r.push_back(j);
       }
     return r;
+  });
+  registerCommand("physics.joints", "every Joint: entity, type, other, live, broken, value (deg or m)", [](auto&) {
+    Scene& s = engine().scene;
+    json r = json::array();
+    for (auto& [id, e] : s.entities())
+      if (auto* j = e->get<Joint>())
+        r.push_back({{"id", id}, {"name", e->name}, {"type", kJointTypes[(int)j->type]}, {"other", j->other},
+                     {"live", j->id != NO_JOINT && physics().jointExists(j->id)}, {"broken", j->broken}, {"value", j->value()}});
+    return r;
+  });
+  registerCommand("physics.teleport", "physics.teleport <entity> x y z [qw qx qy qz]: move an entity with its body/character (frame metres)", [](auto& a) {
+    Scene& s = engine().scene;
+    Entity* e = a.size() > 4 ? (std::all_of(a[1].begin(), a[1].end(), ::isdigit) ? s.get((u32)std::stoul(a[1])) : s.find(a[1])) : nullptr;
+    if (!e) return fail("physics.teleport <entity> x y z [qw qx qy qz]");
+    dvec3 p(std::stod(a[2]), std::stod(a[3]), std::stod(a[4]));
+    e->pos = p;
+    if (a.size() > 8) e->rot = glm::normalize(dquat(std::stod(a[5]), std::stod(a[6]), std::stod(a[7]), std::stod(a[8])));
+    if (Character* c = engine().character(e->id, false)) c->setPosition(p), c->setVelocity(vec3(0));
+    if (BodyId b = entityBody(e); b != NO_BODY) physics().setTransform(b, p, e->rot), physics().setVelocity(b, vec3(0));
+    for (auto& [id, o] : s.entities())   // joints anchor where they were made: re-make the ones on this entity
+      if (Joint* j = o->get<Joint>(); j && j->id != NO_JOINT && (o.get() == e || (u32)j->other == e->id)) {
+        if (j->gen == physics().generation()) physics().removeJoint(j->id);
+        j->id = NO_JOINT;
+      }
+    return json("ok");
   });
   editorAddPanel("Physics", panel);
 }

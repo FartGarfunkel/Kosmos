@@ -161,6 +161,8 @@ struct RigidBody : Component {
   bool isSensor = false;               // trigger volume: overlap events, no collision (hidden while playing)
   BodyId body = NO_BODY;
   void onRemove(Scene&) override;
+  void onEdited(Scene& s, const Field&) override { onRemove(s); }   // playing: re-made with the new settings
+  void draw(const Scene&, const WorldXf&, FrameScene&) const override;   // physics.debug outline (physics_components.cpp)
 };
 struct Script : Component {   // a game-module behaviour bound by name (survives hot reload)
   static constexpr const char* TYPE = "Script";

@@ -59,7 +59,8 @@ void preset(Vehicle& v, const std::string& kind) {
     d.frontAxle = 2.95f, d.rearAxle = 2.75f, d.trackWidth = 1.7f, d.wheelY = -0.3f;
     d.wheelRadius = 0.3f, d.wheelWidth = 0.4f;
     d.suspMin = 0.3f, d.suspMax = 0.5f, d.suspFrequency = 1.0f, d.antiRoll = 0;
-    d.maxTorque = 1800, d.maxRpm = 4000, d.shiftUpRpm = 3200, d.shiftDownRpm = 1400, d.finalDrive = 6, d.brakeTorque = 1500;
+    d.maxTorque = 1800, d.maxRpm = 4000, d.shiftUpRpm = 3200, d.shiftDownRpm = 1400, d.finalDrive = 10, d.brakeTorque = 1500;
+    v.gears = "4.0 2.6 1.6 1.0";   // ~45 km/h flat out
     v.color = vec3(0.33f, 0.38f, 0.22f);
   }
 }
@@ -241,6 +242,33 @@ void carLate(Scene& sc, Entity& e, Script& s, double dt) {   // chase camera, af
   lp.cam.nearZ = 0.05f;
 }
 
+// physics events (Behaviour::contact): hard hits count as crashes and shake the driver's pad
+void carContact(Scene& sc, Entity& e, Script& s, const ContactEvent& ev) {
+  if (ev.kind != ContactKind::Hit || ev.impulse < 4000) return;
+  s.props["crashes"] = s.props.value("crashes", 0) + 1;
+  s.props["lastCrash"] = {{"impulse", ev.impulse}, {"speed", ev.speed}, {"with", sc.get((u32)ev.userB) ? sc.get((u32)ev.userB)->name : ""}};
+  int local = s.props.value("local", 0);
+  Engine& en = engine();
+  if (s.props.value("driver", 0u) && local < (int)en.players.size()) {
+    int pad = en.players[local].pad;
+    if (pad >= 0 && pad < (int)en.input.pads.size()) en.input.pads[pad].rumble(0.8f, 0.8f, 250);
+  }
+}
+
+// a trigger zone (RigidBody with isSensor) for races and missions: counts who passes through
+void checkpointContact(Scene& sc, Entity& e, Script& s, const ContactEvent& ev) {
+  Entity* o = sc.get((u32)ev.userB);
+  if (ev.kind == ContactKind::TriggerEnter) {
+    s.props["entered"] = s.props.value("entered", 0) + 1;
+    s.props["inside"] = s.props.value("inside", 0) + 1;
+    s.props["last"] = o ? o->name : "";
+    KLOG("checkpoint %s: %s entered", e.name.c_str(), o ? o->name.c_str() : "?");
+  } else if (ev.kind == ContactKind::TriggerExit) {
+    s.props["inside"] = std::max(0, s.props.value("inside", 0) - 1);
+    KLOG("checkpoint %s: %s left", e.name.c_str(), o ? o->name.c_str() : "?");
+  }
+}
+
 // the car a player drives, or 0
 Entity* drivenBy(Scene& sc, u32 player) {
   for (auto& [id, e] : sc.entities())
@@ -306,8 +334,10 @@ Entity* entArg(Scene& sc, const std::string& s) {
 
 // declared inside kosmos_game_load (an extern "C" function), so it has C linkage
 extern "C" void kosmosRegisterVehicles(Engine* en) {
-  registerBehaviour({"Car", "A drivable vehicle: F to get in/out, WASD drive, Space handbrake, chase camera.", carStart, nullptr, carUpdate, nullptr,
-                     carLate});
+  registerBehaviour({"Car", "A drivable vehicle: F to get in/out, WASD drive, Space handbrake, chase camera.", carStart, nullptr, carUpdate,
+                     carContact, carLate});
+  registerBehaviour({"Checkpoint", "A trigger zone (RigidBody, isSensor on): counts who enters and leaves.", nullptr, nullptr, nullptr,
+                     checkpointContact, nullptr});
   en->addHud(hud);
   registerCommand("vehicle.spawn", "vehicle.spawn [car|truck|bike|tank]: a vehicle in front of the player (or the editor camera)", [](auto& a) {
     Engine& en = engine();
@@ -331,7 +361,7 @@ extern "C" void kosmosRegisterVehicles(Engine* en) {
       if (!p || !p->get<Terrain>()) return fail("no planet near the camera");
       WorldXf xf = sc.world(p);
       dvec3 o = xf.toLocal(en.editorCam.pos), d = glm::inverse(xf.rot) * en.editorCam.forward(), hit;
-      if (!p->get<Terrain>()->rt->raycast(o, d, 3000, hit)) return fail("look at the ground");
+      if (!p->get<Terrain>()->rt->raycast(o, d, 3000, hit)) hit = o + tangent(d, glm::normalize(o), dvec3(1, 0, 0)) * 10.0;   // ahead of the camera
       pos = hit;
       fwd = d;
     }
@@ -370,6 +400,7 @@ extern "C" void kosmosRegisterVehicles(Engine* en) {
     for (auto& w : t.wheels) wheels.push_back({{"contact", w.contact}, {"susp", w.suspension}, {"spin", w.angularVelocity}, {"slip", w.slipLong}});
     Script* s = e->get<Script>();
     return json{{"id", e->id}, {"name", e->name}, {"alive", v->alive()}, {"driver", s ? s->props.value("driver", 0u) : 0u},
+                {"crashes", s ? s->props.value("crashes", 0) : 0}, {"lastCrash", s && s->props.contains("lastCrash") ? s->props["lastCrash"] : json()},
                 {"speed", t.speed}, {"kmh", t.speed * 3.6f}, {"rpm", t.rpm}, {"gear", t.gear}, {"throttle", t.throttle}, {"steer", t.steer},
                 {"brake", t.brake}, {"handbrake", t.handbrake}, {"wheelsOnGround", t.wheelsOnGround}, {"wheels", wheels},
                 {"pos", {e->pos.x, e->pos.y, e->pos.z}}, {"altitude", glm::length(e->pos) - (b ? b->radius : 0.0)}};

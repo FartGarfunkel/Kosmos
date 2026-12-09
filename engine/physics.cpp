@@ -58,6 +58,11 @@ static inline dvec3 toD(RVec3Arg v) { return dvec3(v.GetX(), v.GetY(), v.GetZ())
 static inline vec3 toF(Vec3Arg v) { return vec3(v.GetX(), v.GetY(), v.GetZ()); }
 static inline Quat toQ(dquat q) { return Quat((float)q.x, (float)q.y, (float)q.z, (float)q.w).Normalized(); }
 static inline dquat fromQ(QuatArg q) { return dquat(q.GetW(), q.GetX(), q.GetY(), q.GetZ()); }
+// gravityAt, never NaN/inf (a body exactly at a planet's centre has no "down")
+static dvec3 gravityOf(const Physics* P, dvec3 p) {
+  dvec3 g = P->gravityAt(p);
+  return std::isfinite(g.x) && std::isfinite(g.y) && std::isfinite(g.z) ? g : dvec3(0);
+}
 
 // ---- layers ---------------------------------------------------------------------------------------------------------
 // Object layer = PhysLayer value; one extra layer (NONE) collides with nothing (disabled characters).
@@ -217,7 +222,7 @@ struct Physics::Impl : public PhysicsStepListener, public ContactListener {
       if (!b.IsDynamic()) continue;
       MotionProperties* mp = b.GetMotionProperties();
       RVec3 com = b.GetCenterOfMassPosition();
-      dvec3 g = owner->gravityAt(toD(com));
+      dvec3 g = gravityOf(owner, toD(com));
       float gf = mp->GetGravityFactor();
       if (gf != 0) b.AddForce(toJ(g) * gf / mp->GetInverseMass());
       if (!w.on) continue;
@@ -307,7 +312,7 @@ struct CharacterImpl : public Character {
   }
   void substep(float dt) {
     dvec3 pos = toD(cv->GetPosition());
-    dvec3 g = P->owner->gravityAt(pos);
+    dvec3 g = gravityOf(P->owner, pos);
     double gl = glm::length(g);
     upv = gl > 1e-6 ? vec3(-g / gl) : (glm::length(upv) > 0.5f ? upv : vec3(0, 1, 0));
     Vec3 up = toJ(upv);
@@ -1009,9 +1014,9 @@ BodyId Physics::addVehicle(const VehicleDesc& d) {
   v->c = new VehicleConstraint(*body, vs);
   v->c->SetVehicleCollisionTester(new VehicleCollisionTesterCastCylinder(OL(PhysLayer::Vehicle), collideRadiusFraction));
   Physics* P = this;
-  v->c->OverrideGravity(toJ(gravityAt(d.pos)));
+  v->c->OverrideGravity(toJ(gravityOf(this, d.pos)));
   v->c->SetPreStepCallback([P](VehicleConstraint& vc, const PhysicsStepListenerContext&) {   // gravity of a round planet
-    vc.OverrideGravity(toJ(P->gravityAt(toD(vc.GetVehicleBody()->GetCenterOfMassPosition()))));
+    vc.OverrideGravity(toJ(gravityOf(P, toD(vc.GetVehicleBody()->GetCenterOfMassPosition()))));
   });
   if (d.type == VehicleType::Tracked) static_cast<TrackedVehicleController*>(v->c->GetController())->SetDriverInput(0, 1, 1, 0);
   impl_->sys.AddConstraint(v->c);
@@ -1157,6 +1162,7 @@ class NearFilter final : public BodyDrawFilter {
   bool ShouldDraw(const Body& b) const override {
     if (!terrain && b.IsStatic() && b.GetUserData() == 0) return false;   // terrain chunk colliders
     AABox bb = b.GetWorldSpaceBounds();
+    if (bb.Contains(c)) return false;   // the viewer is inside it (a first-person camera in its own capsule)
     return (bb.GetClosestPoint(c) - c).LengthSq() < r2;
   }
 };
