@@ -7,6 +7,7 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 
 | Capability | Needed by | Status |
 |---|---|---|
+| Built-in controllers: walking Character, Car (any Vehicle) | all | ✅ |
 | Editor: docking panels, inspector (reflection), gizmos, undo, play-in-editor, run-in-window, console | all | ✅ |
 | Live collaboration: live API, game-code hot swap, engine restart into the session | all | ✅ |
 | Editor productivity: multi-select, copy/paste, snapping/grid, scene tabs, thumbnails, material editor | all | 🔄 |
@@ -25,7 +26,7 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 | Animation state machines, blend spaces, IK, root motion, ragdolls | R M F S | 🔄 |
 | Physics: bodies, characters, vehicles, joints, triggers, queries, buoyancy | all | ✅ |
 | Destruction (blocks fall as bodies) | F S | ⬜ |
-| Navigation (navmesh, crowds) | R M S | 🔄 |
+| Navigation (navmesh, crowds) | R M S | ✅ flat worlds, 🔶 planets (long trips) |
 | AI behaviour trees / state machines / perception | R M S F | ⬜ |
 | Audio: 3D, buses, synth, procedural music | all | ✅ (occlusion ⬜) |
 | Networking: sessions, replication, edits, dedicated server | all online | ✅ |

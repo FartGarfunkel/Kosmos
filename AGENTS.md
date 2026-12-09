@@ -25,6 +25,8 @@ owner keeps the editor open and sees every change an agent makes. Read `docs/REA
 | `engine/synth.*`, `music.*` | the owner's procedural synth (DSP kit, 714 sounds, ambience beds) and composer (41 instruments, 78 styles), from DokuQuest |
 | `engine/net*.cpp`, `net.h`, `net_internal.h` | multiplayer: ENet transport, handshake, replication (snapshots, field patches, edits), interpolation, LAN/UPnP, dedicated server (`--server`), `net.*`, Network panel |
 | `engine/commands.cpp` | the engine's console/live API commands |
+| `engine/vehicles.cpp` | built-in "Car" (drive any Vehicle: enter/exit, chase camera, HUD) and "Checkpoint" behaviours, `vehicle.*` |
+| `engine/nav.h`, `nav.cpp`, `navmesh.h`, `agents.cpp` | navigation: Recast/Detour tiled navmesh built at runtime round agents (flat worlds; tangent regions on planets), NavAgent crowds, path/ray queries, `nav.*`, Navigation panel |
 | `engine/scene.*` | entities, components, reflection (`KFIELD`), save/load (in-place, used by undo and play/stop), built-in components |
 | `engine/app.*` | the `Engine`: main loop, editor/game modes, play/stop, run-in-window, session restart, game-module loading, engine commands |
 | `engine/editor.cpp` | the editor UI (dockable panels, gizmos, brushes, files + code editor, console) |
@@ -39,7 +41,7 @@ owner keeps the editor open and sees every change an agent makes. Read `docs/REA
 | `shaders/*.glsl` | one file per program, all stages inside (`#ifdef VERTEX/GEOMETRY/FRAGMENT`), `#include "common.glsl"`; hot-reload on save |
 | `assets/fonts/` | Roboto (Apache-2.0), Noto Sans Mono (OFL) |
 | `tools/kctl` | live API client (python3, stdlib) · `tools/headless.sh` runs the engine offscreen |
-| `third_party/` | vendored: SDL2, Dear ImGui (docking) + ImGuizmo, glad, Jolt, ENet, miniupnpc, miniz, miniaudio (+stb_vorbis), cgltf, glm, nlohmann json, stb, FastNoiseLite (`third_party/VERSIONS.md`) |
+| `third_party/` | vendored: SDL2, Dear ImGui (docking) + ImGuizmo, glad, Jolt, ENet, miniupnpc, Recast/Detour, miniz, miniaudio (+stb_vorbis), cgltf, glm, nlohmann json, stb, FastNoiseLite (`third_party/VERSIONS.md`) |
 | `data/` | engine defaults: `materials.json`, `input.json`, `audio/` (synth recipes, music styles), `samples/` (glTF test models, attributed) |
 | `docs/` | VISION, ARCHITECTURE, ROADMAP, LOG (memory), RESEARCH, REUSE |
 
@@ -76,7 +78,9 @@ build/bin/kosmos --game                 # the game alone (what "Run in window" /
   Headless runs at ~400 fps, so 120 frames is ~0.3 s. `input.*` answers after its frames have passed.
 - Subsystem commands: `model.spawn <path> [scale]`, `light.spawn`, `anim.play`; `vehicle.spawn car|truck|bike|tank`,
   `vehicle.enter`, `vehicle.info`; `physics.debug`, `physics.ray`; `audio.play synth:<name>`, `audio.music <mood>`;
-  `net.host`, `net.join <addr>`, `net.status`; a dedicated server is `kosmos --server` (live API on 7870).
+  `net.host`, `net.join <addr>`, `net.status`; a dedicated server is `kosmos --server` (live API on 7870);
+  `nav.spawn <n>` (test NPCs where the view looks; not in water), `nav.goto`, `nav.debug on`, `nav.stats`.
+- Update hooks (`engine().addUpdateHook`) run once per frame after the world moved and before it is drawn.
 
 ## Projects, worlds, prefabs, input
 - One engine, many games: `project.list`, `project.open <name>` (restarts the editor into it), `project.new <name>

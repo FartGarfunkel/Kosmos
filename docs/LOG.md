@@ -3,6 +3,24 @@
 Newest first. One entry per work session: what changed, what was measured, what is open. Agents: read the top entry
 before starting, add yours when done.
 
+## 2026-12-09 (night): engine, not game
+Owner: the work is the ENGINE, not their game; the space project had started to look like a tech demo. From now on
+game projects only hold small test scenes, and every feature is general engine capability.
+- The car controller moved from the example project into the engine (`engine/vehicles.cpp`), so any project can
+  drive vehicles with no code.
+- New neutral test project `projects/sandbox` (flat world).
+- `docs/ROADMAP.md` now opens with a capability matrix: engine features against every game type the owner plans.
+- Navigation merged (ARCHITECTURE §9f). In Sandbox, 10 NPCs sent to one point all arrived. Update hooks now run
+  before drawing, so debug lines drawn from hooks are visible.
+- Seven agents started on the matrix gaps, each in its own worktree:
+  - game UI (RmlUi)
+  - scripting (Lua/Luau)
+  - VFX: particles, weather, clouds, decals
+  - animation v2: state machines, IK, ragdolls
+  - world building: scatter, splines/roads, floating origin, heightmaps
+  - 2D toolkit (Box2D)
+  - editor productivity: multi-select, snapping, profiler, command palette
+
 ## 2026-12-09 (evening): toward a full engine
 Owner: "a full-fledged game engine, versatile, no limits", for many games: the space sandbox, driving games (The Long
 Drive, Arctic Drive, Drive Beyond Horizons), BattleSpades, a D&D RPG, a RuneScape/WoW-style world. The work was split
@@ -36,7 +54,6 @@ merging:
 - Ask agents to send the full report as their final message: one report got lost and had to be requested again.
 
 **Open**
-- The navigation branch is still running.
 - Car HUD vs walking HUD while driving.
 - Point-light shadows.
 - Render settings are not saved.

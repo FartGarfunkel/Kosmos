@@ -165,9 +165,20 @@ Update this file when a design decision changes.
 - Dedicated server `--server`: no window or GL, fixed tick, stdin console. The path to MMO scale is in
   RESEARCH.md §22 and the net report in LOG.md.
 
+## 9f. Navigation (merged 2026-12-09)
+- Recast/Detour 1.6 (+DetourCrowd). Tiles are built on jobs from the terrain's LOD0 surface (meshed on demand and
+  cached, independent of what the renderer has loaded), static Grids and static/kinematic bodies.
+- Tiles exist only where needed: round agents, along their way to targets, and in pinned areas. Unused tiles are
+  dropped after 10 s; edits rebuild only the tiles they touch. Water deeper than wading depth is not walkable.
+- Frames: a flat world is one region re-anchored every few km; a planet uses 300 m tangent regions whose "up" is the
+  radial at their centre, and agents leaving a region are handed to one ahead of them.
+- NavAgent (Idle, MoveTo, Follow, Wander, Patrol) steered by the crowd; agents are kinematic children of the terrain.
+  C++ API in `nav.h` (navFindPath, navRaycast, navRandomPoint...), events Arrived/PatrolPoint/Unreachable.
+- Limits: long trips across a planet can fail (no paths across regions); one agent size per world; no jump/ladder
+  links; agents don't push or get pushed by physics bodies.
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular
   simulation near players for dug-out pools and rivers [9].
 - **Creatures and flora**: part-tree recombination + palettes (ideas from DokuQuest), procedural gait/IK [12].
-- **Navigation**: Recast/Detour tiled navmesh and NavAgent crowds (agent branch `nav`).
