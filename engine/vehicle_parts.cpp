@@ -216,6 +216,8 @@ void vehicleSetupParts(Scene& sc, Entity& e, const std::string& kind) {
     it->range = 2.2f;
     it->hold = 1;
     it->cooldown = 0.5f;
+    NetObject* no = sc.add<NetObject>(c);   // (the part's state replicates; it moves with the vehicle)
+    no->transform = false;
   }
 }
 
@@ -903,10 +905,7 @@ void partsFrame(Scene& sc, double dt) {
       Entity* pe = sc.get(lpl.entity);
       if (pe && pe->enabled && glm::distance(sc.world(pe).pos, sx.pos) < bd) bd = glm::distance(sc.world(pe).pos, sx.pos), user = pe->id;
     }
-    // nobody near: off (fewer candidates for the kits); a driver doesn't fiddle with parts
-    bool near = user != 0;
-    if (it->enabled != near) it->enabled = near;
-    if (!near) continue;
+    if (!user) continue;   // (nobody near: left as it is; "enabled" is never toggled, it would replicate to other players)
     Plan pl = planFor(sc, *ve, *p, user);
     if (it->prompt != pl.prompt) it->prompt = pl.prompt;
     if (it->needs != pl.needs) it->needs = pl.needs;

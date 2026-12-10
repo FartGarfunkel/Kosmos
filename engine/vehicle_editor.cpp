@@ -3,6 +3,7 @@
 // crash tests (30 / 60 / 90 km/h into a wall or a pole), repair, the node-beam shell and what it costs.
 #include <imgui.h>
 
+#include "net.h"
 #include "vehicle_internal.h"
 
 namespace kosmos {
@@ -202,6 +203,7 @@ void vehiclePanel() {
       p->slot = slotName, p->kind = (PartKind)kind;
       Interactable* it = sc.add<Interactable>(c);
       it->range = 2.2f, it->hold = 1;
+      sc.add<NetObject>(c)->transform = false;
       editorSelection() = c->id;
     }
   }
