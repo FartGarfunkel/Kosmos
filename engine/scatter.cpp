@@ -472,6 +472,8 @@ struct ScatterRt {
   ModelRef model;
   u32 version = 1;
   LayerParams lp;
+  std::vector<dvec3> lookPrev, lookVel;   // cameras last frame (look-ahead)
+  double lookTime = 0;
   std::string matKey = "\x01";   // the materials string the mask was made from
   u64 matMask = 0;
   double genMs = 0;
@@ -733,8 +735,23 @@ void Scatter::update(Scene& sc, double) {
 
   // which tiles: round every camera (drawing), and round physics viewers (colliders) while playing
   std::vector<std::pair<dvec3, double>> viewers;   // terrain-local, range
-  if (gpu)
-    for (auto& v : sc.lodViewers) viewers.push_back({R.xf.toLocal(v), (double)maxDistance});
+  if (gpu) {
+    std::vector<dvec3> cams;
+    for (auto& v : sc.lodViewers) cams.push_back(R.xf.toLocal(v));
+    // look-ahead (like the terrain's): tiles where a fast viewer will be in ~2 s are made now
+    double dtv = now - R.lookTime;
+    if (R.lookPrev.size() != cams.size()) R.lookPrev = cams, R.lookVel.assign(cams.size(), dvec3(0));
+    for (size_t i = 0; i < cams.size(); i++) {
+      viewers.push_back({cams[i], (double)maxDistance});
+      dvec3 vel = dtv > 1e-4 && dtv < 0.5 ? (cams[i] - R.lookPrev[i]) / dtv : dvec3(0);
+      if (glm::length(vel) > 2000) vel = dvec3(0);
+      R.lookVel[i] = glm::mix(R.lookVel[i], vel, 0.15);
+      double sp = glm::length(R.lookVel[i]);
+      if (sp > 8) viewers.push_back({cams[i] + R.lookVel[i] * std::min(2.0, (double)maxDistance / sp), (double)maxDistance * 0.6});
+    }
+    R.lookPrev = cams;
+    R.lookTime = now;
+  }
   bool phys = sc.playing && physics().ready() && sc.activeFrame == te->id && collider != ScatterCollider::None;
   if (phys)
     for (auto& [frame, local] : sc.physicsViewers)
@@ -924,6 +941,10 @@ static void scatterSource(const Camera& cam, std::vector<WBatch>& out) {
       for (int i = 0; i < 3; i++) po[i] -= std::floor(po[i] / 4096.0) * 4096.0;
       b.phaseOrigin = vec3(po);
       b.shadows = s->castShadows;
+      // grass and pebbles only into the near cascades; trees everywhere (beyond lodDistance with the simple mesh)
+      static const float kTexels[] = {24, 10, 3, 3, 8, 4};
+      b.instanceRadius = R.meshRadius * (s->scaleMin + s->scaleMax) * 0.5f;
+      b.minShadowTexels = kTexels[(int)s->kind];
       b.twoSided = s->kind == ScatterKind::Grass;
       b.entity = s->entity->id;
       out.push_back(b);

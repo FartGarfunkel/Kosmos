@@ -76,6 +76,9 @@ struct WBatch {
   vec3 phaseOrigin{0};             // the frame's position modulo a few km (steady wind phase as the camera moves)
   float depthPull = 0;             // drawn this fraction of its distance nearer the eye (roads over the ground)
   bool shadows = true;
+  // shadow cost: skip shadow maps (far cascades) whose texels are too coarse for this batch's instances: it casts only
+  // where instanceRadius covers at least minShadowTexels texels (0 = into every map it touches)
+  float instanceRadius = 0, minShadowTexels = 0;
   bool twoSided = false;
   u64 entity = 0;                  // highlighted when selected in the editor
 };

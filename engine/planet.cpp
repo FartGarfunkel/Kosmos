@@ -737,6 +737,24 @@ void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vect
       for (auto& r : rs) select(rootLevel_, r, lodViewers[v], want, 0);
       drawSet_ = keep;
     }
+  // look-ahead: where a fast viewer (a car, an aircraft) will be in ~2.5 s gets its detail requested now, so the ground
+  // ahead is ready when it arrives (requested, not drawn; cost-sorted with the rest)
+  double now = nowSeconds(), dt = now - lookTime_;
+  if (lookPrev_.size() != lodViewers.size()) lookPrev_ = lodViewers, lookVel_.assign(lodViewers.size(), dvec3(0));
+  for (size_t v = 0; v < lodViewers.size(); v++) {
+    dvec3 vel = dt > 1e-4 && dt < 0.5 ? (lodViewers[v] - lookPrev_[v]) / dt : dvec3(0);
+    if (glm::length(vel) > 2000) vel = dvec3(0);   // a teleport, not a journey
+    lookVel_[v] = glm::mix(lookVel_[v], vel, 0.15);
+    double speed = glm::length(lookVel_[v]);
+    if (speed < 8) continue;
+    dvec3 ahead = lodViewers[v] + lookVel_[v] * std::min(2.5, 600.0 / speed);
+    std::vector<u64> keep = drawSet_;
+    roots(ahead, rs);
+    for (auto& r : rs) select(rootLevel_, r, ahead, want, 0);
+    drawSet_ = keep;
+  }
+  lookPrev_ = lodViewers;
+  lookTime_ = now;
   updateColliders(physicsViewers, phys);
   std::sort(want.begin(), want.end(), [](auto& a, auto& b) { return a.first < b.first; });
   int budget = std::max(0, jobs().threads() * 6 - shared_->inFlight.load());

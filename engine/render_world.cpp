@@ -236,6 +236,9 @@ void worldShadows(Renderer::Impl& I, FrameCtx& f, const mat4& lightVP, const std
   if (w.batches.empty()) return;
   const Camera& cam = *f.cam;
   double time = f.sc->time;
+  // world size of one texel of this map (orthographic cascades; spot maps are perspective: no rule)
+  bool ortho = lightVP[0][3] == 0 && lightVP[1][3] == 0 && lightVP[2][3] == 0;
+  float texel = ortho ? 2.0f / std::max(1e-9f, glm::length(vec3(lightVP[0][0], lightVP[1][0], lightVP[2][0]))) / std::max(64, f.rs->shadowRes) : 0;
   for (int pass = 0; pass < 2; pass++) {   // procedural meshes, then models
     Shader& S = pass ? w.modelShadow : w.meshShadow;
     bool bound = false;
@@ -243,6 +246,7 @@ void worldShadows(Renderer::Impl& I, FrameCtx& f, const mat4& lightVP, const std
       if (!b.shadows || (pass == 0) != (b.model == nullptr)) continue;
       if (pass == 0 && (!b.mesh || b.mesh >= w.meshes.size() || !w.meshes[b.mesh].live)) continue;
       if (pass == 1 && (!b.model->ready() || !b.model->vbo)) continue;
+      if (texel > 0 && b.instanceRadius > 0 && b.instanceRadius < texel * b.minShadowTexels) continue;   // sub-texel here
       if (!keep(batchCenter(b, cam), b.radius)) continue;
       if (!bound) {
         glUseProgram(S.prog);

@@ -194,6 +194,8 @@ class PlanetTerrain {
   int rootLevel_ = 0;
   double c0_ = 8;   // LOD0 chunk size, metres
   std::map<u64, ShaperPtr> shaperMap_;
+  std::vector<dvec3> lookPrev_, lookVel_;   // viewers' last positions and smoothed velocities (look-ahead)
+  double lookTime_ = 0;
   u64 key(int level, ivec3 c) const;   // octree node key (planes: +-33,000 km at LOD0 with 0.25 m voxels)
   Chunk* touch(int level, ivec3 c);
   void request(Chunk& ch, double dist);
