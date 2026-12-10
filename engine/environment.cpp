@@ -510,6 +510,7 @@ void registerEnvironment() {
   registerClimate();
   registerAccum();
   registerSprings();
+  registerFluids();
   engine().addUpdateHook([](double dt) {
     KPROFILE("environment");
     buildSnapshot(dt);

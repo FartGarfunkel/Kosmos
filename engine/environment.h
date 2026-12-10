@@ -67,6 +67,11 @@ float iceAt(dvec3 worldPos);           // m of ice on still water here (WaterVol
 float gripAt(dvec3 worldPos);          // multiplier for tyre grip and foot traction (snow, slush, ice, wet): 0.15..1
 double time();                         // the weather clock: scene time + the active world's Climate::timeOffset
 
+// Water that moves (fluid_water.cpp): pour water at a world point; it runs downhill, pools, fills dug holes (a local
+// shallow-water simulation round the spot, drawn with the water material; kit::waterAt sees it: buoyancy, swimming).
+// Spline rivers' currents (Spline::flowSpeed) are in kit::waterAt too. Not networked: each machine simulates its own.
+void pourWater(dvec3 worldPos, float cubicMetres, float radius = 1);
+
 // For bulk callers (cloth, hair, thousands of particles on the CPU): holds one snapshot, no lock per query.
 struct SnapshotData;
 class Sampler {

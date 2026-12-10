@@ -11,6 +11,11 @@
 namespace kosmos {
 
 struct WeatherZone;   // vfx_internal.h
+struct WaterQuery;    // kits.h
+// kit::waterAt's hook (fluid_water.cpp): spline rivers and poured water at a world point (false: none here)
+bool fluidWaterAt(const Scene& sc, dvec3 worldPos, WaterQuery& q);
+void registerFluids();
+json fluidStats();
 void registerSprings();   // anim_spring.cpp (SpringBones: hair and tails in the wind), registered with the environment
 
 // ---- the Climate component (env_climate.cpp) ------------------------------------------------------------------------
