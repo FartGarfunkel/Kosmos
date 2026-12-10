@@ -61,7 +61,10 @@ static int s_spawn(lua_State* L) {   // scene.spawn(prefabOrModel, localPos[, pa
     Entity* e = S().create(stem.substr(0, stem.find('.')), parent);
     e->pos = pos;
     auto* mr = S().add<MeshRenderer>(e);
-    mr->model = fileExists(assets().resolve(name)) ? name : projectRel(path);
+    // (polishA) the form prefabs and the editor store: root-relative inside the engine's folder, else absolute (a
+    // project-relative path was looked for under the engine's root: a project kept elsewhere never loaded the model)
+    const std::string& root = paths::root();
+    mr->model = path.rfind(root + "/", 0) == 0 ? path.substr(root.size() + 1) : path;
     mr->resolve();
     id = e->id;
   } else luaL_error(L, "spawn: '%s' is not a prefab (.prefab.json) or a model (.gltf/.glb)", name.c_str());
