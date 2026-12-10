@@ -25,12 +25,13 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 | Skeletal animation + crossfade | all | ✅ |
 | Animation state machines, blend spaces, IK, root motion, ragdolls | R M F S | 🔄 |
 | Physics: bodies, characters, vehicles, joints, triggers, queries, buoyancy | all | ✅ |
-| Destruction (blocks fall as bodies) | F S | ⬜ |
+| Destruction (blocks fall as bodies) | F S | 🔄 |
+| Micro-voxels (2.5 cm) at scale: chunked grids, ray-marched bricks, sharp (dual contouring) meshing, .vox import | S F | 🔄 |
 | Navigation (navmesh, crowds) | R M S | ✅ flat worlds, 🔶 planets (long trips) |
 | AI behaviour trees / state machines / perception | R M S F | ⬜ |
 | Audio: 3D, buses, synth, procedural music | all | ✅ (occlusion ⬜) |
 | Networking: sessions, replication, edits, dedicated server | all online | ✅ |
-| Netcode for shooters: prediction, lag compensation, RPCs | F M | ⬜ |
+| Netcode for shooters: prediction, lag compensation, RPCs, scoping | F M | 🔄 |
 | MMO stack: zone servers, database, login, chat, interest-managed spawns | M | ⬜ |
 | 2D: sprites, tilemaps, 2D physics, 2D lighting | 2 | 🔄 |
 | RPG kit: stats/dice (SRD 5.2), inventory, dialogue, quests | R M | ⬜ |

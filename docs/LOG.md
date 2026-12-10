@@ -36,6 +36,14 @@ game projects only hold small test scenes, and every feature is general engine c
   on a flat world, so a scene that already held a player got no ground colliders and the player fell forever. It now
   uses the planet or the terrain.
 - Open: the Character sinks about 2 cm/s while standing (seen at play start too).
+- The owner sent voxel links (Cubiquity, BinaryMeshFitting, VoxelHex/Shocovox, Lepton, Qubatron, VoxyEnginePlus,
+  Lin20's isosurface work). RESEARCH §28.3 covers them; a ninth agent started on voxels v2:
+  - chunked big grids;
+  - destruction;
+  - ray-marched micro-voxels;
+  - dual-contouring "Sharp" style;
+  - compact grid storage;
+  - .vox import/export.
 
 ## 2026-12-09 (evening): toward a full engine
 Owner: "a full-fledged game engine, versatile, no limits", for many games: the space sandbox, driving games (The Long
