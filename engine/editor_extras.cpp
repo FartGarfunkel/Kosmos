@@ -345,7 +345,12 @@ static void buildItems() {
   if (mode == 0 || mode == 3)
     for (auto& p : projectAssets()) {
       std::string rel = p.rfind(paths::project() + "/", 0) == 0 ? p.substr(paths::project().size() + 1) : p.substr(p.find("/data/") != std::string::npos ? p.find("/data/") + 1 : 0);
-      consider(PItem{p.substr(p.find_last_of('/') + 1), std::string(assetKind(p)) + "  " + rel, "", 3, [p] { openAsset(p); }}, rel);
+      std::string file = p.substr(p.find_last_of('/') + 1);
+      int byName = q.empty() ? 1 : fuzzyScore(q, file), byPath = q.empty() ? 1 : fuzzyScore(q, rel);
+      if (byName < 0 && byPath < 0) continue;
+      PItem it{file, std::string(assetKind(p)) + "  " + rel, "", 3, [p] { openAsset(p); }};
+      it.score = std::max(byName >= 0 ? byName + 15 : -1, byPath);   // the file's own name first, then its folder
+      g_items.push_back(std::move(it));
     }
   std::stable_sort(g_items.begin(), g_items.end(), [](const PItem& a, const PItem& b) { return a.score > b.score; });
   if (g_items.size() > 60) g_items.resize(60);
@@ -364,7 +369,8 @@ void paletteDraw() {
   ImGui::PopStyleColor();
   ImGui::PopStyleVar();
   if (open) {
-    if (E.paletteFocus) {
+    if (E.paletteFocus) {   // (re)opened, maybe with new text: the field must take the text again
+      ImGui::ClearActiveID();
       ImGui::SetKeyboardFocusHere();
       E.paletteFocus = false;
     }
@@ -454,6 +460,169 @@ json editorBatch(const json& cmds, bool atomic, bool dryRun) {
   return json{{"ok", ok}, {"results", results}, {"rolledBack", rollback}, {"undoStep", !rollback && E.undo.size() > undoBefore ? name : ""}};
 }
 
+// ---- UI input for tests and demos: real SDL events, so ImGui and the engine's input see a person's mouse and keys ---
+struct UiEv {
+  u64 frame;
+  SDL_Event ev;
+};
+static std::vector<UiEv> g_uiq;
+static u64 g_uiEnd = 0;   // the frame the queued events are all out by
+void uiInjectPump() {
+  u64 f = engine().frame;
+  for (size_t i = 0; i < g_uiq.size();)
+    if (g_uiq[i].frame <= f) {
+      SDL_PushEvent(&g_uiq[i].ev);
+      g_uiq.erase(g_uiq.begin() + i);
+    } else i++;
+}
+static u32 winId() { return engine().window.sdl() ? SDL_GetWindowID(engine().window.sdl()) : 0; }
+static void qMouse(u64 at, u32 type, int x, int y, int button) {
+  SDL_Event e{};
+  e.type = type;
+  if (type == SDL_MOUSEMOTION) {
+    e.motion.windowID = winId();
+    e.motion.x = x, e.motion.y = y;
+  } else {
+    e.button.windowID = winId();
+    e.button.button = (u8)button;
+    e.button.state = type == SDL_MOUSEBUTTONDOWN ? SDL_PRESSED : SDL_RELEASED;
+    e.button.clicks = 1;
+    e.button.x = x, e.button.y = y;
+  }
+  g_uiq.push_back({at, e});
+  g_uiEnd = std::max(g_uiEnd, at);
+}
+static void qKey(u64 at, SDL_Scancode sc, bool down, u16 mod) {
+  SDL_Event e{};
+  e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+  e.key.windowID = winId();
+  e.key.state = down ? SDL_PRESSED : SDL_RELEASED;
+  e.key.keysym.scancode = sc;
+  e.key.keysym.sym = SDL_GetKeyFromScancode(sc);
+  e.key.keysym.mod = mod;
+  g_uiq.push_back({at, e});
+  g_uiEnd = std::max(g_uiEnd, at);
+}
+// "ctrl+shift+d" -> modifier scancodes + the key
+static bool parseCombo(const std::string& combo, std::vector<SDL_Scancode>& mods, SDL_Scancode& key, u16& modMask) {
+  modMask = 0;
+  size_t p = 0;
+  std::string c = combo;
+  while (true) {
+    size_t plus = c.find('+', p);
+    std::string part = c.substr(p, plus == std::string::npos ? std::string::npos : plus - p);
+    std::string lo = part;
+    std::transform(lo.begin(), lo.end(), lo.begin(), ::tolower);
+    if (plus == std::string::npos || part.empty()) {
+      key = SDL_GetScancodeFromName(part.c_str());
+      if (key == SDL_SCANCODE_UNKNOWN && part.size() == 1) key = SDL_GetScancodeFromName(std::string(1, (char)std::toupper((unsigned char)part[0])).c_str());
+      return key != SDL_SCANCODE_UNKNOWN;
+    }
+    if (lo == "ctrl") mods.push_back(SDL_SCANCODE_LCTRL), modMask |= KMOD_LCTRL;
+    else if (lo == "shift") mods.push_back(SDL_SCANCODE_LSHIFT), modMask |= KMOD_LSHIFT;
+    else if (lo == "alt") mods.push_back(SDL_SCANCODE_LALT), modMask |= KMOD_LALT;
+    else return false;
+    p = plus + 1;
+  }
+}
+static int buttonOf(const std::string& b) { return b == "right" ? SDL_BUTTON_RIGHT : b == "middle" ? SDL_BUTTON_MIDDLE : SDL_BUTTON_LEFT; }
+static json uiDone() { return json{{"ok", true}, {"_deferFrames", (int)(g_uiEnd - engine().frame) + 3}}; }
+
+static void registerUiCommands() {
+  registerCommand("ui.click", "ui.click x y [left|right|middle] [double] [shift|ctrl]: click the window at x y (logical pixels, as in a --window shot)", [](auto& a) {
+    if (a.size() < 3) return fail("ui.click x y [button] [double] [shift|ctrl]");
+    int x = std::stoi(a[1]), y = std::stoi(a[2]);
+    int b = buttonOf(a.size() > 3 ? a[3] : "left");
+    bool dbl = std::find(a.begin(), a.end(), "double") != a.end();
+    SDL_Scancode mod = std::find(a.begin(), a.end(), "shift") != a.end() ? SDL_SCANCODE_LSHIFT
+                       : std::find(a.begin(), a.end(), "ctrl") != a.end() ? SDL_SCANCODE_LCTRL : SDL_SCANCODE_UNKNOWN;
+    u16 mm = mod == SDL_SCANCODE_LSHIFT ? KMOD_LSHIFT : mod == SDL_SCANCODE_LCTRL ? KMOD_LCTRL : 0;
+    u64 f = engine().frame + 1;
+    qMouse(f, SDL_MOUSEMOTION, x, y, 0);
+    if (mod) qKey(f, mod, true, mm);
+    qMouse(f + 2, SDL_MOUSEBUTTONDOWN, x, y, b);
+    qMouse(f + 4, SDL_MOUSEBUTTONUP, x, y, b);
+    if (dbl) qMouse(f + 5, SDL_MOUSEBUTTONDOWN, x, y, b), qMouse(f + 6, SDL_MOUSEBUTTONUP, x, y, b);
+    if (mod) qKey(f + 8, mod, false, 0);
+    return uiDone();
+  });
+  registerCommand("ui.drag", "ui.drag x1 y1 x2 y2 [frames] [left|right] [shift|ctrl]: press, move over frames, release", [](auto& a) {
+    if (a.size() < 5) return fail("ui.drag x1 y1 x2 y2 [frames] [button] [shift|ctrl]");
+    int x1 = std::stoi(a[1]), y1 = std::stoi(a[2]), x2 = std::stoi(a[3]), y2 = std::stoi(a[4]);
+    int n = a.size() > 5 && std::isdigit((unsigned char)a[5][0]) ? std::max(1, std::stoi(a[5])) : 12;
+    int b = SDL_BUTTON_LEFT;
+    SDL_Scancode mod = SDL_SCANCODE_UNKNOWN;
+    for (size_t i = 5; i < a.size(); i++) {
+      if (a[i] == "right" || a[i] == "middle") b = buttonOf(a[i]);
+      if (a[i] == "shift") mod = SDL_SCANCODE_LSHIFT;
+      if (a[i] == "ctrl") mod = SDL_SCANCODE_LCTRL;
+    }
+    u16 mm = mod == SDL_SCANCODE_LSHIFT ? KMOD_LSHIFT : mod == SDL_SCANCODE_LCTRL ? KMOD_LCTRL : 0;
+    u64 f = engine().frame + 1;
+    qMouse(f, SDL_MOUSEMOTION, x1, y1, 0);
+    if (mod) qKey(f, mod, true, mm);
+    qMouse(f + 2, SDL_MOUSEBUTTONDOWN, x1, y1, b);
+    for (int i = 1; i <= n; i++) qMouse(f + 3 + i, SDL_MOUSEMOTION, x1 + (x2 - x1) * i / n, y1 + (y2 - y1) * i / n, 0);
+    qMouse(f + 5 + n, SDL_MOUSEBUTTONUP, x2, y2, b);
+    if (mod) qKey(f + 7 + n, mod, false, 0);
+    return uiDone();
+  });
+  registerCommand("ui.where", "ui.where <entity...>: where entities are on the screen (window pixels; their bounds' centre)", [](auto& a) {
+    json r = json::array();
+    for (size_t i = 1; i < a.size(); i++) {
+      Scene& sc = engine().scene;
+      Entity* e = nullptr;
+      if (std::all_of(a[i].begin(), a[i].end(), ::isdigit)) e = sc.get((u32)std::stoul(a[i]));
+      else e = sc.find(a[i]);
+      if (!e) continue;
+      dvec3 c;
+      double rad;
+      entityBounds(e->id, c, rad);
+      ImVec2 p;
+      bool vis = toScreen(c, p) && p.x >= E.vpMin.x && p.y >= E.vpMin.y && p.x <= E.vpMin.x + E.vpSize.x && p.y <= E.vpMin.y + E.vpSize.y;
+      ImVec2 o;
+      bool ov = toScreen(sc.world(e).pos, o);
+      r.push_back({{"id", e->id}, {"name", e->name}, {"x", (int)p.x}, {"y", (int)p.y}, {"inView", vis}, {"originX", ov ? (int)o.x : -1}, {"originY", ov ? (int)o.y : -1}});
+    }
+    return json{{"entities", r}, {"viewport", {E.vpMin.x, E.vpMin.y, E.vpSize.x, E.vpSize.y}}};
+  });
+  registerCommand("ui.move", "ui.move x y: move the mouse over the window", [](auto& a) {
+    if (a.size() < 3) return fail("ui.move x y");
+    qMouse(engine().frame + 1, SDL_MOUSEMOTION, std::stoi(a[1]), std::stoi(a[2]), 0);
+    return uiDone();
+  });
+  registerCommand("ui.key", "ui.key <combo> [hold frames]: press keys like a person (ctrl+d, shift+g, f2, delete, escape, return, 1)", [](auto& a) {
+    if (a.size() < 2) return fail("ui.key <combo>");
+    std::vector<SDL_Scancode> mods;
+    SDL_Scancode key;
+    u16 mm;
+    if (!parseCombo(a[1], mods, key, mm)) return fail("unknown key in " + a[1]);
+    int hold = a.size() > 2 ? std::max(1, std::stoi(a[2])) : 2;
+    u64 f = engine().frame + 1;
+    for (auto m : mods) qKey(f, m, true, mm);
+    qKey(f + 1, key, true, mm);
+    qKey(f + 1 + hold, key, false, mm);
+    for (auto m : mods) qKey(f + 2 + hold, m, false, 0);
+    return uiDone();
+  });
+  registerCommand("ui.type", "ui.type <text>: type text into the focused field", [](auto& a) {
+    if (a.size() < 2) return fail("ui.type <text>");
+    std::string t;
+    for (size_t i = 1; i < a.size(); i++) t += (i > 1 ? " " : "") + a[i];
+    u64 f = engine().frame + 1;
+    for (size_t i = 0; i < t.size(); i += 16) {
+      SDL_Event e{};
+      e.type = SDL_TEXTINPUT;
+      e.text.windowID = winId();
+      std::string part = t.substr(i, 16);
+      memcpy(e.text.text, part.c_str(), part.size() + 1);
+      g_uiq.push_back({f + i / 16, e});
+      g_uiEnd = std::max(g_uiEnd, f + i / 16);
+    }
+    return uiDone();
+  });
+}
+
 // ---- commands -------------------------------------------------------------------------------------------------------
 static Entity* entArg(const std::string& s) {
   Scene& sc = engine().scene;
@@ -540,6 +709,11 @@ static void registerSceneCommands() {
     return json{{"closed", closeSceneTab(idx, true)}, {"tabs", E.tabs.size()}};
   });
   registerCommand("scene.saveall", "save every open scene that has changes", [](auto&) { return json{{"saved", saveAllScenes()}}; });
+  registerCommand("editor.autosave", "editor.autosave [seconds|now]: how often unsaved scenes are backed up (0 off), or back them up now", [](auto& a) {
+    if (a.size() > 1 && a[1] == "now") return json{{"backups", writeBackups()}, {"folder", paths::userFile("autosave/" + paths::projectName())}};
+    if (a.size() > 1) settings()["autosaveSeconds"] = std::max(0.0, std::stod(a[1]));
+    return json{{"autosaveSeconds", settings().value("autosaveSeconds", 120.0)}};
+  });
   registerCommand("scene.recent", "recently opened scenes of this project", [](auto&) {
     return json{{"scenes", settings().value("recentScenes:" + paths::projectName(), json::array())},
                 {"projects", settings().value("recentProjects", json::array())}};
@@ -548,6 +722,7 @@ static void registerSceneCommands() {
 
 void registerEditorCommands() {
   registerSceneCommands();
+  registerUiCommands();
   registerCommand("selection", "selection [get|set|add|remove|toggle|clear|all|roots] [entity...]: the editor's multi-selection (the last is active)", [](auto& a) {
     syncSelection();
     std::string op = a.size() > 1 ? a[1] : "get";
@@ -741,7 +916,9 @@ void registerEditorCommands() {
       E.paletteOpen = false;
       return json("closed");
     }
-    openPalette(joinWords(a, 1, a.size()));
+    std::string q;
+    for (size_t i = 1; i < a.size(); i++) q += (i > 1 ? " " : "") + a[i];
+    openPalette(q);
     return json{{"open", true}, {"query", E.paletteQuery}, {"_deferFrames", 2}};
   });
   registerCommand("editor.thumbnail", "editor.thumbnail <asset> [out.png] [size]: render a model's or prefab's thumbnail now", [](auto& a) {

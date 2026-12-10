@@ -312,10 +312,8 @@ void menuRecent() {
 }
 
 // ---- per frame: tabs follow the engine, autosave, the close prompt --------------------------------------------------
-static void autosave() {
+int writeBackups() {   // every scene with unsaved changes -> <user>/autosave/<project>/<scene>.json
   Engine& en = engine();
-  double every = settings().value("autosaveSeconds", 120.0);
-  if (every <= 0 || en.playing() || nowSeconds() - E.lastAutosave < every) return;
   E.lastAutosave = nowSeconds();
   std::string dir = paths::userFile("autosave/" + paths::projectName() + "/");
   int n = 0;
@@ -325,6 +323,12 @@ static void autosave() {
     else if (!E.tabs[i].snapshot.is_null()) n += saveJson(dir + E.tabs[i].name + ".json", E.tabs[i].snapshot);
   }
   if (n) toast(strf("Autosaved a backup of %d scene%s", n, n > 1 ? "s" : ""), 0);
+  return n;
+}
+static void autosave() {
+  double every = settings().value("autosaveSeconds", 120.0);
+  if (every <= 0 || engine().playing() || nowSeconds() - E.lastAutosave < every) return;
+  writeBackups();
 }
 
 void scenesFrame() {

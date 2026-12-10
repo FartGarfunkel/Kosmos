@@ -264,7 +264,7 @@ static mat4 gizmoProj() {
   float aspect = E.vpSize.x / std::max(1.0f, E.vpSize.y);
   return glm::perspective(engine().editorCam.fovY, aspect, 0.05f, 1e7f);
 }
-static bool toScreen(dvec3 world, ImVec2& out) {
+bool toScreen(dvec3 world, ImVec2& out) {
   Camera& c = engine().editorCam;
   vec4 clip = gizmoProj() * c.view() * vec4(vec3(world - c.pos), 1.0f);
   if (clip.w <= 1e-4f) return false;

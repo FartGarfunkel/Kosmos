@@ -343,8 +343,12 @@ std::vector<std::string> projectAssets() {
     for (auto it = std::filesystem::recursive_directory_iterator(dir, ec); it != std::filesystem::recursive_directory_iterator() && cache.size() < 4000;
          it.increment(ec)) {
       if (ec) break;
-      std::string p = it->path().string();
-      if (it->is_regular_file() && p.find("/.") == std::string::npos) cache.push_back(p);
+      std::string name = it->path().filename().string();
+      if (!name.empty() && name[0] == '.') {   // hidden files and folders (.git, .cache...) stay out
+        if (it->is_directory()) it.disable_recursion_pending();
+        continue;
+      }
+      if (it->is_regular_file()) cache.push_back(it->path().string());
     }
   };
   if (!paths::project().empty())

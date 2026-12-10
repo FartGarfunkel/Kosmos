@@ -179,6 +179,7 @@ void focusOn(u32 id);
 void frameSelection();                      // F: fit the selected entities in view
 bool entityBounds(u32 id, dvec3& center, double& radius);   // world bounding sphere (false: a point)
 bool mouseRay(dvec3& o, dvec3& d);
+bool toScreen(dvec3 world, ImVec2& out);   // a world point -> window pixels in the viewport (false: behind the camera)
 void panelViewport();
 void drawOverlays();
 void bookmarkStore(int slot);
@@ -210,6 +211,7 @@ bool switchSceneTab(int index);
 bool closeSceneTab(int index, bool force);
 bool saveActiveScene(const std::string& pathOverride = "");
 bool saveAllScenes();
+int writeBackups();                         // autosave now: the backups of every unsaved scene
 void menuRecent();
 void panelProjectSettings();
 void projectSettingsApply();                // project.json -> physics rate, input file, render defaults
@@ -229,6 +231,7 @@ std::vector<u32> clipboardPaste(const std::string& text);
 std::vector<u32> duplicateSelection();
 int deleteSelection();
 void registerEditorCommands();
+void uiInjectPump();                        // ui.* commands: their SDL events, on their frames
 int fuzzyScore(const std::string& pattern, const std::string& text);   // -1: no match
 
 // editor_profiler.cpp

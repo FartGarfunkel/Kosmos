@@ -597,6 +597,7 @@ static void quitPrompt() {
 void editorFrame() {
   Engine& en = engine();
   ImGuizmo::BeginFrame();
+  uiInjectPump();
   syncSelection();
   {
     KPROFILE("thumbnails");
@@ -684,10 +685,17 @@ void editorFrame() {
     en.runUpdateHooks(en.dt);   // subsystems (audio, net, nav...) after the world moved, before it is drawn
   }
   KPROFILE("render");
-  drawOverlays();
+  {
+    KPROFILE("overlays");
+    drawOverlays();
+  }
   FrameScene fs;
-  sc.buildFrame(fs);
+  {
+    KPROFILE("build frame");
+    sc.buildFrame(fs);
+  }
   fs.selected = E.selected;
+  KPROFILE("renderer");
   if (en.playing() && !en.players.empty()) renderer().render(en.players[0].view, en.players[0].cam, fs, en.rs);
   else renderer().render(en.editorView, en.editorCam, fs, en.rs);
 }
