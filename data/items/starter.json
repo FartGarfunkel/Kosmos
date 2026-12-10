@@ -15,6 +15,7 @@
     "helmet":       { "name": "Iron helmet", "desc": "Armour 3.", "color": "#a8b4c0", "weight": 2.0, "equip": "head", "stats": { "armour": 3 }, "tags": ["armour"] },
     "breastplate":  { "name": "Iron breastplate", "desc": "Armour 6, a little slower.", "color": "#98a4b0", "weight": 6.0, "equip": "body", "stats": { "armour": 6, "speed": { "pct": -0.05 } }, "tags": ["armour"], "rarity": "epic" },
     "key":          { "name": "Old key", "desc": "Opens the shed.", "color": "#d9a441", "stack": 1, "weight": 0.05, "tags": ["key"], "rarity": "legendary" },
+    "lantern":      { "name": "Lantern", "desc": "Its icon is rendered from its model.", "color": "#c8a050", "weight": 1.2, "model": "data/samples/Lantern/Lantern.glb", "stack": 4 },
     "coin":         { "name": "Coin", "desc": "Money.", "color": "#ffd34d", "stack": 999, "weight": 0.01 },
     "bomb":         { "name": "Bomb", "desc": "Explodes where you stand. Stand back.", "color": "#3a3a3a", "stack": 10, "weight": 0.8, "use": { "kind": "bomb", "radius": 5, "damage": 70, "dig": 2.5 } }
   }

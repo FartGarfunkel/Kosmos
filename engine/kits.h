@@ -283,6 +283,7 @@ const std::vector<ItemDef>& all();
 bool matches(const std::string& want, const std::string& id);   // want: an id or "#tag"
 int maxStack(const std::string& id);
 std::string name(const std::string& id);
+std::string icon(const std::string& id);   // its icon file: "icon", else one rendered from its "model" (cached; "" until made)
 void reload();                                                  // items and recipes (files hot-reload by themselves)
 // inventory operations (DokuQuest's inv_ops, general): counts left over / moved
 int add(Inventory& inv, ItemStack& s);                          // merge, then empty slots; weight limit; -> left (s.n too)

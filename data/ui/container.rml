@@ -31,7 +31,8 @@
                  data-class-rarity-rare="item.rarity == 'rare'" data-class-rarity-epic="item.rarity == 'epic'"
                  data-class-rarity-legendary="item.rarity == 'legendary'"
                  data-event-focus="emit('container_select', i)" data-event-click="emit('inv_take', i)">
-              <div class="icon" data-if="item.count &gt; 0" data-style-background-color="item.color"></div>
+              <img class="icon" data-if="item.count &gt; 0 &amp;&amp; item.icon != ''" data-attr-src="item.icon"/>
+              <div class="icon" data-if="item.count &gt; 0 &amp;&amp; item.icon == ''" data-style-background-color="item.color"></div>
               <div class="count" data-if="item.count &gt; 1">{{ item.count }}</div>
             </div>
           </div>
@@ -44,7 +45,8 @@
             <div class="slot" data-for="item, i : inventory.items" data-attr-id="'p' + i"
                  data-class-empty="item.count == 0" data-class-selected="i == inventory.selected"
                  data-event-focus="emit('inv_select', i)" data-event-click="emit('inv_put', i)">
-              <div class="icon" data-if="item.count &gt; 0" data-style-background-color="item.color"></div>
+              <img class="icon" data-if="item.count &gt; 0 &amp;&amp; item.icon != ''" data-attr-src="item.icon"/>
+              <div class="icon" data-if="item.count &gt; 0 &amp;&amp; item.icon == ''" data-style-background-color="item.color"></div>
               <div class="count" data-if="item.count &gt; 1">{{ item.count }}</div>
             </div>
           </div>
