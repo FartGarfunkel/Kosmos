@@ -253,7 +253,7 @@ WORK ORDER (owner): these go in, in rank order, before groups A-H's less importa
 - [~] 26 HTTP client (✅ HTTP; HTTPS/TLS ⬜), server authority ✅, admin tools ✅ (S+M) · 27 Combat and weapons kit (L) ✅ · 28 Animation on servers (M)
 - [~] 29 Custom cursors, sound variations, camera-shake options (S) · 30 Player mods (L) · 31 Manual and tutorials (M)
 - [ ] 32 Real-time global illumination (XL)
-- [ ] 33 Graphics backend: Windows on GL 4.5 first, keep shaders portable (SPIR-V check), then Diligent Engine (Apache-2.0) for Android, Apple (MoltenVK) and the web (XL)
+- [~] 33 Graphics backend (XL). Phase 0 ✅: Windows on GL 4.5, no geometry shaders, SPIR-V portability check in run_tests/CI. Next per docs/audit/G_backend_plan.md: 1 shader cleanup on GL (uniform blocks, explicit locations), 2 a thin RHI on GL, 3 passes onto the RHI, 4 Diligent Vulkan, 5 Android, 6 WebGPU, 7 D3D12
 (Several overlap polish lists A-D: those agents tick them there.)
 Assignment plan (2026-12-10 night; each agent stabilises its written work first, then takes MUSTs in rank order):
 - parity1: #1 colliders, #4 tweens, #9 tags, #29, #26 HTTP
