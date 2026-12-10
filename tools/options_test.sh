@@ -78,9 +78,13 @@ ok "mapping saved" "$(grep -c 'a:b0,b:b1,x:b2,y:b3' "$SP/userdir/gamecontrollerd
 $K ui.close ui/shell/padsetup.rml >/dev/null
 
 echo "5 stick calibration (left stick resting at 0.12)"
+# The screen measures by time (1 s settle + 1.2 s average) while vpad holds count frames: hold the stick from BEFORE
+# the screen opens for far more frames than any frame rate needs, and read only once the screen reports it is done.
+$K input.vpad 0 axis LX 0.12 3000 >/dev/null &
+sleep 0.3; $K wait 5 >/dev/null
 $K ui.open ui/shell/calibrate.rml >/dev/null
-$K input.vpad 0 axis LX 0.12 200 >/dev/null &
-sleep 0.3; $K wait 20 >/dev/null; $K shot "$SP/5_calibrate.png" >/dev/null; $K wait 200 >/dev/null
+$K wait 20 >/dev/null; $K shot "$SP/5_calibrate.png" >/dev/null
+for i in $(seq 1 40); do [ "$(get calib.phase)" = "2" ] && break; $K wait 15 >/dev/null; done
 ok "rest measured" "$($K input.pads | python3 -c "import json,sys; print(round(json.load(sys.stdin)['pads'][0]['centre'][0],2))")" "0.12"
 $K ui.close ui/shell/calibrate.rml >/dev/null; $K wait 3 >/dev/null
 key Escape 6
