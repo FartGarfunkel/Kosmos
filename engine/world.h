@@ -109,6 +109,7 @@ struct Spline : Component {
   SplineConform conform = SplineConform::Shape;
   float falloff = 6;                  // metres over which the shaped ground blends back into the terrain
   float depth = 0;                    // river: channel depth below the water (m)
+  float flowSpeed = 1.2f;             // river: how fast the water runs along the spline (m/s; the water's normal maps)
   SplineRepeat repeat = SplineRepeat::None;
   std::string repeatModel;            // Model: glTF path
   float repeatSpacing = 4;            // metres

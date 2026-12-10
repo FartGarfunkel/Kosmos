@@ -107,6 +107,7 @@ void setBatchUniforms(Shader& S, const WBatch& b, const Camera& cam, double time
   S.set("uPhaseOrigin", b.phaseOrigin);
   S.set("uDepthPull", b.depthPull);
   S.set("uSingle", b.instances ? 0 : 1);
+  S.set("uHideWater", b.water ? 1 : 0);   // (its water is drawn by the water pass, render_water.cpp)
 }
 
 void bindInstances(const WBatch& b) {
@@ -229,6 +230,17 @@ void worldPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats&) {
   if (!w.batches.empty() && !ensureGl(I)) w.batches.clear();
   w.stats.batches = (int)w.batches.size();
   w.stats.cpuMs = (nowSeconds() - t0) * 1000;
+}
+
+void wrForEachWater(const std::function<void(const WBatch& b, u32 vao, u32 indexCount)>& fn) {
+  WState& w = W();
+  for (const WBatch& b : w.batches) {
+    if (!b.water || !b.mesh || b.mesh >= w.meshes.size() || !w.meshes[b.mesh].live) continue;
+    WGpuMesh& g = w.meshes[b.mesh];
+    glVertexArrayVertexBuffer(w.vao, 0, g.vbo, 0, sizeof(WVertex));
+    glVertexArrayElementBuffer(w.vao, g.ibo);
+    fn(b, w.vao, g.count);
+  }
 }
 
 void worldShadows(Renderer::Impl& I, FrameCtx& f, const mat4& lightVP, const std::function<bool(vec3, float)>& keep) {

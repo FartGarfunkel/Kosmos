@@ -16,6 +16,7 @@ uniform vec3 uUp;            // world up at the batch
 uniform vec3 uPhaseOrigin;   // the frame's position modulo a few km
 uniform float uDepthPull;    // fraction of the distance to pull toward the eye (roads over the ground)
 uniform int uSingle;         // no instance buffer: one instance at the origin
+uniform int uHideWater;      // 1: water vertices collapse (the water pass draws them: water_surface.glsl RIVER)
 
 struct Inst {
   vec4 posScale;   // frame position, scale
@@ -103,6 +104,9 @@ void main() {
   vo.local = uPhaseOrigin + lp;
   vo.tint = I.tint;
   gl_Position = uViewProj * vec4(w, 1.0);
+#ifndef MODEL
+  if (uHideWater != 0 && aMatWind.x == 7u) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);   // (M_WATER: zero-area, clipped)
+#endif
 }
 #endif
 

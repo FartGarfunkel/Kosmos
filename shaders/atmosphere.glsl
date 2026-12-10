@@ -149,8 +149,15 @@ bool moveToTop(inout vec3 p, vec3 rd) {
 vec3 lutTransmittance(float h, float sunZenithCos) {
   return textureLod(tTransmittance, transmittanceParamsToUv(h, sunZenithCos), 0.0).rgb;
 }
+// a point at or under the ground sphere (basins and sea floors below the reference radius, a point right on it) lifted
+// onto it: the sun and the air there are the ground's
+vec3 liftToGround(vec3 p) {
+  float l = length(p), g = aRadii.x + PLANET_OFFSET;
+  return l < g ? p * (g / max(l, 1e-6)) : p;
+}
 // light left after crossing the air from p (units, from the centre) toward d; 0 when the planet is in the way
 vec3 atmoTransmittanceTo(vec3 p, vec3 d) {
+  p = liftToGround(p);
   vec2 g = atmoSphere(p, d, aRadii.x);
   if (g.x > 0.0 || g.y > 0.0) return vec3(0.0);
   float h = length(p);
@@ -242,9 +249,65 @@ ScatterResult integrateScattering(vec3 p, vec3 rd, vec3 sunDir, vec3 sunIllum, f
   return r;
 }
 
+// The haze in front of something the camera sees: from p (units, from the centre) along rd for tLimit units. The
+// straight path is never cut where it dips under the ground sphere: the terrain the atmosphere is defined over lies
+// above AND below that sphere (basins, sea floors and valleys under the reference radius, and the camera standing in
+// one), and cutting the path there left everything below the camera's horizontal without haze, a hard horizontal
+// line against the hazed land above it. Samples under the sphere use the air and the sunlight of the ground above them.
+ScatterResult integrateHaze(vec3 p, vec3 rd, float tLimit, float sampleCount, bool variableSamples) {
+  ScatterResult r;
+  r.L = vec3(0.0);
+  r.transmittance = vec3(1.0);
+  r.multiScatAs1 = vec3(0.0);
+  float tTop = atmoNearest(p, rd, aRadii.y);
+  float tMax = min(tTop < 0.0 ? 0.0 : tTop, tLimit);
+  if (tMax <= 0.0) return r;
+  float count = sampleCount, countFloor = sampleCount, tMaxFloor = tMax;
+  if (variableSamples) {
+    count = mix(4.0, sampleCount, clamp(tMax * 0.01, 0.0, 1.0));
+    countFloor = floor(count);
+    tMaxFloor = tMax * countFloor / count;
+  }
+  vec3 sunDir = aSunDir.xyz;
+  float cosTheta = dot(sunDir, rd);
+  float miePhase = cornetteShanks(aMieExt.w, cosTheta), rayPhase = rayleighPhase(cosTheta);
+  vec3 L = vec3(0.0), throughput = vec3(1.0);
+  float t = 0.0, dt = tMax / count;
+  for (float s = 0.0; s < count; s += 1.0) {
+    if (variableSamples) {
+      float t0 = s / countFloor, t1 = (s + 1.0) / countFloor;
+      t0 = tMaxFloor * t0 * t0;
+      t1 = t1 > 1.0 ? tMax : tMaxFloor * t1 * t1;
+      t = t0 + (t1 - t0) * 0.3;
+      dt = t1 - t0;
+    } else {
+      float nt = tMax * (s + 0.3) / count;
+      dt = nt - t;
+      t = nt;
+    }
+    vec3 P = liftToGround(p + rd * t);
+    float h = length(P);
+    Medium m = sampleMedium(P);
+    vec3 sampleT = exp(-m.extinction * dt);
+    float sunZenithCos = dot(sunDir, P / h);
+    float earthShadow = atmoNearest(P, sunDir, aRadii.x - PLANET_OFFSET) >= 0.0 ? 0.0 : 1.0;
+    vec3 S = aSun.rgb * (earthShadow * lutTransmittance(h, sunZenithCos) * (m.scatMie * miePhase + m.scatRay * rayPhase) +
+                         lutMultiScat(P, sunZenithCos) * m.scattering);
+    vec3 ext = max(m.extinction, vec3(1e-7));
+    L += throughput * (S - S * sampleT) / ext;
+    throughput *= sampleT;
+  }
+  r.L = L;
+  r.transmittance = throughput;
+  return r;
+}
+
 // ---- lookups for the passes that draw the world ----------------------------------------------------------------------
 // the camera as the LUTs see it (units, from the centre; snapped just above the ground when below it)
 vec3 atmoCamera() { return aCam.xyz * (aCam.w / max(length(aCam.xyz), 1e-6)); }
+// where the camera really is (units, from the centre): it may stand below the ground sphere. Haze and points the
+// camera sees are measured from here.
+vec3 atmoCameraTrue() { return aCam.xyz; }
 
 // the sky's light toward world direction rd, from the camera (inside or near the atmosphere): the sky-view LUT
 vec3 skyViewLuminance(vec3 rd) {
@@ -277,9 +340,10 @@ vec4 aerialPerspective(vec2 uv, float distMetres) {
 bool atmoActive() { return aRadii.w > 0.5; }
 bool atmoCameraInside() { return aCamRot[3].x > 0.5; }
 
-// ray marched from the camera along rd for tUnits sky units (from space: from where the ray enters the air)
-vec3 atmoMarch(vec3 rd, float tUnits, float samples, out vec3 trans) {
-  vec3 p = atmoCamera();
+// ray marched from the camera along rd for tUnits sky units (from space: from where the ray enters the air). sky: the
+// ray sees nothing (it ends at the ground sphere or leaves the air); else something tUnits away (integrateHaze)
+vec3 atmoMarch(vec3 rd, float tUnits, float samples, out vec3 trans, bool sky) {
+  vec3 p = sky ? atmoCamera() : atmoCameraTrue();
   float tl = tUnits;
   trans = vec3(1.0);
   if (length(p) >= aRadii.y) {
@@ -288,10 +352,12 @@ vec3 atmoMarch(vec3 rd, float tUnits, float samples, out vec3 trans) {
     tl -= length(p - p0);
     if (tl <= 0.0) return vec3(0.0);
   }
-  ScatterResult s = integrateScattering(p, rd, aSunDir.xyz, aSun.rgb, tl, samples, true, true, true, true, false);
+  ScatterResult s = sky ? integrateScattering(p, rd, aSunDir.xyz, aSun.rgb, tl, samples, true, true, true, true, false)
+                        : integrateHaze(p, rd, tl, samples, true);
   trans = s.transmittance;
   return s.L;
 }
+vec3 atmoMarch(vec3 rd, float tUnits, float samples, out vec3 trans) { return atmoMarch(rd, tUnits, samples, trans, false); }
 
 // the LUT atmosphere over what lies along a camera ray: col (sky, sun, sea or ground) seen through the air sceneT
 // metres away (> 1e29: nothing, the sky). The sky comes from the sky-view table, the haze from the aerial-perspective
@@ -303,7 +369,13 @@ void atmosphereApply(vec3 rd, float sceneT, vec2 uv, bool useAP, inout vec3 col)
   vec3 tr;
   if (atmoCameraInside()) {
     if (sky) {   // (stars and the backdrop drown in a bright sky)
-      vec3 L = skyViewLuminance(rd);
+      vec3 cam = atmoCamera(), up = normalize(cam);
+      vec3 L;
+      // a camera on or under the ground sphere (a basin) looks under it only where no terrain is drawn: show the
+      // horizon's haze there, not the near-black of the sphere's ground right under the eye
+      if (length(atmoCameraTrue()) - aRadii.x < 2.0 && atmoSphere(cam, rd, aRadii.x).x > 0.0)
+        L = skyViewLuminance(normalize(rd - up * dot(rd, up) + up * 0.01));
+      else L = skyViewLuminance(rd);
       float drown = clamp(1.0 - dot(L, vec3(0.2126, 0.7152, 0.0722)) * 10.0, 0.0, 1.0);
       col = col * atmoTransmittanceTo(atmoCamera(), rd) * drown * drown + L;
       return;
@@ -317,12 +389,12 @@ void atmosphereApply(vec3 rd, float sceneT, vec2 uv, bool useAP, inout vec3 col)
         col = c;
         return;
       }
-      vec3 L = atmoMarch(rd, t, 20.0, tr);
+      vec3 L = atmoMarch(rd, t, 20.0, tr, false);
       col = mix(c, col * tr + L, edge);
       return;
     }
   }
-  vec3 L = atmoMarch(rd, t, 24.0, tr);
+  vec3 L = atmoMarch(rd, t, 24.0, tr, sky);
   col = col * tr + L;
 }
 
