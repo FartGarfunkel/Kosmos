@@ -81,7 +81,7 @@ bool decalsAny() {
 // one decal box (world position, rotation, full size) -> GPU entry
 static bool makeGpu(DecalGpu& g, const FrameCtx& f, dvec3 posW, dquat rotW, vec3 size, const std::string& texture, int frame,
                     int cols, int rows, vec4 color, DecalMode mode, float emissive, double angleFade, const std::string& normalMap = "",
-                    float bump = 0.5f) {
+                    float bump = 0.0f) {
   int tc = 1, tr = 1;
   int layer = vfxTextureLayer(texture, &tc, &tr);
   if (layer < 0) return false;

@@ -6,8 +6,8 @@
 // VELOCITY: the same quads into the TAA's velocity target (render_taa.cpp), where a particle covers its pixel well
 // enough: their own motion (last frame's position from their velocity), so fast sparks and debris do not smear.
 #include "common.glsl"
+#include "lighting.glsl"   // FrameData (motion vectors: last frame's view-projection), the BRDF water_common.glsl uses
 #ifdef VELOCITY
-#include "lighting.glsl"   // FrameData: last frame's view-projection, the ground frame's reprojection
 uniform float uDt;
 #endif
 #include "vfx_particle_common.glsl"

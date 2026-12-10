@@ -1058,7 +1058,7 @@ void particlesDraw(Renderer::Impl& I, FrameCtx& f, VfxView& v) {
   // motion vectors first (TAA): where particles cover their pixels, their own motion into the velocity target
   Shader* velS = vfxShader("vfx_particles", "VELOCITY");
   GLuint velTex = lightingVelocityTex(f);
-  if (f.motion && velTex && velS->prog) {
+  if (g.particleMotion && f.motion && velTex && velS->prog) {
     GLuint& vf = s.velFbo[f.vt];
     if (!vf) glCreateFramebuffers(1, &vf);
     glNamedFramebufferTexture(vf, GL_COLOR_ATTACHMENT0, velTex, 0);
@@ -1106,11 +1106,12 @@ void particlesDraw(Renderer::Impl& I, FrameCtx& f, VfxView& v) {
   draw->set("uInvScreen", 1.0f / vec2(f.vt->size));
   skySetEffectUniforms(*draw, f);   // aerial perspective: far smoke fades into the haze (render_sky.cpp)
   // clouds in front of a particle hide it; the weather's haze and the sea lie over particles as over the scene
-  bool clouds = v.histValid && cloudsActive(f) && v.cloudHist[v.hist];
+  bool media = g.particleMedia;
+  bool clouds = media && v.histValid && cloudsActive(f) && v.cloudHist[v.hist];
   draw->set("uCloudsOn", clouds ? 1 : 0);
-  draw->set("uHaze", cloudsHaze(f));
+  draw->set("uHaze", media ? cloudsHaze(f) : vec4(0));
   draw->set("uHazeSky", 1100.0f);
-  draw->set("uWaterOn", waterParamsBound() ? 1 : 0);
+  draw->set("uWaterOn", media && waterParamsBound() ? 1 : 0);
   glBindTextureUnit(0, g.texArray);
   glBindTextureUnit(1, v.depthCopy);
   glBindTextureUnit(2, s.curves);
@@ -1134,6 +1135,8 @@ ParticleStats particlesStats() {
   st.emitters = s.emitters;
   for (int i = 0; i < s.highSlot; i++) st.slots += s.slots[i].used;
   st.spawnedLastFrame = (int)s.last.emitted;
+  st.collisions = s.last.collisions;   // (counted on the GPU since the pool was reset)
+  st.subMade = s.last.subMade;
   return st;
 }
 
@@ -1154,6 +1157,16 @@ void particlesShutdown() {
 
 // ---- registration ---------------------------------------------------------------------------------------------------
 void particlesRegister() {
+  registerCommand("vfx.opt", "vfx.opt [media|motion 0|1]: particles under clouds/haze/water (media), particle motion vectors for TAA (motion); both off by default", [](auto& a) {
+    auto& g = vfxG();
+    if (a.size() >= 3) {
+      bool on = a[2] == "1" || a[2] == "on" || a[2] == "true";
+      if (a[1] == "media") g.particleMedia = on;
+      else if (a[1] == "motion") g.particleMotion = on;
+      else return json{{"error", "vfx.opt media|motion 0|1"}};
+    }
+    return json{{"media", g.particleMedia}, {"motion", g.particleMotion}};
+  });
   ComponentType t{"ParticleEmitter", "Effects",
                   "GPU particles: shapes, rate/bursts, curves over life, gravity (planets too), wind, turbulence, collisions, flipbooks. "
                   "The Particles panel edits the curves and applies presets.",

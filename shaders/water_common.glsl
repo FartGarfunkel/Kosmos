@@ -184,8 +184,8 @@ float waterWhitecap(float cover, float fresh, vec2 q, vec2 wind, float t) {
   vec2 a = vec2(dot(q, wd), dot(q, vec2(-wd.y, wd.x)));   // along the wind, across it
   float streak = vnoise(vec3(a.x * 0.45, a.y * 3.2, t * 0.08));                       // long downwind streaks
   float lace = vnoise(vec3(q * 6.3, t * 0.35 + 3.0)) * 0.6 + vnoise(vec3(q * 15.0, t * 0.5)) * 0.4;   // bubbles
-  float trail = smoothstep(0.42, 0.72, cover * 1.3 - (1.0 - streak) * 0.45 - (1.0 - lace) * 0.3) * min(cover * 3.0, 1.0) * 0.8;
-  float crest = smoothstep(0.15, 0.5, fresh * 1.6 - (1.0 - lace) * 0.5) * 0.95;
+  float trail = smoothstep(0.45, 0.85, cover * 1.35 - (1.0 - streak) * 0.65 - (1.0 - lace) * 0.45) * min(cover * 3.0, 1.0) * 0.7;
+  float crest = smoothstep(0.3, 0.75, fresh * 1.4 - (1.0 - lace) * 0.85) * 0.85;
   return max(trail, crest);
 }
 // how much the big cascades fold at a flat lattice point / a planet projection's point (0 none .. 1 breaking hard)
@@ -311,7 +311,8 @@ vec3 waterShadeAbove(WaterSurf s, vec3 rd, vec3 under, vec3 refl, vec3 sunRad, v
   float sss = max(s.crest + 1.5, 0.0) * pow(max(dot(sunDir, rd), 0.0), 4.0) * pow(0.5 - 0.5 * dot(sunDir, s.N), 3.0);
   col += waterCol * vec3(0.9, 1.15, 0.85) * sunRad * (sss * 1.2 + 0.06 * NoV * NoV) * (1.0 - F);
   // foam: a rough white layer lit by the sun and the sky
-  vec3 foamCol = vec3(0.86, 0.9, 0.92) * (sunRad * max(dot(s.up, sunDir), 0.0) + skyIrradiance(s.up));
+  vec3 fn = normalize(mix(s.up, s.N, 0.7));   // (foam lies on the wave: lit by its slope, not flat white)
+  vec3 foamCol = vec3(0.86, 0.9, 0.92) * (sunRad * max(dot(fn, sunDir), 0.0) * 0.9 + skyIrradiance(fn));
   return mix(col, foamCol, clamp(s.foam, 0.0, 1.0));
 }
 

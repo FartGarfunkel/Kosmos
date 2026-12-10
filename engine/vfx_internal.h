@@ -64,6 +64,9 @@ struct VfxGlobals {
   double cpuSimMs = 0, cpuOpaqueMs = 0, cpuPostMs = 0, cpuUpdateMs = 0;   // CPU time to submit (smoothed)
   bool enabled = true;          // vfx.enable: every VFX pass on/off (A/B timing)
   bool simulateInEditor = true;
+  // (polish B, not yet verified on screen: off by default; vfx.opt media|motion 1 turns them on)
+  bool particleMedia = false;   // clouds in front, the weather's haze and water lie over particles
+  bool particleMotion = false;  // particles write motion vectors (TAA)
   bool paused = false;
 };
 VfxGlobals& vfxG();
@@ -87,7 +90,7 @@ void particlesSimulate(Renderer::Impl& I, FrameCtx& f, VfxView& v);   // GPU, on
 void particlesReadback();                                     // stats counters, a few frames late
 void particlesDraw(Renderer::Impl& I, FrameCtx& f, VfxView& v);       // per view: sort + draw into hdrTex
 void particlesShutdown();
-struct ParticleStats { int alive = 0, capacity = 0, emitters = 0, slots = 0; int spawnedLastFrame = 0; };
+struct ParticleStats { int alive = 0, capacity = 0, emitters = 0, slots = 0; int spawnedLastFrame = 0; u32 collisions = 0, subMade = 0; };
 ParticleStats particlesStats();
 void particlesClearAll();
 json presetJson(const std::string& name);                     // {"name", "oneShot", "parts": [emitter json...]}

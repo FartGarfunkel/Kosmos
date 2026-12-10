@@ -87,6 +87,8 @@ struct WaterState {
   std::vector<FieldGpu> fields{1};
   PassTimer tFft{"water waves (FFT)"}, tDraw{"water surfaces"};
   int drawnBoxes = 0, drawnRivers = 0, drawnFields = 0;
+  int anchorMoves = 0;            // planet seas: times the near field's lattice was re-anchored (water.info)
+  dvec2 camOnLattice{0};
 };
 WaterState* gW = nullptr;
 WaterState& W() {
@@ -376,6 +378,7 @@ void pickSea(WaterState& w, FrameCtx& f) {
         }
         A.a = a1;
         A.u = glm::normalize(u1 - a1 * glm::dot(u1, a1));
+        w.anchorMoves++;
       }
     }
     dvec3 aL = A.a;
@@ -407,6 +410,7 @@ void pickSea(WaterState& w, FrameCtx& f) {
     }
   }
   u.cam = vec4((float)cq.x, (float)cq.y, cam.nearZ, 0);
+  w.camOnLattice = cq;
   // the near-field mesh: only near the water (from high up the analytic sea is all there is)
   double limit = V.flat ? 2500.0 : std::min(2000.0, V.Rs * 0.5);
   V.mesh = S.enabled && onPlane && std::abs(V.camH) < limit;
@@ -990,7 +994,8 @@ void registerWaterCommands() {
     return json{{"fftMs", w->tFft.ms}, {"surfacesMs", w->tDraw.ms}, {"fftSize", w->size}, {"fftValid", w->fftValid},
                 {"sea", V.pd != nullptr}, {"flat", V.flat}, {"mesh", V.mesh}, {"levels", V.levels}, {"finestCell", V.s0},
                 {"nearHalfExtent", w->u.sea.z}, {"cameraHeight", V.camH}, {"cameraDepth", w->u.wind.w}, {"boxes", w->drawnBoxes},
-                {"rivers", w->drawnRivers}, {"fields", w->drawnFields}};
+                {"rivers", w->drawnRivers}, {"fields", w->drawnFields}, {"anchorMoves", w->anchorMoves},
+                {"cameraOnLattice", {w->camOnLattice.x, w->camOnLattice.y}}};
   });
 }
 

@@ -164,7 +164,7 @@ struct Decal : Component {
   float emissive = 0;            // Emissive mode / glowing edges (HDR)
   std::string normalMap;         // Lit mode: a normal map image (tangent space, +x along the box's x, +y along its -z);
                                  // empty: the texture's own alpha as a height (bump below)
-  float bump = 0.5f;             // Lit mode: how much the surface relief bends the light (0: flat)
+  float bump = 0;                // Lit mode: how much the surface relief bends the light (0: flat; opt-in)
   double angleFade = 1.2;        // radians: surfaces turned further than this from -Y get none
   float fadeIn = 0, lifetime = 0, fadeOut = 1;   // seconds (lifetime 0 = forever)
   int frame = 0;                 // atlas cell for flipbook-style sheets (cols x rows)
