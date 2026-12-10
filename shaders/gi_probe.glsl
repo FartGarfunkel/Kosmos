@@ -124,6 +124,9 @@ void main() {
   // big changes come through faster (lights switched on, a wall dug away)
   float ch = length(newI.rgb - oldI.rgb) / max(max(length(oldI.rgb), length(newI.rgb)), 1e-3);
   if (ch > 0.5) h *= 0.75;
+  // (polishB) small differences are the random rays' noise, not the light changing: they blend in slowly, so a still
+  // scene's indirect light holds still (each update's wobble showed as flicker under the PS1 colour reduction)
+  else if (ch < 0.1 && h > 0.0) h = max(h, 0.985);
   imageStore(uIrrImg, at, mix(newI, oldI, h));
   imageStore(uDepthImg, at, vec4(mix(newD, oldD, h), 0.0, 0.0));
 }
