@@ -63,7 +63,7 @@ struct SeaView {                  // this view's near-field sea
 struct WaterState {
   int size = 0;                   // FFT texels per cascade
   Shader fSpectrum{"water_fft", "SPECTRUM"}, fModulate{"water_fft", "MODULATE"}, fButterfly{"water_fft", "BUTTERFLY"}, fFft{"water_fft", "FFT"},
-      fTranspose{"water_fft", "TRANSPOSE"}, fUnpack{"water_fft", "UNPACK"};
+      fTranspose{"water_fft", "TRANSPOSE"}, fUnpack{"water_fft", "UNPACK"}, fMips{"water_fft", "MIPS"};
   Shader sea{"water_surface"}, box{"water_surface", "BOX"}, river{"water_surface", "RIVER"}, field{"water_surface", "FIELD"};
   bool compiled = false, registered = false;
   GLuint spectrum = 0, disp = 0, dispPrev = 0, norm = 0, fftBuf = 0, butterfly = 0;
@@ -71,6 +71,7 @@ struct WaterState {
   u64 specKey = ~0ull;
   double lastTime = -1e30;
   bool fftValid = false;
+  bool moved = false;             // the waves were updated this frame (else last frame's map = this frame's: no motion)
   GLuint vao = 0, gridIbo[10] = {};
   u32 gridCount[10] = {};
   GLuint ubo = 0;
@@ -89,13 +90,13 @@ WaterState& W() {
 }
 
 std::vector<Shader*> allShaders(WaterState& w) {
-  return {&w.fSpectrum, &w.fModulate, &w.fButterfly, &w.fFft, &w.fTranspose, &w.fUnpack, &w.sea, &w.box, &w.river, &w.field};
+  return {&w.fSpectrum, &w.fModulate, &w.fButterfly, &w.fFft, &w.fTranspose, &w.fUnpack, &w.fMips, &w.sea, &w.box, &w.river, &w.field};
 }
 
 const char* sizeDef(int n) { return n == 128 ? " SIZE128" : n == 512 ? " SIZE512" : ""; }
 
 bool fftReady(WaterState& w) {
-  for (Shader* s : {&w.fSpectrum, &w.fModulate, &w.fButterfly, &w.fFft, &w.fTranspose, &w.fUnpack})
+  for (Shader* s : {&w.fSpectrum, &w.fModulate, &w.fButterfly, &w.fFft, &w.fTranspose, &w.fUnpack, &w.fMips})
     if (!s->prog) return false;
   return true;
 }
@@ -138,12 +139,12 @@ void ensureFft(Renderer::Impl& I, WaterState& w, int n) {
   freeFft(w);
   w.size = n;
   w.mips = (int)std::log2((float)n) + 1;
-  for (Shader* s : {&w.fSpectrum, &w.fModulate, &w.fButterfly, &w.fFft, &w.fTranspose, &w.fUnpack}) {
+  for (Shader* s : {&w.fSpectrum, &w.fModulate, &w.fButterfly, &w.fFft, &w.fTranspose, &w.fUnpack, &w.fMips}) {
     std::string base = s->defs.substr(0, s->defs.find(' '));
     s->defs = base + sizeDef(n);
   }
   std::string log;
-  for (Shader* s : {&w.fSpectrum, &w.fModulate, &w.fButterfly, &w.fFft, &w.fTranspose, &w.fUnpack}) compileShader(*s, log);
+  for (Shader* s : {&w.fSpectrum, &w.fModulate, &w.fButterfly, &w.fFft, &w.fTranspose, &w.fUnpack, &w.fMips}) compileShader(*s, log);
   if (!log.empty()) KERR("%s", log.c_str());
   (void)I;
   w.spectrum = makeArray(GL_RGBA32F, n, 1, false);
@@ -188,7 +189,9 @@ void runFft(Renderer::Impl& I, WaterState& w, const WaveParams& P, double time) 
     w.fftValid = false;
     return;
   }
+  w.moved = false;
   if (w.fftValid && time == w.lastTime && P.key == w.specKey) return;
+  w.moved = true;
   double dt = w.lastTime > -1e29 ? std::clamp(time - w.lastTime, 0.0, 0.25) : 0.0;
   w.lastTime = time;
   w.tFft.begin();
@@ -202,11 +205,8 @@ void runFft(Renderer::Impl& I, WaterState& w, const WaveParams& P, double time) 
     glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
     w.specKey = P.key;
   }
-  // last frame's displacement (motion vectors)
-  for (int l = 0; l < w.mips; l++) {
-    int sz = std::max(1, n >> l);
-    glCopyImageSubData(w.disp, GL_TEXTURE_2D_ARRAY, l, 0, 0, 0, w.dispPrev, GL_TEXTURE_2D_ARRAY, l, 0, 0, 0, sz, sz, WATER_CASCADES);
-  }
+  // last frame's displacement stays for the motion vectors: the two maps take turns
+  std::swap(w.disp, w.dispPrev);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, w.fftBuf);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, w.butterfly);
   {
@@ -239,8 +239,20 @@ void runFft(Renderer::Impl& I, WaterState& w, const WaveParams& P, double time) 
     glDispatchCompute(n / 16, n / 16, WATER_CASCADES);
     glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
   }
-  glGenerateTextureMipmap(w.disp);
-  glGenerateTextureMipmap(w.norm);
+  {   // mips of both maps, all cascades per level
+    Shader& s = w.fMips;
+    glUseProgram(s.prog);
+    glBindTextureUnit(0, w.disp);
+    glBindTextureUnit(1, w.norm);
+    for (int l = 1; l < w.mips; l++) {
+      int sz = std::max(1, n >> l);
+      s.set("uSrcLevel", l - 1);
+      glBindImageTexture(0, w.disp, l, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA16F);
+      glBindImageTexture(1, w.norm, l, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA16F);
+      glDispatchCompute((sz + 7) / 8, (sz + 7) / 8, WATER_CASCADES);
+      glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+    }
+  }
   w.tFft.end();
   w.fftValid = true;
 }
@@ -416,7 +428,7 @@ void bindWaterTextures(WaterState& w, GLuint sceneColor, GLuint sceneDepth) {
   glBindBufferBase(GL_UNIFORM_BUFFER, 8, w.ubo);
   glBindTextureUnit(24, w.disp);
   glBindTextureUnit(25, w.norm);
-  glBindTextureUnit(28, w.dispPrev);
+  glBindTextureUnit(28, w.moved ? w.dispPrev : w.disp);
   if (sceneColor) glBindTextureUnit(26, sceneColor);
   if (sceneDepth) glBindTextureUnit(27, sceneDepth);
 }
@@ -647,7 +659,7 @@ void waterBindPost() {
   glBindBufferBase(GL_UNIFORM_BUFFER, 8, w.ubo);
   glBindTextureUnit(24, w.disp);
   glBindTextureUnit(25, w.norm);
-  glBindTextureUnit(28, w.dispPrev);
+  glBindTextureUnit(28, w.moved ? w.dispPrev : w.disp);
 }
 
 void waterShutdown(Renderer::Impl& I) {

@@ -184,6 +184,29 @@ void main() {
   data[FFT_INDEX(c, s, id.y, id.x)] = tile[lid.x][lid.y];
 }
 
+#elif defined(MIPS)
+// one mip level of both maps from the level above (2 x 2 box), every cascade at once (cheaper than the driver's mipmap
+// generation, which blits layer by layer)
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2DArray uSrcDisp;
+layout(binding = 1) uniform sampler2DArray uSrcNorm;
+layout(rgba16f, binding = 0) uniform writeonly image2DArray uDstDisp;
+layout(rgba16f, binding = 1) uniform writeonly image2DArray uDstNorm;
+uniform int uSrcLevel;
+void main() {
+  ivec3 id = ivec3(gl_GlobalInvocationID);
+  if (any(greaterThanEqual(id.xy, imageSize(uDstDisp).xy))) return;
+  ivec2 s = id.xy * 2;
+  vec4 d = vec4(0.0), n = vec4(0.0);
+  for (int k = 0; k < 4; k++) {
+    ivec3 p = ivec3(s + ivec2(k & 1, k >> 1), id.z);
+    d += texelFetch(uSrcDisp, p, uSrcLevel);
+    n += texelFetch(uSrcNorm, p, uSrcLevel);
+  }
+  imageStore(uDstDisp, id, d * 0.25);
+  imageStore(uDstNorm, id, n * 0.25);
+}
+
 #elif defined(UNPACK)
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 2) in;
 layout(rgba16f, binding = 0) uniform writeonly image2DArray uDisp;
