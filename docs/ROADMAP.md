@@ -30,7 +30,7 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 | Procedural flora and creatures (body plans, gaits, temperaments, deterministic spawning) | S R M | ✅ (true step planning ⬜, creature ragdolls ⬜) |
 | Water: FFT ocean, wave-following buoyancy, pools/rivers, underwater | all | ✅ (river volumes ⬜, water settings panel ⬜) |
 | One physical environment: shared wind field (foliage, particles, cloth, hair, water, clouds, flight, audio), weather simulation (climate, fronts, seasons), snow/wet accumulation, hair/fur spring bones, flowing water + shallow-water sandbox fluid | all | ✅ (ground cover not networked/saved ⬜) |
-| Soft bodies (cloth, rope, volumes); vehicle damage (mesh dents or BeamNG-style node-beam), parts, repair, swapping, fluids | D S F | 🔄 |
+| Soft bodies (cloth, rope, volumes); vehicle damage (mesh dents or BeamNG-style node-beam), parts, repair, swapping, fluids | D S F | ✅ (see Known gaps H) |
 | Destruction (blocks fall as bodies) | F S | ✅ grids (terrain islands ⬜, structural stress ⬜) |
 | Micro-voxels (2.5 cm) at scale: chunked grids, ray-marched bricks, sharp (dual contouring) meshing, .vox import | S F | ✅ (edit operations over the network ⬜) |
 | Navigation (navmesh, crowds) | R M S | ✅ flat worlds, 🔶 planets (long trips) |
@@ -218,3 +218,11 @@ Collected from every agent's report. Tick when fixed AND verified. Groups match 
       (DokuQuest's generator as the first preset)
 - [ ] Digging reaches the planet's centre (no fixed 120 m floor), with the octree/LOD and colliders keeping up
 - [ ] More than one galaxy (a seed per galaxy), and asteroid belts/rings as places
+
+**H. Soft bodies and vehicle damage** (`softbody*`, `physics_softbody.cpp`, `vehicle_damage*`, `vehicle_parts.cpp`, `vehicle_nodebeam.cpp`, `vehicle_editor.cpp`)
+- [ ] A 60 km/h head-on `vehicle.crash` in the sandbox left rear wheels, rear suspension, trunk and doors at 0% (the agent's own test damaged only the front): find the extra hits and fix
+- [ ] A client removing/installing a part over the network (was blocked by the kit-player join bug, fixed on main)
+- [ ] The Vehicle panel opened and checked; a held part used up on the server for network clients
+- [ ] Crates slide off the rope bridge deck in `softbody.demo`
+- [ ] glTF car bodies tested with a real model; dents on a dedicated server for glTF bodies
+- [ ] Free soft bodies (jelly) synced over the network; sharper crumples in node-beam mode

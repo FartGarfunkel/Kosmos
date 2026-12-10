@@ -566,6 +566,18 @@ Update this file when a design decision changes.
 - Water that moves: spline rivers (`Spline.flowSpeed`), waterfalls with spray, a 128² shallow-water sim (pour, pools,
   fills pits, rain) drawn through `waterFieldSet`.
 
+## 9ac. Soft bodies and vehicle damage (merged 2026-12-10)
+- SoftBody component (Jolt soft bodies): cloth, flag, rope, rope bridge, jelly, rubber cube, glTF mesh; pinned
+  vertices, attach to entities (optionally two-way), breaking beams, wind drag and lift per face from `env::`.
+- Vehicle damage, two levels:
+  - mesh dents (default): an impact pushes the body in by energy, zone stiffness and the other body's footprint
+    (wall vs pole); panels behind buckle; dents saved (~6 KB) and sent to late joiners;
+  - node-beam: a lattice (~180 nodes, ~1,450 beams) around the rigid chassis that bends and breaks (~0.1 ms/step).
+- Parts: 28 slots (engine, gearbox, radiator, battery, tank, wheels, suspension, panels, lights, windows, seats) with
+  effects (power, stalls, overheating, pulling, grip, lost wheels, dark lights) and fluids. Repair and swapping use
+  the kits' hold-to-interact; the item in hand picks the job; torn-off panels become loose bodies.
+- `"vehicleDamage": false` in project.json turns it off.
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular

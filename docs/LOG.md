@@ -21,6 +21,12 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-10 (6): soft bodies and vehicle damage merged; agents paused for budget
+- Merged soft bodies and vehicle damage (§9ac).
+- Fixed: a segfault in `vehicleTelemetry` when the ground under a car was edited (a stale wheel contact triangle).
+- Polish A-D paused with WIP commits (owner's weekly usage at 82%). Lower-effort helpers (Opus 5.5 medium/high)
+  are now allowed, with the lead reviewing their work.
+
 ## 2026-12-10 (5): the physical environment merged
 - Merged the environment (§9ab): the wind field, weather simulation, snow/ice/wet ground and grip, SpringBones, rivers,
   waterfalls and a shallow-water fluid.
