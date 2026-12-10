@@ -589,18 +589,15 @@ bool ragdollPose(AnimInstance& in, Animator& an, const Model&, Entity& e, const 
   }
   rt.lastXf = xf;
   if (full) return true;
-  // powered / partial / hit: the physics' local pose where it simulates, blended over the animation by w; IK and the
+  // powered / partial / hit: the physics' local turns where it simulates, blended over the animation by w; IK and the
   // pose layers then run on top (return false)
   float w = std::clamp(rt.w, 0.0f, 1.0f);
   for (int nd : sk.order) {
     if (nd >= (int)rt.simNode.size() || !rt.simNode[nd]) continue;
     int par = sk.parent[nd];
-    mat4 L = par >= 0 ? glm::inverse(G[par]) * G[nd] : G[nd];
-    vec3 t = vec3(L[3]);
-    quat r = rotOf(L);
+    quat r = rotOf(par >= 0 ? glm::inverse(G[par]) * G[nd] : G[nd]);   // (turns only: the animation keeps the body where it is)
     if (glm::dot(r, p.r[nd]) < 0) r = -r;
     p.r[nd] = glm::normalize(glm::slerp(p.r[nd], r, w));
-    if (par < 0 || rt.partOf[nd] == 0) p.t[nd] = glm::mix(p.t[nd], t, w);   // (joints keep their lengths below the root)
   }
   return false;
 }
