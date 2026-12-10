@@ -442,7 +442,10 @@ void exitVehicle(Scene& sc, Entity& car, Script& s, dvec3* where) {
     ps->props["pitch"] = -0.15;
   }
   if (local >= 0) cameraReset(local);
-  if (net::role() == NetRole::Client) net::rpc(0, "vehicle.exit", json{{"car", car.id}, {"pos", {out.x, out.y, out.z}}});
+  if (net::role() == NetRole::Client) {
+    net::rpc(0, "vehicle.exit", json{{"car", car.id}, {"pos", {out.x, out.y, out.z}}});
+    net::giveBack(car.id);
+  }
   KLOG("%s got out of %s", pe->name.c_str(), car.name.c_str());
 }
 

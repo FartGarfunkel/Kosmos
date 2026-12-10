@@ -495,7 +495,9 @@ void readPredAcks(Reader& r) {
     if (!s || !m) continue;
     if (reparent) sc().setParent(id, parent, false);
     dvec3 before = P.render;
-    Character* ch = engine().character(id, true);
+    // (a vehicle's body moves it: no capsule of its own, which would sit inside the body and, left behind when the car
+    // is handed back, go on moving the entity by itself)
+    Character* ch = engine().character(id, !physicsMover(*m));
     if (ch) {
       ch->manual = true;
       ch->setState(h.cs);   // (as it was after the acked command: stance, coyote and jump-buffer timers, swimming)

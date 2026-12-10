@@ -27,6 +27,17 @@ bool ownsHere(const Entity& e) {
   auto* n = e.get<NetObject>();
   return !n || n->owner == S().me;
 }
+void giveBack(u32 id) {
+  State& st = S();
+  Entity* e = sc().get(id);
+  auto* n = e ? e->get<NetObject>() : nullptr;
+  if (st.role != NetRole::Client || !n || n->owner != st.me) return;
+  n->owner = 0;
+  Rep& rep = st.reps[id];
+  rep.interp.reset();
+  rep.interpParent = e->parent;
+  rebase(*e, rep);
+}
 static bool inRange(u32 id, u32 peer) { return peer == 0 ? id < (1u << ID_SHIFT) : (id >> ID_SHIFT) == peer; }
 static Terrain* terrainOf(u32 id) {
   Entity* e = sc().get(id);
