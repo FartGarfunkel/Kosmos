@@ -230,6 +230,8 @@ void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   u.clusterDims = ivec4(CL_X, CL_Y, CL_Z, f.dirLights);
   u.misc = ivec4(rs.debugView, rs.shadowRes, (int)S.lights.size(), 0);
   u.screen = vec4(f.vt->size, 1.0f / vec2(f.vt->size));
+  // (polishC: orthographic views (2D) cut depth linearly over +-orthoDepth and size clusters by the view, not the FOV)
+  if (cam.ortho) u.clusterParams.x = -cam.orthoDepth, u.clusterParams.y = 2.0f * cam.orthoDepth, u.misc.w = 1;
 
   // cluster culling on the GPU: one invocation per cluster tests every point/spot light
   if (I.cluster.prog) {
@@ -239,7 +241,7 @@ void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     glUseProgram(C.prog);
     float th = std::tan(cam.fovY * 0.5f);
     C.set("uView", f.V);
-    C.set("uTan", vec2(th * f.aspect, th));
+    C.set("uTan", cam.ortho ? vec2(cam.orthoHeight * 0.5f * f.aspect, cam.orthoHeight * 0.5f) : vec2(th * f.aspect, th));   // (ortho: half extents)
     C.set("uFirst", f.dirLights);
     C.set("uCount", (int)S.lights.size());
     C.set("uMaxPer", CL_MAX_PER);

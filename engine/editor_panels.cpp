@@ -10,6 +10,7 @@
 
 #include "editor_internal.h"
 #include "graphics.h"
+#include "twod.h"
 
 namespace kosmos {
 
@@ -647,8 +648,14 @@ void panelStats() {
     ImGui::Text("draws %d  |  %.2fM tris  |  chunks %d (culled %d)", rs.drawCalls, rs.triangles / 1e6, rs.chunksDrawn, rs.chunksCulled);
     ImGui::Text("GPU meshes %s  |  jobs queued %d", fmtBytes((double)renderer().meshBytes()).c_str(), jobs().queued());
     ImGui::Text("physics bodies %d (active %d)", physics().bodyCount(), physics().activeCount());
-    double alt = altitudeOf(en.editorCam.pos);
-    ImGui::Text("camera altitude %s  |  speed x%.2f", fmtDistance(alt).c_str(), E.camSpeedMul);
+    if (editor2DMode()) {   // 2D: no ground below the camera; where the view is and how much of the world it shows
+      const Camera& c = en.editorCam;
+      ImGui::Text("2D view at (%.2f, %.2f)  |  %s high", c.pos.x, c.pos.y, fmtDistance(c.orthoHeight).c_str());
+    } else if (double alt = altitudeOf(en.editorCam.pos); alt < 1e200) {
+      ImGui::Text("camera altitude %s  |  speed x%.2f", fmtDistance(alt).c_str(), E.camSpeedMul);
+    } else {   // no planet or flat land in the scene: nothing to measure from
+      ImGui::Text("camera at (%.1f, %.1f, %.1f)  |  speed x%.2f", en.editorCam.pos.x, en.editorCam.pos.y, en.editorCam.pos.z, E.camSpeedMul);
+    }
     ImGui::Separator();
     ImGui::Text("Game module: %s", en.gameModuleStatus.c_str());
     if (ImGui::Button("Reload game module")) en.reloadGameModule();

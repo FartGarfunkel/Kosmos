@@ -106,6 +106,8 @@ struct JointDesc {
   float motorTarget = 0;             // velocity (rad/s or m/s) or position (rad or m)
   float motorMaxForce = 10000;       // N (slider) or N m (hinge)
   float breakForce = 0, breakTorque = 0;   // N, N m; 0 = unbreakable
+  float zero = 0;                    // (polishC) hinge: the angle the bodies' pose now reads (rad); angles, limits and
+                                     // position targets count from the pose at 0 (default: the pose now is 0)
   u64 user = 0;
 };
 

@@ -166,6 +166,16 @@ target_compile_definitions(luau PUBLIC LUA_VECTOR_DOUBLE=1)
 if(NOT MSVC)
   target_compile_options(luau PRIVATE -w -fno-math-errno)
 endif()
+# Luau.Analysis + Luau.Config (the same release, 0.749): type checking scripts against the engine's API definitions
+# (engine/script_types.cpp). Optimised in every build type (the checker is large and only ever debugged upstream).
+file(GLOB LUAU_ANALYSIS_SRC luau/Analysis/src/*.cpp luau/Config/src/*.cpp)
+add_library(luau_analysis STATIC ${LUAU_ANALYSIS_SRC})
+target_compile_features(luau_analysis PUBLIC cxx_std_17)
+target_include_directories(luau_analysis PUBLIC luau/Analysis/include luau/Config/include)
+target_link_libraries(luau_analysis PUBLIC luau)
+if(NOT MSVC)
+  target_compile_options(luau_analysis PRIVATE -w -O2 -g0)
+endif()
 
 # BehaviorTree.CPP 4.11.1 (MIT): behaviour trees for AI brains (engine/kit_ai.cpp). Library only: no Groot2/ZeroMQ
 # publisher, SQLite, flatbuffers or minitrace loggers. Uses Kosmos's nlohmann json (BTCPP_SYSTEM_JSON); tinyxml2 (zlib)

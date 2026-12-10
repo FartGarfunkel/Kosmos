@@ -365,6 +365,58 @@ bool isDefault(const std::string& id) {
   const json* s = find(id);
   return !s || get(id) == presetDefault(*s);
 }
+
+// ---- split-screen players' own values (settings "localPlayers"/"<n>"/<key>) ------------------------------------------
+bool perPlayer(const std::string& id) {
+  const json* s = find(id);
+  return s && s->value("player", false);
+}
+static std::string playerKey(const json& s, int player) { return "localPlayers." + std::to_string(player + 1) + "." + keyOf(s); }
+json get(const std::string& id, int player) {
+  if (player <= 0 || !perPlayer(id)) return get(id);
+  const json* s = find(id);
+  json* p = settingsPath(playerKey(*s, player), false);
+  json def = s->value("default", json());   // (their own default, not player 1's choice)
+  json out;
+  return p && !p->is_null() && validate(*s, *p, out) ? out : def;
+}
+bool set(const std::string& id, const json& value, int player) {
+  if (player <= 0) return set(id, value);
+  if (!perPlayer(id)) return false;
+  const json* s = find(id);
+  json v;
+  if (!validate(*s, value, v)) return false;
+  if (json* p = settingsPath(playerKey(*s, player), true)) *p = v;
+  O().dirty = true;
+  O().saveAt = nowSeconds() + 0.6;
+  if (id.rfind("input.", 0) == 0) engine().input.loadConfig();
+  refreshScreens();
+  return true;
+}
+void reset(const std::string& id, int player) {
+  if (player <= 0) return reset(id);
+  if (id == "all" || id == "*") {
+    for (auto& s : schema()["settings"])
+      if (s.value("player", false)) eraseSettingsPath(playerKey(s, player));
+    for (auto& a : actions().names())
+      if (actions().mode(a, player) != actions().info(a).mode) actions().setMode(a, "", player);
+    O().dirty = true;
+    O().saveAt = nowSeconds();
+    engine().input.loadConfig();
+    refreshScreens();
+    return;
+  }
+  if (!perPlayer(id)) return;
+  eraseSettingsPath(playerKey(*find(id), player));
+  O().dirty = true;
+  O().saveAt = nowSeconds() + 0.6;
+  if (id.rfind("input.", 0) == 0) engine().input.loadConfig();
+  refreshScreens();
+}
+bool isDefault(const std::string& id, int player) {
+  if (player <= 0 || !perPlayer(id)) return isDefault(id);
+  return get(id, player) == find(id)->value("default", json());
+}
 void reset(const std::string& id) {
   if (id == "all" || id == "*") {
     for (auto& s : schema()["settings"]) {
@@ -463,9 +515,12 @@ static std::string safeKey(const std::string& s) {
   return o;
 }
 static std::string actionLabel(const std::string& a) {
+  // the language's "action.<name>", unless the game gave the action a label of its own (not the engine's English one)
   std::string k = "action." + a, t = ui::tr(k);
-  if (t != k) return t;
   const ActionInfo& i = actions().info(a);
+  auto en = S().fallback.find(k);
+  bool ownLabel = !i.label.empty() && (en == S().fallback.end() || en->second != i.label);
+  if (t != k && !ownLabel) return t;
   if (!i.label.empty()) return ui::tr(i.label);
   std::string o = a;
   std::replace(o.begin(), o.end(), '_', ' ');
@@ -513,13 +568,13 @@ static std::string fmtValue(const json& s, const json& v) {
 static json bindRow(const std::string& a, int player) {
   PadStyle st = engine().input.padStyle(player < (int)engine().players.size() ? engine().players[player].pad : -1);
   std::string kb, pad, kbClash, padClash, kbRml, padRml;
-  for (auto& b : actions().bound(a)) {
+  for (auto& b : actions().bound(a, player)) {
     std::string l = bindingLabel(b, st);
     std::string& dst = isPadBind(b) ? pad : kb;
     dst += (dst.empty() ? "" : " / ") + l;
     std::string& rml = isPadBind(b) ? padRml : kbRml;
     rml += (rml.empty() ? "" : " ") + bindRml(b, st);
-    auto cl = actions().clashes(a, b);
+    auto cl = actions().clashes(a, b, player);
     std::string& cd = isPadBind(b) ? padClash : kbClash;
     for (auto& c : cl) cd += (cd.empty() ? "" : ", ") + actionLabel(c);
   }
@@ -528,7 +583,7 @@ static json bindRow(const std::string& a, int player) {
             {"kb", listening && !g_cap.pad ? "…" : kb.empty() ? "—" : kb}, {"pad", listening && g_cap.pad ? "…" : pad.empty() ? "—" : pad},
             {"kbRml", listening && !g_cap.pad ? "<span class=\"listen\">…</span>" : kbRml.empty() ? "<span class=\"none\">—</span>" : kbRml},
             {"padRml", listening && g_cap.pad ? "<span class=\"listen\">…</span>" : padRml.empty() ? "<span class=\"none\">—</span>" : padRml},
-            {"kbClash", !kbClash.empty()}, {"padClash", !padClash.empty()}, {"isdef", !actions().customised(a)},
+            {"kbClash", !kbClash.empty()}, {"padClash", !padClash.empty()}, {"isdef", !actions().customised(a, player)},
             {"listenKb", listening && !g_cap.pad}, {"listenPad", listening && g_cap.pad}, {"value", ""}, {"pct", 0}};
   std::string tip = ui::tr("opt.bind_tip");
   if (!kbClash.empty()) tip = ui::tr("opt.clash", json{{"what", kb}, {"with", kbClash}});
@@ -537,8 +592,18 @@ static json bindRow(const std::string& a, int player) {
   return r;
 }
 
+// what split-screen players 2-4 see: their own settings, their pad's bindings and modes, pad tools (shared ones are
+// player 1's: graphics, sound, language, mouse, network)
+static bool rowForPlayer(const json& s, int player) {
+  if (player <= 0) return true;
+  std::string t = s.value("type", ""), run = s.value("run", "");
+  if (t == "bindings" || t == "modes") return true;
+  if (t == "command") return run == "calibrate" || run == "padsetup" || run == "resetbinds" || run == "resetall";
+  return s.value("player", false);
+}
 static void addSettingRows(const json& s, int player, json& rows, const std::string& search, bool& any) {
   std::string t = s.value("type", ""), id = s.value("id", "");
+  if (!rowForPlayer(s, player)) return;
   auto match = [&](const std::string& text) {
     if (search.empty()) return true;
     std::string a = text, b = search;
@@ -557,7 +622,13 @@ static void addSettingRows(const json& s, int player, json& rows, const std::str
         const ActionInfo& i = actions().info(a);
         if (!i.rebind || i.category != cat) continue;
         if (!match(actionLabel(a)) && !match(a)) continue;
-        if (!head && search.empty()) rows.push_back({{"type", "header"}, {"label", ui::tr(cat)}, {"key", safeKey("h_" + cat)}});
+        if (!head && search.empty()) {   // the category's name: lang "category.<name lower case>", else as input.json says
+          std::string ck = "category." + cat;
+          std::transform(ck.begin(), ck.end(), ck.begin(), ::tolower);
+          std::replace(ck.begin(), ck.end(), ' ', '_');
+          std::string ct = ui::tr(ck);
+          rows.push_back({{"type", "header"}, {"label", ct != ck ? ct : ui::tr(cat)}, {"key", safeKey("h_" + cat)}});
+        }
         head = true;
         rows.push_back(bindRow(a, player));
         any = true;
@@ -571,17 +642,17 @@ static void addSettingRows(const json& s, int player, json& rows, const std::str
       if (!i.toggleable) continue;
       std::string label = ui::tr("opt.toggle_of", json{{"action", actionLabel(a)}});
       if (!match(label)) continue;
-      bool tog = actions().mode(a) == "toggle";
+      bool tog = actions().mode(a, player) == "toggle";
       rows.push_back({{"type", "bool"}, {"id", "mode:" + a}, {"key", safeKey("mode_" + a)}, {"label", label}, {"value", ui::tr(tog ? "ui.on" : "ui.off")},
-                      {"pct", 0}, {"isdef", actions().mode(a) == i.mode}, {"tip", ui::tr("opt.modes_tip")}});
+                      {"pct", 0}, {"isdef", actions().mode(a, player) == i.mode}, {"tip", ui::tr("opt.modes_tip")}});
       any = true;
     }
     return;
   }
   std::string label = trS(s.value("label", json(id))), tip = trS(s.value("tip", json("")));
   if (!match(label) && !match(tip) && !match(id)) return;
-  json v = options::get(id);
-  json r = {{"type", t}, {"id", id}, {"key", safeKey(id)}, {"label", label}, {"tip", tip}, {"value", fmtValue(s, v)}, {"isdef", options::isDefault(id)}, {"pct", 0}};
+  json v = options::get(id, player);
+  json r = {{"type", t}, {"id", id}, {"key", safeKey(id)}, {"label", label}, {"tip", tip}, {"value", fmtValue(s, v)}, {"isdef", options::isDefault(id, player)}, {"pct", 0}};
   if (t == "command") r["isdef"] = true;
   if (t == "range" && v.is_number()) {
     double lo = s.value("min", 0.0), hi = s.value("max", 1.0);
@@ -597,8 +668,21 @@ static void addSettingRows(const json& s, int player, json& rows, const std::str
 static json buildModel(int player) {
   Screen& sc = g_scr[std::clamp(player, 0, 7)];
   const json& sch = options::schema();
+  auto pageShown = [&](const std::string& pid) {   // (players 2-4: only pages with something of theirs)
+    for (auto& s : sch["settings"])
+      if (s.value("page", "") == pid && rowForPlayer(s, player)) return true;
+    return false;
+  };
+  if (!pageShown(sc.page))
+    for (auto& p : sch["pages"])
+      if (pageShown(p.value("id", ""))) {
+        sc.page = p.value("id", "");
+        break;
+      }
   json pages = json::array();
-  for (auto& p : sch["pages"]) pages.push_back({{"id", p.value("id", "")}, {"label", trS(p.value("label", p.value("id", json(""))))}, {"current", p.value("id", "") == sc.page && sc.search.empty()}});
+  for (auto& p : sch["pages"])
+    if (pageShown(p.value("id", "")))
+      pages.push_back({{"id", p.value("id", "")}, {"label", trS(p.value("label", p.value("id", json(""))))}, {"current", p.value("id", "") == sc.page && sc.search.empty()}});
   json rows = json::array();
   if (!sc.search.empty()) {
     for (auto& p : sch["pages"]) {
@@ -621,6 +705,15 @@ static json buildModel(int player) {
       addSettingRows(s, player, rows, "", any);
     }
   }
+  {   // a heading with nothing under it (split-screen players see only their own settings) goes
+    json kept = json::array();
+    for (size_t i = 0; i < rows.size(); i++) {
+      bool head = rows[i].value("type", "") == "header";
+      bool next = i + 1 < rows.size() && rows[i + 1].value("type", "") != "header";
+      if (!head || next) kept.push_back(rows[i]);
+    }
+    rows = kept;
+  }
   for (auto& r : rows)   // every row has every field (bindings read them)
     for (const char* f : {"value", "tip", "kb", "pad", "id", "kbRml", "padRml"})
       if (!r.contains(f)) r[f] = "";
@@ -633,7 +726,7 @@ static json buildModel(int player) {
   if (g_cap.on && g_cap.player == player)
     capText = ui::tr(g_cap.pad ? "opt.press_button" : "opt.press_key", json{{"action", actionLabel(g_cap.action)}});
   json m = {{"pages", pages}, {"page", sc.page}, {"search", sc.search}, {"rows", rows}, {"capturing", g_cap.on && g_cap.player == player},
-            {"capText", capText}, {"empty", rows.empty()}};
+            {"capText", capText}, {"empty", rows.empty()}, {"who", player > 0 ? ui::tr("opt.player_n", json{{"n", player + 1}}) : std::string()}};
   json prevTip = ui::getVar("opt.tip", player);
   m["tip"] = prevTip.is_string() ? prevTip : json("");
   return m;
@@ -650,21 +743,22 @@ static void refreshScreens() {
 static const json* rowSetting(const std::string& id) { return options::find(id); }
 
 static void step(int player, const std::string& id, int dir) {   // left/right on a row
+  uiSound("change");
   if (id.rfind("mode:", 0) == 0) {
     std::string a = id.substr(5);
-    actions().setMode(a, actions().mode(a) == "toggle" ? "" : "toggle");
+    actions().setMode(a, actions().mode(a, player) == "toggle" ? "" : "toggle", player);
     refreshScreen(player);
     return;
   }
   const json* s = rowSetting(id);
   if (!s) return;
   std::string t = s->value("type", "");
-  json v = options::get(id);
-  if (t == "bool") options::set(id, !(v.is_boolean() && v.get<bool>()));
+  json v = options::get(id, player);
+  if (t == "bool") options::set(id, !(v.is_boolean() && v.get<bool>()), player);
   else if (t == "range") {
     double st = s->value("step", 0.0);
     if (st <= 0) st = (s->value("max", 1.0) - s->value("min", 0.0)) / 20;
-    options::set(id, (v.is_number() ? v.get<double>() : 0) + st * dir);
+    options::set(id, (v.is_number() ? v.get<double>() : 0) + st * dir, player);
   } else if (t == "choice") {
     std::vector<json> vals;
     if (s->value("choices", json()) == "languages")
@@ -678,7 +772,7 @@ static void step(int player, const std::string& id, int dir) {   // left/right o
     int n = (int)vals.size();
     if (id == "graphics.preset" && dir > 0 && vals[(cur + 1) % n] == "custom") cur = (cur + 1) % n;   // Custom: by changing one
     if (id == "graphics.preset" && dir < 0 && vals[(cur - 1 + n) % n] == "custom") cur = (cur - 1 + n) % n;
-    options::set(id, vals[(cur + dir + n) % n]);
+    options::set(id, vals[(cur + dir + n) % n], player);
   }
 }
 
@@ -705,8 +799,8 @@ static void runCommandRow(int player, const std::string& id) {
       return;
     }
     sc.confirm.clear();
-    if (run == "resetall") options::reset("all");
-    else actions().resetBindings();
+    if (run == "resetall") options::reset("all", player);
+    else actions().resetBindings("", player);
     refreshScreen(player);
     return;
   }
@@ -731,9 +825,9 @@ static void activate(int player, const std::string& id, Rml::Element* row) {
 }
 
 static void resetRow(int player, const std::string& id) {
-  if (id.rfind("bind:", 0) == 0) actions().resetBindings(id.substr(5));
-  else if (id.rfind("mode:", 0) == 0) actions().setMode(id.substr(5), "");
-  else if (const json* s = rowSetting(id); s && s->value("type", "") != "command") options::reset(id);
+  if (id.rfind("bind:", 0) == 0) actions().resetBindings(id.substr(5), player);
+  else if (id.rfind("mode:", 0) == 0) actions().setMode(id.substr(5), "", player);
+  else if (const json* s = rowSetting(id); s && s->value("type", "") != "command") options::reset(id, player);
   refreshScreen(player);
 }
 
@@ -745,7 +839,17 @@ static void setPage(int player, int dir, const std::string& to = "") {
   for (int i = 0; i < (int)pages.size(); i++)
     if (pages[i].value("id", "") == sc.page) cur = i;
   int n = (int)pages.size();
-  sc.page = to.empty() ? pages[(cur + dir + n) % n].value("id", sc.page) : to;
+  if (to.empty() && dir != 0)
+    for (int k = 1; k <= n; k++) {   // the next page this player has rows on
+      const json& pg = pages[((cur + dir * k) % n + n) % n];
+      bool shown = false;
+      for (auto& s : options::schema()["settings"]) shown |= s.value("page", "") == pg.value("id", "") && rowForPlayer(s, player);
+      if (shown) {
+        sc.page = pg.value("id", sc.page);
+        break;
+      }
+    }
+  else sc.page = to.empty() ? pages[(cur + dir + n) % n].value("id", sc.page) : to;
   sc.search.clear();
   sc.focusFrames = 2;
   sc.focusId = "tab_" + sc.page;
@@ -877,12 +981,14 @@ std::string bindCaptureAction(bool* pad) {
 
 static void finishBind(const std::string& bind, bool clear) {
   std::vector<std::string> keep;
-  for (auto& b : actions().bound(g_cap.action))
+  int pl = g_cap.editor ? 0 : g_cap.player;   // (split-screen players rebind their own pad)
+  for (auto& b : actions().bound(g_cap.action, pl))
     if (isPadBind(b) != g_cap.pad) keep.push_back(b);   // the other device's bindings stay
   if (!clear) keep.push_back(bind);
-  actions().rebind(g_cap.action, keep);
-  KLOG("options: %s -> %s", g_cap.action.c_str(), clear ? "(cleared)" : bind.c_str());
-  auto cl = clear ? std::vector<std::string>() : actions().clashes(g_cap.action, bind);
+  actions().rebind(g_cap.action, keep, pl);
+  KLOG("options: %s -> %s%s", g_cap.action.c_str(), clear ? "(cleared)" : bind.c_str(), pl ? strf(" (player %d)", pl + 1).c_str() : "");
+  auto cl = clear ? std::vector<std::string>() : actions().clashes(g_cap.action, bind, pl);
+  uiSound(cl.empty() ? "confirm" : "deny");
   if (!cl.empty()) ui::notify(ui::tr("opt.clash", json{{"what", bindingLabel(bind, engine().input.padStyle())}, {"with", actionLabel(cl[0])}}), 3, g_cap.player);
   endCapture();
 }
@@ -1147,7 +1253,7 @@ static void calibFrame(double dt) {
   }
   m["pad"] = p.name;
   m["lx"] = 50 + raw.x * 50, m["ly"] = 50 + raw.y * 50, m["rx"] = 50 + raw.z * 50, m["ry"] = 50 + raw.w * 50;
-  m["dz"] = (int)std::lround(in.cfg.stickDeadzone * 100);
+  m["dz"] = (int)std::lround(in.cfgOf(g_cal.pad).stickDeadzone * 100);
   m["text"] = g_cal.phase == 0 ? ui::tr("cal.letgo") : g_cal.phase == 1 ? ui::tr("cal.sampling")
                                                                          : ui::tr("cal.done", json{{"off", strf("%.3f", g_cal.maxDev)}});
   ui::setVar("calib", m, g_cal.player);
@@ -1158,6 +1264,10 @@ void optionsFrame() {
   OptState& o = O();
   Engine& en = engine();
   double now = nowSeconds();
+  // which local player each pad belongs to: its stick, button and rumble settings and its bindings follow them
+  for (int& w : en.input.padOwner) w = 0;
+  for (auto& lp : en.players)
+    if (lp.pad >= 0 && lp.pad < 16) en.input.padOwner[lp.pad] = lp.index;
   if (!o.applied) {   // the first frame: the mode is known, the window is open
     o.applied = true;
     options::schema();
@@ -1218,19 +1328,27 @@ static void registerOptionCommands() {
     }
     return out;
   });
-  registerCommand("options.get", "options.get <id>: a player setting", [](auto& a) {
-    if (a.size() < 2) return fail("options.get <id>");
-    return json{{a[1], options::get(a[1])}, {"default", options::isDefault(a[1])}};
+  registerCommand("options.get", "options.get <id> [player]: a player setting (player 1-3: a split-screen player's own)", [](auto& a) {
+    if (a.size() < 2) return fail("options.get <id> [player]");
+    int p = a.size() > 2 ? std::stoi(a[2]) : 0;
+    json r{{a[1], options::get(a[1], p)}, {"default", options::isDefault(a[1], p)}};
+    if (p > 0) r["perPlayer"] = options::perPlayer(a[1]);   // (only when asked: callers read the first non-default key)
+    return r;
   });
-  registerCommand("options.set", "options.set <id> <json>: change a player setting (applies live, saved)", [](auto& a) {
-    if (a.size() < 3) return fail("options.set <id> <json>");
+  registerCommand("options.set", "options.set <id> <json> [player]: change a player setting (applies live, saved; player 1-3: split-screen "
+                                 "players' own settings)",
+                  [](auto& a) {
+    if (a.size() < 3) return fail("options.set <id> <json> [player]");
+    int p = a.size() > 3 ? std::stoi(a[3]) : 0;
     json v = json::parse(a[2], nullptr, false);
-    if (!options::set(a[1], v.is_discarded() ? json(a[2]) : v)) return fail("unknown setting or invalid value (options.list)");
-    return json{{a[1], options::get(a[1])}, {"_deferFrames", 2}};
+    if (!options::set(a[1], v.is_discarded() ? json(a[2]) : v, p))
+      return fail(p > 0 && options::find(a[1]) && !options::perPlayer(a[1]) ? "a shared setting: player 1 changes it" : "unknown setting or invalid value (options.list)");
+    return json{{a[1], options::get(a[1], p)}, {"player", p}, {"_deferFrames", 2}};
   });
-  registerCommand("options.reset", "options.reset <id|all>: back to the default", [](auto& a) {
-    options::reset(a.size() > 1 ? a[1] : "all");
-    return json{{"reset", a.size() > 1 ? a[1] : "all"}, {"_deferFrames", 2}};
+  registerCommand("options.reset", "options.reset <id|all> [player]: back to the default", [](auto& a) {
+    int p = a.size() > 2 ? std::stoi(a[2]) : 0;
+    options::reset(a.size() > 1 ? a[1] : "all", p);
+    return json{{"reset", a.size() > 1 ? a[1] : "all"}, {"player", p}, {"_deferFrames", 2}};
   });
   registerCommand("options.open", "options.open [page] [player]: the Options screen", [](auto& a) {
     int p = a.size() > 2 ? std::stoi(a[2]) : 0;
@@ -1238,9 +1356,10 @@ static void registerOptionCommands() {
     int h = ui::open("ui/shell/options.rml", p);
     return h ? json{{"opened", "ui/shell/options.rml"}, {"_deferFrames", 3}} : fail("could not open the options screen (is the game playing?)");
   });
-  registerCommand("input.bind", "input.bind <action> <binding,...>|reset: the player's own bindings (saved in settings)", [](auto& a) {
-    if (a.size() < 3) return fail("input.bind <action> key:X,pad:A | reset");
-    if (a[2] == "reset") actions().resetBindings(a[1] == "all" ? "" : a[1]);
+  registerCommand("input.bind", "input.bind <action> <binding,...>|reset [player]: the player's own bindings (saved in settings)", [](auto& a) {
+    if (a.size() < 3) return fail("input.bind <action> key:X,pad:A | reset [player]");
+    int pl = a.size() > 3 ? std::stoi(a[3]) : 0;
+    if (a[2] == "reset") actions().resetBindings(a[1] == "all" ? "" : a[1], pl);
     else {
       std::vector<std::string> list;
       for (size_t p = 0; p <= a[2].size();) {
@@ -1250,18 +1369,19 @@ static void registerOptionCommands() {
         if (e == std::string::npos) break;
         p = e + 1;
       }
-      actions().rebind(a[1], list);
+      actions().rebind(a[1], list, pl);
     }
     json cl = json::object();
-    for (auto& b : actions().bound(a[1])) cl[b] = actions().clashes(a[1], b);
+    for (auto& b : actions().bound(a[1], pl)) cl[b] = actions().clashes(a[1], b, pl);
     refreshScreens();
-    return json{{"action", a[1]}, {"bound", actions().bound(a[1])}, {"clashes", cl}};
+    return json{{"action", a[1]}, {"player", pl}, {"bound", actions().bound(a[1], pl)}, {"clashes", cl}};
   });
-  registerCommand("input.mode", "input.mode <action> [press|toggle|double|long|default]: how an action reacts (the player's choice)", [](auto& a) {
-    if (a.size() < 2) return fail("input.mode <action> [mode]");
-    if (a.size() > 2) actions().setMode(a[1], a[2] == "default" ? "" : a[2]);
+  registerCommand("input.mode", "input.mode <action> [press|toggle|double|long|default] [player]: how an action reacts (the player's choice)", [](auto& a) {
+    if (a.size() < 2) return fail("input.mode <action> [mode] [player]");
+    int pl = a.size() > 3 ? std::stoi(a[3]) : 0;
+    if (a.size() > 2) actions().setMode(a[1], a[2] == "default" ? "" : a[2], pl);
     refreshScreens();
-    return json{{"action", a[1]}, {"mode", actions().mode(a[1])}};
+    return json{{"action", a[1]}, {"player", pl}, {"mode", actions().mode(a[1], pl)}};
   });
   registerCommand("input.sets", "input.sets <pad|-1|-2> [set ...]: action sets that are on for a pad (-2 everyone; none = all)", [](auto& a) {
     if (a.size() < 2) return fail("input.sets <pad> [set ...]");
@@ -1292,6 +1412,21 @@ void registerOptions() {
   registerOptionCommands();
   if (engine().server) return;
   engine().input.loadConfig();
+  // split-screen players' own field of view: their camera (the rig's, set every frame from player 1's setting) widened
+  // or narrowed by the difference, after the rigs and before drawing. Not on a scene Camera or an orthographic view.
+  engine().addUpdateHook([](double) {
+    static float lastSet[8] = {};
+    Engine& en = engine();
+    for (auto& lp : en.players) {
+      if (lp.index <= 0 || lp.index > 7) continue;
+      float& last = lastSet[lp.index];
+      if (lp.cam.ortho || sceneCameraActive(lp.index) || (last != 0 && lp.cam.fovY == last)) continue;   // (nobody set it again)
+      json pf = options::get("fov", lp.index), gf = options::get("fov");
+      if (!pf.is_number() || !gf.is_number() || pf == gf) continue;
+      lp.cam.fovY = glm::radians(std::clamp(glm::degrees(lp.cam.fovY) + pf.get<float>() - gf.get<float>(), 10.0f, 150.0f));
+      last = lp.cam.fovY;
+    }
+  });
   registerController("options", {attachOptions,
                                  [](Doc* d) {
                                    int p = std::clamp(docPlayer(d), 0, 7);
