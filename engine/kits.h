@@ -460,6 +460,7 @@ struct Perception : Component {
   std::vector<Known> known;
   u32 target = 0;                   // the nearest visible (or remembered) hostile
   double nextTick = 0;
+  double lastLook = -1;              // perception clock of the last look (noises since then are heard)
   const Known* find(u32 e) const;
 };
 struct BrainRt;
@@ -470,6 +471,7 @@ struct Brain : Component {
   bool enabled = true;
   float tickRate = 10;              // ticks per second
   bool debug = false;               // log node status changes
+  bool navAgent = true;             // add a NavAgent when it has none (off: flyers, swimmers, things that move themselves)
   std::string status;               // read-only: running / success / failure / error...
   std::string node;                 // read-only: the action running now
   json blackboard = json::object(); // saved: the blackboard's plain values (numbers, strings, bools)

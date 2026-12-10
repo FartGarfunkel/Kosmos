@@ -813,6 +813,17 @@ CreatureBuild rollCreature(u64 seed, BodyPlan plan) {
     default: rollQuadruped(B, r); break;
   }
   rollLook(B, r);
+  // (polishA) a stride the legs can reach: a foot planned further out than the leg is long can't follow its path in
+  // the baked clip and slides. Each leg reaches sqrt(R^2 - h^2) fore and aft of its hip (R: 95% of its length).
+  for (auto& L : B.rig.legs) {
+    if (L.arm) continue;
+    vec3 hip = B.rig.bones[L.upper].pos, knee = B.rig.bones[L.lower].pos, ank = B.rig.bones[L.foot].pos;
+    float R = (glm::length(knee - hip) + glm::length(ank - knee)) * 0.95f;
+    float h = hip.y - ank.y, dz = ank.z - hip.z;   // (the foot's rest spot may sit fore or aft of the hip)
+    float half = std::sqrt(std::max(0.0f, R * R - h * h)) - std::abs(dz);
+    if (half <= 0) continue;
+    for (float* S : {&B.gait.strideWalk, &B.gait.strideRun}) *S = std::min(*S, 2 * half);
+  }
   CreatureSpecies& s = B.sp;
   // behaviour from size, plan and the seed
   float m = std::max(0.05f, s.mass);

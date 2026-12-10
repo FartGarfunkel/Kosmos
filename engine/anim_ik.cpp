@@ -146,12 +146,38 @@ struct FootIKRt {
     dvec3 rayBase{1e30}, rayPoint{0}, rayNormal{0, 1, 0};
     float rayAge = 1e9f;
     bool rayHit = false, rayPhys = false;
+    // step planning (frame-local positions: the planet turns under world space)
+    enum class St : u8 { Free, Locked, Step } st = St::Free;
+    float len = 0;               // the leg's length (m)
+    float hRest = 0;             // the rest pose's foot height (m)
+    dvec3 lastAnimF{0};          // last frame's animated target (on the ground), frame-local
+    vec3 lastAnim{0};            // and in the model
+    float hLow = 0;              // the clip's lowest foot height lately (m)
+    bool haveAnim = false;
+    dvec3 lockF{0};              // where the planted foot stands
+    dquat lockR{1, 0, 0, 0};     // and how it is turned
+    dvec3 stepFrom{0};
+    dquat stepFromR{1, 0, 0, 0};
+    float stepT = 0, stepDur = 0.2f, cool = 0;
+    dvec3 relOff{0};             // released: offset from the animated spot, fading out
+    dquat relR{1, 0, 0, 0};
+    float relT = 1;
+    // slip measurement (the drawn foot, frame-local)
+    dvec3 lastDrawn{0};
+    bool haveDrawn = false;
   };
   std::vector<Leg> legs;
   int pelvis = -1;
   float w = 0;
   vec3 ground{0, 1, 0};          // mean ground normal (model space), smoothed
   bool init = false;
+  dvec3 lastPos{0};              // the entity (frame-local) last frame: its speed
+  bool havePos = false;
+  float bodySpeed = 0;
+  // slip over the last second (anim.footik info)
+  double slipAcc = 0, contactAcc = 0, timeAcc = 0;
+  FootSlip slip;
+  int steps = 0;
 };
 
 static bool footLike(const std::string& n) {
@@ -196,7 +222,14 @@ static void resolveFeet(FootIKRt& rt, const FootIK& fk, const AnimSkeleton& sk) 
       ends.push_back(i);
     }
   }
-  for (int c : ends) rt.legs.push_back({c});
+  for (int c : ends) {
+    FootIKRt::Leg L;
+    L.c = c;
+    int b = sk.parent[c], a = sk.parent[b];
+    L.len = glm::length(vec3(sk.rest[b][3] - sk.rest[a][3])) + glm::length(vec3(sk.rest[c][3] - sk.rest[b][3]));   // model units
+    L.hRest = sk.rest[c][3].y;
+    rt.legs.push_back(L);
+  }
   if (rt.legs.empty()) return;
   if (!fk.pelvis.empty()) rt.pelvis = sk.find(fk.pelvis);
   if (rt.pelvis < 0) {   // the lowest common ancestor of the legs' upper bones
@@ -234,6 +267,8 @@ static void footIK(AnimInstance& in, FootIK& fk, Entity& e, const WorldXf& xf, d
   rt.w = rt.init ? rt.w + (want - rt.w) * (1 - std::exp(-4.0f * (float)dt)) : want;
   if (rt.w < 1e-3f) {
     rt.init = false;
+    for (auto& L : rt.legs) L.st = FootIKRt::Leg::St::Free, L.relT = 1, L.haveAnim = L.haveDrawn = false;
+    rt.havePos = false;
     return;
   }
   u32 frame = animFrameOf(sc, e);
@@ -301,26 +336,150 @@ static void footIK(AnimInstance& in, FootIK& fk, Entity& e, const WorldXf& xf, d
     p.t[rt.pelvis] += glm::inverse(PL) * (upM * (drop / s));
     regather(sk, p, g, rt.pelvis);
   }
-  // 4. legs onto their targets, feet turned to the slope
+  // 4. legs onto their targets, feet turned to the slope. Step planning: a foot the animation has put down (low, and
+  //    not travelling with the body, or still in the clip) is locked where it stands (frame-local: planets turn) until
+  //    the animation lifts it; then it follows the animation again, the gap fading over the swing. A locked foot the
+  //    body has moved away from (turning on the spot, a pace the clips don't match) steps to its animated spot when
+  //    the strain grows, at most half the legs at once.
+  WorldXf fx = sc.world(frame);
+  dquat qMF = glm::normalize(glm::inverse(fx.rot) * xf.rot);   // model -> frame rotation
+  dvec3 Wf = glm::normalize(glm::inverse(fx.rot) * W);         // up, frame space
+  auto toFrame = [&](vec3 m) { return fx.toLocal(xf.toWorld(dvec3(m * s3))); };
+  auto toModel = [&](dvec3 f) { return vec3(xf.toLocal(fx.toWorld(f))) / s3; };
+  auto flat = [&](dvec3 v) { return v - Wf * glm::dot(v, Wf); };
+  float fdt = (float)dt;
+  dvec3 posF = fx.toLocal(xf.pos);
+  if (fdt > 0) {
+    float v = rt.havePos && glm::distance(posF, rt.lastPos) < 5 ? (float)(glm::length(flat(posF - rt.lastPos)) / dt) : 0.0f;
+    rt.bodySpeed += (v - rt.bodySpeed) * (1 - std::exp(-10 * fdt));
+    rt.lastPos = posF, rt.havePos = true;
+  }
+  bool lock = fk.lockFeet && fdt > 0 && rt.init && rt.bodySpeed < fk.lockMaxSpeed;   // (moving faster: the clips carry the feet)
+  int stepping = 0;
+  for (auto& L : rt.legs) stepping += L.st == FootIKRt::Leg::St::Step;
+  int maxStepping = std::max(1, (int)rt.legs.size() / 2);
+  auto ease = [](float t) { t = std::clamp(t, 0.0f, 1.0f); return t * t * (3 - 2 * t); };
   for (auto& L : rt.legs) {
     vec3 target = L.anim + upM * (L.offset / s);
     quat align = glm::slerp(quat(1, 0, 0, 0), limitRot(fromToQ(upM, L.normal), (float)fk.maxFootAngle), std::clamp(fk.footAlign, 0.0f, 1.0f));
     quat er = align * L.animRot;
+    using St = FootIKRt::Leg::St;
+    float lenM = std::max(L.len * s, 0.02f);
+    dvec3 aF = toFrame(target);
+    dquat aR = glm::normalize(qMF * dquat(er));
+    // what the animation does with this foot: its speed in the world and in the clip, and how high it lifts it
+    float vWorld = 0, vClip = 0;
+    if (L.haveAnim && fdt > 0) {
+      vWorld = (float)(glm::length(flat(aF - L.lastAnimF)) / dt);
+      vClip = glm::length(vec3(target - L.lastAnim) - upM * glm::dot(target - L.lastAnim, upM)) * s / fdt;
+    }
+    if (!L.haveAnim) L.hLow = L.h0;
+    L.hLow = std::min(L.h0, L.hLow + fdt * 0.05f * lenM);   // the clip's lowest foot height (relaxes slowly)
+    L.lastAnimF = aF, L.lastAnim = target, L.haveAnim = true;
+    float liftTol = std::max(0.01f, 0.035f * lenM), still = 0.15f * std::sqrt(lenM);
+    bool planted = L.h0 - L.hLow < liftTol && (vClip < still || vWorld < 0.5f * rt.bodySpeed + still);
+    L.cool = std::max(0.0f, L.cool - fdt);
+    // the hip, to know how far the leg reaches
+    int hipNode = sk.parent[sk.parent[L.c]];
+    vec3 hipM = vec3(g[hipNode][3]);
+    auto overreach = [&](dvec3 f) { return glm::distance(toModel(f), hipM) * s > 0.97f * lenM; };
+    auto release = [&](dvec3 fromF, dquat fromR) {
+      L.st = St::Free;
+      L.relOff = fromF - aF;
+      L.relR = glm::normalize(fromR * glm::inverse(aR));
+      L.relT = 0;
+      L.cool = 0.08f;
+    };
+    if (!lock) {
+      if (L.st != St::Free) L.st = St::Free, L.relT = 1;
+    } else if (L.st == St::Free) {
+      if (planted && L.cool <= 0) {   // put down: lock where it is drawn now
+        float f = 1 - ease(L.relT);
+        L.lockF = aF + L.relOff * (double)f;
+        L.lockR = glm::normalize(glm::slerp(dquat(1, 0, 0, 0), L.relR, (double)f) * aR);
+        L.st = St::Locked;
+      }
+    } else if (L.st == St::Locked) {
+      float strain = (float)glm::length(flat(L.lockF - aF));
+      bool over = overreach(L.lockF);
+      if (!planted) release(L.lockF, L.lockR);   // the animation lifts it
+      else if (strain > fk.stepStrain * lenM || over) {
+        if (stepping < maxStepping) {
+          L.st = St::Step, L.stepFrom = L.lockF, L.stepFromR = L.lockR, L.stepT = 0;
+          L.stepDur = std::max(0.08f, fk.stepTime * std::sqrt(lenM));
+          stepping++;
+        } else if (over || strain > 2.5f * fk.stepStrain * lenM) release(L.lockF, L.lockR);   // never stretch a leg
+      }
+    } else {   // a step
+      L.stepT += fdt / L.stepDur;
+      if (!planted && L.stepT < 0.5f) {
+        float e0 = ease(L.stepT);
+        release(glm::mix(L.stepFrom, aF, (double)e0), glm::slerp(L.stepFromR, aR, (double)e0));
+      } else if (L.stepT >= 1) {
+        L.st = St::Locked, L.lockF = aF, L.lockR = aR;
+        rt.steps++;
+      }
+    }
+    dvec3 dF = aF;
+    dquat dR = aR;
+    if (L.st == St::Locked) dF = L.lockF, dR = L.lockR;
+    else if (L.st == St::Step) {
+      float e0 = ease(L.stepT);
+      dF = glm::mix(L.stepFrom, aF, (double)e0) + Wf * (double)(fk.stepHeight * lenM * std::sin(3.14159265f * std::min(L.stepT, 1.0f)));
+      dR = glm::normalize(glm::slerp(L.stepFromR, aR, (double)e0));
+    } else if (L.relT < 1) {
+      L.relT = std::min(1.0f, L.relT + fdt / 0.18f);
+      float f = 1 - ease(L.relT);
+      dF = aF + L.relOff * (double)f;
+      dR = glm::normalize(glm::slerp(dquat(1, 0, 0, 0), L.relR, (double)f) * aR);
+    }
+    if (L.st != St::Free || L.relT < 1) target = toModel(dF), er = glm::normalize(quat(glm::inverse(qMF) * dR));
     twoBoneIK(sk, p, g, L.c, target, rt.w, nullptr, &er);
     if (fk.debug) {
       dvec3 tw = xf.pos + xf.rot * dvec3(target * s3);
-      in.dbg.push_back({tw - W * 0.04, tw + W * 0.04, vec4(1, 0.3f, 0.2f, 1)});
+      vec4 col = L.st == St::Locked ? vec4(0.2f, 0.6f, 1, 1) : L.st == St::Step ? vec4(1, 0.9f, 0.2f, 1) : vec4(1, 0.3f, 0.2f, 1);
+      in.dbg.push_back({tw - W * 0.04, tw + W * 0.04, col});
+    }
+    // slip: how fast the drawn foot moves while it touches the ground
+    if (fdt > 0) {
+      dvec3 drawnF = toFrame(vec3(g[L.c][3]));
+      dvec3 drawnW = fx.toWorld(drawnF);
+      bool contact = L.rayHit && glm::dot(drawnW - L.rayPoint, L.rayNormal) - L.hLow < std::max(0.008, 0.012 * lenM);
+      float v = L.haveDrawn ? (float)(glm::length(flat(drawnF - L.lastDrawn)) / dt) : 0.0f;
+      if (v < 30 && contact) rt.slipAcc += v * dt, rt.contactAcc += dt;
+      rt.timeAcc += dt;
+      L.lastDrawn = drawnF, L.haveDrawn = true;
     }
   }
+  if (rt.timeAcc > rt.legs.size() * 1.0) {
+    rt.slip.slip = rt.contactAcc > 1e-6 ? (float)(rt.slipAcc / rt.contactAcc) : 0.0f;
+    rt.slip.contact = (float)(rt.contactAcc / rt.timeAcc);
+    rt.slipAcc = rt.contactAcc = rt.timeAcc = 0;
+  }
+  rt.slip.legs = (int)rt.legs.size();
+  rt.slip.locked = rt.slip.stepping = 0;
+  for (auto& L : rt.legs) rt.slip.locked += L.st == FootIKRt::Leg::St::Locked, rt.slip.stepping += L.st == FootIKRt::Leg::St::Step;
+  rt.slip.steps = rt.steps;
   rt.init = true;
+}
+FootSlip animFootSlip(u32 entity) {
+  Entity* e = engine().scene.get(entity);
+  FootIK* fk = e ? e->get<FootIK>() : nullptr;
+  return fk && fk->rt ? fk->rt->slip : FootSlip{};
 }
 
 // ---- look-at --------------------------------------------------------------------------------------------------------
+vec3 lookAxisVec(LookAxis a) {
+  static const vec3 v[] = {{0, 0, 1}, {0, 0, -1}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}};
+  return v[std::min((int)a, 5)];
+}
 struct LookAtRt {
   const Model* model = nullptr;
   u64 version = 0;
+  LookAxis axis = LookAxis::PosZ;
   std::vector<int> chain;        // root first, the head last
   std::vector<float> share;
+  vec3 fwdModel{0, 0, 1};        // the model's forward (LookAt::axis)
   vec3 fwdLocal{0, 0, 1};        // the head's forward in its own frame
   vec3 dir{0, 0, 1};             // smoothed look direction (model space)
   float w = 0;
@@ -330,6 +489,8 @@ static void resolveLook(LookAtRt& rt, const LookAt* la, const AnimSkeleton& sk) 
   rt = LookAtRt{};
   rt.model = sk.model;
   rt.version = sk.version;
+  rt.axis = la ? la->axis : LookAxis::PosZ;
+  rt.fwdModel = rt.dir = lookAxisVec(rt.axis);
   if (la && !la->bones.empty()) {
     for (auto& w : words(la->bones)) {
       int b = sk.find(w);
@@ -345,7 +506,7 @@ static void resolveLook(LookAtRt& rt, const LookAt* la, const AnimSkeleton& sk) 
   for (size_t i = 0; i < rt.chain.size(); i++) rt.share.push_back(1.0f + (float)i), tot += 1.0f + (float)i;
   for (auto& v : rt.share) v /= tot;
   int head = rt.chain.back();
-  rt.fwdLocal = glm::normalize(glm::inverse(rotOf(sk.rest[head])) * vec3(0, 0, 1));   // models face +Z (glTF)
+  rt.fwdLocal = glm::normalize(glm::inverse(rotOf(sk.rest[head])) * rt.fwdModel);   // glTF models face +Z (LookAt::axis)
 }
 static bool lookTarget(const LookAt* la, dvec3& out) {
   Scene& sc = engine().scene;
@@ -368,7 +529,7 @@ static void lookAt(AnimInstance& in, LookAt* la, Entity& e, const WorldXf& xf, d
   std::shared_ptr<LookAtRt>& rtp = la ? la->rt : in.apiLook;
   if (!rtp) rtp = std::make_shared<LookAtRt>();
   LookAtRt& rt = *rtp;
-  if (rt.model != sk.model || rt.version != sk.version) resolveLook(rt, la, sk);
+  if (rt.model != sk.model || rt.version != sk.version || (la && la->axis != rt.axis)) resolveLook(rt, la, sk);
   if (rt.chain.empty()) return;
   dvec3 tw;
   float want = 0;
@@ -384,7 +545,7 @@ static void lookAt(AnimInstance& in, LookAt* la, Entity& e, const WorldXf& xf, d
     vec3 to = tm - eye;
     if (glm::length2(to) > 1e-10f) {
       to = glm::normalize(to);
-      float ang = std::acos(std::clamp(to.z, -1.0f, 1.0f));   // off the body's forward (+Z)
+      float ang = std::acos(std::clamp(glm::dot(to, rt.fwdModel), -1.0f, 1.0f));   // off the body's forward (LookAt::axis)
       float lim = la ? (float)la->maxAngle : 1.3f;
       float fade = 1 - glm::smoothstep(lim, lim + 0.35f, ang);
       want *= fade;

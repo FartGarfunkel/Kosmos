@@ -1022,7 +1022,7 @@ static void stepCapture(double budgetMs) {
   for (auto& [g, ts] : st.terrains)
     if (Terrain* t = terrainByGuid(g)) followLog(ts, *t);
   while (c.next < c.ids.size()) {
-    if (Entity* e = sc.get(c.ids[c.next])) {
+    if (Entity* e = sc.get(c.ids[c.next]); e && savesEntity(sc, *e)) {   // (polishA: save filters, scene.h)
       if (const Entity* root = streamedRoot(sc, e)) {   // a streamed entity: its cell's file, not the scene's
         json je = entityToJson(*e);
         if (root == e) {   // (the root's parent is its frame: by guid, the frame's id may differ when the cell comes back)

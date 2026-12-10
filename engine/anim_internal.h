@@ -127,6 +127,15 @@ struct AnimInstance {
   bool bound = false;
   std::vector<float> values;                       // per graph parameter
   std::vector<std::pair<std::string, float>> pending;   // set before the graph was bound
+  // network: triggers and state jumps travel as counters in the Animator's saved data (they replicate as a merge
+  // patch); a copy another machine simulates fires what the counters say it missed
+  std::unordered_map<std::string, u32> trigFired;  // by name: triggers fired here
+  std::unordered_map<std::string, u32> trigSeen;   // by name: the counters last read from the owner
+  u32 playFired = 0, playSeen = 0;
+  bool playSeenInit = false;
+  std::string playState;
+  int playLayer = 0;
+  float playFade = 0.2f;
   std::vector<LayerRt> layers;
   Pose tmp, acc, base, ref;                        // scratch
   std::vector<float> wts;                          // scratch: blend weights
@@ -137,6 +146,7 @@ struct AnimInstance {
   float rootYaw = 0;
   vec3 rootVel{0};                                 // frame space m/s
   float rootTurn = 0;
+  bool rootGround = true;                          // root motion Apply: the feet were on the ground last frame
   // motion tracking (parameter sources)
   bool haveLast = false;
   dvec3 lastPos{0};
@@ -194,11 +204,14 @@ void registerSprings();
 
 // ragdolls (anim_ragdoll.cpp)
 bool ragdollPose(AnimInstance& in, Animator& an, const Model& m, Entity& e, const WorldXf& xf, double dt);   // true: the pose is the ragdoll's
-void ragdollFrame(Scene& sc);    // main thread: activations, removals, following
+void ragdollFrame(Scene& sc, double dt);   // main thread: activations, hit reactions, powered drives, removals, following
 int ragdollActiveCount();
 json animRagdollInfo(u32 entity);
 
 // editor (anim_editor.cpp)
 void registerAnimEditor();
+// retargeting (anim_retarget.cpp): the "retarget:<target>|<source>" model provider
+void animRegisterRetarget();
+json animRetargetCheck(const std::string& model);   // a model's clips vs the model retargeted onto itself
 
 }  // namespace kosmos

@@ -1097,6 +1097,31 @@ void Physics::ragdollImpulse(RagdollId id, int part, vec3 imp) {
     bi.AddImpulse(b, toJ(imp * (mass(b.GetIndexAndSequenceNumber()) / total)));
   }
 }
+// (polishA) powered ragdolls: a velocity drive toward the animated pose (anim_ragdoll.cpp)
+void Physics::ragdollDrive(RagdollId id, const std::vector<dvec3>& pos, const std::vector<dquat>& rot, const std::vector<float>& strength, float dt) {
+  if (!impl_ || dt <= 0) return;
+  auto it = impl_->ragdolls.find(id);
+  if (it == impl_->ragdolls.end()) return;
+  Ragdoll& r = *it->second;
+  BodyInterface& bi = impl_->bi();
+  for (size_t i = 0; i < r.GetBodyCount() && i < pos.size() && i < rot.size() && i < strength.size(); i++) {
+    float s = std::clamp(strength[i], 0.0f, 1.0f);
+    if (s <= 0) continue;
+    BodyID b = r.GetBodyID((int)i);
+    RVec3 p;
+    Quat q;
+    bi.GetPositionAndRotation(b, p, q);
+    Vec3 v = bi.GetLinearVelocity(b), w = bi.GetAngularVelocity(b);
+    Vec3 vNeed = Vec3(impl_->toR(pos[i]) - p) / dt;
+    Quat dq = (toQ(rot[i]) * q.Conjugated()).Normalized();
+    if (dq.GetW() < 0) dq = -dq;
+    Vec3 axis;
+    float ang = 0;
+    dq.GetAxisAngle(axis, ang);
+    Vec3 wNeed = ang > 1e-5f ? axis * (ang / dt) : Vec3::sZero();
+    bi.SetLinearAndAngularVelocity(b, v + (vNeed - v) * s, w + (wNeed - w) * s);
+  }
+}
 BodyId Physics::ragdollBody(RagdollId id, int part) const {
   if (!impl_) return NO_BODY;
   auto it = impl_->ragdolls.find(id);

@@ -589,9 +589,7 @@ static AnimInstance* instOf(u32 entity, Animator** anOut = nullptr) {
   if (anOut) *anOut = an;
   return &animInstance(*an);
 }
-static bool setParam(u32 entity, const std::string& name, float v) {
-  AnimInstance* in = instOf(entity);
-  if (!in) return false;
+static bool setParamIn(AnimInstance* in, const std::string& name, float v) {
   if (in->bound && in->def) {
     int i = in->def->findParam(name);
     if (i < 0 || i >= (int)in->values.size()) return false;
@@ -603,10 +601,19 @@ static bool setParam(u32 entity, const std::string& name, float v) {
   in->pending.push_back({name, v});
   return true;
 }
+static bool setParam(u32 entity, const std::string& name, float v) {
+  AnimInstance* in = instOf(entity);
+  return in && setParamIn(in, name, v);
+}
 bool animSetFloat(u32 e, const std::string& p, float v) { return setParam(e, p, v); }
 bool animSetInt(u32 e, const std::string& p, int v) { return setParam(e, p, (float)v); }
 bool animSetBool(u32 e, const std::string& p, bool v) { return setParam(e, p, v ? 1.0f : 0.0f); }
-bool animTrigger(u32 e, const std::string& p) { return setParam(e, p, 1.0f); }
+bool animTrigger(u32 e, const std::string& p) {
+  AnimInstance* in = instOf(e);
+  if (!in || !setParamIn(in, p, 1.0f)) return false;
+  in->trigFired[p]++;   // (the count travels: copies on other machines fire it too)
+  return true;
+}
 bool animResetTrigger(u32 e, const std::string& p) { return setParam(e, p, 0.0f); }
 float animGetFloat(u32 e, const std::string& p) {
   AnimInstance* in = instOf(e);
@@ -656,6 +663,7 @@ bool animPlay(u32 e, const std::string& state, float crossfade, int layer) {
   int s = in->def->findState(layer, state);
   if (s < 0) return false;
   startState(in->layers[layer], s, crossfade, 0, -1);
+  in->playFired++, in->playState = state, in->playLayer = layer, in->playFade = crossfade;   // (travels like triggers)
   return true;
 }
 bool animSetLayerWeight(u32 e, int layer, float w) {
@@ -677,6 +685,23 @@ vec3 animRootVelocity(u32 e) {
 float animRootTurnRate(u32 e) {
   AnimInstance* in = instOf(e);
   return in ? in->rootTurn : 0.0f;
+}
+bool animRootMotionMove(u32 entity, vec3& v, float* turn) {
+  Scene& sc = engine().scene;
+  Entity* e = sc.get(entity);
+  if (!e) return false;
+  auto use = [&](Entity* x) {
+    Animator* an = x ? x->get<Animator>() : nullptr;
+    if (!an || an->rootMotion == RootMotion::Off || an->graph.empty() || !an->inst || !an->inst->bound || an->inst->bg.rootNode < 0) return false;
+    if (animRagdollDown(x->id)) return false;
+    v = an->inst->rootVel;
+    if (turn) *turn = an->inst->rootTurn;
+    return true;
+  };
+  if (use(e)) return true;
+  for (u32 c : e->children)
+    if (use(sc.get(c))) return true;
+  return false;
 }
 bool animIKGoal(u32 e, const std::string& bone, dvec3 p, float w, const dquat* r) {
   AnimInstance* in = instOf(e);
@@ -702,7 +727,15 @@ bool animLookAt(u32 e, dvec3 p, float w) {
 }
 
 void Animator::save(json& j) const {
-  if (!inst || !inst->bound || !inst->def) return;
+  if (!inst) return;
+  // triggers fired and state jumps (animPlay) as counters: a copy on another machine fires what it has not seen
+  if (!inst->trigFired.empty()) {
+    json t = json::object();
+    for (auto& [k, n] : inst->trigFired) t[k] = n;
+    j["trig"] = t;
+  }
+  if (inst->playFired) j["play"] = json::array({inst->playFired, inst->playState, inst->playLayer, inst->playFade});
+  if (!inst->bound || !inst->def) return;
   json p = json::object();
   for (size_t i = 0; i < inst->def->params.size() && i < inst->values.size(); i++) {
     auto& d = inst->def->params[i];
@@ -712,8 +745,34 @@ void Animator::save(json& j) const {
   if (!p.empty()) j["params"] = p;
 }
 void Animator::load(Scene&, const json& j) {
-  if (!j.contains("params") || !j["params"].is_object()) return;
   AnimInstance& in = animInstance(*this);
+  // another machine's copy (network): fire the triggers and jumps its owner fired since the last counters we read;
+  // anything else (scene loads, undo, the owner's own data) only takes the counters as the baseline
+  // (a copy already animating here counts a counter it never saw as 0; one that just arrived takes them as they are)
+  bool remote = entity && engine().simulates && !engine().simulates(*entity);
+  if (auto t = j.find("trig"); t != j.end() && t->is_object())
+    for (auto& [k, v] : t->items()) {
+      u32 n = v.is_number_unsigned() ? v.get<u32>() : v.is_number() ? (u32)std::max(0.0, v.get<double>()) : 0;
+      auto seen = in.trigSeen.find(k);
+      u32 was = seen != in.trigSeen.end() ? seen->second : in.bound ? 0 : n;
+      if (remote && n > was) setParamIn(&in, k, 1.0f);
+      in.trigSeen[k] = n;
+      if (!remote) in.trigFired[k] = std::max(in.trigFired[k], n);
+    }
+  if (auto p = j.find("play"); p != j.end() && p->is_array() && p->size() >= 4) {
+    u32 n = (*p)[0].is_number() ? (*p)[0].get<u32>() : 0;
+    u32 was = in.playSeenInit ? in.playSeen : in.bound ? 0 : n;
+    if (remote && n > was) {
+      std::string st = (*p)[1].is_string() ? (*p)[1].get<std::string>() : "";
+      int layer = (*p)[2].is_number() ? (*p)[2].get<int>() : 0;
+      float fade = (*p)[3].is_number() ? (*p)[3].get<float>() : 0.2f;
+      if (in.bound && in.def && layer >= 0 && layer < (int)in.layers.size())
+        if (int s = in.def->findState(layer, st); s >= 0) startState(in.layers[layer], s, fade, 0, -1);
+    }
+    in.playSeen = n, in.playSeenInit = true;
+    if (!remote) in.playFired = std::max(in.playFired, n);
+  }
+  if (!j.contains("params") || !j["params"].is_object()) return;
   for (auto& [k, v] : j["params"].items()) {
     float f = v.is_boolean() ? (v.get<bool>() ? 1.0f : 0.0f) : v.is_number() ? v.get<float>() : 0.0f;
     if (in.bound && in.def) {
@@ -1193,7 +1252,7 @@ static void animFrame(double dt) {
   if ((engine().playing() && engine().paused) || sc.paused) dt = 0;   // a paused game holds its poses
   double t0 = nowSeconds();
   hotReloadGraphs();
-  ragdollFrame(sc);   // activations, removals, the entity following its ragdoll (main thread)
+  ragdollFrame(sc, dt);   // activations, hit reactions, drives, removals, the entity following its ragdoll (main thread)
   static std::vector<Work> work;
   work.clear();
   AnimStats st;
@@ -1262,16 +1321,31 @@ static void animFrame(double dt) {
     AnimInstance& in = *w.in;
     in.rootVel = vec3(0);
     in.rootTurn = 0;
-    if (w.an->rootMotion != RootMotion::Off && dt > 0 && !animRagdollActive(w.e->id)) {
+    if (w.an->rootMotion != RootMotion::Off && dt > 0 && !animRagdollDown(w.e->id)) {
       dvec3 dl = in.rootDelta * dvec3(w.e->scale);   // entity-local metres
       Entity* e = w.e;
       u32 frame = animFrameOf(sc, *e);
       WorldXf fx = sc.world(frame), xf = sc.world(e);
       in.rootVel = vec3(glm::inverse(fx.rot) * (xf.rot * dl)) / (float)dt;
       in.rootTurn = in.rootYaw / (float)dt;
-      if (w.an->rootMotion == RootMotion::Apply) {
+      Character* ch = engine().character(e->id, false);
+      if (!ch && e->parent) ch = engine().character(e->parent, false);
+      if (w.an->rootMotion == RootMotion::Apply && !ch) {   // (a Character walks at the root velocity instead: animRootMotionMove)
+        dvec3 before = xf.pos;
         e->pos += e->rot * dl;
         e->rot = glm::normalize(e->rot * glm::angleAxis((double)in.rootYaw, dvec3(0, 1, 0)));
+        // ... over the ground: the feet (the entity's origin) stay on it up and down slopes and steps
+        double travel = glm::length(dl);
+        if (travel > 1e-6) {
+          WorldXf px = sc.world(e->parent), nx = sc.world(e);
+          dvec3 up = animUpAt(sc, *e, nx), hit, n;
+          double reach = std::max(0.35, travel * 3 + 0.25);   // a step up or down
+          bool hadGround = in.rootGround;
+          if (animGroundRay(sc, frame, nx.pos + up * reach, -up, reach * 2, hit, n) && glm::dot(n, up) > 0.35) {
+            double h = glm::dot(nx.pos - hit, up);
+            if (hadGround || std::abs(glm::dot(before - hit, up)) < reach) e->pos = px.toLocal(nx.pos - up * h), in.rootGround = true;
+          } else in.rootGround = false;
+        }
       }
     }
   }
@@ -1309,6 +1383,7 @@ static void animFrame(double dt) {
 
 void registerAnimation() {
   registerAnimEditor();   // components, commands, the Animation panel (anim_editor.cpp)
+  animRegisterRetarget();   // "retarget:<target>|<source>" models (anim_retarget.cpp)
   engine().addUpdateHook(animFrame);
 }
 
