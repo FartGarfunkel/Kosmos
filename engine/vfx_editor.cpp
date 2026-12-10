@@ -438,15 +438,17 @@ static void registerCommands() {
     pe->curveVersion++;
     return c->toJson();
   });
-  registerCommand("vfx.decal", "vfx.decal [texture] [size m] [lit|multiply|emissive] [life s]: a throw-away decal where the camera looks "
-                               "(scorch blood paint dirt crack bullet, or an image path)", [](auto& a) {
+  registerCommand("vfx.decal", "vfx.decal [texture] [size m] [lit|multiply|emissive] [life s] [r g b]: a throw-away decal where the camera "
+                               "looks (scorch blood paint dirt crack bullet, or an image path)", [](auto& a) {
     std::string tex = a.size() > 1 ? a[1] : "scorch";
     float size = a.size() > 2 ? std::stof(a[2]) : 2.0f;
     DecalMode mode = a.size() > 3 ? (a[3] == "multiply" ? DecalMode::Multiply : a[3] == "emissive" ? DecalMode::Emissive : DecalMode::Lit) : DecalMode::Lit;
     float life = a.size() > 4 ? std::stof(a[4]) : 120.0f;
     dvec3 n;
     dvec3 p = lookPoint(&n);
-    vfxSpawnDecal(p, n, tex, size, vec4(1), life, mode, (float)(nowSeconds() * 1.7));
+    vec4 col(1);
+    if (a.size() > 7) col = vec4(std::stof(a[5]), std::stof(a[6]), std::stof(a[7]), 1);
+    vfxSpawnDecal(p, n, tex, size, col, life, mode, (float)(nowSeconds() * 1.7));
     return json{{"pos", {p.x, p.y, p.z}}, {"normal", {n.x, n.y, n.z}}};
   });
   registerCommand("vfx.decal.entity", "vfx.decal.entity [texture] [size m]: a Decal entity (saved with the scene) where the camera looks", [](auto& a) {

@@ -152,11 +152,12 @@ static bool initTextures() {
 
 int vfxTextureLayer(const std::string& key, int* cols, int* rows) {
   auto& g = vfxG();
+  if (!g.inited) return -1;   // (no GL yet, or a dedicated server)
   std::string k = key.empty() ? "soft" : key;
   auto it = g.texInfo.find(k);
   if (it == g.texInfo.end()) {   // an image file: load it, copy it into the next free layer when ready
-    if (!g.inited || !fileExists(assets().resolve(k)) || g.nextLayer >= VFX_TEX_LAYERS) {
-      if (g.inited && g.nextLayer < VFX_TEX_LAYERS) KWARN("vfx: no texture '%s' (built-in names: soft, smoke, fire, ...)", k.c_str());
+    if (!fileExists(assets().resolve(k)) || g.nextLayer >= VFX_TEX_LAYERS) {
+      KWARN("vfx: no texture '%s' (built-in names: soft, smoke, fire, ...; or the texture array is full)", k.c_str());
       g.texInfo[k] = g.texInfo["soft"];
       return vfxTextureLayer("soft", cols, rows);
     }

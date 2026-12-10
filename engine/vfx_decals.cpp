@@ -124,7 +124,8 @@ void decalsDraw(Renderer::Impl& I, FrameCtx& f, VfxView& v) {
     if (t.frame && !sc.get(t.frame)) continue;
     WorldXf fx = sc.world(t.frame);
     DecalGpu g;
-    if (makeGpu(g, f, fx.toWorld(t.pos), fx.rot * t.rot, t.size, t.texture, 0, 1, 1, t.color * vec4(1, 1, 1, fade), t.mode, 0, 1.2))
+    float glow = t.mode == DecalMode::Emissive ? 4.0f : 0.0f;
+    if (makeGpu(g, f, fx.toWorld(t.pos), fx.rot * t.rot, t.size, t.texture, 0, 1, 1, t.color * vec4(1, 1, 1, fade), t.mode, glow, 1.2))
       list[(int)t.mode].push_back(g);
   }
   size_t total = list[0].size() + list[1].size() + list[2].size();
