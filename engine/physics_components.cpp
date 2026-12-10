@@ -885,6 +885,20 @@ void registerPhysicsComponents() {
     }
     return r;
   });
+  registerCommand("physics.gravity", "physics.gravity [depth fractions...]: gravity of the active frame's planet at its surface and at fractions of its radius (inside it falls to 0 at the centre)", [](auto& a) {
+    Scene& sc = engine().scene;
+    Entity* f = sc.get(sc.activeFrame);
+    Body* b = f ? f->get<Body>() : nullptr;
+    if (!b) return json{{"error", "the active frame is not a planet"}};
+    json r = json::array();
+    std::vector<double> fr = {2.0, 1.5, 1.0, 0.75, 0.5, 0.25, 0.0};
+    if (a.size() > 1) {
+      fr.clear();
+      for (size_t i = 1; i < a.size(); i++) fr.push_back(std::stod(a[i]));
+    }
+    for (double k : fr) r.push_back({{"radiusFraction", k}, {"g", glm::length(b->gravityAt(dvec3(0, b->radius * k, 0)))}});
+    return json{{"radius", b->radius}, {"surfaceG", b->surfaceGravity()}, {"spin", physics().frameSpin.y}, {"samples", r}};
+  });
   registerCommand("physics.interp", "physics.interp [on|off]: drawn poses between physics steps (off: raw step poses, to compare)", [](auto& a) {
     if (a.size() > 1) physics().interpolate = a[1] == "on" || a[1] == "1";
     return json{{"interpolate", physics().interpolate}, {"alpha", physics().alpha()}, {"stepRate", physics().stepRate}};

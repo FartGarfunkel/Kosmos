@@ -9,6 +9,9 @@
 // step), queries (multi-hit rays, sphere/box casts, overlaps), joints (fixed, point, hinge, slider, distance, cone;
 // motors, limits, breakable), wheeled/motorcycle/tracked vehicles (Jolt VehicleConstraint; gravity per vehicle from
 // gravityAt, so they drive round planets), buoyancy in a spherical ocean, and debug drawing.
+// Feel: drawn poses interpolate between fixed steps (drawTransform, Character::drawPosition: no judder at 144 Hz);
+// surfaces (friction, grip, traction, sounds) come from data/materials.json, per terrain triangle; characters walk with
+// DokuQuest's movement feel, swim in waterQuery's water and climb ladderQuery's ladders (physics_character.cpp).
 // Scene components that use all this (Vehicle, Joint; RigidBody layer/sensor) are in physics_components.h.
 #pragma once
 #include "voxel.h"

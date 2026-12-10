@@ -95,6 +95,7 @@ struct Hist {
   NetCmd cmd;
   dvec3 pos{0};
   vec3 vel{0};
+  CharacterState cs;   // a character's timers and stance after the command (a replay starts from the acked one's)
 };
 struct Pred {
   u32 seq = 0, acked = 0, latch = 0, lastButtons = 0;
@@ -222,7 +223,8 @@ static void tickOne(Entity& e, Script& s, Pred& P, const NetMover& m, float dt) 
   P.prevPos = P.curPos;
   m.step(sc(), e, s, c, dt);
   P.curPos = truePos(e);
-  P.hist.push_back({c, P.curPos, trueVel(e)});
+  Character* chs = physicsMover(m) ? nullptr : engine().character(e.id, false);
+  P.hist.push_back({c, P.curPos, trueVel(e), chs ? chs->state() : CharacterState{}});
   while (P.hist.size() > 256) P.hist.pop_front();   // (a server that stopped answering: keep the newest)
   P.ticked = true;
 }
@@ -496,6 +498,7 @@ void readPredAcks(Reader& r) {
     Character* ch = engine().character(id, true);
     if (ch) {
       ch->manual = true;
+      ch->setState(h.cs);   // (as it was after the acked command: stance, coyote and jump-buffer timers, swimming)
       ch->setPosition(pos);
       ch->setVelocity(vel);
       ch->refresh();
@@ -510,6 +513,7 @@ void readPredAcks(Reader& r) {
       P.curPos = truePos(*e);
       k.pos = P.curPos;
       k.vel = trueVel(*e);
+      if (ch) k.cs = ch->state();
     }
     g_stats.replays++;
     g_stats.replayedCmds += P.hist.size();
