@@ -1,4 +1,6 @@
-# Kosmos documents
+# Kosmos docs
+
+- **[HANDOFF.md](HANDOFF.md): start here** (state, how everything connects, in-flight work, next steps)
 
 | File | Read it when |
 |---|---|

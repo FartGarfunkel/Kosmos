@@ -7,12 +7,15 @@
 uniform vec4 uRetro;
 
 #ifdef VERTEX
-// clip-space position snapped to the low-resolution pixel grid (vertices jitter as they move: the PS1's integer maths)
+// clip-space position snapped to the low-resolution pixel grid (vertices jitter as they move: the PS1's integer maths).
+// (polishB) Snapped without TAA's sub-pixel jitter, which is added back after: snapping the jittered position made
+// vertices near a grid line hop every frame with the camera still (edges and thin things flickered)
 vec4 retroSnap(vec4 clip) {
   if (uRetro.x <= 0.0 || clip.w <= 0.0) return clip;
   vec2 half_ = vec2(uRetro.y, uRetro.x) * 0.5;
-  vec2 ndc = clip.xy / clip.w;
-  ndc = (floor(ndc * half_) + 0.5) / half_;
+  vec2 j = uJitter.xy;
+  vec2 ndc = clip.xy / clip.w - j;
+  ndc = (floor(ndc * half_) + 0.5) / half_ + j;
   return vec4(ndc * clip.w, clip.zw);
 }
 #endif

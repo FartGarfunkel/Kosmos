@@ -60,7 +60,7 @@ void taaResolve(Renderer::Impl& I, FrameCtx& f, RenderStats& st);     // hdrTex 
 void taaEndView(Renderer::Impl& I, FrameCtx& f);           // remember this frame's matrices
 bool taaActive(const FrameCtx& f);
 // render scale < 1 (fixed or dynamic resolution): the 3D image is drawn into an internal smaller view and upscaled
-ViewTarget& taaRenderTarget(Renderer::Impl& I, ViewTarget& out, const RenderSettings& rs, double lastGpuMs);
+ViewTarget& taaRenderTarget(Renderer::Impl& I, ViewTarget& out, const RenderSettings& rs, double lastGpuMs, const Camera& cam);
 float taaRenderScale(const ViewTarget& out);
 bool taaSharpens(const FrameCtx& f);                       // postRun: tonemap into ldrTex, then taaSharpen (RCAS)
 void taaSharpen(Renderer::Impl& I, FrameCtx& f);

@@ -1,5 +1,7 @@
 # Kosmos: map and rules for AI agents (and people)
 
+> **Start here:** `docs/HANDOFF.md` (state, how the engine connects, what is in flight, next steps).
+
 Kosmos is a game engine with a live editor and the space-sandbox game built in it: smooth voxel planets (no cubes)
 you can see from orbit and walk on, Astroneer-style terrain tools, optional cube building (2.5 cm .. 1 m voxels),
 Jolt physics, real Kepler orbits, an endless procedural galaxy. The owner and agents build it **together, live**: the
@@ -62,6 +64,7 @@ owner keeps the editor open and sees every change an agent makes. Read `docs/REA
 | `engine/text.*`, `third_party/harfbuzz`, `sheenbidi`, `mbedtls` | text: ICU-lite messages (plural/select/number) in `ui::tr` and RML, `lang.*` CSV/PO tools, HarfBuzz + SheenBidi font engine for RmlUi, fallback fonts (assets/fonts, system fonts), IME; HTTPS for `http::` via Mbed TLS |
 | `engine/render_gi.cpp`, `shaders/gi*.glsl` | real-time GI: six planet-locked voxel cascades (voxelised terrain, grids, models; no geometry shaders), software-traced DDGI-style probes with visibility, multi-bounce; replaces the sky light where it knows better (caves/rooms go dark); `render.gi`, Lighting panel, presets Medium/High |
 | `engine/import_pack.cpp`, `import_restyle.cpp`, `sky_ldr.cpp`, `render_retro.*`, `character.*` | asset packs (`import.pack`: prefabs, colliders, LODs, `ps1` preset), `import.restyle <src> --match <ref>` (low-poly kits restyled to match PSX packs), LDR skies (panoramas, cubemaps, crosses), retro looks (`render.retro ps1|lowpoly|flat|toon`, RetroLook component), modular characters (CharacterLook: parts on one skeleton, tints, shapes, sockets, customiser screen) |
+| `engine/worldgen*.cpp`, `worldgen.h`, `tree.cpp`, `data/biomes.json` | biome world generation (generator 2): biomes from climate, biome ground/shape/scatter (game prefabs, wind sway), strata + ore veins by planet `tier`, caverns + cave biomes, structures (surface ruins, underground crypts), tree felling (scatter trees promoted near players, physics topple, logs); `biome.*`, `worldgen.*`, `tree.chop`; Luau `terrain.materialAt`, `world.biomeAt` |
 | `engine/savegame.*` | save games: slots (`user()/saves/<project>/<slot>/`), thumbnails, autosave, quick save/load, hooks for game data, `save.*`, Saves panel |
 | `engine/vehicles.cpp` | built-in "Car" (drive any Vehicle: enter/exit, chase camera, HUD) and "Checkpoint" behaviours, `vehicle.*` |
 | `engine/nav.h`, `nav.cpp`, `navmesh.h`, `agents.cpp` | navigation: Recast/Detour tiled navmesh built at runtime round agents (flat worlds; tangent regions on planets), NavAgent crowds, path/ray queries, `nav.*`, Navigation panel |

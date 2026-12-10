@@ -130,6 +130,15 @@ u32 trace(Scene& sc, u32 shooter, int peer, const json& w, dvec3 o, dvec3 d, dve
     hit = ah.entity && ah.entity != sc.activeFrame ? healthOwner(sc, ah.entity) : 0;   // (a body part: its owner; a prop: pushed)
     if (hit == shooter) hit = 0;
   }
+  double sd;
+  u32 sOwner = 0;
+  dvec3 sn;
+  if (shieldRay(sc, shooter, o, d, best, sd, sOwner, sn)) {   // (polishD) a raised shield in the way (its owner's too)
+    end = o + d * sd;
+    shieldTakesShot(sc, sOwner, shooter, w.value("damage", 20.0f), end, sn);
+    zone.clear();
+    return 0;
+  }
   return hit;
 }
 void hitWith(Scene& sc, u32 shooter, const json& w, u32 target, dvec3 at, dvec3 d, const std::string& zone, float share) {
@@ -145,6 +154,7 @@ void hitWith(Scene& sc, u32 shooter, const json& w, u32 target, dvec3 at, dvec3 
   di.knockback = w.value("knockback", 1.0f) * share;
   di.pierce = w.value("pierce", 0.0f);
   di.ignoreInvuln = w.value("ignoreInvuln", true);   // (every bullet and pellet counts: the fire rate is the limit)
+  di.traced = true;
   float dealt = kit::damage(sc, target, di);
   Entity* t = sc.get(target);
   Health* h = t ? t->get<Health>() : nullptr;

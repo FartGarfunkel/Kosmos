@@ -12,7 +12,7 @@ uniform mat3 uRot;           // the batch frame's rotation
 uniform mat4 uNode;          // MODEL: the node's rest transform
 uniform vec2 uFade;          // metres: instances thin out from x, gone at y
 uniform vec4 uWind;          // xyz world direction, w strength (the layer's response to the wind)
-uniform vec4 uWind2;         // x time, y speed, z gust
+uniform vec4 uWind2;         // x time, y speed, z gust, w models: full-sway height (m; 0 = 6)
 uniform vec4 uWindMean;      // the environment's mean wind at the batch (xyz m/s world, w gustiness); w < 0: legacy wind
 uniform vec3 uUp;            // world up at the batch
 uniform vec3 uPhaseOrigin;   // the frame's position modulo a few km
@@ -87,8 +87,9 @@ void main() {
 #ifdef MODEL
   p = (uNode * vec4(p, 1.0)).xyz;
   n = mat3(uNode) * n;
-  // glTF props sway by height above their base (trees: the crown more than the trunk)
-  wind = clamp(p.y / 6.0, 0.0, 1.0);
+  // glTF props sway by height above their base (trees: the crown more than the trunk); uWind2.w: the height (model
+  // metres) that sways fully (worldgen layers: grass 0.5 m, trees 6 m; 0 = 6)
+  wind = clamp(p.y / (uWind2.w > 0.0 ? uWind2.w : 6.0), 0.0, 1.0);
   wind *= wind;
   vo.color = vec4(1.0);
   vo.mat = 0u;

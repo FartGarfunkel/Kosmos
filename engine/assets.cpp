@@ -88,6 +88,11 @@ std::string Assets::resolve(const std::string& p) const {
     std::string pre = "projects/" + paths::projectName() + "/";
     if (p.rfind(pre, 0) == 0) return paths::projectFile(p.substr(pre.size()));
     if (p.rfind("mods/", 0) == 0) return paths::projectFile(p);
+    // (polishA) a project-relative path ("assets/x.glb") not found under the engine's root: the project's file (a
+    // project kept outside the engine folder, a path typed or set by a script)
+    std::string r = paths::root() + "/" + p;
+    if (!fileExists(r) && fileExists(paths::projectFile(p))) return paths::projectFile(p);
+    return r;
   }
   return paths::root() + "/" + p;
 }

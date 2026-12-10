@@ -292,7 +292,7 @@ static void uploadMaterials(Renderer::Impl& I) {
     const Material& m = M[i];
     ub.c[i] = vec4(m.color, m.roughness);
     ub.c2[i] = vec4(m.color2, m.emissive);
-    ub.p[i] = vec4(m.noiseScale, m.ore ? 1.f : 0.f, m.planetTint ? 1.f : 0.f, m.hardness);
+    ub.p[i] = vec4(m.noiseScale, m.ore ? 1.f : 0.f, m.planetTint ? 1.f : m.ground ? 1.f + m.ground : 0.f, m.hardness);   // z: 1 planet tint, 2..6 biome ground (kind + 1)
   }
   glNamedBufferSubData(I.matUbo, 0, sizeof ub, &ub);
   I.matVersion = M.version();
@@ -535,7 +535,7 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
     compileEverything();
   }
   // render scale / dynamic resolution: the 3D image goes into a smaller internal view, upscaled at the end (render_taa.cpp)
-  ViewTarget& vt = taaRenderTarget(I, vtOut, rs, stats.gpuMs);
+  ViewTarget& vt = taaRenderTarget(I, vtOut, rs, stats.gpuMs, cam);
   if (materials().version() != I.matVersion) uploadMaterials(I);
   RenderStats last = stats;
   stats = RenderStats{};

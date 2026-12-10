@@ -20,6 +20,14 @@
     "battleaxe":  { "name": "Battle axe", "desc": "Heavy chops that pierce armour.", "color": "#a09080", "weight": 3.0, "equip": "mainhand", "tags": ["weapon"], "moveset": "axe", "weapon": { "damage": 20 } },
     "spear":      { "name": "Spear", "desc": "Long thrusts.", "color": "#b09070", "weight": 2.2, "equip": "mainhand", "tags": ["weapon"], "moveset": "spear", "weapon": { "damage": 15 } },
     "greatsword": { "name": "Greatsword", "desc": "Wide, slow cuts.", "color": "#d0d8e0", "weight": 5.0, "equip": "mainhand", "tags": ["weapon"], "moveset": "greatsword", "weapon": { "damage": 24 } },
-    "mace":       { "name": "Mace", "desc": "Short and heavy.", "color": "#8a8a90", "weight": 3.0, "equip": "mainhand", "tags": ["weapon"], "moveset": "mace", "weapon": { "damage": 19 } }
+    "mace":       { "name": "Mace", "desc": "Short and heavy.", "color": "#8a8a90", "weight": 3.0, "equip": "mainhand", "tags": ["weapon"], "moveset": "mace", "weapon": { "damage": 19, "cut": 0, "edgeRadius": 0.07, "edge": [[0, 0.5, 0], [0, 0.72, 0]] } },
+    "shield":     { "name": "Round shield", "desc": "Raised, it stops blades square on and turns glancing ones.", "color": "#8a6a48", "weight": 4.0, "equip": "offhand", "tags": ["shield"],
+                    "shield": { "size": [0.6, 0.7, 0.06], "durability": 160, "glance": 0.42, "stability": 1.5, "keep": 0 } },
+    "woodaxe":    { "name": "Woodcutter's axe", "desc": "Chops trees; fights when it must.", "color": "#9a7a5a", "weight": 2.2, "equip": "mainhand", "tags": ["weapon", "axe", "tool"], "moveset": "axe",
+                    "weapon": { "damage": 14, "cut": 0.9, "edge": [[0, 0.55, 0], [0, 0.72, 0]], "edgeRadius": 0.05 },
+                    "actions": [ { "target": "tree wood", "move": "chop", "type": "wood", "damage": 25 }, { "target": "creature", "move": "swing" } ] },
+    "pickaxe":    { "name": "Pickaxe", "desc": "Breaks rock and ore, digs the ground.", "color": "#7a7a80", "weight": 3.0, "equip": "mainhand", "tags": ["weapon", "pickaxe", "tool"], "moveset": "tool",
+                    "weapon": { "damage": 11, "cut": 0.2 },
+                    "actions": [ { "target": "rock ore terrain", "move": "mine", "type": "mining", "damage": 20, "dig": 0.35 }, { "target": "creature", "move": "swing" } ] }
   }
 }

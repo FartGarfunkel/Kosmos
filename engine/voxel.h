@@ -23,17 +23,25 @@ struct Material {
   float noiseScale = 1.0f;          // size of the colour variation, metres
   bool ore = false;                 // ores are drawn with a hard edge (never blended into the land round them)
   bool planetTint = false;          // soil/rock/sand/snow take the planet's palette instead of their own colours
+  // (worldgen) a biome ground: painted like a planet ground of this kind (1 soil with grass on top, 2 rock, 3 sand,
+  // 4 snow, 5 deep rock) but in its own colours (color = the top: grass/sand/snow/rock, color2 = the earth under grass),
+  // shifted by the planet's palette so alien worlds stay alien. 0 = not a ground. JSON "ground": "grass|rock|sand|snow|deeprock"
+  u8 ground = 0;
 };
 class Materials {
  public:
   static constexpr int MAX = 64;
   void load();                      // data/materials.json (hot-reloaded)
   int find(const std::string& name) const;   // 0 if unknown (0 is "air")
+  // (worldgen) a material defined at run time (biome files' "materials"): added after the file's ones, or updated in
+  // place when the name is known; kept through reloads of materials.json. Returns its id (0 when the table is full).
+  int define(const Material& m);
+  static Material fromJson(const json& e);
   const Material& operator[](int i) const { return list_[i < (int)list_.size() ? i : 0]; }
   int count() const { return (int)list_.size(); }
   u64 version() const { return version_; }
  private:
-  std::vector<Material> list_;
+  std::vector<Material> list_, runtime_;
   u64 version_ = 0;
 };
 Materials& materials();

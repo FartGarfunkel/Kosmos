@@ -5,6 +5,7 @@
 //  - LookAt: a spine/neck/head chain shares the turn toward a target.
 // Everything works in model space; "up" comes from the planet under the entity (radial) or the flat frame's +Y.
 #include "anim_internal.h"
+#include "creature_move.h"   // (polishA)
 
 #include <algorithm>
 
@@ -20,6 +21,7 @@ u32 animFrameOf(const Scene& sc, const Entity& e) {
 }
 
 dvec3 animUpAt(const Scene& sc, const Entity& e, const WorldXf& xf) {
+  if (dvec3 cu; creatureSurfaceUp(e, cu)) return cu;   // (polishA) a crawler on a wall or ceiling: its own up
   u32 planet = sc.bodyOf(e.id);
   if (planet && planet != e.id) {
     dvec3 d = xf.pos - sc.world(planet).pos;
@@ -205,11 +207,18 @@ static void resolveFeet(FootIKRt& rt, const FootIK& fk, const AnimSkeleton& sk) 
   rt.init = false;
   const Model& m = *sk.model;
   std::vector<int> ends;
-  for (auto& w : words(fk.legs)) {
+  // (polishA) the legs and pelvis: the component's, else the model's .import.json "rig": {"legs": "...", "pelvis": "..."}
+  std::string legsDesc = fk.legs, pelvisName = fk.pelvis;
+  if (legsDesc.empty() || pelvisName.empty()) {
+    json rig = assetImportSettings(m.path).value("rig", json::object());
+    if (legsDesc.empty() && rig.is_object()) legsDesc = rig.value("legs", std::string());
+    if (pelvisName.empty() && rig.is_object()) pelvisName = rig.value("pelvis", std::string());
+  }
+  for (auto& w : words(legsDesc)) {
     int c = sk.find(w);
     if (c >= 0 && sk.parent[c] >= 0 && sk.parent[sk.parent[c]] >= 0) ends.push_back(c);
   }
-  if (fk.legs.empty()) {   // feet by name, near the ground in the rest pose, the topmost of each chain
+  if (legsDesc.empty()) {   // feet by name, near the ground in the rest pose, the topmost of each chain
     float lo = 1e30f;
     for (int i = 0; i < sk.n; i++)
       if (sk.joint[i] >= 0) lo = std::min(lo, sk.rest[i][3].y);
@@ -231,7 +240,7 @@ static void resolveFeet(FootIKRt& rt, const FootIK& fk, const AnimSkeleton& sk) 
     rt.legs.push_back(L);
   }
   if (rt.legs.empty()) return;
-  if (!fk.pelvis.empty()) rt.pelvis = sk.find(fk.pelvis);
+  if (!pelvisName.empty()) rt.pelvis = sk.find(pelvisName);
   if (rt.pelvis < 0) {   // the lowest common ancestor of the legs' upper bones
     int a = sk.parent[sk.parent[rt.legs[0].c]];
     int lca = sk.parent[a] >= 0 ? sk.parent[a] : a;
@@ -272,11 +281,16 @@ static void footIK(AnimInstance& in, FootIK& fk, Entity& e, const WorldXf& xf, d
     return;
   }
   u32 frame = animFrameOf(sc, e);
-  for (auto& L : rt.legs) L.h0 = glm::dot(vec3(g[L.c][3]), upM) * s;
+  // the height the animation gives each foot, over the body's own sole plane (polishA: model Y, not gravity's up: a body
+  // leaning along a slope would count the slope into it; the same for upright bodies)
+  for (auto& L : rt.legs) L.h0 = g[L.c][3].y * s;
   // 1. body tilt toward the ground under the feet (last frame's estimate)
-  if (fk.bodyTilt > 0 && rt.pelvis >= 0 && rt.init) {
+  // (polishA) bodyTilt < 0: automatic, 0.8 for four or more legs (animals, spiders), none for two
+  const float tilt = fk.bodyTilt < 0 ? (rt.legs.size() >= 4 ? 0.8f : 0.0f) : fk.bodyTilt;
+  if (tilt > 0 && rt.pelvis >= 0 && rt.init) {
     // turn about the middle of the feet at pelvis height: front and back legs share the slope
-    quat q = glm::slerp(quat(1, 0, 0, 0), limitRot(fromToQ(upM, rt.ground), 0.6f), std::clamp(fk.bodyTilt, 0.0f, 1.0f) * rt.w);
+    // (polishA: from the body's own up, not gravity's: a body its mover already leans along the slope is not tilted twice)
+    quat q = glm::slerp(quat(1, 0, 0, 0), limitRot(fromToQ(vec3(0, 1, 0), rt.ground), 0.6f), std::clamp(tilt, 0.0f, 1.0f) * rt.w);
     vec3 pp = vec3(g[rt.pelvis][3]), c(0);
     for (auto& L : rt.legs) c += vec3(g[L.c][3]);
     c /= (float)rt.legs.size();
@@ -624,7 +638,7 @@ void animLate(AnimInstance& in, Animator& an, const Model& m, Entity& e, double 
     animApplyIK(in, an, m, e, xf, dt);
   }
   an.nodes = in.globals;
-  animJoints(m, in.globals, an.joints);
+  if (!animHiddenJoints(e.id, in.sk, m, in.globals, an.joints)) animJoints(m, in.globals, an.joints);   // (severed limbs: anim_bones.cpp)
   an.model = &m;
   an.modelVersion = m.version;
   an.valid = true;

@@ -25,6 +25,7 @@ struct RetroLook : Component {
   const char* typeName() const override { return TYPE; }
   int height = 240;            // internal lines (0: the full resolution)
   bool snapVertices = true;    // vertices on the low-resolution grid
+  float snapStrength = 1;      // (polishB) 1: the low-resolution grid; less: a finer grid (less wobble)
   bool affine = true;          // textures without perspective correction
   bool crispTextures = true;   // nearest texels on every model
   int colorBits = 5;           // per channel (8: full)
@@ -54,6 +55,7 @@ struct RetroState {
     dvec3 pos;
     bool camera;
     RetroLook l;
+    u32 id = 0;
   };
   std::vector<Entry> list;   // every enabled RetroLook (refreshed each frame)
   u64 frames = 0, passes = 0;
@@ -67,11 +69,16 @@ void collect(double) {
   Scene& sc = engine().scene;
   for (auto& [id, e] : sc.entities()) {
     if (!e->enabled) continue;
-    if (RetroLook* r = e->get<RetroLook>()) g_list.push_back({sc.world(e.get()).pos, e->get("Camera") != nullptr, *r});
+    if (RetroLook* r = e->get<RetroLook>()) g_list.push_back({sc.world(e.get()).pos, e->get("Camera") != nullptr, *r, id});
   }
+  // (polishB) two world looks: the one with the lowest entity id, every frame (the map's order could change when
+  // entities came and went, and the view swapped looks - their fog and resolution - between frames)
+  std::sort(g_list.begin(), g_list.end(), [](auto& a, auto& b) { return a.id < b.id; });
 }
 // the look for this view: one on the camera it is seen through, else the world's
-RetroParams paramsFor(const FrameCtx& f) {
+RetroParams paramsForCam(const Camera* cam);
+RetroParams paramsFor(const FrameCtx& f) { return paramsForCam(f.cam); }
+RetroParams paramsForCam(const Camera* cam) {
   RetroParams p;
   if (g_forceHeight >= 0) {
     p.on = true, p.l.height = g_forceHeight, p.l.fog = false;
@@ -79,7 +86,7 @@ RetroParams paramsFor(const FrameCtx& f) {
   }
   const RetroState::Entry* world = nullptr;
   for (auto& e : g_list) {
-    if (e.camera && f.cam && glm::length(e.pos - f.cam->pos) < 0.05) {
+    if (e.camera && cam && glm::length(e.pos - cam->pos) < 0.05) {
       p.on = true, p.l = e.l;
       return p;
     }
@@ -88,15 +95,29 @@ RetroParams paramsFor(const FrameCtx& f) {
   if (world) p.on = true, p.l = world->l;
   return p;
 }
+// (polishB) a whole number of screen pixels per big pixel: 240 lines on 1080 (4.5 each) made rows of 4 and 5 alternate,
+// lines that crawled whenever anything moved. The nearest whole scale to the lines asked for; the picture is cropped
+// by under one big pixel round the edge (centred)
+int lowScale(const RetroLook& l, ivec2 full) {
+  if (l.height <= 0 || l.height >= full.y) return 1;
+  return std::max(1, (int)std::lround((double)full.y / std::max(l.height, 32)));
+}
 ivec2 lowSize(const RetroLook& l, ivec2 full) {
-  if (l.height <= 0 || l.height >= full.y) return full;
-  int h = std::max(l.height, 32);
-  return ivec2(std::max(1, (int)std::lround((double)full.x * h / full.y)), h);
+  int k = lowScale(l, full);
+  return k <= 1 ? full : (full + k - 1) / k;
 }
 
 }  // namespace
 
 void retroForce(int height) { g_forceHeight = height; }
+// (polishB) the whole scale a low-resolution retro look draws this camera's view at (1: none). The 3D view is drawn at
+// that resolution (render_taa.cpp taaRenderTarget) so textures pick their mip levels, TAA and snapping work on the big
+// pixels: drawn at full size and averaged down, detail finer than a big pixel aliased and crawled as the view moved
+int retroScale(const Camera& cam, ivec2 full) {
+  if (!gR) return 1;
+  RetroParams p = paramsForCam(&cam);
+  return p.on ? lowScale(p.l, full) : 1;
+}
 
 void retroInit(Renderer::Impl& I) {
   gR = new RetroState();
@@ -122,7 +143,12 @@ void retroUniforms(Shader& P, const FrameCtx& f) {
   vec4 u(0);
   if (p.on) {
     ivec2 lo = lowSize(p.l, f.vt->size);
-    if (p.l.snapVertices) u.x = (float)lo.y, u.y = (float)lo.x;
+    if (p.l.snapVertices) {
+      float k = 1.0f / std::clamp(p.l.snapStrength, 0.05f, 1.0f);
+      float s = (float)lowScale(p.l, f.vt->size);   // (the big pixels' own grid: the view's size over the whole scale)
+      u.x = f.vt->size.y / s * k, u.y = f.vt->size.x / s * k;
+      (void)lo;
+    }
     u.z = (float)std::clamp(p.l.shading, 0, 3);
     u.w = p.l.toonSteps;
   }
@@ -165,13 +191,16 @@ void retroPost(Renderer::Impl& I, FrameCtx& f, ViewTarget& out) {
   glBindTextureUnit(0, out.outTex);
   glBindTextureUnit(1, f.vt->depth);
   S.set("uLow", vec2(lo));
+  int k = lowScale(l, out.size);
+  ivec2 off = (out.size - lo * k) / 2;   // (<= 0: centred, the overhang clipped)
+  S.set("uMap", vec3((float)k, (float)off.x, (float)off.y));
   S.set("uFog", vec4(l.fogStart, l.fogEnd, l.fog ? std::clamp(l.fogStrength, 0.0f, 1.0f) : 0.0f, f.cam ? f.cam->nearZ : 0.05f));
   S.set("uFogColor", l.fogColor);
   S.set("uColor", vec2(colour ? (float)(1 << l.colorBits) : 0.0f, std::clamp(l.dither, 0.0f, 2.0f)));
   glBindVertexArray(I.emptyVao);
   glDrawArrays(GL_TRIANGLES, 0, 3);
   // blown up with nearest filtering: big crisp pixels
-  glBlitNamedFramebuffer(v.fbo, out.outFbo, 0, 0, lo.x, lo.y, 0, 0, out.size.x, out.size.y, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+  glBlitNamedFramebuffer(v.fbo, out.outFbo, 0, 0, lo.x, lo.y, off.x, off.y, off.x + lo.x * k, off.y + lo.y * k, GL_COLOR_BUFFER_BIT, GL_NEAREST);
   gR->passes++;
 }
 
@@ -195,6 +224,7 @@ void registerRetro() {
                 inGroup(KFIELD(RetroLook, colorBits, FieldType::Int, 1, 8, "bits per colour channel (5: the PS1's 15-bit colour; 8: full)"), "Screen"),
                 inGroup(KFIELD(RetroLook, dither, FieldType::Float, 0, 2, "ordered dither strength"), "Screen"),
                 inGroup(KFIELD(RetroLook, snapVertices, FieldType::Bool, 0, 0, "vertices snap to the low-resolution grid (they wobble)"), "Models"),
+                inGroup(KFIELD(RetroLook, snapStrength, FieldType::Float, 0.05f, 1, "1: the low-resolution grid; less: a finer grid (less wobble)"), "Models"),
                 inGroup(KFIELD(RetroLook, affine, FieldType::Bool, 0, 0, "textures without perspective correction (they swim)"), "Models"),
                 inGroup(KFIELD(RetroLook, crispTextures, FieldType::Bool, 0, 0, "nearest texels on every model"), "Models"),
                 inGroup(enumField(KFIELD(RetroLook, shading, FieldType::Enum), shadings), "Models"),

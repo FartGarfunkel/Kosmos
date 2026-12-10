@@ -10,6 +10,7 @@
 #include "render_terrain.h"
 #include "streaming.h"
 #include "terrain_edits.h"
+#include "worldgen.h"
 
 namespace kosmos {
 
@@ -34,7 +35,7 @@ json PlanetParams::toJson() const {
           {"ocean", ocean}, {"seaLevel", seaLevel}, {"continentFreq", continentFreq}, {"continentHeight", continentHeight},
           {"mountainFreq", mountainFreq}, {"mountainHeight", mountainHeight}, {"hillHeight", hillHeight},
           {"detailHeight", detailHeight}, {"warp", warp}, {"caves", caves}, {"ores", ores}, {"snowLine", snowLine},
-          {"soilDepth", soilDepth}, {"lodDistance", lodDistance}, {"grassColor", v3j(grassColor)}, {"soilColor", v3j(soilColor)},
+          {"soilDepth", soilDepth}, {"lodDistance", lodDistance}, {"biomes", biomes}, {"tier", tier}, {"caverns", caverns}, {"grassColor", v3j(grassColor)}, {"soilColor", v3j(soilColor)},
           {"rockColor", v3j(rockColor)}, {"sandColor", v3j(sandColor)}, {"snowColor", v3j(snowColor)},
           {"heightmap", heightmap}, {"hmPixel", hmPixel}, {"hmHeight", hmHeight}, {"hmOffset", hmOffset}, {"hmBlend", hmBlend},
           {"hmTile", hmTile}, {"hmFade", hmFade}};
@@ -63,6 +64,9 @@ void PlanetParams::fromJson(const json& j) {
   snowLine = j.value("snowLine", d.snowLine);
   soilDepth = j.value("soilDepth", d.soilDepth);
   lodDistance = j.value("lodDistance", d.lodDistance);
+  biomes = j.value("biomes", d.biomes);
+  tier = j.value("tier", d.tier);
+  caverns = j.value("caverns", d.caverns);
   grassColor = jv3(j.value("grassColor", json()), d.grassColor);
   soilColor = jv3(j.value("soilColor", json()), d.soilColor);
   rockColor = jv3(j.value("rockColor", json()), d.rockColor);
@@ -115,12 +119,14 @@ PlanetGen::PlanetGen(const PlanetParams& p) : p_(p), n_(std::make_unique<Noise>(
     hm_ = loadHeightmap(p.heightmap, &err);
     if (!hm_) KWARN("terrain: %s", err.c_str());
   }
+  if (p.genVersion >= 2) wgInit();
 }
 PlanetGen::~PlanetGen() = default;
 
 float PlanetGen::height(dvec3 dir) const { return heightAt(dir * p_.radius); }
 
-float PlanetGen::heightAt(dvec3 q) const {
+float PlanetGen::heightAt(dvec3 q) const { return heightBiome(q, nullptr); }
+float PlanetGen::heightBiome(dvec3 q, BiomeHit* bh, bool pads) const {
   double hmH = 0, hmW = 0;   // flat terrains: the heightmap's height here and how much of it to take
   if (hm_) {
     double px = q.x / p_.hmPixel + hm_->w * 0.5, py = q.z / p_.hmPixel + hm_->h * 0.5;
@@ -132,7 +138,12 @@ float PlanetGen::heightAt(dvec3 q) const {
     }
     if (hmW >= 0.9999) return (float)hmH;
   }
-  float h = heightNoise(q);
+  float h;
+  if (wg_) {
+    float c = n_->continent.GetNoise(q.x, q.y, q.z);
+    float m = n_->mountain.GetNoise(q.x, q.y, q.z) * 0.5f + 0.5f;
+    h = wgHeight(q, c, glm::smoothstep(-0.25f, 0.35f, c), m, n_->hills.GetNoise(q.x, q.y, q.z), bh, pads);
+  } else h = heightNoise(q);
   return hmW > 0 ? float(h + (hmH - h) * hmW) : h;
 }
 
@@ -146,19 +157,22 @@ float PlanetGen::heightNoise(dvec3 q) const {
   return h;
 }
 
-float PlanetGen::baseField(dvec3 p, float* oreOut, float* soilOut, float voxel) const {
+float PlanetGen::baseField(dvec3 p, float* oreOut, float* soilOut, float voxel, WgSample* ws, const std::vector<WgPlaced>* st) const {
   dvec3 w = p;
   if (p_.warp > 0) {   // 3D warp of the lookup point: cliffs, overhangs and arches
     double k = p_.warp * 22.0;
     w += dvec3(n_->warp[0].GetNoise(p.x, p.y, p.z), n_->warp[1].GetNoise(p.x, p.y, p.z), n_->warp[2].GetNoise(p.x, p.y, p.z)) * k;
   }
   float d;
-  if (flat()) d = float(p.y - heightAt(dvec3(w.x, 0, w.z)));
+  BiomeHit bh;
+  BiomeHit* bhp = ws && wg_ ? &bh : nullptr;
+  if (flat()) d = float(p.y - heightBiome(dvec3(w.x, 0, w.z), bhp));
   else {
     double r = glm::length(p);
     if (r < 1e-6) return -1e6f;
-    d = float(r - p_.radius - height(glm::normalize(w)));
+    d = float(r - p_.radius - heightBiome(glm::normalize(w) * p_.radius, bhp));
   }
+  float surfD = d;   // (ores: depth under the undisturbed ground)
   float soilN = n_->soil.GetNoise(p.x, p.y, p.z);
   if (soilOut) *soilOut = soilN;
   float depth = -d;
@@ -172,6 +186,13 @@ float PlanetGen::baseField(dvec3 p, float* oreOut, float* soilOut, float voxel) 
       float c1 = n_->cave1.GetNoise(p.x, p.y, p.z), c2 = n_->cave2.GetNoise(p.x, p.y, p.z);
       float caveD = (std::max(std::abs(c1), std::abs(c2)) - t) * 15.0f;
       if (caveD < 3.0f) d = std::max(d, -caveD);
+    }
+  }
+  if (wg_) {
+    d = wgCarve(p, d, voxel, st);
+    if (ws) {
+      ws->b0 = bh.biome, ws->b1 = bh.second, ws->blend = bh.blend, ws->carve = std::max(0.0f, d - surfD);
+      if (voxel <= 1.0f && surfD < -0.3f) wgOre(p, -surfD, bh.biome, *ws);
     }
   }
   if (oreOut) *oreOut = n_->ore.GetNoise(p.x, p.y, p.z);
@@ -246,8 +267,9 @@ u8 PlanetGen::materialAt(dvec3 p, const EditList* edits) const {
   u64 from = 0;
   if (!(edits && edits->baked && edits->baked->voxel == p_.voxel && edits->baked->material(p, m, &from))) {
     float ore = 0;
-    float d = baseField(p, &ore, nullptr, p_.voxel);
-    m = pickMaterial(p, std::min(d, -0.01f), ore, oreTypeAt(p), p_.voxel);
+    WgSample ws;
+    float d = baseField(p, &ore, nullptr, p_.voxel, &ws);
+    m = wg_ ? wgMaterial(p, std::min(d - ws.carve, -0.01f), ws, p_.voxel) : pickMaterial(p, std::min(d, -0.01f), ore, oreTypeAt(p), p_.voxel);
   }
   if (edits)
     edits->forAt(p, [&](const SdfEdit& e) {
@@ -287,6 +309,12 @@ bool PlanetGen::fillChunk(VoxelSamples& s, dvec3 origin, float voxel, const Edit
   // 1. the smooth part of the field on a coarse lattice (every 4 samples), trilinearly interpolated per sample
   constexpr int STEP = 4, LN = (SN + STEP - 1) / STEP + 1;   // lattice points cover samples -2 .. -2+4*(LN-1)
   float lat[LN * LN * LN], latOre[LN * LN * LN], latType[LN * LN * LN], latW[LN * LN * LN];
+  WgSample latWs[LN * LN * LN];
+  float latCarve[LN * LN * LN];
+  static const std::vector<WgPlaced> kNone;
+  thread_local std::vector<WgPlaced> structs;   // (worldgen) structures whose rooms reach this chunk
+  structs.clear();
+  if (wg_) structuresIn(origin - dvec3(SPAD * voxel), origin + dvec3((CHUNK + 2) * voxel), structs);
   bool allAir = true, allSolid = true;
   float margin = voxel * STEP * 1.8f + p_.detailHeight + voxel * 2;
   // shapers (roads, rivers) that reach this chunk: blended into the lattice; they also calm the fine detail
@@ -300,11 +328,12 @@ bool PlanetGen::fillChunk(VoxelSamples& s, dvec3 origin, float voxel, const Edit
         // the lattice keeps only the terrain's offset from the sphere; each sample adds its exact sphere distance
         // back, so the planet stays perfectly round at every level of detail (interpolating |p| itself made facets)
         float sphereD = float(altitude(p));
-        float d = baseField(p, &latOre[li], nullptr, voxel);
+        float d = baseField(p, &latOre[li], nullptr, voxel, wg_ ? &latWs[li] : nullptr, &kNone);   // (rooms: per sample)
         latW[li] = 0;
         if (!sh.empty()) d = shape(p, d, sh, &latW[li]);
         lat[li] = d - sphereD;
-        latType[li] = (float)oreTypeAt(p);
+        if (wg_) latOre[li] = latWs[li].oreScore, latCarve[li] = latWs[li].carve;
+        else latType[li] = (float)oreTypeAt(p);
         allAir &= d > margin;
         allSolid &= d < -margin;
       }
@@ -312,6 +341,7 @@ bool PlanetGen::fillChunk(VoxelSamples& s, dvec3 origin, float voxel, const Edit
   thread_local std::vector<const SdfEdit*> mine;
   mine.clear();
   if (edits) edits->query(origin - dvec3(SPAD * voxel), origin + dvec3((CHUNK + 2) * voxel), mine);
+  if (!structs.empty()) allSolid = false;   // (worldgen) rooms carved per sample
   if ((allAir || allSolid) && mine.empty() && !always) return false;
 
   // 2. per sample: interpolate, add fine detail near the surface, pick the material
@@ -330,9 +360,20 @@ bool PlanetGen::fillChunk(VoxelSamples& s, dvec3 origin, float voxel, const Edit
         dvec3 p = origin + dvec3(x, y, z) * (double)voxel;
         float d = float(altitude(p)) + tri(lat);
         if (std::abs(d) < margin) d += sh.empty() ? detail(p) : detail(p) * (1 - tri(latW));
+        float dSurf = d;   // (worldgen) the ground before caves and rooms: materials by depth under it
+        if (wg_) {
+          dSurf = d - tri(latCarve);
+          if (!structs.empty()) d = wgRooms(p, d, structs);
+        }
         int i = VoxelSamples::idx(x, y, z);
         s.d[i] = d;
         // materials are picked from the undisturbed field so a dug hole shows what was really there
+        if (wg_) {   // nearest lattice point's biomes and ore; the ore's strength interpolated (smooth vein edges)
+          WgSample ws = latWs[((iz + (tz > 0.5f)) * LN + (iy + (ty > 0.5f))) * LN + (ix + (tx > 0.5f))];
+          if (ws.ore >= 0) ws.oreScore = tri(latOre);
+          s.m[i] = wgMaterial(p, std::min(dSurf, -0.001f), ws, voxel);
+          continue;
+        }
         int ot = (int)L(latType, tx > 0.5f, ty > 0.5f, tz > 0.5f);
         s.m[i] = pickMaterial(p, std::min(d, -0.001f), tri(latOre), ot, voxel);
       }
@@ -1202,6 +1243,14 @@ float PlanetTerrain::density(dvec3 p) const {
   return gen_->density(p, edits_.get());
 }
 
+u8 PlanetTerrain::materialAt(dvec3 p) const {
+  dvec3 up = upAt(p);
+  for (int i = 0; i < 12; i++) {   // (a point on the ground is usually just above it)
+    dvec3 q = p - up * (i * 0.1);
+    if (gen_->density(q, edits_.get()) < 0) return gen_->materialAt(q, edits_.get());
+  }
+  return gen_->materialAt(p, edits_.get());
+}
 bool PlanetTerrain::raycast(dvec3 o, dvec3 dir, double maxDist, dvec3& hit, dvec3* normal) const {
   dir = glm::normalize(dir);
   bool plane = params_.shape == TerrainShape::Plane;

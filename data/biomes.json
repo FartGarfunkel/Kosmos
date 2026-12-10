@@ -1,0 +1,144 @@
+// Engine-default world generation data (worldgen.h has the format). A game adds or replaces entries by name in
+// projects/<p>/data/biomes/*.json ("replace": true starts from nothing). Generator 2+ terrains use it; "biomes": "none"
+// on a Terrain turns it off. Flora entries grow the life subsystem's procedural species (form + a seed from the planet),
+// so planets look alive with no game art; games list their own "models" (glTF or prefabs) instead.
+// Climate boxes: temperature 0 frozen .. 1 scorching, humidity 0 dry .. 1 wet, as [centre, half-width].
+{
+  "materials": [
+    {"name": "coal",         "ore": true, "color": [0.10, 0.10, 0.11], "color2": [0.05, 0.05, 0.06], "hardness": 1.6, "noiseScale": 0.6},
+    {"name": "tin_ore",      "ore": true, "color": [0.70, 0.72, 0.74], "color2": [0.48, 0.50, 0.52], "hardness": 1.8, "noiseScale": 0.6},
+    {"name": "silver_ore",   "ore": true, "color": [0.86, 0.88, 0.92], "color2": [0.55, 0.57, 0.62], "hardness": 2.2, "noiseScale": 0.6},
+    {"name": "titanium_ore", "ore": true, "color": [0.55, 0.62, 0.78], "color2": [0.30, 0.34, 0.46], "hardness": 3.0, "noiseScale": 0.6},
+    {"name": "basalt",       "color": [0.16, 0.16, 0.18], "color2": [0.10, 0.10, 0.12], "hardness": 3.0, "noiseScale": 3.0},
+    {"name": "magma_rock",   "color": [0.35, 0.10, 0.04], "color2": [0.12, 0.05, 0.04], "emissive": 1.5, "hardness": 4.0, "noiseScale": 2.0}
+  ],
+  "strata": [
+    {"material": "rock", "from": 0},
+    {"material": "deeprock", "from": 35, "jitter": 4},
+    {"material": "basalt", "from": 85, "jitter": 6},
+    {"material": "magma_rock", "core": 0.45}
+  ],
+  "ores": [
+    {"name": "coal",     "material": "coal",         "depth": [2, 60],   "size": 3.0, "rarity": 0.30, "tiers": [1, 4], "biomes": {"swamp": 2.0, "forest": 1.4}},
+    {"name": "copper",   "material": "copper_ore",   "depth": [3, 80],   "size": 2.5, "rarity": 0.40, "tiers": [1, 3], "biomes": {"desert": 1.6, "steppe": 1.4}},
+    {"name": "tin",      "material": "tin_ore",      "depth": [4, 80],   "size": 2.2, "rarity": 0.45, "tiers": [1, 3]},
+    {"name": "iron",     "material": "iron_ore",     "depth": [6, 120],  "size": 3.0, "rarity": 0.40, "tiers": [1, 5], "shape": "vein"},
+    {"name": "silver",   "material": "silver_ore",   "depth": [20, 140], "size": 2.0, "rarity": 0.60, "tiers": [2, 5]},
+    {"name": "gold",     "material": "gold_ore",     "depth": [30, 200], "size": 1.8, "rarity": 0.70, "tiers": [2, 6], "shape": "vein"},
+    {"name": "titanium", "material": "titanium_ore", "depth": [25, 200], "size": 2.5, "rarity": 0.60, "tiers": [3, 8]},
+    {"name": "crystal",  "material": "crystal",      "depth": [40, 400], "size": 2.0, "rarity": 0.65, "tiers": [4, 10], "biomes": {"ice": 2.0}}
+  ],
+  "biomes": [
+    {"name": "ice", "temperature": [0.04, 0.10], "humidity": [0.4, 0.5],
+     "ground": {"top": {"kind": "snow", "color": [0.90, 0.93, 0.97]}, "sub": "snow"},
+     "shape": {"hills": 0.8},
+     "scatter": [
+       {"kind": "rock", "density": 0.004, "maxDistance": 300, "scale": [0.4, 2.0], "slope": [0, 50], "cluster": 90}
+     ]},
+    {"name": "tundra", "temperature": [0.18, 0.08], "humidity": [0.6, 0.35],
+     "ground": {"top": {"kind": "grass", "color": [0.44, 0.46, 0.30], "color2": [0.34, 0.30, 0.24]}},
+     "shape": {"hills": 0.6, "flatten": 0.2},
+     "scatter": [
+       {"flora": "grass", "density": 2.5, "maxDistance": 40, "scale": [0.5, 0.9], "cluster": 18, "clusterThreshold": -0.3},
+       {"flora": "flower", "density": 0.08, "maxDistance": 35, "cluster": 10, "clusterThreshold": 0.1},
+       {"kind": "rock", "density": 0.008, "maxDistance": 300, "scale": [0.3, 1.6], "slope": [0, 50], "cluster": 60}
+     ]},
+    {"name": "taiga", "temperature": [0.30, 0.09], "humidity": [0.55, 0.3],
+     "ground": {"top": {"kind": "grass", "color": [0.22, 0.32, 0.15], "color2": [0.28, 0.21, 0.14]}},
+     "scatter": [
+       {"flora": "conifer", "density": 0.025, "maxDistance": 650, "cluster": 120, "clusterThreshold": -0.25, "slope": [0, 32],
+        "tree": {"health": 60, "logs": 4, "item": "wood"}},
+       {"flora": "grass", "density": 3.0, "maxDistance": 40, "scale": [0.6, 1.0], "cluster": 14, "clusterThreshold": -0.2},
+       {"flora": "fern", "density": 0.12, "maxDistance": 50, "cluster": 12},
+       {"flora": "mushroom", "density": 0.02, "maxDistance": 30, "cluster": 8, "clusterThreshold": 0.2},
+       {"kind": "rock", "density": 0.006, "maxDistance": 300, "scale": [0.3, 1.8], "slope": [0, 50], "cluster": 70}
+     ]},
+    {"name": "grassland", "temperature": [0.50, 0.15], "humidity": [0.36, 0.14],
+     "ground": {"top": {"kind": "grass", "color": [0.33, 0.47, 0.16], "color2": [0.36, 0.27, 0.16]}},
+     "shape": {"hills": 0.55, "mountains": 0.7, "flatten": 0.25},
+     "scatter": [
+       {"flora": "grass", "density": 7.0, "maxDistance": 50, "fadeStart": 0.45, "scale": [0.7, 1.3], "cluster": 25, "clusterThreshold": -0.6},
+       {"flora": "flower", "density": 0.35, "maxDistance": 45, "cluster": 9, "clusterThreshold": 0.05},
+       {"flora": "flower", "density": 0.25, "maxDistance": 45, "cluster": 11, "clusterThreshold": 0.1},
+       {"flora": "bush", "density": 0.012, "maxDistance": 160, "cluster": 40, "clusterThreshold": 0.0},
+       {"flora": "tree", "density": 0.0015, "maxDistance": 600, "cluster": 150, "clusterThreshold": 0.2, "tree": {"health": 50, "logs": 3, "item": "wood"}},
+       {"kind": "rock", "density": 0.004, "maxDistance": 300, "scale": [0.3, 1.4], "slope": [0, 50], "cluster": 80}
+     ]},
+    {"name": "forest", "temperature": [0.50, 0.15], "humidity": [0.62, 0.13],
+     "ground": {"top": {"kind": "grass", "color": [0.23, 0.38, 0.13], "color2": [0.30, 0.22, 0.13]}},
+     "scatter": [
+       {"flora": "tree", "density": 0.03, "maxDistance": 650, "cluster": 180, "clusterThreshold": -0.4, "slope": [0, 32],
+        "tree": {"health": 60, "logs": 4, "item": "wood"}},
+       {"flora": "tree", "density": 0.01, "maxDistance": 650, "cluster": 120, "clusterThreshold": -0.2, "slope": [0, 32],
+        "tree": {"health": 50, "logs": 3, "item": "wood"}},
+       {"flora": "bush", "density": 0.05, "maxDistance": 160, "cluster": 30},
+       {"flora": "fern", "density": 0.25, "maxDistance": 50, "cluster": 10},
+       {"flora": "grass", "density": 3.5, "maxDistance": 40, "scale": [0.6, 1.1], "cluster": 15, "clusterThreshold": -0.3},
+       {"flora": "flower", "density": 0.06, "maxDistance": 35, "cluster": 8, "clusterThreshold": 0.2},
+       {"flora": "mushroom", "density": 0.03, "maxDistance": 30, "cluster": 7, "clusterThreshold": 0.15},
+       {"kind": "rock", "density": 0.003, "maxDistance": 300, "scale": [0.3, 1.4], "slope": [0, 50], "cluster": 60}
+     ]},
+    {"name": "swamp", "temperature": [0.55, 0.16], "humidity": [0.90, 0.10],
+     "ground": {"top": {"kind": "grass", "color": [0.25, 0.30, 0.12], "color2": [0.20, 0.17, 0.11]}, "sub": "mud"},
+     "shape": {"hills": 0.3, "mountains": 0.3, "flatten": 0.6, "offset": -2.0},
+     "scatter": [
+       {"flora": "grass", "density": 4.0, "maxDistance": 45, "scale": [0.9, 1.6], "cluster": 12, "clusterThreshold": -0.3},
+       {"flora": "fern", "density": 0.3, "maxDistance": 50, "cluster": 9},
+       {"flora": "mushroom", "density": 0.06, "maxDistance": 35, "cluster": 6},
+       {"flora": "tree", "density": 0.006, "maxDistance": 600, "cluster": 90, "tree": {"health": 45, "logs": 3, "item": "wood"}}
+     ]},
+    {"name": "steppe", "temperature": [0.48, 0.16], "humidity": [0.14, 0.10],
+     "ground": {"top": {"kind": "grass", "color": [0.52, 0.49, 0.27], "color2": [0.45, 0.35, 0.22]}},
+     "shape": {"hills": 0.7, "flatten": 0.2},
+     "scatter": [
+       {"flora": "grass", "density": 2.0, "maxDistance": 45, "scale": [0.5, 0.9], "cluster": 10, "clusterThreshold": -0.1},
+       {"flora": "bush", "density": 0.01, "maxDistance": 160, "cluster": 50, "clusterThreshold": 0.1},
+       {"kind": "rock", "density": 0.012, "maxDistance": 320, "scale": [0.3, 2.0], "slope": [0, 55], "cluster": 50}
+     ]},
+    {"name": "desert", "temperature": [0.84, 0.12], "humidity": [0.10, 0.12],
+     "ground": {"top": {"kind": "sand", "color": [0.80, 0.67, 0.44]}, "sub": {"kind": "sand", "color": [0.70, 0.56, 0.36]}},
+     "shape": {"hills": 0.4, "mountains": 0.6, "dunes": 7.0},
+     "scatter": [
+       {"flora": "cactus", "density": 0.004, "maxDistance": 400, "cluster": 70, "clusterThreshold": -0.1, "collider": "trunk", "colliderRadius": 0.35},
+       {"flora": "succulent", "density": 0.02, "maxDistance": 60, "cluster": 15},
+       {"kind": "rock", "density": 0.006, "maxDistance": 320, "scale": [0.4, 2.4], "slope": [0, 60], "cluster": 90}
+     ]},
+    {"name": "savanna", "temperature": [0.78, 0.10], "humidity": [0.35, 0.12],
+     "ground": {"top": {"kind": "grass", "color": [0.58, 0.52, 0.24], "color2": [0.50, 0.34, 0.20]}},
+     "shape": {"hills": 0.5, "flatten": 0.35},
+     "scatter": [
+       {"flora": "grass", "density": 5.0, "maxDistance": 50, "scale": [0.9, 1.5], "cluster": 22, "clusterThreshold": -0.5},
+       {"flora": "tree", "density": 0.002, "maxDistance": 650, "cluster": 200, "clusterThreshold": -0.2, "tree": {"health": 50, "logs": 3, "item": "wood"}},
+       {"flora": "bush", "density": 0.01, "maxDistance": 160, "cluster": 40},
+       {"kind": "rock", "density": 0.003, "maxDistance": 300, "scale": [0.3, 1.5], "cluster": 70}
+     ]},
+    {"name": "rainforest", "temperature": [0.82, 0.12], "humidity": [0.78, 0.16],
+     "ground": {"top": {"kind": "grass", "color": [0.19, 0.40, 0.10], "color2": [0.32, 0.20, 0.12]}},
+     "scatter": [
+       {"flora": "palm", "density": 0.02, "maxDistance": 650, "cluster": 100, "clusterThreshold": -0.3, "tree": {"health": 40, "logs": 3, "item": "wood"}},
+       {"flora": "tree", "density": 0.02, "maxDistance": 650, "cluster": 140, "clusterThreshold": -0.3, "tree": {"health": 70, "logs": 5, "item": "wood"}},
+       {"flora": "fern", "density": 0.5, "maxDistance": 55, "scale": [0.8, 1.6], "cluster": 10},
+       {"flora": "bush", "density": 0.06, "maxDistance": 160, "cluster": 25},
+       {"flora": "grass", "density": 3.0, "maxDistance": 40, "cluster": 12},
+       {"flora": "flower", "density": 0.12, "maxDistance": 40, "cluster": 8, "clusterThreshold": 0.1}
+     ]},
+    {"name": "beach", "shore": true, "temperature": [0.5, 0.6], "humidity": [0.5, 0.6], "altitude": [-6, 2.5], "weight": 3,
+     "ground": {"top": "sand", "sub": "sand"},
+     "shape": {"hills": 0.3, "mountains": 0.2, "flatten": 0.5},
+     "scatter": [
+       {"flora": "succulent", "density": 0.01, "maxDistance": 50, "cluster": 20, "clusterThreshold": 0.1},
+       {"kind": "rock", "density": 0.004, "maxDistance": 250, "scale": [0.3, 1.2], "cluster": 40}
+     ]}
+  ],
+  "caveBiomes": [
+    {"name": "mushroom_grotto", "depth": [6, 120], "region": 140, "share": 0.55,
+     "scatter": [
+       {"flora": "mushroom", "density": 0.25, "maxDistance": 45, "scale": [0.8, 2.4], "cluster": 9, "clusterThreshold": -0.2},
+       {"flora": "fern", "density": 0.08, "maxDistance": 35, "cluster": 7}
+     ]},
+    {"name": "crystal_cave", "depth": [25, 400], "region": 160, "share": 0.45,
+     "scatter": [
+       {"flora": "crystal", "density": 0.12, "maxDistance": 50, "scale": [0.6, 2.2], "cluster": 8, "slope": [0, 70]}
+     ]}
+  ]
+}

@@ -152,6 +152,20 @@ bool animRagdollDown(u32 entity);            // limp and moving the entity (not 
 // then it blends back. The entity keeps moving under its controller. Adds a Ragdoll if there is none. Play mode.
 bool animRagdollHit(u32 entity, dvec3 worldPoint, vec3 velocity, float seconds = -1);
 
+// ---- bones for gameplay (polishD: melee hits, severed limbs; anim_bones.cpp) --------------------------------------------
+// From the last drawn pose (the entity's Animator; world space, the entity's own scale applied). Nodes are the model's.
+struct AnimBoneCapsule { int node = -1; dvec3 a{0}, b{0}; float radius = 0; };   // the flesh a joint moves most
+int animBoneNode(u32 entity, const std::string& name);        // exact, else the first case-insensitive substring; -1
+std::string animBoneName(u32 entity, int node);
+int animBoneParent(u32 entity, int node);
+bool animBoneWorld(u32 entity, int node, dvec3& pos, dquat* rot = nullptr);
+int animBoneCapsules(u32 entity, std::vector<AnimBoneCapsule>& out);   // one per skinned joint with vertices
+// hide subtrees (a severed limb: every vertex under them shrinks into the joint; ragdolls too). invert: show only
+// those subtrees (the cut-off limb's own copy). Empty roots: show everything again. Not saved (the owner re-applies).
+void animHideBones(u32 entity, const std::vector<int>& roots, bool invert = false);
+std::vector<int> animHiddenBones(u32 entity, bool* invert = nullptr);   // the roots (invert: they are what is shown)
+void animForgetHidden();
+
 // ---- procedural pose layers ------------------------------------------------------------------------------------------
 // Code that adds motion clips can't (spring chains on tails and ears, a head that turns, a body leaning into turns):
 // for every animated entity with the component named `component`, `fn` edits the local pose (node TRS, after the graph
@@ -176,7 +190,8 @@ struct FootIK : Component {
   float maxPelvisDrop = 0.45f; // metres
   float footAlign = 1;         // 0..1: feet turn to the ground's slope
   double maxFootAngle = 0.7;   // radians
-  float bodyTilt = 0;          // 0..1: the body pitches/rolls with the ground under the feet (four legs: ~0.8)
+  float bodyTilt = -1;         // 0..1: the body pitches/rolls with the ground under the feet; < 0 automatic (polishA:
+                               // 0.8 with four or more legs, 0 with two)
   float smoothing = 14;        // 1/s: how fast the pelvis, feet and tilt follow
   float lodDistance = 60;      // metres from the camera beyond which it stays off
   // step planning: a foot the animation puts down stays where it landed (world, on the ground) until the animation

@@ -10,6 +10,7 @@
 #include <algorithm>
 
 #include "render_lighting.h"
+#include "render_retro.h"
 
 namespace kosmos {
 
@@ -49,6 +50,7 @@ struct ScaledView {
   double lastChange = 0;
   GLuint easuTex = 0, easuFbo = 0;   // EASU's output (view size), sharpened into outTex
   ivec2 easuSize{0};
+  int retroK = 1;          // (polishB) > 1: drawn at 1/k for a low-resolution retro look, blown up k x k (nearest)
 };
 
 struct TaaState {
@@ -179,6 +181,9 @@ void taaBeginView(Renderer::Impl& I, FrameCtx& f) {
   v.P = cam.proj(f.aspect);
   frameOf(f, v.frameEnt, v.framePos, v.frameRot);
   v.on = rs.taa && !cam.ortho && rs.debugView == 0 && gT->resolve.prog != 0;
+  bool retro = false;   // (polishB) a retro look's own low resolution: the history still smooths noise (rain, wind), but
+  for (auto& [o, sv] : gT->scaled)   //   without jitter: edges held still as the PS1's were (a half-pixel wobble of
+    retro |= &sv.lo == f.vt && sv.retroK > 1;   //   4x4-pixel blocks flickered)
   if (v.have) {
     f.prevVP = v.prevP * mat4(glm::transpose(mat3(glm::mat3_cast(v.prevRot))));
     f.prevCamPos = v.prevCam;
@@ -199,7 +204,10 @@ void taaBeginView(Renderer::Impl& I, FrameCtx& f) {
   v.cut = !v.valid || !v.have;
   f.motion = true;
   v.index = v.index % 16 + 1;
-  vec2 j = vec2(halton(v.index, 2) - 0.5f, halton(v.index, 3) - 0.5f) * 2.0f / vec2(f.vt->size);
+  // (retro: jitter only while the camera moves - then the history smooths the big pixels' crawl - and none when it
+  // holds still, where it only made edges wobble)
+  bool moving = !v.have || glm::distance2(cam.pos, v.prevCam) > 1e-6 || std::abs(glm::dot(cam.rot, v.prevRot)) < 1.0 - 1e-9;
+  vec2 j = retro && !moving ? vec2(0) : vec2(halton(v.index, 2) - 0.5f, halton(v.index, 3) - 0.5f) * 2.0f / vec2(f.vt->size);
   f.jitter = j;
   f.P[2][0] -= j.x;   // ndc.x = P00 x / -z - P20: the image moves by +j
   f.P[2][1] -= j.y;
@@ -318,10 +326,15 @@ void taaEndView(Renderer::Impl& I, FrameCtx& f) {
 }
 
 // ---- render scale, dynamic resolution, FSR1 -----------------------------------------------------------------------
-ViewTarget& taaRenderTarget(Renderer::Impl& I, ViewTarget& out, const RenderSettings& rs, double lastGpuMs) {
+ViewTarget& taaRenderTarget(Renderer::Impl& I, ViewTarget& out, const RenderSettings& rs, double lastGpuMs, const Camera& cam) {
   (void)I;
   if (!gT || !gT->easu.prog || !gT->rcas.prog) return out;
   ScaledView& sv = gT->scaled[&out];
+  sv.retroK = retroScale(cam, out.size);
+  if (sv.retroK > 1) {   // (polishB) the retro look's own resolution (render_retro.cpp retroScale)
+    sv.lo.resize((out.size + sv.retroK - 1) / sv.retroK);
+    return sv.lo;
+  }
   double now = nowSeconds();
   if (!rs.dynamicResolution) sv.scale = std::clamp(rs.renderScale, 0.5f, 1.0f);
   else if (now - sv.lastChange > 0.5 && lastGpuMs > 0) {
@@ -376,6 +389,17 @@ void taaSharpen(Renderer::Impl& I, FrameCtx& f) {
 void taaUpscale(Renderer::Impl& I, FrameCtx& f, ViewTarget& out) {
   ViewTarget& lo = *f.vt;
   ScaledView& sv = gT->scaled[&out];
+  if (sv.retroK > 1) {   // (polishB) a retro look's low resolution: k x k screen pixels each, centred like retroPost
+    int k = sv.retroK;
+    ivec2 off = (out.size - lo.size * k) / 2;
+    float black[4] = {0, 0, 0, 1};
+    glClearNamedFramebufferfv(out.outFbo, GL_COLOR, 0, black);
+    glBlitNamedFramebuffer(lo.outFbo, out.outFbo, 0, 0, lo.size.x, lo.size.y, off.x, off.y, off.x + lo.size.x * k, off.y + lo.size.y * k,
+                           GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glBlitNamedFramebuffer(lo.fbo, out.fbo, 0, 0, lo.size.x, lo.size.y, off.x, off.y, off.x + lo.size.x * k, off.y + lo.size.y * k,
+                           GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+    return;
+  }
   gT->tEasu.begin();
   if (sv.easuSize != out.size || !sv.easuTex) {
     if (sv.easuTex) glDeleteTextures(1, &sv.easuTex);

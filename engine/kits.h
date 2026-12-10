@@ -122,6 +122,7 @@ struct DamageInfo {
   std::string zone;                 // "head", "leg"... or a bone name; "" = from the hit point (top 12% = head)
   float pierce = 0;                 // share of the target's armour ignored (0..1)
   bool ignoreArmour = false, ignoreInvuln = false, cancel = false;
+  bool traced = false;              // the blow was traced against the body (melee sweeps, shots): raised shields already met it
   // results
   float dealt = 0, multiplier = 1;
   bool killed = false;
@@ -613,12 +614,22 @@ void openLog(int localPlayer);
 //     "weapon": {"damage": n} is a melee weapon; nothing in hand fights with fists.
 // Melee: DokuQuest's moves (attack_moves.cpp, the owner's own: per move its length, the window the blow is live in,
 // when the next press is taken, damage and impact multipliers, targets per blow, reach), chained into combos (a
-// sprinting press: the dash move; in the air: the air move); the blow sweeps an arc in front of the attacker.
+// sprinting press: the dash move; in the air: the air move). (polishD, kit_melee.cpp) The blade is physical: the
+// weapon's edge ("weapon": {"edge": [[hilt], [tip]] in the hand socket's frame, "edgeRadius", "cut": 0..1, "socket"})
+// is swept each frame from the hand socket while an attack animation swings it (else along the move's arc), meeting
+// raised shields, then each body's bones (the bone struck is the zone: "attackHit" has "bone" and "point"), then the
+// world (Jolt sphere casts: loose bodies knocked, walls stop it: "bladeStopped"); hit stop, sparks/blood, decals.
+// Shields: an off-hand item with "shield": {"size": [w, h, d], "durability", "glance" (|cos| under it slides off),
+// "stability" (impact a blow needs to drive the defender back instead of recoiling), "keep" (share let through)}.
+// Dismember (component): cut limbs fall off as their own physics pieces ("severed"). Tool actions: an item's
+// "actions": [{"target": "tree", "move": "chop", "type": "wood", "damage", "dig", "sound"}, {"target": "creature",
+// "move": "swing"}] (tags axe / pickaxe give defaults): the press picks by what the aim finds ("toolHit", "toolMiss").
 // Guard (DokuQuest combat_rpg.cpp numbers): stamina 100, regen 28/s after 0.45 s; a raised guard keeps 35% of a blow
 // from the front for 14 stamina; raised in the last 0.18 s it is a parry (nothing taken, the attacker staggered);
 // dodging costs 30 and gives 0.4 s untouchable; every blow taken fills posture (2 per damage): full = staggered (1 s,
 // takes 1.5x). Events: attackStart, attackHit, blocked, parried, guardBroken, staggered, dodged, shot, shotHit,
-// reloadStart, reloaded, dryFire (entity = the one acting).
+// reloadStart, reloaded, dryFire, deflected, bladeHit, bladeStopped, shieldBroken, severed, toolHit, toolMiss
+// (entity = the one acting; blocked/parried/deflected: the defender).
 // Network sessions: everything is decided on the server (a client's presses are requests: "combat.act", "weapons.fire");
 // shots are traced there rewound to what the shooter saw (net::rewindRaycast). The shooter's own machine shows its
 // shot at once (sound, tracer, recoil) with the same spread; others get the tracer ("weapons.fx").
@@ -634,8 +645,15 @@ struct Combatant : Component {
   int move = 0;                     // the melee move running (0 none)
   float moveT = 0, comboT = 9, dodgeT = 0, staggerT = 0, blockT = 0, sinceSpend = 9;
   int combo = 0;
+  int swingPath = 0;                // where the blade sweeps from: 0 auto (the hand socket while an attack animation plays, else
+                                    // the move's arc), 1 the hand socket, 2 the arc
   bool blocking = false, queued = false;
   std::vector<u32> hitThisMove;
+  float hitStop = 0;                // the move's clock held after a hit (hit stop)
+  int tool = -1;                    // the item action this move does (chop, mine: "actions"), -1 a swing
+  std::string toolKind;
+  u32 toolTarget = 0;
+  bool toolDone = false;
 };
 struct WeaponState {                // a gun's state for HUDs (weapons::state)
   bool armed = false, reloading = false;

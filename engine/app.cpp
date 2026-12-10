@@ -25,6 +25,7 @@
 #include "ui.h"
 #include "vfx.h"
 #include "world.h"
+#include "worldgen.h"
 #include "voxel_grid.h"
 #include "kits.h"
 #include "softbody.h"
@@ -189,6 +190,7 @@ bool Engine::init(int argc, char** argv) {
   registerTwoD();                 // twod.h: sprites, tilemaps, 2D camera/lights/physics (Box2D), platformer, 2D editor
   registerUi();                   // ui.h: game UI (RmlUi documents: HUD, menus, world-space panels), UIDocument, ui.*, UI panel
   registerWorldBuilding();        // world.h: Scatter, Spline, RoadGenerator, floating origin, terrain.heightmap
+  registerWorldgen();             // worldgen.h: biomes, strata, ores, caverns, structures, choppable trees
   registerAnimation();            // anim.h: anim graphs (state machines, blend spaces, events, root motion), IK, ragdolls, Animation panel
   registerVoxelTools();   // voxel_grid.h: voxel.* commands, the Voxels panel, destruction and debris each frame
   registerKits();                 // kits.h: interaction, health/damage, items/crafting, stats/effects/dice, water, AI (after scripting and UI)
@@ -1206,7 +1208,24 @@ void Engine::takeShots(ivec2 ws) {
         int i = std::clamp(s.view < 0 ? 0 : s.view, 0, std::max(0, (int)players.size() - 1));
         if (!players.empty()) vt = &players[i].view;
       }
-      renderer().screenshot(*vt, s.path);
+      if (s.path.size() > 6 && s.path.compare(s.path.size() - 6, 6, ".depth") == 0) {
+        // (polishB, flicker measurements) the view's depth as distance along the view axis: "KDEP", w, h, floats, top row
+        // first like the PNGs (reversed-Z: z = near / depth; 0 = nothing drawn -> 1e9)
+        ivec2 sz = vt->size;
+        std::vector<float> d((size_t)sz.x * sz.y);
+        glGetTextureImage(vt->depth, 0, GL_DEPTH_COMPONENT, GL_FLOAT, (GLsizei)(d.size() * 4), d.data());
+        float nearZ = vt == &editorView || players.empty() ? editorCam.nearZ : players[std::clamp(s.view < 0 ? 0 : s.view, 0, (int)players.size() - 1)].cam.nearZ;
+        std::string out = "KDEP";
+        i32 wh[2] = {sz.x, sz.y};
+        out.append((const char*)wh, 8);
+        for (int y = sz.y - 1; y >= 0; y--)
+          for (int x = 0; x < sz.x; x++) {
+            float v = d[(size_t)y * sz.x + x];
+            float z = v > 0 ? nearZ / v : 1e9f;
+            out.append((const char*)&z, 4);
+          }
+        writeFile(s.path, out);
+      } else renderer().screenshot(*vt, s.path);
     }
     lastScreenshot = s.path;
   }
