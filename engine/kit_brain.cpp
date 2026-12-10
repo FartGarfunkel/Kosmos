@@ -41,6 +41,7 @@ struct Cur { Scene* sc = nullptr; Entity* e = nullptr; Brain* b = nullptr; };
 Cur g_cur;
 double g_clock = 0;   // brain clock: game time while playing
 size_t g_rr = 0;      // round-robin start
+struct BrainStats { int brains = 0, ticked = 0, deferred = 0; double ms = 0, msAvg = 0, msMax = 0, perTickUs = 0; } g_stats;
 std::unordered_map<u32, bool> g_unreachable;
 std::unordered_map<u32, double> g_lastAttack;
 std::set<Brain*>& liveBrains() { static std::set<Brain*> s; return s; }
@@ -692,10 +693,12 @@ void brainsFrame(Scene& sc, double dt) {
   std::sort(ids.begin(), ids.end());
   double t0 = nowSeconds(), budget = ai::budgetMs() / 1000.0;
   size_t n = ids.size(), start = g_rr % n;
+  int ticked = 0, deferred = 0;
   for (size_t k = 0; k < n; k++) {
     size_t idx = (start + k) % n;
     if (k > 0 && nowSeconds() - t0 > budget) {   // out of time: the rest go first next frame
       g_rr = idx;
+      deferred = (int)(n - k);
       break;
     }
     Entity* e = sc.get(ids[idx]);
@@ -716,6 +719,7 @@ void brainsFrame(Scene& sc, double dt) {
     rt.next = g_clock + 1.0 / std::max(0.5f, b->tickRate);
     fillBlackboard(sc, *e, rt);
     g_cur = {&sc, e, b};
+    ticked++;
     BT::NodeStatus st = BT::NodeStatus::IDLE;
     try {
       st = rt.tree.tickOnce();
@@ -748,6 +752,14 @@ void brainsFrame(Scene& sc, double dt) {
     }
   }
   if (g_rr >= n) g_rr = 0;
+  double ms = (nowSeconds() - t0) * 1000;
+  g_stats.brains = (int)n;
+  g_stats.ticked = ticked;
+  g_stats.deferred = deferred;
+  g_stats.ms = ms;
+  g_stats.msAvg = g_stats.msAvg * 0.95 + ms * 0.05;
+  g_stats.msMax = std::max(g_stats.msMax * 0.999, ms);
+  if (ticked) g_stats.perTickUs = g_stats.perTickUs * 0.9 + ms * 1000 / ticked * 0.1;
 }
 
 void registerBrains() {
@@ -798,6 +810,34 @@ void registerBrains() {
   registerCommand("ai.budget", "ai.budget [ms]: the per-frame time all brains may use", [](auto& a) {
     if (a.size() > 1) settings()["aiBudgetMs"] = std::max(0.05, num(a[1], 2));
     return json(ai::budgetMs());
+  });
+  registerCommand("ai.spawn", "ai.spawn <count> [tree] [faction] [radius]: test NPCs (NavAgent, Health, Perception, Brain) round player 1", [](auto& a) {
+    Engine& en = engine();
+    Scene& sc = en.scene;
+    int n = a.size() > 1 ? std::clamp((int)num(a[1], 10), 1, 2000) : 10;
+    std::string tree = a.size() > 2 ? a[2] : "ai/wander.xml", faction = a.size() > 3 ? a[3] : "wildlife";
+    double rad = a.size() > 4 ? num(a[4], 20) : 20;
+    Entity* f = sc.get(sc.activeFrame);
+    Terrain* t = f ? f->get<Terrain>() : nullptr;
+    Entity* p = sc.get(kit::playerEntity(0));
+    if (!t || !t->rt || !p) return fail("play in a world with terrain first");
+    Rng rng(hash64((u64)(nowSeconds() * 1000)));
+    dvec3 c = p->pos;
+    for (int i = 0; i < n; i++) {
+      double ang = rng.uniform() * TAU, d = std::sqrt(rng.uniform()) * rad;
+      Entity* e = sc.create(strf("AI test %d", i + 1), sc.activeFrame);
+      e->pos = t->rt->groundBelow(c + dvec3(std::cos(ang) * d, 30, std::sin(ang) * d));
+      sc.add<NavAgent>(e)->mode = NavMode::Idle;
+      sc.add<Health>(e)->numbers = false;
+      sc.add<Perception>(e)->faction = faction;
+      sc.add<Brain>(e)->tree = tree;
+    }
+    return json{{"spawned", n}, {"tree", tree}};
+  });
+  registerCommand("ai.stats", "ai.stats: brains, how many ticked last frame, time per frame and per tick", [](auto&) {
+    return json{{"brains", g_stats.brains}, {"tickedLastFrame", g_stats.ticked}, {"deferredLastFrame", g_stats.deferred}, {"ms", g_stats.ms},
+                {"msAvg", g_stats.msAvg}, {"msMax", g_stats.msMax}, {"usPerTick", g_stats.perTickUs}, {"budgetMs", ai::budgetMs()},
+                {"perception", perceptionStats()}};
   });
   registerCommand("ai.nodes", "ai.nodes: the Kosmos behaviour-tree nodes (and their ports)", [](auto&) {
     json r = json::object();

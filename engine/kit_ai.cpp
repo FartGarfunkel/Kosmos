@@ -18,6 +18,8 @@ std::vector<Noise>& noises() { static std::vector<Noise> v; return v; }
 json& factionTable() { static json j = json::object(); return j; }
 i64 g_stamp = 0;
 double g_clock = 0;   // perception clock (game time while playing)
+double g_ms = 0, g_msAvg = 0;
+int g_looks = 0;
 
 void loadFactions() {
   std::vector<std::string> files = {paths::data("ai/factions.json")};
@@ -154,6 +156,8 @@ void perceptionFrame(Scene& sc, double dt) {
     return;
   }
   if (dt <= 0) return;
+  double t0 = nowSeconds();
+  g_looks = 0;
   g_clock += dt;
   std::erase_if(noises(), [](const Noise& n) { return g_clock - n.time > 30; });
   const std::vector<u32>& actors = frameLists(sc).actors;
@@ -166,6 +170,7 @@ void perceptionFrame(Scene& sc, double dt) {
       continue;
     }
     if (g_clock < p->nextTick) continue;
+    g_looks++;
     double last = p->nextTick;
     p->nextTick = g_clock + 1.0 / std::max(0.2f, p->tickRate) * (0.85 + 0.3 * ((id * 2654435761u) % 1000) / 1000.0);
     dvec3 eye = eyeOf(sc, *e, p);
@@ -175,6 +180,8 @@ void perceptionFrame(Scene& sc, double dt) {
       if (!ce) continue;
       if (Health* h = ce->get<Health>(); h && h->dead) continue;
       if (glm::distance(sc.world(ce).pos, eye) > p->sight * 1.5 + 3) continue;
+      bool hostile = ai::hostile(sc, id, c);
+      if (!hostile && kit::localPlayerOf(c) < 0) continue;   // (it tracks enemies and players, not every neighbour)
       bool vis = ai::canSee(sc, id, c);
       Perception::Known* k = nullptr;
       for (auto& x : p->known)
@@ -186,7 +193,7 @@ void perceptionFrame(Scene& sc, double dt) {
         k->entity = c;
       }
       k->visible = vis;
-      k->hostile = ai::hostile(sc, id, c);
+      k->hostile = hostile;
       if (vis) {
         k->lastSeen = g_clock;
         k->lastPos = kit::actorCenter(sc, *ce);
@@ -231,7 +238,10 @@ void perceptionFrame(Scene& sc, double dt) {
       else kit::send(sc, "lost", id, was);
     }
   }
+  g_ms = (nowSeconds() - t0) * 1000;
+  g_msAvg = g_msAvg * 0.95 + g_ms * 0.05;
 }
+json perceptionStats() { return json{{"looksLastFrame", g_looks}, {"ms", g_ms}, {"msAvg", g_msAvg}}; }
 
 void registerPerception() {
   ComponentType t{"Perception", "AI", "Sight (range, cone, line of sight), hearing, memory and a faction: what an NPC knows about others. Brains read it.", {}, [] { return std::make_unique<Perception>(); }};

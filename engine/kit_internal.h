@@ -72,6 +72,7 @@ void brainsReloadIfChanged();
 void factionsReloadIfChanged();
 // what other kits use
 double perceptionClock();                               // kit_ai.cpp: the clock Perception::Known times are on
+json perceptionStats();
 float statOr(Scene& sc, u32 entity, const std::string& stat, float def);   // Stats value, or def without a Stats
 bool hasStat(Scene& sc, u32 entity, const std::string& stat);
 void equipmentStats(Scene& sc, Entity& e);              // re-apply worn items' stat modifiers
