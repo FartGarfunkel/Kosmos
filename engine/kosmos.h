@@ -10,6 +10,7 @@
 #include "platform.h"
 #include "render.h"
 #include "scene.h"
+#include "script.h"
 #include "space.h"
 #include "voxel.h"
 

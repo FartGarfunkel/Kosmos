@@ -1,35 +1,67 @@
 // script.h: Luau scripting, so games can be written with no C++ compile step (C++ game modules stay the other way).
+// Files: script.cpp (VM, sandbox, budgets, files, instances, hot reload, timers/coroutines/events, commands, panel),
+// script_api.cpp (vec3/quat, Entity, components through reflection, JSON), script_libs.cpp (scene, input, physics,
+// audio, terrain, files, json, engine, print/warn/run, engine events). Luau 0.749 in third_party/luau (MIT).
 //
 // Attach a script: a Script component whose behaviour is "lua:<path>" (project-relative, e.g. "lua:scripts/door.lua";
 // `script.attach <entity> <path>`). The file returns a table; its functions are the lifecycle callbacks, called with
-// the instance `self` ({entity = Entity, props = table, ...}):
+// the instance `self` ({entity = Entity, props = table, ...}) on the machine that simulates the entity:
 //     local Door = { props = { openAngle = 100 } }          -- defaults for the per-entity props
-//     function Door:start() end                             -- play starts (or the entity appears)
+//     function Door:start() end                             -- play starts (or the entity appears while playing)
 //     function Door:update(dt) end                          -- every frame, before the physics step
 //     function Door:lateUpdate(dt) end                      -- after the physics step (cameras)
-//     function Door:contact(ev) end                         -- physics events: ev.kind, ev.other, ev.point ...
+//     function Door:contact(ev) end                         -- physics events: ev.kind ("Begin" "End" "Hit" "TriggerEnter"
+//                                                           -- "TriggerExit" "JointBreak"), ev.other, ev.point, ev.normal,
+//                                                           -- ev.speed, ev.impulse (world space)
 //     function Door:stop() end                              -- play stops, or the entity/script goes away
 //     function Door:reload() end                            -- after a hot reload (state is kept)
 //     function Door:open(...) end                           -- custom events: other:send("open", ...)
 //     return Door
-// `self.props` is the persistent state: it lives in Script::props (JSON), so it is saved with the scene, survives hot
-// reloads, and starts every play from what the editor set. Other fields of `self` survive hot reloads only.
+// `self.props` is the persistent state: it lives in Script::props (JSON), so it is saved with the scene (also while
+// playing), survives hot reloads, and every play starts from what the editor set. Declared defaults give saved values
+// their type back (a vec3 or quat default keeps the saved [x,y,z] a vec3). Other fields of `self` survive hot reloads only.
 //
-// Hot reload: saving a .lua file reloads it while playing; instances keep `self` and switch to the new functions.
-// Errors print file:line in the console and the "Scripts" panel. A call that runs over its instruction budget (an
-// endless loop) is stopped and its script switched off until it is edited (`script.budget`).
-// Sandbox: Luau's safe libraries (no io, os only has clock/date/time, no loadstring/require of native code), read-only
-// globals, each script in its own environment; files.* reads the project and writes only inside it (not code).
-// API (all positions in world space except Entity.position/rotation, which are local to the parent):
-//   vec3(x,y,z) (+ - * /, .x .y .z, :length() :normalized() :dot() :cross() :distance() :lerp()), vector.*,
-//   quat.euler/axisAngle/lookAt/fromTo/identity (q * q, q * v, :inverse() :slerp() :euler()),
-//   Entity (id name enabled parent children position rotation scale worldPosition worldRotation forward right up
-//     velocity angularVelocity mass script props; :get/set("Comp.field") :has :add :remove :component :destroy :find
-//     :setParent :impulse :force :drive :motor :jointValue :vehicle :send :play :lookAt :translate :rotate),
-//   scene.*, input.*, physics.*, audio.*, terrain.*, timer.*, spawn/wait (coroutines), events.*, json.*, files.*,
-//   run(cmd), log/warn/print, engine.*. Every component is reachable through reflection: e:get("Light.intensity").
-// Commands: lua <code>, script.list, script.reload [path], script.errors, script.attach, script.new, script.props,
-// script.budget, script.check. Editor panel: "Scripts".
+// Hot reload: saving a .lua file reloads it while playing; instances keep `self` and switch to the new functions; scripts
+// that require()d a changed module reload too. A file that no longer compiles keeps its old code running. Errors print
+// file:line (+ a short stack) in the console and the "Scripts" panel, once per 5 s. A call that runs over its budget
+// (`script.budget`: 2M loop iterations + calls, 250 ms) is stopped and its script switched off until it is edited.
+// Sandbox: Luau's safe libraries only (no io; os = clock/date/time; no loadstring, no native modules), read-only globals
+// and library tables, locked metatables, an environment per script, 1 GB memory cap; files.* reads the project and
+// writes only inside it (not game/ code); run() refuses commands that write files elsewhere, start processes or quit.
+//
+// API (positions are world space, vec3 is double precision, except Entity.position/rotation: local to the parent):
+//   vec3(x,y,z): + - * /, .x .y .z, :length() :normalized() :dot(v) :cross(v) :distance(v) :lerp(v,t); vector.* (Luau)
+//   quat.identity .new(w,x,y,z) .euler(x,y,z | vec3 deg) .axisAngle(axis, deg) .lookAt(fwd[, up]) .fromTo(a, b);
+//     q * q, q * v, q.w/x/y/z, q.forward/right/up, q:inverse() q:slerp(b, t) q:euler() (degrees)
+//   Entity: id name enabled parent children position rotation scale worldPosition worldRotation framePosition forward right
+//     up velocity angularVelocity mass grounded script props behaviour components; methods :get("Type.field" | "Type")
+//     :set("Type.field", v | "Type", {fields}) :has(t) :add(t[, fields]) -> Component :remove(t) :component(t) :destroy()
+//     (end of frame) :find(name) :child(i) :setParent(p[, keepWorld]) :impulse(v) :force(v) :drive(throttle, steer,
+//     brake, handbrake) :vehicle() :motor("off"|"velocity"|"position", target[, maxForce]) :jointValue() :send(method, ...)
+//     :play(clip[, opts]) :lookAt(point | entity[, up]) :translate(v[, ownAxes]) :rotate(axis, deg[, world]) :toWorld(p)
+//     :toLocal(p) :distance(p | entity) :isValid()
+//   Component (e:component("Light")): .field read/write through reflection (onEdited runs), .entity .type .fields
+//   scene.find(name) .get(id|name) .create(name[, localPos[, parent]]) .spawn(prefab|model[, localPos[, parent[, rot]]])
+//     .destroy(e) .all([type]) .raycast(origin, dir[, max]) .player([i]) .selected() .frame(); scene.time .name .path .playing
+//     (new entities go under the active frame unless a parent is given: what physics simulates)
+//   input.down/pressed/value(action[, player]) .axis(neg, pos[, player]) .key(name) .keyPressed(name) .mouse([button])
+//     .mousePressed([button]) .mouseDelta() .enabled([player])   (game input only: not while typing in the editor)
+//   physics.raycast(o, dir[, max[, {ignore=, layers={...}, sensors=}]]) .raycastAll .sphereCast(o, r, dir[, max[, f]])
+//     .overlapSphere(c, r[, f]) .overlapBox(c, half[, rot[, f]]) -> entities, .gravity([p]) .setLayersCollide(a, b, on)
+//     .impulse(e, v)
+//   audio.play(clip[, {volume pitch bus loop position entity spatial minDistance maxDistance rolloff reverb delay fadeIn}])
+//     -> handle; .stop(h[, fade]) .stopAll() .playing(h) .volume(h, v) .pitch(h, p) .music([mood[, fade]]) .bed(preset[, l])
+//     .ui(clip[, vol])
+//   terrain.dig/add/flatten/paint/smooth(pos, radius[, material[, {shape=, strength=, material=}]]) -> edit count,
+//     .ground(pos) -> point, up; .density(pos)
+//   timer.after(s, fn) .every(s, fn) -> id, .cancel(id), .now(); spawn(fn, ...) runs a coroutine; wait(s) inside it
+//   events.on(name, fn) -> id, .off(id), .emit(name, ...); engine events: "play" "stop" "sceneLoaded"(path, name)
+//     "playerSpawned"(entity, index); listeners and timers made by an instance go away with it
+//   require("name") (scripts/name.lua), json.encode(v[, pretty]) .decode(s), files.read/write/exists/list(projectPath),
+//   run(command) -> its JSON, print/log/warn, engine.dt .time .frame .fps .playing .paused .mode .project .server
+// Commands: lua <code>, script.list, script.reload [path], script.errors, script.check [path], script.attach <e> <path>,
+// script.new <Name>, script.props <e> [key json], script.send <e> <method> [args], script.emit <event> [args],
+// script.budget [steps] [ms], script.bench [frames]. Editor panel: "Scripts".
 #pragma once
 #include "app.h"
 

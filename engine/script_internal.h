@@ -130,7 +130,44 @@ u32 toEntityId(lua_State* L, int idx);                 // an Entity, an id or a 
 Entity* checkEntity(lua_State* L, int idx);            // errors if it is gone
 void pushJson(lua_State* L, const json& j, int guide = 0);   // guide: a default value (vectors and quats keep their type)
 json toJson(lua_State* L, int idx, int depth = 0);
-void registerApi(lua_State* L);                        // the globals scripts see
+void registerApi(lua_State* L);                        // the globals scripts see (script_api.cpp)
+void registerLibs(lua_State* L);                       // scene, input, physics, audio, terrain, files, json, engine (script_libs.cpp)
+int playClip(lua_State* L, const std::string& clip, int opts, u32 entity, const dvec3* pos);   // audio.play / Entity:play
+dquat lookRot(dvec3 forward, dvec3 up);
+
+// small helpers for the bindings: the scene, the physics frame (the API speaks world space), option tables
+inline Scene& S() { return engine().scene; }
+inline WorldXf frameXf() { return S().activeFrame ? S().world(S().activeFrame) : WorldXf{}; }
+inline dvec3 toFrame(dvec3 w) { return frameXf().toLocal(w); }
+inline dvec3 fromFrame(dvec3 f) { return frameXf().toWorld(f); }
+inline vec3 dirToFrame(dvec3 d) { return vec3(glm::inverse(frameXf().rot) * d); }
+inline dvec3 dirFromFrame(vec3 d) { return frameXf().rot * dvec3(d); }
+inline double optField(lua_State* L, int t, const char* k, double def) {
+  if (!lua_istable(L, t)) return def;
+  lua_getfield(L, t, k);
+  double v = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : def;
+  lua_pop(L, 1);
+  return v;
+}
+inline bool optBool(lua_State* L, int t, const char* k, bool def) {
+  if (!lua_istable(L, t)) return def;
+  lua_getfield(L, t, k);
+  bool v = lua_isboolean(L, -1) ? lua_toboolean(L, -1) : def;
+  lua_pop(L, 1);
+  return v;
+}
+inline std::string optStr(lua_State* L, int t, const char* k, const std::string& def) {
+  if (!lua_istable(L, t)) return def;
+  lua_getfield(L, t, k);
+  std::string v = lua_isstring(L, -1) ? lua_tostring(L, -1) : def;
+  lua_pop(L, 1);
+  return v;
+}
+inline void setNum(lua_State* L, const char* k, double v) {
+  lua_pushnumber(L, v);
+  lua_setfield(L, -2, k);
+}
+
 void pushContact(lua_State* L, const ContactEvent& ev);
 void flushDestroy();
 void apiFrame();                                       // per frame: engine events (play, stop, sceneLoaded, playerSpawned)
