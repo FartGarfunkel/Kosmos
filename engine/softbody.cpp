@@ -338,7 +338,7 @@ void buildRest(SoftBody& s, SoftBodyRt& r) {
     }
     case SoftKind::Bridge: {  // a deck along +x (length size.x, width size.z) at the entity's height
       float L = std::max(0.2f, s.size.x), W = std::max(0.2f, s.size.z > 0 ? s.size.z : 1.2f);
-      nx = std::clamp((int)std::round(res * W / L), 2, 6);
+      nx = std::clamp((int)std::round(res * W / L) + 1, 2, 12);   // (rigid bodies collide with the particles only: keep them close)
       ny = res;
       gridMesh(r, nx, ny, [&](float u, float v) { return vec3(v * L, 0, (u - 0.5f) * W); }, true);
       break;
@@ -495,7 +495,7 @@ void SoftBody::update(Scene& sc, double dt) {
     d.compliance = compliance;
     d.shearCompliance = shearCompliance;
     d.bendCompliance = bendCompliance;
-    d.dihedralBend = kind == SoftKind::Cloth || kind == SoftKind::Flag;
+    d.dihedralBend = kind == SoftKind::Cloth || kind == SoftKind::Flag || kind == SoftKind::Bridge;
     d.pressure = pressure > 0 ? pressure : kind == SoftKind::Jelly ? 2500.0f * std::max(0.05f, size.x) : 0.0f;
     d.iterations = iterations;
     d.linearDamping = damping;
@@ -617,8 +617,8 @@ static Entity* spawnKind(Scene& sc, u32 frame, const std::string& kind, dvec3 po
     s->kind = SoftKind::Rope, s->size = vec3(4, 0, 0), s->resolution = 24, s->mass = 2, s->pin = SoftPin::First;
     s->compliance = 0, s->color = vec3(0.6f, 0.48f, 0.3f), s->thickness = 0.03f;
   } else if (kind == "bridge") {
-    s->kind = SoftKind::Bridge, s->size = vec3(10, 0, 2.0f), s->resolution = 26, s->mass = 120, s->pin = SoftPin::Ends;
-    s->compliance = 0, s->shearCompliance = 0.00001f, s->bendCompliance = 0.002f, s->color = vec3(0.5f, 0.36f, 0.22f), s->drag = 0.4f, s->lift = 0;
+    s->kind = SoftKind::Bridge, s->size = vec3(10, 0, 2.0f), s->resolution = 40, s->mass = 120, s->pin = SoftPin::Ends;
+    s->compliance = 0, s->shearCompliance = 0, s->bendCompliance = 0.00002f, s->color = vec3(0.5f, 0.36f, 0.22f), s->drag = 0.4f, s->lift = 0;
     s->iterations = 12, s->thickness = 0.05f, s->friction = 0.9f;
   } else if (kind == "jelly") {
     s->kind = SoftKind::Jelly, s->size = vec3(0.6f, 0, 0), s->resolution = 16, s->mass = 8, s->pin = SoftPin::None;
@@ -672,10 +672,10 @@ static json demo() {
   }
   for (int i = 0; i < 3; i++) {   // crates dropped onto the deck
     Entity* c = sc.create("Crate", frame);
-    c->pos = a + right * (3.5 + i * 1.5) + up * (1.9 + i * 0.4);
+    c->pos = a + right * (3.5 + i * 1.5) + up * 1.7;
     c->rot = face;
     RigidBody* rb = sc.add<RigidBody>(c);
-    rb->size = vec3(0.22f), rb->density = 250, rb->color = vec3(0.6f, 0.45f, 0.25f);
+    rb->size = vec3(0.3f), rb->density = 150, rb->friction = 0.9f, rb->color = vec3(0.6f, 0.45f, 0.25f);
     made.push_back(c->id);
   }
   // a jelly blob and a rubber cube, to the right
