@@ -34,6 +34,7 @@ struct GridRuntime {
     std::vector<Result> results;
     ShapePtr compound;         // the latest compound built on a job
     vec3 com{0};
+    double compoundMs = 0;     // how long building it took
     u32 compoundVersion = 0;
     std::atomic<int> inFlight{0};
     std::atomic<bool> alive{true};

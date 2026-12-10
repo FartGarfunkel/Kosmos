@@ -21,10 +21,12 @@ struct Camera {
   dquat rot{1, 0, 0, 0};
   float fovY = glm::radians(60.0f);
   float nearZ = 0.05f;
+  bool ortho = false;              // orthographic (2D): sees orthoHeight metres top to bottom, +-orthoDepth along the view
+  float orthoHeight = 10.0f, orthoDepth = 1000.0f;
   dvec3 forward() const { return rot * dvec3(0, 0, -1); }
   dvec3 right() const { return rot * dvec3(1, 0, 0); }
   dvec3 up() const { return rot * dvec3(0, 1, 0); }
-  mat4 proj(float aspect) const;   // reversed-Z, infinite far
+  mat4 proj(float aspect) const;   // reversed-Z, infinite far (ortho: linear depth over +-orthoDepth)
   mat4 view() const;               // rotation only: world positions must already be camera-relative
 };
 
@@ -92,6 +94,8 @@ struct ModelDraw {   // one MeshRenderer: draws of the same model are instanced 
   vec3 scale{1};
   vec4 tint{1};
   bool castShadows = true;
+  vec2 metalRough{-1};            // per-instance material override (MeshRenderer): metallic, roughness (< 0: the model's)
+  vec3 emissive{0};               // extra emission (linear HDR), added to the model's
   u64 entity = 0;
   const mat4* nodes = nullptr;    // animated pose: model-space matrix per node (null: rest pose)
   const mat4* joints = nullptr;   // animated pose: joint matrices, Model::jointCount (null: rest pose)
@@ -159,8 +163,21 @@ struct RenderStats {
   float exposure = 1;                                                    // what eye adaptation chose
 };
 
+// a pass other subsystems add to every view (the 2D renderer, twod_render.cpp). It runs at the end of render(), after
+// tonemapping: vt->outTex holds the view's final colour and vt->depth its 3D depth (reversed-Z) to test against.
+struct ViewPass {
+  ViewTarget* vt = nullptr;
+  const Camera* cam = nullptr;
+  const FrameScene* scene = nullptr;
+  const RenderSettings* rs = nullptr;
+  mat4 viewProj{1};                // camera-relative world -> clip
+  float aspect = 1;
+};
+using ViewPassFn = std::function<void(const ViewPass&)>;
+
 class Renderer {
  public:
+  void addViewPass(ViewPassFn fn) { viewPasses_.push_back(std::move(fn)); }
   bool init();
   void shutdown();
   u32 createMesh(const MeshData& m);   // main thread; 0 for empty
@@ -185,6 +202,7 @@ class Renderer {
  private:
   Impl* impl_ = nullptr;
   size_t meshBytes_ = 0;
+  std::vector<ViewPassFn> viewPasses_;
   std::string shaderLog_;
   u32 unitBox_ = 0, unitSphere_ = 0;
 };

@@ -233,6 +233,7 @@ void Jobs::start(int n) {
           impl->q.pop();
         }
         try {
+          KPROFILE("job");   // every worker job (the Profiler panel's worker totals)
           fn();
         } catch (std::exception& e) {
           KERR("job threw: %s", e.what());
@@ -269,6 +270,7 @@ void Jobs::runOnMain(std::function<void()> fn) {
 }
 void Jobs::pumpMain(double budget) {
   if (!impl_) return;
+  KPROFILE("main-thread jobs");
   double t0 = nowSeconds();
   for (;;) {
     std::function<void()> fn;
@@ -326,11 +328,17 @@ std::vector<std::string> splitWords(const std::string& line) {
   return w;
 }
 
+static thread_local std::string g_cmdLine;
+const std::string& commandLine() { return g_cmdLine; }
 json runCommand(const std::string& line) {
   auto w = splitWords(line);
   if (w.empty()) return json{{"error", "empty command"}};
   for (auto& c : cmdList())
     if (c.name == w[0]) {
+      struct Keep {   // commands may run commands: the outer line comes back afterwards (also on a throw)
+        std::string outer;
+        ~Keep() { g_cmdLine = std::move(outer); }
+      } keep{std::exchange(g_cmdLine, line)};
       try {
         return c.fn(w);
       } catch (std::exception& e) {

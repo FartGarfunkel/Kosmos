@@ -8,7 +8,8 @@
 struct Instance {
   mat4 model;     // camera-relative
   vec4 tint;
-  uvec4 info;     // x joint base (0xffffffff: not skinned), y flags (1 selected)
+  uvec4 info;     // x joint base (0xffffffff: not skinned), y flags (1 selected, 2 metal/rough override, 4 extra emission),
+                  // z metallic + roughness (half2x16), w emission (rgb / max, alpha: log2(max) as (a * 16 - 8))
 };
 layout(std430, binding = 4) readonly buffer InstanceBuf { Instance inst[]; };
 layout(std430, binding = 5) readonly buffer JointBuf { mat4 joints[]; };
@@ -45,6 +46,7 @@ out VS {
   vec2 uv;
   flat vec4 tint;
   flat uint flags;
+  flat uvec2 mat;
 } vo;
 void main() {
   Instance I = inst[uInstanceBase + gl_InstanceID];
@@ -70,6 +72,7 @@ void main() {
   vo.uv = aUV;
   vo.tint = I.tint;
   vo.flags = I.info.y;
+  vo.mat = I.info.zw;
   gl_Position = uViewProj * w;
 }
 #endif
@@ -82,6 +85,7 @@ in VS {
   vec2 uv;
   flat vec4 tint;
   flat uint flags;
+  flat uvec2 mat;
 } fi;
 
 #ifdef SHADOW
@@ -96,6 +100,11 @@ void main() {
   if (uTexFlags.x != 0) base *= texture(tBase, fi.uv);
   if (uFlags.y == 1 && base.a < uEmissive.a) discard;
   float metal = uMaterial.x, rough = uMaterial.y;
+  if ((fi.flags & 2u) != 0u) {   // the instance overrides the material's factors
+    vec2 mr = unpackHalf2x16(fi.mat.x);
+    metal = mr.x;
+    rough = mr.y;
+  }
   if (uTexFlags.y != 0) {
     vec4 mr = texture(tMetalRough, fi.uv);   // glTF: roughness in G, metallic in B
     rough *= mr.g;
@@ -107,6 +116,10 @@ void main() {
   if (uTexFlags.w != 0) ao = mix(1.0, texture(tOcclusion, fi.uv).r, uMaterial.z);
   vec3 emissive = uEmissive.rgb;
   if (uFlags.x != 0) emissive *= texture(tEmissive, fi.uv).rgb;
+  if ((fi.flags & 4u) != 0u) {
+    vec4 e = unpackUnorm4x8(fi.mat.y);
+    emissive += e.rgb * exp2(e.a * 16.0 - 8.0);
+  }
 
   vec3 Ng = normalize(fi.normal);
   if (!gl_FrontFacing) Ng = -Ng;   // double-sided materials light their back face as a front face

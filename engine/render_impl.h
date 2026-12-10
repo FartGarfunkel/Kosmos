@@ -166,6 +166,11 @@ struct Renderer::Impl {
 };
 
 bool compileShader(Shader& sh, std::string& log);
+// Far from a flat world's origin (driving for thousands of km) floats near the terrain origin lose metres: the sky's
+// virtual planet, "up" and the noise that textures ground and sea are anchored here instead, on a FLAT_WRAP grid
+// under the camera (ground texture and wave noise jump once per grid line, 8 km apart). render.cpp
+constexpr double FLAT_WRAP = 8192;
+dvec3 flatAnchor(const PlanetDraw& pd, dvec3 camPos);
 // terrain chunks into a shadow map; `keep` decides by bounding sphere (camera-relative centre, radius). render.cpp
 void drawTerrainShadows(Renderer::Impl& I, FrameCtx& f, const mat4& lightVP, RenderStats& st, const std::function<bool(vec3, float)>& keep);
 
@@ -177,6 +182,11 @@ void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st);          // ca
 void pbrBindFrame(Renderer::Impl& I);                                      // UBO + SSBOs + shadow map for lit shaders
 void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transparent);
 bool shadowCaster(const FrameCtx& f, int cascade, vec3 centerRel, float radius);   // in cascade's light box?
+
+// render_world.cpp: world-building batches (scatter, splines; world_render.h)
+void worldPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st);   // ask the sources for this view's batches
+void worldShadows(Renderer::Impl& I, FrameCtx& f, const mat4& lightVP, const std::function<bool(vec3, float)>& keep);
+void worldDraw(Renderer::Impl& I, FrameCtx& f, RenderStats& st);      // after the opaque models
 
 // voxel_render.cpp: building grids (meshed chunks culled one by one, or ray-marched bricks) into the bound view / into
 // the bound shadow map (`keep` as in drawTerrainShadows)
@@ -190,5 +200,9 @@ void postShutdown(Renderer::Impl& I);
 void postResize(ViewTarget& vt);
 void postDestroy(ViewTarget& vt);
 void postRun(Renderer::Impl& I, FrameCtx& f, RenderStats& st);           // bloom, exposure, tonemap, FXAA -> outTex
+
+// vfx_render.cpp: particles, weather, clouds, decals
+void vfxAfterOpaque(Renderer::Impl& I, FrameCtx& f, RenderStats& st);    // opaque done: decals, wet/snowy ground, particle sim
+void vfxAfterPost(Renderer::Impl& I, FrameCtx& f, RenderStats& st);      // sky done (hdrTex): clouds, haze, particles, rain/snow
 
 }  // namespace kosmos

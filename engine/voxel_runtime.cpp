@@ -163,6 +163,7 @@ void Grid::update(Scene& s, double dt) {
     grid.markDirty();
   }
   grid.trackRemovals = destructible && s.playing;
+  grid.packIdle(nowSeconds());   // chunks nobody edited for 2 s go back to their packed form
   if (s.playing) R.sinceSpawn += dt;
   if (splitFrom && entity) {
     if (!R.splitApplied) {   // a piece that arrived from the server: cut its voxels out of our copy of the source
@@ -174,9 +175,10 @@ void Grid::update(Scene& s, double dt) {
         sg->grid.trackRemovals = false;
         ivec3 off = ivec3(glm::round(splitOffset));
         int before = sg->grid.count();
+        std::vector<u8> tmp(4096);
         for (ivec3 c : grid.chunkCoords()) {
           u8 uni;
-          const u8* v = grid.chunkData(c, uni);
+          const u8* v = grid.chunkData(c, uni, tmp.data());
           for (int i = 0; i < 4096; i++)
             if (v ? v[i] : uni) sg->grid.set(c * VoxelGrid::GC + ivec3(i & 15, (i >> 4) & 15, i >> 8) + off, 0);
         }
@@ -326,12 +328,14 @@ void Grid::update(Scene& s, double dt) {
     auto sh = R.shared;
     u32 ver = R.partsVersion;
     auto build = [sh, ps = std::move(ps), ver] {
+      double t0 = nowSeconds();
       vec3 c(0);
       ShapePtr cs = makeCompoundShape(ps, &c);
       std::lock_guard lk(sh->mu);
       sh->compound = cs;
       sh->com = c;
       sh->compoundVersion = ver;
+      sh->compoundMs = (nowSeconds() - t0) * 1000;
     };
     if (ps.size() <= 4) build();
     else jobs().submit(build, 90);

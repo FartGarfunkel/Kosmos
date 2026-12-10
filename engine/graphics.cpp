@@ -27,6 +27,7 @@ void Animator::update(Scene&, double dt) {
     valid = false;
     return;
   }
+  if (!graph.empty()) return;   // a graph animator: evaluated once per frame by the animation system (anim_graph.cpp)
   if (m != model || m->version != modelVersion) {   // new model, or the file was reloaded: start clean
     model = m;
     modelVersion = m->version;
@@ -96,6 +97,8 @@ void graphicsBuildFrame(const Scene& sc, FrameScene& fs) {
         d.scale = e->scale;
         d.tint = vec4(mr->tint, 1);
         d.castShadows = mr->castShadows;
+        if (mr->overrideMaterial) d.metalRough = vec2(mr->metallic, mr->roughness);
+        if (mr->emissiveStrength > 0) d.emissive = mr->emissive * mr->emissiveStrength;
         d.entity = id;
         if (Animator* an = e->get<Animator>(); an && an->valid && an->model == d.model && an->modelVersion == d.model->version) {
           d.nodes = an->nodes.data();
@@ -188,10 +191,21 @@ static bool isNumber(const std::string& s) {
   return !s.empty() && end && *end == 0;
 }
 
+// "up" at a point on the entity `frame`: a planet (Body) pulls toward its centre; flat land's up is its +Y
+
 // models whose Animator gets added once they finish loading (model.spawn cannot know the clips before)
 static std::vector<std::pair<u32, ModelRef>>& pendingAnimators() {
   static std::vector<std::pair<u32, ModelRef>> v;
   return v;
+}
+
+// "up" at a world point in a frame: away from a planet's centre, a flat world's own y (a Plane terrain), else world y
+static dvec3 upIn(u32 planet, dvec3 posW) {
+  Scene& sc = engine().scene;
+  Entity* pe = sc.get(planet);
+  if (!pe) return dvec3(0, 1, 0);
+  if (Terrain* t = pe->get<Terrain>(); t && t->p.shape == TerrainShape::Plane) return sc.world(pe).rot * dvec3(0, 1, 0);
+  return glm::normalize(posW - sc.world(pe).pos);
 }
 
 // a new entity at `posW` (world), standing up on the planet under it, facing the camera
@@ -199,7 +213,7 @@ static Entity* spawnAt(const std::string& name, dvec3 posW, u32 planet) {
   Engine& en = engine();
   Scene& sc = en.scene;
   WorldXf pxf = sc.world(planet);
-  dvec3 up = planet ? glm::normalize(posW - pxf.pos) : dvec3(0, 1, 0);
+  dvec3 up = upIn(planet, posW);
   dvec3 toCam = activeCamera().pos - posW;
   toCam -= up * glm::dot(toCam, up);
   if (glm::length2(toCam) < 1e-9) toCam = glm::cross(up, std::abs(up.x) < 0.9 ? dvec3(1, 0, 0) : dvec3(0, 0, 1));
@@ -219,7 +233,7 @@ static dvec3 lookTarget(double ahead = 6) {
   if (en.raycastWorld(cam.pos, cam.forward(), 60, hit, n, ent)) return hit;
   dvec3 p = cam.pos + cam.forward() * ahead;
   u32 planet = en.focusPlanet();
-  dvec3 up = planet ? glm::normalize(p - en.scene.world(planet).pos) : dvec3(0, 1, 0);
+  dvec3 up = upIn(planet, p);
   if (en.raycastWorld(p + up * 30.0, -up, 200, hit, n, ent)) return hit;
   return p;
 }
@@ -236,7 +250,7 @@ static json spawnModel(const std::string& path, dvec3 posW, bool explicitPos, dv
   if (planet && glm::distance(sc.world(planet).pos, activeCamera().pos) > 20000) planet = 0;   // out in space
   if (explicitPos) {   // on a planet: dropped onto the ground under the given point (when there is ground nearby)
     posW = sc.world(planet).toWorld(local);
-    dvec3 up = planet ? glm::normalize(posW - sc.world(planet).pos) : dvec3(0, 1, 0), hit, n;
+    dvec3 up = upIn(planet, posW), hit, n;
     u32 ent;
     if (planet && en.raycastWorld(posW + up * 40.0, -up, 80, hit, n, ent)) posW = hit;
   }
@@ -277,7 +291,7 @@ static void registerCommands() {
     if (planet && glm::distance(sc.world(planet).pos, activeCamera().pos) > 20000) planet = 0;
     dvec3 c = lookTarget(20);
     WorldXf pxf = sc.world(planet);
-    dvec3 up = planet ? glm::normalize(c - pxf.pos) : dvec3(0, 1, 0);
+    dvec3 up = upIn(planet, c);
     dvec3 ax = glm::normalize(glm::cross(up, std::abs(up.y) < 0.9 ? dvec3(0, 1, 0) : dvec3(1, 0, 0))), ay = glm::cross(up, ax);
     int side = (int)std::ceil(std::sqrt((double)n));
     Entity* group = sc.create("Stress " + stem(a[1]), planet);
@@ -285,7 +299,8 @@ static void registerCommands() {
     for (int i = 0; i < n; i++) {
       dvec3 off = ax * ((i % side) - side * 0.5) * sp + ay * ((i / side) - side * 0.5) * sp;
       dvec3 p = c + off;
-      if (planet) p = pxf.pos + glm::normalize(p - pxf.pos) * glm::length(c - pxf.pos);   // follow the curve
+      bool curved = planet && glm::length(upIn(planet, c) - glm::normalize(c - pxf.pos)) < 1e-6;   // a planet, not flat land
+      if (curved) p = pxf.pos + glm::normalize(p - pxf.pos) * glm::length(c - pxf.pos);   // follow the curve
       Entity* e = spawnAt(stem(a[1]), p, planet);
       e->scale = vec3(scale);
       sc.setParent(e->id, group->id, true);
@@ -339,7 +354,7 @@ static void registerCommands() {
     u32 planet = en.focusPlanet();
     if (planet && glm::distance(sc.world(planet).pos, activeCamera().pos) > 20000) planet = 0;
     dvec3 t = lookTarget();
-    dvec3 up = planet ? glm::normalize(t - sc.world(planet).pos) : dvec3(0, 1, 0);
+    dvec3 up = upIn(planet, t);
     Entity* e = spawnAt(kind == "spot" ? "Spot light" : kind == "directional" ? "Directional light" : "Point light", t + up * 2.0, planet);
     Light* l = sc.add<Light>(e);
     l->type = kind == "spot" ? LightType::Spot : kind == "directional" ? LightType::Directional : LightType::Point;
@@ -368,7 +383,7 @@ static void registerCommands() {
     if (planet && glm::distance(sc.world(planet).pos, activeCamera().pos) > 20000) planet = 0;
     WorldXf pxf = sc.world(planet);
     dvec3 c = lookTarget(20);
-    dvec3 up = planet ? glm::normalize(c - pxf.pos) : dvec3(0, 1, 0);
+    dvec3 up = upIn(planet, c);
     dvec3 ax = glm::normalize(glm::cross(up, std::abs(up.y) < 0.9 ? dvec3(0, 1, 0) : dvec3(1, 0, 0))), ay = glm::cross(up, ax);
     Entity* group = sc.create("Light stress", planet);
     group->pos = pxf.toLocal(c);
@@ -396,7 +411,7 @@ static void registerCommands() {
     double ang = glm::radians(a.size() > 4 ? std::stod(a[4]) : 0.0);
     WorldXf xf = sc.world(e);
     u32 planet = sc.bodyOf(e->id);
-    dvec3 up = planet && planet != e->id ? glm::normalize(xf.pos - sc.world(planet).pos) : dvec3(0, 1, 0);
+    dvec3 up = planet && planet != e->id ? upIn(planet, xf.pos) : dvec3(0, 1, 0);
     dvec3 ax = glm::normalize(glm::cross(up, std::abs(up.y) < 0.9 ? dvec3(0, 1, 0) : dvec3(1, 0, 0))), ay = glm::cross(up, ax);
     dvec3 pos = xf.pos + (ax * std::cos(ang) + ay * std::sin(ang)) * dist + up * h;
     dvec3 target = xf.pos + up * (double)(e->scale.y * 0.5f);
@@ -532,7 +547,13 @@ void registerGraphicsComponents() {
     ComponentType t{"MeshRenderer", "Rendering", "Draws a glTF model (.gltf/.glb). Copies of one model are drawn instanced.", {},
                     [] { return std::make_unique<MeshRenderer>(); }};
     t.fields = {KFIELD(MeshRenderer, model, FieldType::String, 0, 0, "path relative to the project root, e.g. data/samples/Fox/Fox.gltf"),
-                KFIELD(MeshRenderer, castShadows, FieldType::Bool), KFIELD(MeshRenderer, tint, FieldType::Color)};
+                KFIELD(MeshRenderer, castShadows, FieldType::Bool),
+                inGroup(KFIELD(MeshRenderer, tint, FieldType::Color, 0, 0, "base colour: multiplies the model's"), "Material override"),
+                inGroup(KFIELD(MeshRenderer, overrideMaterial, FieldType::Bool, 0, 0, "use the metallic/roughness below for this instance"), "Material override"),
+                inGroup(KFIELD(MeshRenderer, metallic, FieldType::Float, 0, 1), "Material override"),
+                inGroup(KFIELD(MeshRenderer, roughness, FieldType::Float, 0, 1), "Material override"),
+                inGroup(KFIELD(MeshRenderer, emissive, FieldType::Color, 0, 0, "glow colour (added to the model's emission)"), "Material override"),
+                inGroup(KFIELD(MeshRenderer, emissiveStrength, FieldType::Float, 0, 50, "0: no extra glow"), "Material override")};
     registerComponentType(t);
   }
   {
@@ -548,11 +569,14 @@ void registerGraphicsComponents() {
     registerComponentType(t);
   }
   {
-    ComponentType t{"Animator", "Rendering", "Plays the MeshRenderer model's animation clips; changing the clip cross-fades.", {},
+    ComponentType t{"Animator", "Rendering", "Plays the MeshRenderer model's animation clips; changing the clip cross-fades. With a graph, a state machine plays them.", {},
                     [] { return std::make_unique<Animator>(); }};
     t.fields = {KFIELD(Animator, clip, FieldType::String, 0, 0, "clip name or index (empty: the first)"),
                 KFIELD(Animator, speed, FieldType::Float, -4, 4), KFIELD(Animator, loop, FieldType::Bool),
-                KFIELD(Animator, playing, FieldType::Bool), KFIELD(Animator, crossfade, FieldType::Float, 0, 2, "seconds")};
+                KFIELD(Animator, playing, FieldType::Bool), KFIELD(Animator, crossfade, FieldType::Float, 0, 2, "seconds"),
+                KFIELD(Animator, graph, FieldType::String, 0, 0, "anim graph (.animgraph.json): a state machine with blend spaces, layers and events drives the pose (the Animation panel edits it)"),
+                enumField(KFIELD(Animator, rootMotion, FieldType::Enum, 0, 0, "graphs: Apply = the root bone's travel moves the entity; Velocity = given to controllers (animRootVelocity)"),
+                          {"Off", "Apply", "Velocity"})};
     registerComponentType(t);
   }
   registerCommands();

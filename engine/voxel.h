@@ -158,19 +158,34 @@ class VoxelGrid {
   bool takeDirty(std::vector<ivec3>& meshChunks);
   std::vector<ivec3> meshChunks() const;           // every mesh chunk holding voxels, sorted
   std::vector<ivec3> chunkCoords() const;          // every storage chunk, sorted (deterministic order)
-  const u8* chunkData(ivec3 c, u8& uniform) const; // null when uniform (all `uniform`; 0 = no chunk)
+  // a storage chunk's 4096 voxels (x fastest): its own array, or decoded into `scratch`; null when it is uniform (all
+  // `uniform`) or missing (uniform 0)
+  const u8* chunkData(ivec3 c, u8& uniform, u8* scratch) const;
   void extract(ivec3 origin, ivec3 size, u8* out) const;   // dense copy, x fastest
-  void compact();                                  // all-one-material chunks drop their arrays
+  void compact();                                  // every chunk: uniform, or packed when it holds <= 16 materials
+  void packIdle(double now, double after = 2.0);   // re-pack chunks not edited for `after` seconds (call each frame)
   void touchMeshChunk(ivec3 mc) { dirtyMesh_.insert(key(mc)), lastDirtyKey_ = ~0ull, rev_++, dirty_ = true; }   // re-mesh it
   // voxels cleared since the last call (destruction seeds), when trackRemovals is on
   bool trackRemovals = false;
   std::vector<ivec3> takeRemoved() { return std::move(removed_); }
   bool removedOverflow() const { return removedOverflow_; }
  private:
+  // A chunk is uniform (no arrays: every voxel `uni`), packed (pk: 1, 2 or 4-bit indices into pal, for chunks of at
+  // most 16 materials: a wall chunk of brick and air takes 512 bytes) or dense (v: one byte per voxel, while edited).
   struct Chunk {
-    std::unique_ptr<u8[]> v;   // GC^3, or null when every voxel is `uni`
-    u8 uni = 0;
+    std::unique_ptr<u8[]> v, pk;
+    u8 uni = 0, bits = 0, npal = 0;
+    u8 pal[16] = {};
     int n = 0;                 // solid voxels
+    u8 at(int i) const {
+      if (v) return v[i];
+      if (!pk) return uni;
+      int b = i * bits;
+      return pal[(pk[b >> 3] >> (b & 7)) & ((1 << bits) - 1)];
+    }
+    bool uniform() const { return !v && !pk; }
+    void dense();              // unpack (or expand a uniform chunk) for writing
+    bool pack();               // dense -> packed or uniform when it can; false if it stays dense
   };
   std::unordered_map<u64, Chunk> chunks_;
   int count_ = 0;
@@ -178,6 +193,7 @@ class VoxelGrid {
   u64 rev_ = 1, lastDirtyKey_ = ~0ull;
   std::unordered_set<u64> dirtyMesh_;
   std::vector<ivec3> removed_;
+  std::unordered_map<u64, double> packAt_;   // dense chunks and when they were last written
   mutable ivec3 bmin_{0}, bmax_{0};   // cached chunk bounds (bounds() is hot: ray casts)
   mutable bool boundsValid_ = false;
   void chunkAdded(ivec3 c) {
@@ -199,9 +215,8 @@ class VoxelAccess {
       ch_ = it == g_.chunks_.end() ? nullptr : &it->second;
     }
     if (!ch_) return 0;
-    if (!ch_->v) return ch_->uni;
     ivec3 l = p & 15;
-    return ch_->v[(l.z * 16 + l.y) * 16 + l.x];
+    return ch_->at((l.z * 16 + l.y) * 16 + l.x);
   }
   bool lastChunkEmpty() const { return ch_ == nullptr; }   // after get(): its 16^3 chunk holds nothing
  private:

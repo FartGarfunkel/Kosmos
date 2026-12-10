@@ -104,6 +104,42 @@ if(UNIX)
   target_link_libraries(kosmos_miniaudio PUBLIC m)
 endif()
 
+# Box2D v3.2.0 (MIT): 2D physics (engine/twod_physics.cpp; no Box2D types outside it)
+file(GLOB BOX2D_SRC CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/box2d/src/*.c)
+add_library(box2d STATIC ${BOX2D_SRC})
+target_include_directories(box2d PUBLIC box2d/include PRIVATE box2d/src)
+set_target_properties(box2d PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS YES C_VISIBILITY_PRESET hidden)
+if(NOT MSVC)
+  target_compile_options(box2d PRIVATE -w -ffp-contract=off)
+endif()
+if(UNIX AND NOT APPLE)
+  target_link_libraries(box2d PUBLIC m)
+endif()
+
+# FreeType 2.15.0 (FTL): font rasterising for the game UI. Its own CMake, every optional dependency off (no zlib, png...)
+foreach(dep ZLIB BZIP2 PNG HARFBUZZ BROTLI)
+  set(FT_DISABLE_${dep} ON CACHE BOOL "" FORCE)
+endforeach()
+set(SKIP_INSTALL_ALL ON CACHE BOOL "" FORCE)
+add_subdirectory(freetype EXCLUDE_FROM_ALL)
+if(NOT MSVC)
+  target_compile_options(freetype PRIVATE -w)
+endif()
+
+# RmlUi 6.3 (MIT): player-facing UI (HTML/CSS-like .rml/.rcss documents, data bindings), engine/ui*.cpp. Core with the
+# FreeType font engine, the visual debugger, and the OpenGL 3 renderer backend (patched: see VERSIONS.md).
+file(GLOB RMLUI_SRC CONFIGURE_DEPENDS rmlui/Source/Core/*.cpp rmlui/Source/Core/Elements/*.cpp rmlui/Source/Core/Layout/*.cpp
+  rmlui/Source/Core/FontEngineDefault/*.cpp rmlui/Source/Debugger/*.cpp)
+add_library(rmlui STATIC ${RMLUI_SRC} rmlui/Backends/RmlUi_Renderer_GL3.cpp)
+target_compile_features(rmlui PUBLIC cxx_std_17)
+target_include_directories(rmlui SYSTEM PUBLIC rmlui/Include rmlui/Backends)
+target_compile_definitions(rmlui PUBLIC RMLUI_STATIC_LIB
+  PRIVATE RMLUI_FONT_ENGINE_FREETYPE RMLUI_VERSION="6.3" "RMLUI_GL3_CUSTOM_LOADER=<glad/gl.h>")
+target_link_libraries(rmlui PRIVATE freetype glad)
+if(NOT MSVC)
+  target_compile_options(rmlui PRIVATE -w)
+endif()
+
 # header-only libraries: glm, nlohmann json, stb, miniaudio, FastNoiseLite, cgltf
 # Recast/Detour (navigation meshes) + DetourCrowd (steering, avoidance). 64-bit poly refs: endless tiled worlds.
 set(RCN_DIR ${CMAKE_CURRENT_SOURCE_DIR}/recastnavigation)
@@ -119,3 +155,14 @@ endif()
 add_library(kosmos_headers INTERFACE)
 target_include_directories(kosmos_headers SYSTEM INTERFACE glm json stb miniaudio fastnoise cgltf)
 target_compile_definitions(kosmos_headers INTERFACE GLM_ENABLE_EXPERIMENTAL GLM_FORCE_DEPTH_ZERO_TO_ONE)
+
+# Luau 0.749 (MIT; scripting, engine/script*.cpp): parser + compiler + VM, no type checker, no native codegen.
+# Vectors are double precision (LUA_VECTOR_DOUBLE) like every transform in Kosmos. C++ exceptions carry script errors.
+file(GLOB LUAU_SRC luau/Common/src/*.cpp luau/Ast/src/*.cpp luau/Bytecode/src/*.cpp luau/Compiler/src/*.cpp luau/VM/src/*.cpp)
+add_library(luau STATIC ${LUAU_SRC})
+target_compile_features(luau PUBLIC cxx_std_17)
+target_include_directories(luau PUBLIC luau/Common/include luau/Ast/include luau/Bytecode/include luau/Compiler/include luau/VM/include)
+target_compile_definitions(luau PUBLIC LUA_VECTOR_DOUBLE=1)
+if(NOT MSVC)
+  target_compile_options(luau PRIVATE -w -fno-math-errno)
+endif()

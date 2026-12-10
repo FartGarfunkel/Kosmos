@@ -25,12 +25,19 @@ owner keeps the editor open and sees every change an agent makes. Read `docs/REA
 | `engine/synth.*`, `music.*` | the owner's procedural synth (DSP kit, 714 sounds, ambience beds) and composer (41 instruments, 78 styles), from DokuQuest |
 | `engine/net*.cpp`, `net.h`, `net_internal.h` | multiplayer: ENet transport, handshake, replication (snapshots, field patches, edits), interpolation, LAN/UPnP, dedicated server (`--server`), `net.*`, Network panel |
 | `engine/commands.cpp` | the engine's console/live API commands |
+| `engine/script.h`, `script*.cpp`, `script_internal.h` | Luau scripting: `lua:<path>` behaviours, sandbox and budgets, hot reload keeping `self`, reflection-driven API (entities, components, input, physics, audio, terrain, timers, events), `lua`/`script.*` commands, Scripts panel. The API reference is at the top of `script.h` |
+| `engine/ui.h`, `ui*.cpp`, `ui_internal.h` | game UI (RmlUi + FreeType): UIDocument (screen or world-space), `ui::open/setVar/onEvent/tr`, data models, gamepad navigation, per-player UI in split-screen, localisation (`data/lang`, `projects/<p>/data/lang`), hot reload, `ui.*`, UI panel. Documents live in `projects/<p>/ui/` |
+| `engine/twod.h`, `twod*.cpp` | 2D: Sprite, SpriteAnimator (Aseprite atlases), Tilemap (autotiling, digging), Camera2D, Light2D, Body2D/Collider2D/Joint2D (Box2D v3), Platformer2D, TileDigger2D, editor 2D mode, the `2d` template |
+| `engine/world.h`, `scatter.cpp`, `spline.cpp`, `road.cpp`, `origin.cpp`, `heightmap.cpp`, `render_world.cpp` | world building: Scatter (grass, trees, rocks, models; wind, colliders), Spline (roads, rivers, rails, walls, fences; terrain shaping), RoadGenerator (endless road), floating origin, heightmap terrain; `scatter.*`, `spline.*`, `road.*`, `world.*` |
+| `engine/anim.h`, `anim_graph.cpp`, `anim_ik.cpp`, `anim_ragdoll.cpp`, `anim_editor.cpp` | animation v2: `*.animgraph.json` (state machines, 1D/2D blend spaces, layers with masks, events, root motion), FootIK, LookAt, IKTarget, Ragdoll (Jolt), `anim.*`, Animation panel |
+| `engine/editor_*.cpp`, `editor_internal.h`, `profiler.cpp` | the editor in parts: `editor.cpp` (selection, undo, menus, layout), `_panels`, `_viewport` (camera, picking, gizmos, viewport tools), `_assets` (thumbnails), `_scenes` (tabs, autosave, Project Settings), `_extras` (palette, toasts, clipboard, `window.*` input commands), `_profiler`; `KPROFILE` scopes |
+| `engine/vfx.h`, `vfx_*.cpp`, `shaders/vfx_*.glsl`, `clouds_*.glsl` | VFX: ParticleEmitter (1M GPU particles, presets), Weather (rain/snow/storm/dust, roof map, wet ground, lightning), Clouds (volumetric, DokuQuest port), Decal (+ `vfxSpawnDecal`), Trail; `vfx.*`, Particles and Weather & Clouds panels |
+| `engine/net_predict.cpp`, `net_scope.cpp`, `net_lagcomp.cpp`, `net_rpc.cpp`, `net_connect.cpp`, `net_players.cpp`, `net_panel.cpp` | netcode v2: command tick + prediction (NetMover), Torque-style scoping and budgets, lag compensation, RPCs, the DokuQuest connection kit (UPnP, TCP relay, firewall help), identity and player records, the Network panel |
 | `engine/savegame.*` | save games: slots (`user()/saves/<project>/<slot>/`), thumbnails, autosave, quick save/load, hooks for game data, `save.*`, Saves panel |
 | `engine/vehicles.cpp` | built-in "Car" (drive any Vehicle: enter/exit, chase camera, HUD) and "Checkpoint" behaviours, `vehicle.*` |
 | `engine/nav.h`, `nav.cpp`, `navmesh.h`, `agents.cpp` | navigation: Recast/Detour tiled navmesh built at runtime round agents (flat worlds; tangent regions on planets), NavAgent crowds, path/ray queries, `nav.*`, Navigation panel |
 | `engine/scene.*` | entities, components, reflection (`KFIELD`), save/load (in-place, used by undo and play/stop), built-in components |
 | `engine/app.*` | the `Engine`: main loop, editor/game modes, play/stop, run-in-window, session restart, game-module loading, engine commands |
-| `engine/editor.cpp` | the editor UI (dockable panels, gizmos, brushes, files + code editor, console) |
 | `engine/live.cpp` | the live API: HTTP on 127.0.0.1 (commands, screenshots, log) |
 | `engine/net*.{h,cpp}` | multiplayer (ENet): sessions, commands, Network panel and the protocol notes (`net.cpp`), replication (`net_repl.cpp`), interpolation/LAN/UPnP (`net_util.cpp`), dedicated server loop (`net_server.cpp`) |
 | `engine/kosmos.h` | the one header game code includes |
@@ -42,7 +49,7 @@ owner keeps the editor open and sees every change an agent makes. Read `docs/REA
 | `shaders/*.glsl` | one file per program, all stages inside (`#ifdef VERTEX/GEOMETRY/FRAGMENT`), `#include "common.glsl"`; hot-reload on save |
 | `assets/fonts/` | Roboto (Apache-2.0), Noto Sans Mono (OFL) |
 | `tools/kctl` | live API client (python3, stdlib) · `tools/headless.sh` runs the engine offscreen |
-| `third_party/` | vendored: SDL2, Dear ImGui (docking) + ImGuizmo, glad, Jolt, ENet, miniupnpc, Recast/Detour, miniz, miniaudio (+stb_vorbis), cgltf, glm, nlohmann json, stb, FastNoiseLite (`third_party/VERSIONS.md`) |
+| `third_party/` | vendored: SDL2, Dear ImGui (docking) + ImGuizmo, glad, Jolt, ENet, miniupnpc, Recast/Detour, miniz, miniaudio (+stb_vorbis), cgltf, Luau, Box2D v3, RmlUi + FreeType, glm, nlohmann json, stb, FastNoiseLite (`third_party/VERSIONS.md`) |
 | `data/` | engine defaults: `materials.json`, `input.json`, `audio/` (synth recipes, music styles), `samples/` (glTF test models, attributed) |
 | `docs/` | VISION, ARCHITECTURE, ROADMAP, LOG (memory), RESEARCH, REUSE |
 
@@ -79,10 +86,23 @@ build/bin/kosmos --game                 # the game alone (what "Run in window" /
   Headless runs at ~400 fps, so 120 frames is ~0.3 s. `input.*` answers after its frames have passed.
 - Subsystem commands: `model.spawn <path> [scale]`, `light.spawn`, `anim.play`; `vehicle.spawn car|truck|bike|tank`,
   `vehicle.enter`, `vehicle.info`; `physics.debug`, `physics.ray`; `audio.play synth:<name>`, `audio.music <mood>`;
-  `net.host`, `net.join <addr>`, `net.status`; a dedicated server is `kosmos --server` (live API on 7870);
+  `net.host [port] [noupnp]`, `net.join <addr>`, `net.status`, `net.sim <lag> <jitter> <loss>`; a dedicated server is
+  `kosmos --server` (live API on 7870). **`net.host` asks the real home router to forward ports**: tests must run
+  through `tools/headless.sh` (it sets KOSMOS_NO_UPNP=1) or pass `noupnp`;
   `nav.spawn <n>` (test NPCs where the view looks; not in water), `nav.goto`, `nav.debug on`, `nav.stats`.
+- Scripts: `projects/<p>/scripts/*.lua` (examples in projects/sandbox/scripts). `script.attach <ent> <path>`, `lua <code>`
+  (REPL in the running scene), `script.list`, `script.errors`, `script.bench`.
 - Saves: `save.game [slot] [title]`, `save.load <slot>`, `save.list`, `save.info <slot>`, `save.autosave [min] [slots] [editor]`.
   Game code adds its own sections with `saves::addHook(key, write, read)`.
+- Input: player 1 = keyboard, mouse and the first gamepad touched (`Input::sharedPad`); Start on another pad adds a
+  split-screen player. Gameplay reads `actions()` with `kbm = engine().gameInput`, so pads play even when the editor
+  has the keyboard. `input.vpad add|<n> <button>|<n> axis <A> <v>` is a virtual gamepad for tests.
+- UI regression test: `tools/ui_test.sh <outdir> <port>`.
+- Editor for agents: `ent.find <words> [c:Comp]`, `selection get|set|add`, `batch [atomic] [dry] cmd ; cmd` (one undo step),
+  `editor.state`, `scene.tabs/open/switch`, `profile.start/stop/dump`. Raw window input for tests: `window.click x y`,
+  `window.key ctrl+d`, `window.type text` (`ui.*` is the game UI: `ui.open`, `ui.click <id>`, `ui.type`).
+- Editor shortcuts: Q/W/E/R select/move/rotate/scale, G snap, X local/global, F frame, End drop, F2 rename, Ctrl+P palette,
+  Ctrl+1..9 store camera bookmark, 1..9 recall.
 - Update hooks (`engine().addUpdateHook`) run once per frame after the world moved and before it is drawn.
 
 ## Projects, worlds, prefabs, input

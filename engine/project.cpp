@@ -6,6 +6,7 @@
 #include <filesystem>
 
 #include "app.h"
+#include "twod.h"
 
 namespace fs = std::filesystem;
 
@@ -126,13 +127,15 @@ bool createProject(const std::string& name, const std::string& tmpl) {
     return false;
   }
   json pj = {{"name", name}, {"template", tmpl}, {"startScene", "scenes/main.json"},
-             {"description", tmpl == "space" ? "A star system with smooth voxel planets." : tmpl == "flat" ? "An endless smooth voxel world." : "An empty stage."}};
+             {"description", tmpl == "space" ? "A star system with smooth voxel planets." : tmpl == "flat" ? "An endless smooth voxel world."
+                             : tmpl == "2d" ? "A 2D platformer level: sprites, tilemaps, 2D lights and physics." : "An empty stage."}};
   saveJson(dir + "/project.json", pj);
   writeFile(dir + "/game/game.cpp", kGameTemplate);
   writeFile(dir + "/assets/.keep", "");
   Scene sc;
   if (tmpl == "space") generateSystem(sc, engine().galaxy.homeStar());
   else if (tmpl == "flat") buildFlatWorld(sc, hashString(name));
+  else if (tmpl == "2d") build2DWorld(sc, dir);   // twod_template.cpp: placeholder art + a level
   else buildEmptyWorld(sc);
   sc.name = name;
   saveJson(dir + "/scenes/main.json", sc.save());
@@ -168,11 +171,35 @@ bool exportProject(const std::string& outDir, std::string& err) {
   fs::create_directories(pd, ec);
   for (auto& e : fs::directory_iterator(paths::project(), ec))
     if (e.path().filename() != "game") fs::copy(e.path(), pd + "/" + e.path().filename().string(), fs::copy_options::recursive, ec);
-  std::string sh = "#!/bin/sh\n# " + engine().project.value("name", proj) + " (built with Kosmos " KOSMOS_VERSION ")\n"
-                   "cd \"$(dirname \"$0\")\" && exec ./kosmos --game --project projects/" + proj + " \"$@\"\n";
+  // licences: the notices for code ported into Kosmos, the vendored libraries' list and each library's licence file
+  std::string lic = outDir + "/licenses";
+  fs::remove_all(lic, ec);
+  fs::create_directories(lic, ec);
+  for (auto f : {"NOTICES.md", "VERSIONS.md"}) fs::copy_file(paths::root() + "/third_party/" + f, lic + "/" + f, fs::copy_options::overwrite_existing, ec);
+  int licFiles = 0;
+  for (auto& lib : fs::directory_iterator(paths::root() + "/third_party", ec)) {
+    if (!lib.is_directory()) continue;
+    for (std::string sub : {"", "/docs"})
+      for (auto& f : fs::directory_iterator(lib.path().string() + sub, ec)) {
+        std::string n = f.path().filename().string(), low = n;
+        for (auto& c : low) c = (char)std::tolower((unsigned char)c);
+        bool isLic = low.find("license") != std::string::npos || low.find("licence") != std::string::npos ||
+                     low.rfind("copying", 0) == 0 || low.rfind("notice", 0) == 0 || low == "ftl.txt";
+        if (!f.is_regular_file() || !isLic) continue;
+        fs::create_directories(lic + "/" + lib.path().filename().string(), ec);
+        fs::copy_file(f.path(), lic + "/" + lib.path().filename().string() + "/" + n, fs::copy_options::overwrite_existing, ec);
+        licFiles++;
+      }
+  }
+  // the game keeps its saves and settings in its own folder, not the editor's
+  std::string slug;
+  for (char c : engine().project.value("name", proj)) slug += std::isalnum((unsigned char)c) ? c : '-';
+  std::string sh = "#!/bin/sh\n# " + engine().project.value("name", proj) + " (built with Kosmos " KOSMOS_VERSION "; licences in licenses/)\n"
+                   "cd \"$(dirname \"$0\")\" && exec ./kosmos --game --release --project projects/" + proj +
+                   " --userdir \"${XDG_DATA_HOME:-$HOME/.local/share}/" + slug + "\" \"$@\"\n";
   writeFile(outDir + "/play.sh", sh);
   fs::permissions(outDir + "/play.sh", fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec, fs::perm_options::add, ec);
-  KLOG("exported %s to %s (run play.sh)", proj.c_str(), outDir.c_str());
+  KLOG("exported %s to %s (run play.sh; %d licence files in licenses/)", proj.c_str(), outDir.c_str(), licFiles);
   return true;
 }
 

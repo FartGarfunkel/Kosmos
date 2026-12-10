@@ -190,6 +190,127 @@ Update this file when a design decision changes.
 - project.json `"saves"`: `autosaveMinutes` (5), `autosaveSlots` (3, rotating `autosave-N`), `autosaveInEditor`,
   `quickKeys` (actions `quick_save` F5 / `quick_load` F9).
 
+## 9h. Scripting (merged 2026-12-09)
+- Luau 0.749 (MIT, Common/Ast/Bytecode/Compiler/VM), built with double-precision vectors. Chosen over Lua 5.4 + sol2
+  for its sandbox, interrupt-based budgets, speed and types. Bindings are generic through reflection, so new
+  components are reachable from scripts with no new code.
+- Each script returns a table of callbacks (start, update, lateUpdate, contact, stop, reload, custom messages).
+  `self.props` lives in `Script::props`, so it is saved, survives hot reload and Stop/Play, and is replicated.
+- Safety:
+  - read-only globals, per-script environments, no io, a limited os;
+  - files only inside the project;
+  - a budget per call (2M steps or 250 ms; a runaway script is switched off until it is edited);
+  - a 1 GB memory cap.
+- Cost: about 0.4-0.7 µs per scripted entity per frame (1000 entities: 0.4-0.6 ms).
+
+## 9i. Game UI (merged 2026-12-09)
+- RmlUi 6.3 (HTML/CSS-like documents, flexbox, data models, spatial navigation) with FreeType. One RmlUi context per
+  surface: each local player's view, and each world-space panel (rendered to a texture on a quad, clickable with the
+  crosshair or mouse).
+- Engine hooks it added:
+  - `addInputHook`: the UI takes input before the editor, the game or behaviours;
+  - `addViewHook`: draws into a view after rendering.
+- Two marked patches to RmlUi: the GL3 renderer draws into the bound framebuffer, and the box-shadow cache is kept per
+  renderer.
+- Localisation from `data/lang/<code>.json` and the project's own, switched live. Screen UI scales with view height.
+
+## 9j. 2D (merged 2026-12-09)
+- Sprites and tilemaps are drawn in a 2D pass after post-processing, depth-tested against the 3D image, so 2D and 3D
+  layer both ways. Sprites are sorted and batched; each 32x32 tilemap chunk is one draw.
+- 2D lights with normal maps (maths from Godot canvas.glsl, MIT). Glowing tiles are lights.
+- Box2D v3.2 at 60 Hz, interpolated. Solid tiles become merged boxes per chunk, rebuilt when edited. Contact events
+  reach `Behaviour::contact` like the 3D ones.
+- 100k tiles + 10k animated sprites: 2D CPU 2-3 ms, 2D GPU ~0.05 ms.
+
+## 9k. Input and players (2026-12-09)
+- Player 1 has the keyboard, the mouse and the first unclaimed gamepad touched. Split-screen players 2-4 claim their
+  pads by pressing Start.
+- `Actions::value/pressed(action, in, pad, kbm)`: gameplay passes `kbm = gameInput`, so typing in the editor doesn't
+  move the player, but a gamepad still plays (in editor Play too, without capturing the mouse).
+- Stick and trigger bindings have last-frame values, so they count as "pressed" once.
+
+## 9l. World building (merged 2026-12-09)
+- Scatter: layers per terrain. Placement is deterministic per tile on jobs, using godot_voxel's filter maths;
+  nothing grows where the terrain was edited.
+- Static per-tile instance buffers, per-view batches with frustum culling and distance thinning, wind in the vertex
+  shader. Small things skip shadow cascades where they'd be under a few texels.
+- Splines (centripetal Catmull-Rom, Bezier, linear) extrude road/river/rail/wall profiles and repeat posts, fences
+  and poles. They shape the terrain live through TerrainShapers (inside the generator, never logged) or bake into
+  SdfEdits.
+- RoadGenerator: an endless road built ahead of the player (3,000 km of centre line in 216 ms).
+- Floating origin for flat worlds: Jolt positions are offset by a rebasing origin; plane node keys reach about
+  ±33,000 km.
+- Terrain LOD is requested ~2.5 s ahead of fast viewers. Heightmaps (16-bit PNG/RAW) blend into flat terrain.
+
+## 9m. Animation v2 (merged 2026-12-09)
+- Graph assets (JSON, hot reload):
+  - parameters, which can fill themselves from the entity's motion, so NavAgents animate with no code;
+  - layers with bone masks (override or additive);
+  - states with a clip or a 1D/2D blend space; clips in a space share one phase;
+  - transitions with conditions, exit time, cross-fade, interruption and Any-State;
+  - events (C++, Luau) and root motion (Apply or Velocity).
+- IK after physics: two-bone (from Esoterica, MIT), FootIK with physics rays or the terrain, LookAt, IKTarget.
+- Ragdolls: Jolt Ragdoll built from the skin, with capsules fitted to the skinned vertices and joint limits taken from
+  the clips' range of motion. They start from the pose on screen and blend back.
+- ~5 µs per character (graph); 1000 foxes ≈ 2 ms per frame in parallel; FootIK +15–40 µs.
+
+## 9n. Editor v2 (merged 2026-12-09)
+- Split into `editor_*.cpp`.
+- Selection and transforms: multi-select and multi-edit, clipboard as JSON (prefab-aware), move/rotate/scale gizmos
+  with snapping and surface snap.
+- Scenes and assets: scene tabs with save prompts and autosave backups, offscreen-rendered thumbnails, per-instance
+  material overrides.
+- Tools: a CPU/GPU profiler (`KPROFILE`, Chrome trace export), a command palette, toasts, camera bookmarks, and a
+  Project Settings panel.
+- Layout: panels dock (never float over the viewport), grouped by category in View.
+- For agents: `batch` (one undo step, atomic or dry), `selection`, `ent.find`, `editor.state`, and `window.*` for real
+  input events.
+
+## 9o. Netcode v2 and the connection kit (merged 2026-12-09)
+- Movement:
+  - a fixed command tick (60 Hz) with redundant commands;
+  - server-authoritative movement by default, with client prediction and replay (NetMover per behaviour; the built-in
+    Character has one).
+- Delivery:
+  - Torque-style scoping (distance with hysteresis, owner, always-relevant, ownerOnly);
+  - one per-client byte budget shared by spawns, patches and transforms, sent by priority (2000 entities: 16-256 KB/s
+    per client, server tick ~1.4 ms);
+  - lag compensation from ~1.2 s of history.
+- Calls: RPCs keyed by name (server-only by default), and entity events through `Behaviour::netEvent`.
+- DokuQuest connection kit:
+  - UPnP on by default: TCP+UDP forwards, IPv6 pinholes, renewal and removal, CGNAT advice;
+  - a TCP relay fallback that is raced against UDP;
+  - patient joins (15/25/300 s) and plain failure messages;
+  - hairpin, MTU 1200, port fallback, VPN advice;
+  - firewalld/netsh help;
+  - password, MOTD and max players.
+- Identity:
+  - a per-install key; player records by name, tied to it;
+  - a 60 s reconnect grace with session takeover.
+- Security:
+  - clients patch and destroy only what they own;
+  - whitelisted client spawns with caps;
+  - voxel edits checked for reach and rate;
+  - a 1 MB inflate cap, chat and flood limits, numbered patches.
+- The world downloads in 32 KB pieces with progress; replicated entities arrive by scope, nearest first.
+- Test runs set KOSMOS_NO_UPNP so they never touch the real router (one early test did forward a port on the
+  owner's router; it was removed, and a later read-only check of the router showed no forwards left).
+
+## 9p. VFX (merged 2026-12-09)
+- Particles: 1M GPU particles in compute; dead/alive lists and indirect dispatches (scheme from Wicked, MIT).
+  - Sorting: a per-view 4096-bucket distance sort, then one draw.
+  - Simulation: depth-buffer collisions, curl noise, planet or World gravity, planet-frame particles.
+  - Authoring: curves baked into a texture, 11 presets, 16 procedural textures.
+- Weather zones (rain, snow, storm, dust) round the camera:
+  - a roof map keeps rain out from under roofs;
+  - wet ground and snow cover are screen-space; lightning; shared wind (`vfxWindAt`).
+- Clouds (DokuQuest port):
+  - a spherical shell on planets, a layer on the flat world's virtual planet;
+  - half-resolution march with temporal reprojection in the planet frame;
+  - atmosphere haze applied by distance; cloud shadows.
+- Decals (entity or a 2048 ring for gameplay) and trails.
+- Costs: 1M particles 1.3 ms GPU; clouds 0.1-0.5 ms.
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular

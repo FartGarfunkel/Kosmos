@@ -7,6 +7,7 @@
 // Shadows: the cascade boxes are snapped to whole texels in the frame of the planet under the camera (on a turning
 // planet the ground moves through world space every frame; snapping there would shimmer).
 #include <algorithm>
+#include <glm/gtc/packing.hpp>
 
 #include "assets.h"
 #include "render_impl.h"
@@ -22,7 +23,7 @@ struct GpuLight {   // std430, shaders/lighting.glsl
 struct GpuInstance {   // std430, shaders/pbr.glsl
   mat4 model;       // camera-relative
   vec4 tint;
-  u32 jointBase, flags, pad0, pad1;
+  u32 jointBase, flags, matOverride, emissive;   // flags: 1 selected, 2 metal/rough override, 4 extra emission
 };
 static_assert(sizeof(GpuInstance) == 96);
 
@@ -170,7 +171,7 @@ void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     if (d < best) best = d, f.near = &pd;
   }
   if (f.near) {   // "up" comes from this point: a flat world's is far below its terrain
-    f.planetCenter = f.near->flat ? vec3(f.near->terrainPos - f.near->terrainRot * dvec3(0, 1e7, 0) - cam.pos) : vec3(f.near->center - cam.pos);
+    f.planetCenter = f.near->flat ? vec3(flatAnchor(*f.near, cam.pos) - f.near->terrainRot * dvec3(0, 1e7, 0) - cam.pos) : vec3(f.near->center - cam.pos);
     f.skyColor = (f.near->atmosphere ? f.near->rayleigh * 0.35f + vec3(0.05f) : vec3(0.03f)) * (f.hasSun ? f.sunStar.intensity * 0.05f : 0.0f);
   } else f.skyColor = vec3(0.03f) * (f.hasSun ? f.sunStar.intensity * 0.05f : 0.0f);
 
@@ -310,7 +311,16 @@ static void buildBatches(Renderer::Impl::PbrState& S, std::vector<Renderer::Impl
         gi.tint = it.d->tint;
         gi.jointBase = skinned && it.jointBase != 0xffffffffu ? it.jointBase + (u32)m->skinOffset[n.skin] : 0xffffffffu;
         gi.flags = (it.d->entity && it.d->entity == selected) ? 1u : 0u;
-        gi.pad0 = gi.pad1 = 0;
+        gi.matOverride = gi.emissive = 0;
+        if (it.d->metalRough.x >= 0) {   // MeshRenderer material override: replaces the factors (textures still apply)
+          gi.flags |= 2u;
+          gi.matOverride = glm::packHalf2x16(glm::clamp(it.d->metalRough, vec2(0), vec2(1)));
+        }
+        if (float m = std::max({it.d->emissive.x, it.d->emissive.y, it.d->emissive.z}); m > 1e-4f) {   // rgb/max + log2 scale
+          gi.flags |= 4u;
+          float e = std::clamp((std::log2(m) + 8.0f) / 16.0f, 0.0f, 1.0f);
+          gi.emissive = glm::packUnorm4x8(vec4(it.d->emissive / m, e));
+        }
         S.inst.push_back(gi);
         bt.dist = std::min(bt.dist, glm::length(it.c));
       }
@@ -425,6 +435,7 @@ static void drawCasters(Renderer::Impl& I, FrameCtx& f, RenderStats& st, const m
       st.shadowDraws++;
     }
   }
+  worldShadows(I, f, VP, keep);   // scatter and spline casters (render_world.cpp)
 }
 
 void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {

@@ -36,9 +36,15 @@ std::vector<Hook>& hooks() {
   return h;
 }
 
-struct Thumb {   // a full-size screenshot waiting to be shrunk into thumb.png
-  std::string full, thumb;
-  double since = 0;
+// A thumbnail without a hitch: the GPU shrinks player 1's last frame to 320 px wide, the pixels come back through a
+// pixel buffer (no wait on the GPU), and the PNG is written on a job.
+struct Thumb {
+  std::string path;             // thumb.png
+  int stage = 0;                // 0 asked, 1 read back in flight
+  u32 tex = 0, pbo = 0;
+  GLsync fence = nullptr;
+  ivec2 size{0};
+  int frames = 0;
 };
 
 struct State {
@@ -136,30 +142,61 @@ bool readSave(const std::string& dir, json& j, std::string& err) {
   return false;
 }
 
-// shrink a screenshot to a 320 px wide thumbnail (box filter); runs on a job
-void makeThumb(const std::string& full, const std::string& thumb) {
-  int w = 0, h = 0, n = 0;
-  u8* px = stbi_load(full.c_str(), &w, &h, &n, 3);
-  if (!px) return;
-  int tw = std::min(320, w), th = std::max(1, (int)((i64)h * tw / std::max(1, w)));
-  std::vector<u8> out((size_t)tw * th * 3);
-  for (int y = 0; y < th; y++)
-    for (int x = 0; x < tw; x++) {
-      int x0 = x * w / tw, x1 = std::max(x0 + 1, (x + 1) * w / tw), y0 = y * h / th, y1 = std::max(y0 + 1, (y + 1) * h / th);
-      u32 sum[3] = {0, 0, 0}, cnt = 0;
-      for (int sy = y0; sy < y1; sy++)
-        for (int sx = x0; sx < x1; sx++, cnt++)
-          for (int c = 0; c < 3; c++) sum[c] += px[((size_t)sy * w + sx) * 3 + c];
-      for (int c = 0; c < 3; c++) out[((size_t)y * tw + x) * 3 + c] = (u8)(sum[c] / std::max(1u, cnt));
+void thumbStart(Thumb& t) {
+  Engine& en = engine();
+  const ViewTarget* vt = (en.playing() && !en.players.empty() && en.players[0].view.outTex) ? &en.players[0].view : &en.editorView;
+  if (!vt->outTex || vt->size.x <= 0 || vt->size.y <= 0) return void(t.stage = -1);
+  t.size = ivec2(std::min(320, vt->size.x), 0);
+  t.size.y = std::max(1, vt->size.y * t.size.x / vt->size.x);
+  glCreateTextures(GL_TEXTURE_2D, 1, &t.tex);
+  glTextureStorage2D(t.tex, 1, GL_RGBA8, t.size.x, t.size.y);
+  u32 fb[2];
+  glCreateFramebuffers(2, fb);
+  glNamedFramebufferTexture(fb[0], GL_COLOR_ATTACHMENT0, vt->outTex, 0);
+  glNamedFramebufferTexture(fb[1], GL_COLOR_ATTACHMENT0, t.tex, 0);
+  glBlitNamedFramebuffer(fb[0], fb[1], 0, 0, vt->size.x, vt->size.y, 0, 0, t.size.x, t.size.y, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+  glDeleteFramebuffers(2, fb);
+  size_t bytes = (size_t)t.size.x * t.size.y * 4;
+  glCreateBuffers(1, &t.pbo);
+  glNamedBufferStorage(t.pbo, (GLsizeiptr)bytes, nullptr, GL_MAP_READ_BIT);
+  glBindBuffer(GL_PIXEL_PACK_BUFFER, t.pbo);
+  glGetTextureImage(t.tex, 0, GL_RGBA, GL_UNSIGNED_BYTE, (GLsizei)bytes, nullptr);
+  glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+  t.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+  t.stage = 1;
+}
+
+// true when finished (written, or given up)
+bool thumbPoll(Thumb& t) {
+  if (t.stage == 0) thumbStart(t);
+  if (t.stage < 0) return true;
+  GLenum r = glClientWaitSync(t.fence, 0, 0);
+  if (r != GL_ALREADY_SIGNALED && r != GL_CONDITION_SATISFIED && ++t.frames < 120) return false;
+  bool ok = r == GL_ALREADY_SIGNALED || r == GL_CONDITION_SATISFIED;
+  std::vector<u8> px;
+  if (ok) {
+    size_t bytes = (size_t)t.size.x * t.size.y * 4;
+    if (const void* p = glMapNamedBufferRange(t.pbo, 0, (GLsizeiptr)bytes, GL_MAP_READ_BIT)) {
+      px.assign((const u8*)p, (const u8*)p + bytes);
+      glUnmapNamedBuffer(t.pbo);
     }
-  stbi_image_free(px);
-  std::string tmp = thumb + ".tmp.png";
-  if (stbi_write_png(tmp.c_str(), tw, th, 3, out.data(), tw * 3)) {
-    std::error_code ec;
-    fs::rename(tmp, thumb, ec);
   }
-  std::error_code ec;
-  fs::remove(full, ec);
+  glDeleteSync(t.fence);
+  glDeleteBuffers(1, &t.pbo);
+  glDeleteTextures(1, &t.tex);
+  if (!px.empty())
+    jobs().submit([px = std::move(px), sz = t.size, path = t.path]() mutable {
+      std::vector<u8> rgb((size_t)sz.x * sz.y * 3);   // GL rows go bottom-up; PNG top-down
+      for (int y = 0; y < sz.y; y++)
+        for (int x = 0; x < sz.x; x++)
+          for (int c = 0; c < 3; c++) rgb[((size_t)y * sz.x + x) * 3 + c] = px[((size_t)(sz.y - 1 - y) * sz.x + x) * 4 + c];
+      std::string tmp = path + ".tmp.png";
+      if (stbi_write_png(tmp.c_str(), sz.x, sz.y, 3, rgb.data(), sz.x * 3)) {
+        std::error_code ec;
+        fs::rename(tmp, path, ec);
+      }
+    });
+  return true;
 }
 
 SaveSlotInfo infoFrom(const std::string& slot, const json& m, const std::string& dir) {
@@ -204,6 +241,32 @@ std::string nextAutosaveSlot(int slots) {
   return best;
 }
 
+// the world file a dedicated server was started with (--world <name>), or ""
+std::string serverWorldFile() {
+  Engine& en = engine();
+  for (size_t i = 1; i + 1 < en.args.size(); i++)
+    if (en.args[i] == "--world") return paths::userFile("worlds/" + en.args[i + 1] + "/scene.json");
+  return "";
+}
+// written whole for now (docs/audit/B_world.md: a world store with region files replaces this); atomic with a .bak
+void writeServerWorld(const std::string& path) {
+  json j = engine().scene.save();
+  std::string tmp = path + ".tmp";
+  st().writing++;
+  jobs().submit([j = std::move(j), path, tmp] {
+    bool ok = saveJson(tmp, j);
+    std::error_code ec;
+    if (ok) {
+      if (fileExists(path)) fs::rename(path, path + ".bak", ec);
+      fs::rename(tmp, path, ec);
+      ok = !ec;
+    }
+    if (ok) KLOG("server: world saved to %s", path.c_str());
+    else KERR("server: could not save the world to %s", path.c_str());
+    st().writing--;
+  });
+}
+
 void update(double dt) {
   Engine& en = engine();
   State& S = st();
@@ -232,18 +295,22 @@ void update(double dt) {
     if (en.time > S.pendingUntil) S.pendingVel.clear();
   }
 
-  // thumbnails: the screenshot is written at the end of the frame it was asked for
-  for (size_t i = 0; i < S.thumbs.size();) {
-    Thumb t = S.thumbs[i];
-    if (fileExists(t.full)) {
-      jobs().submit([t] { makeThumb(t.full, t.thumb); });
-      S.thumbs.erase(S.thumbs.begin() + i);
-    } else if (en.time - t.since > 10) S.thumbs.erase(S.thumbs.begin() + i);
-    else i++;
-  }
+  // thumbnails (no stall: see Thumb)
+  if (!en.server)
+    std::erase_if(S.thumbs, [](Thumb& t) { return thumbPoll(t); });
 
   if (!playing) return;
   json cfg = savesCfg();
+  // a dedicated server started with --world keeps that world file up to date instead of using save slots
+  if (en.server) {
+    std::string w = serverWorldFile();
+    double every = cfg.value("serverSaveMinutes", 2.0);
+    if (!w.empty() && every > 0 && en.time - S.lastAutosave > every * 60.0) {
+      S.lastAutosave = en.time;
+      writeServerWorld(w);
+    }
+    return;
+  }
   // quick save / load (input actions quick_save, quick_load); not in the second play started with F5
   if (cfg.value("quickKeys", true) && en.gameInput && en.time - S.playStartedAt > 1.0) {
     if (actions().pressed("quick_save", en.input)) saves::save("quick", "Quick save");
@@ -288,6 +355,8 @@ const PanelTex* thumbTex(const std::string& path) {
   return &t;
 }
 
+std::string backupsDir() { return paths::userFile("backups/" + paths::projectName()); }
+
 void panel() {
   Engine& en = engine();
   State& S = st();
@@ -325,6 +394,21 @@ void panel() {
     if (ch) writeSavesCfg({{"autosaveMinutes", minutes}, {"autosaveSlots", slots}, {"autosaveInEditor", inEditor}, {"quickKeys", quick}});
     ImGui::TextDisabled("Stored in project.json \"saves\". Saves go to %s", savesRoot().c_str());
   }
+  if (ImGui::CollapsingHeader("Backups (.zip)")) {
+    ImGui::TextDisabled("In %s. Put a backup there to bring it in.", backupsDir().c_str());
+    auto zips = saves::backups();
+    if (zips.empty()) ImGui::TextDisabled("No backups yet.");
+    for (auto& z : zips) {
+      ImGui::PushID(z.c_str());
+      if (ImGui::SmallButton("Import")) {
+        std::string slot, err;
+        if (!saves::importBackup(z, slot, err)) KERR("import: %s", err.c_str());
+      }
+      ImGui::SameLine();
+      ImGui::TextUnformatted(fs::path(z).filename().string().c_str());
+      ImGui::PopID();
+    }
+  }
   ImGui::Separator();
   auto list = saves::list();
   if (list.empty()) ImGui::TextDisabled("No saves for project %s yet.", paths::projectName().c_str());
@@ -344,6 +428,11 @@ void panel() {
       ImGui::SameLine();
       if (ImGui::SmallButton("Keep")) confirmDelete.clear();
     } else if (ImGui::SmallButton("Delete")) confirmDelete = i.slot;
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Back up")) {
+      std::string out, err;
+      if (!saves::backup(i.slot, out, err)) KERR("backup: %s", err.c_str());
+    }
     ImGui::EndGroup();
     ImGui::PopID();
   }
@@ -417,12 +506,12 @@ bool saves::save(const std::string& slot, const std::string& titleIn) {
     if (h.write) data[h.key] = h.write();
   sv["data"] = data;
 
-  if (!en.server && !en.players.empty()) {   // a thumbnail from player 1's view, shrunk next frame
-    std::string full = dir + "/thumb_full.png";
+  if (!en.server) {   // a thumbnail of player 1's view (taken in the next update, see Thumb)
     std::error_code ec;
     fs::create_directories(dir, ec);
-    en.requestScreenshot(full, 0);
-    st().thumbs.push_back({full, dir + "/thumb.png", en.time});
+    Thumb t;
+    t.path = dir + "/thumb.png";
+    st().thumbs.push_back(t);
   }
   st().writing++;
   jobs().submit([sv = std::move(sv), meta, dir, slot] {
@@ -492,10 +581,123 @@ std::vector<SaveSlotInfo> saves::list() {
   return out;
 }
 
+bool saves::rename(const std::string& slot, const std::string& title) {
+  json m;
+  std::string f = slotDir(slot) + "/meta.json";
+  if (!validSlot(slot) || title.empty() || !loadJson(f, m)) return false;
+  m["title"] = title;
+  return saveJson(f, m);
+}
+
+// ---- backups --------------------------------------------------------------------------------------------------------------
+// Ported from DokuQuest src/ui/worlds.cpp (backupWorldFolder, importWorldZip; the owner's own code)
+static std::string backupsRoot() { return backupsDir(); }
+
+bool saves::backup(const std::string& slot, std::string& out, std::string& err) {
+  std::string dir = slotDir(slot);
+  if (!exists(slot)) return err = "no such save", false;
+  if (busy()) return err = "a save is being written; try again in a moment", false;
+  std::error_code ec;
+  fs::create_directories(backupsRoot(), ec);
+  char buf[32];
+  std::time_t t = std::time(nullptr);
+  std::tm tm{};
+#ifdef _WIN32
+  localtime_s(&tm, &t);
+#else
+  localtime_r(&t, &tm);
+#endif
+  std::strftime(buf, sizeof buf, "%Y-%m-%d_%H.%M.%S", &tm);
+  out = backupsRoot() + "/" + slot + "-" + buf + ".zip";
+  mz_zip_archive z{};
+  if (!mz_zip_writer_init_file(&z, out.c_str(), 0)) return err = "can't write " + out, false;
+  bool ok = true;
+  for (auto it = fs::recursive_directory_iterator(dir, ec); it != fs::recursive_directory_iterator(); it.increment(ec)) {
+    if (ec) break;
+    if (!it->is_regular_file() || it->path().extension() == ".tmp" || it->path().filename() == "save.ksav.bak") continue;
+    std::string rel = fs::relative(it->path(), dir, ec).generic_string();
+    if (!mz_zip_writer_add_file(&z, rel.c_str(), it->path().string().c_str(), nullptr, 0, MZ_DEFAULT_COMPRESSION)) {
+      ok = false;
+      err = "couldn't add " + rel;
+      break;
+    }
+  }
+  if (ok && !mz_zip_writer_finalize_archive(&z)) ok = false, err = "couldn't finish the file";
+  mz_zip_writer_end(&z);
+  if (!ok) fs::remove(out, ec);
+  else KLOG("backed up save '%s' to %s", slot.c_str(), out.c_str());
+  return ok;
+}
+
+bool saves::importBackup(const std::string& zip, std::string& slotOut, std::string& err) {
+  mz_zip_archive z{};
+  if (!mz_zip_reader_init_file(&z, zip.c_str(), 0)) return err = "that file isn't a save backup", false;
+  int n = (int)mz_zip_reader_get_num_files(&z), metaIdx = -1;
+  for (int i = 0; i < n; i++) {
+    char fn[512];
+    mz_zip_reader_get_filename(&z, i, fn, sizeof fn);
+    if (std::string(fn) == "meta.json") metaIdx = i;
+  }
+  if (metaIdx < 0) return mz_zip_reader_end(&z), err = "that file isn't a save backup (no meta.json)", false;
+  size_t sz = 0;
+  void* p = mz_zip_reader_extract_to_heap(&z, metaIdx, &sz, 0);
+  json m = json::parse(std::string((const char*)p, sz), nullptr, false);
+  mz_free(p);
+  std::string base = m.is_object() ? m.value("slot", std::string("imported")) : "imported";
+  if (!validSlot(base)) base = "imported";
+  std::string slot = base;
+  for (int k = 2; fileExists(slotDir(slot) + "/meta.json"); k++) slot = base + "-" + std::to_string(k);
+  bool ok = true;
+  for (int i = 0; i < n && ok; i++) {
+    char fn[512];
+    mz_zip_reader_get_filename(&z, i, fn, sizeof fn);
+    if (mz_zip_reader_is_file_a_directory(&z, i)) continue;
+    std::string rel = fn;
+    if (rel.find("..") != std::string::npos || (!rel.empty() && (rel[0] == '/' || rel[0] == '\\'))) continue;   // stay inside the slot
+    fs::path dst = fs::path(slotDir(slot)) / fs::path(rel);
+    std::error_code ec;
+    fs::create_directories(dst.parent_path(), ec);
+    if (!mz_zip_reader_extract_to_file(&z, i, dst.string().c_str(), 0)) ok = false, err = "couldn't unpack " + rel;
+  }
+  mz_zip_reader_end(&z);
+  if (ok && m.is_object()) {
+    m["slot"] = slot;
+    saveJson(slotDir(slot) + "/meta.json", m);
+    KLOG("imported backup %s as save '%s'", zip.c_str(), slot.c_str());
+  }
+  slotOut = slot;
+  return ok;
+}
+
+std::vector<std::string> saves::backups() {
+  std::vector<std::pair<i64, std::string>> v;
+  for (auto& f : listDir(backupsRoot()))
+    if (fs::path(f).extension() == ".zip") {
+      std::string full = fs::path(f).is_absolute() ? f : backupsRoot() + "/" + f;
+      v.push_back({fileMTime(full), full});
+    }
+  std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.first > b.first; });
+  std::vector<std::string> out;
+  for (auto& [t, f] : v) out.push_back(f);
+  return out;
+}
+
 // ---- registration -------------------------------------------------------------------------------------------------------
 void registerSaveGames() {
   Engine& en = engine();
   en.addUpdateHook(update);
+  en.addShutdownHook([] {   // a dedicated server's world is saved when it stops (and waits for the write)
+    Engine& e = engine();
+    std::string w = serverWorldFile();
+    if (!e.server || w.empty()) return;
+    std::string tmp = w + ".tmp";
+    if (saveJson(tmp, e.scene.save())) {
+      std::error_code ec;
+      if (fileExists(w)) fs::rename(w, w + ".bak", ec);
+      fs::rename(tmp, w, ec);
+      KLOG("server: world saved to %s", w.c_str());
+    }
+  });
   if (!en.server) {
     en.addHud(hud);
     editorAddPanel("Saves", panel);
@@ -547,6 +749,24 @@ void registerSaveGames() {
   });
   registerCommand("save.quickload", "save.quickload: load the quick save (also the quick_load action, F9)", [](auto&) {
     return json{{"loaded", saves::load("quick")}};
+  });
+  registerCommand("save.rename", "save.rename <slot> <title...>: change the title players see", [](auto& a) {
+    if (a.size() < 3) return json{{"error", "save.rename <slot> <title...>"}};
+    std::string t;
+    for (size_t i = 2; i < a.size(); i++) t += (i > 2 ? " " : "") + a[i];
+    return json{{"renamed", saves::rename(a[1], t)}};
+  });
+  registerCommand("save.backup", "save.backup <slot>: the save as a .zip in user()/backups/<project>/", [](auto& a) {
+    if (a.size() < 2) return json{{"error", "save.backup <slot>"}};
+    std::string out, err;
+    if (!saves::backup(a[1], out, err)) return json{{"error", err}};
+    return json{{"zip", out}};
+  });
+  registerCommand("save.import", "save.import <zip|list>: bring a backup back as a new save slot ('list' shows backups)", [](auto& a) {
+    if (a.size() < 2 || a[1] == "list") return json(saves::backups());
+    std::string slot, err;
+    if (!saves::importBackup(a[1], slot, err)) return json{{"error", err}};
+    return json{{"slot", slot}};
   });
   registerCommand("save.autosave", "save.autosave [minutes] [slots] [editor 0|1]: autosave settings (project.json), 0 minutes = off", [](auto& a) {
     json c = savesCfg();

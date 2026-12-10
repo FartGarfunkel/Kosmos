@@ -5,7 +5,8 @@
 // Files: user()/saves/<project>/<slot>/save.ksav (deflated msgpack), meta.json (for fast listing), thumb.png.
 // Writing happens on a job thread and is atomic (temp file + rename, the previous save kept as save.ksav.bak).
 // Commands: save.game [slot] [title], save.load <slot>, save.list, save.delete <slot>, save.info <slot>,
-//           save.autosave [minutes] [slots], save.quick, save.quickload. Input actions quick_save / quick_load.
+//           save.autosave [minutes] [slots], save.quick, save.quickload, save.rename <slot> <title>,
+//           save.backup <slot>, save.import <zip>. Input actions quick_save / quick_load.
 // Panel: "Saves" (list with thumbnails, save, load, delete, autosave settings).
 #pragma once
 #include <functional>
@@ -41,6 +42,11 @@ bool remove(const std::string& slot);
 bool exists(const std::string& slot);
 std::vector<SaveSlotInfo> list();              // newest first
 std::string slotDir(const std::string& slot);  // user()/saves/<project>/<slot>
+bool rename(const std::string& slot, const std::string& title);   // the title players see
+// Backups (from DokuQuest's world backups): a save as one .zip in user()/backups/<project>/, and back in as a new slot
+bool backup(const std::string& slot, std::string& zipOut, std::string& err);
+bool importBackup(const std::string& zip, std::string& slotOut, std::string& err);
+std::vector<std::string> backups();            // .zip files in the backups folder, newest first
 double playTime();                             // seconds played in this playthrough (carried by saves)
 bool busy();                                   // a save is being written
 

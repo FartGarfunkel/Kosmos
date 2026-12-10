@@ -1,0 +1,61 @@
+{
+  "_name": "Deutsch",
+  "hud": {
+    "health": "Gesundheit",
+    "stamina": "Ausdauer",
+    "hint": "Esc / Start: Menü    I / Y: Inventar    T: Sprechen"
+  },
+  "inv": {
+    "title": "Inventar",
+    "empty": "Leerer Platz",
+    "count": "Anzahl: {0}",
+    "use": "Benutzen",
+    "drop": "Ablegen",
+    "hint": "Wähle einen Platz"
+  },
+  "dlg": {
+    "keeper": "Leuchtturmwärter",
+    "hello": "Guten Abend, Reisender. Der Nebel kommt dieser Tage früh. Suchst du etwas Bestimmtes?",
+    "ask_way": "Wo geht es zur Küste?",
+    "ask_light": "Warum ist die Lampe aus?",
+    "bye": "Schon gut. Auf Wiedersehen.",
+    "way": "Folge den Klippen nach Westen, bis du die Brandung hörst. Du kannst es nicht verfehlen.",
+    "light": "Der Docht ist abgebrannt und das Versorgungsboot ist spät dran. Frag doch am Terminal der Station."
+  },
+  "term": {
+    "title": "Terminal der Feldstation",
+    "status": "Status",
+    "online": "Alle Systeme in Ordnung",
+    "clicks": "Gesendete Pings",
+    "ping": "Ping senden",
+    "lights": "Leuchtfeuer schalten",
+    "talk": "Wärter rufen",
+    "beacon_on": "Leuchtfeuer: an",
+    "beacon_off": "Leuchtfeuer: aus"
+  },
+  "sign": {
+    "welcome": "Willkommen in der Sandbox",
+    "sub": "Auf das Terminal zielen und klicken (oder E / X drücken)"
+  },
+  "item": {
+    "lantern": "Laterne",
+    "lantern_d": "Brennt stundenlang mit wenig Öl.",
+    "rope": "Seil",
+    "rope_d": "Zwanzig Meter geflochtene Faser.",
+    "ore": "Kupfererz",
+    "ore_d": "Roherz. Schmilz es zu Barren.",
+    "compass": "Kompass",
+    "compass_d": "Zeigt immer nach Norden. Meistens.",
+    "crystal": "Leuchtkristall",
+    "crystal_d": "Summt leise im Dunkeln.",
+    "map": "Küstenkarte",
+    "map_d": "Von Hand gezeichnet, mit ein paar weißen Flecken.",
+    "key": "Messingschlüssel",
+    "key_d": "Öffnet etwas in der Nähe des Leuchtturms.",
+    "seeds": "Samen",
+    "seeds_d": "Ein Beutel gemischter Samen."
+  },
+  "set": {
+    "name": "Spielername"
+  }
+}

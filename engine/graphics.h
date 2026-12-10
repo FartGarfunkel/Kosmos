@@ -17,7 +17,12 @@ struct MeshRenderer : Component {
   const char* typeName() const override { return TYPE; }
   std::string model;           // glTF path, relative to the project root
   bool castShadows = true;
-  vec3 tint{1};
+  vec3 tint{1};                // multiplies the base colour
+  // material override for this instance (the model's materials stay as they are for every other one)
+  bool overrideMaterial = false;   // use metallic/roughness below instead of the model's factors (textures still apply)
+  float metallic = 0, roughness = 0.5f;
+  vec3 emissive{1, 0.6f, 0.2f};    // glow colour, times emissiveStrength (0: the model's own emission only)
+  float emissiveStrength = 0;
   ModelRef ref;                // the loaded model (resolved from `model`)
   void resolve();
   void onAdd(Scene&) override { resolve(); }
@@ -35,6 +40,8 @@ struct Light : Component {
   bool castShadows = false;    // directional: be the sun (cascades) when there is no star; spot: own shadow map
 };
 
+struct AnimInstance;           // anim graphs, IK and ragdoll state (anim.h)
+enum class RootMotion : u8 { Off, Apply, Velocity };
 struct Animator : Component {
   static constexpr const char* TYPE = "Animator";
   const char* typeName() const override { return TYPE; }
@@ -43,6 +50,11 @@ struct Animator : Component {
   bool loop = true;
   bool playing = true;
   float crossfade = 0.3f;      // seconds to blend into a new clip
+  std::string graph;           // an anim graph (.animgraph.json, anim.h): a state machine drives the pose instead of `clip`
+  RootMotion rootMotion = RootMotion::Off;   // graphs: Apply = the root bone's travel moves the entity; Velocity = offered to controllers
+  std::shared_ptr<AnimInstance> inst;        // the graph's runtime (parameters, states), IK goals, ragdoll pose
+  void save(json& j) const override;         // graph parameter values
+  void load(Scene&, const json& j) override;
   // runtime (not saved)
   const Model* model = nullptr;
   u64 modelVersion = 0;

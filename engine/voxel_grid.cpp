@@ -30,11 +30,50 @@ ivec3 VoxelGrid::unkey(u64 k) {
 }
 static bool keyLess(ivec3 a, ivec3 b) { return a.z != b.z ? a.z < b.z : a.y != b.y ? a.y < b.y : a.x < b.x; }
 
+void VoxelGrid::Chunk::dense() {
+  if (v) return;
+  std::unique_ptr<u8[]> d(new u8[GC3]);
+  if (pk) {
+    for (int i = 0; i < GC3; i++) d[i] = at(i);   // (decoded from pk: v is still empty)
+    pk.reset();
+    bits = npal = 0;
+  } else memset(d.get(), uni, GC3);
+  v = std::move(d);
+}
+bool VoxelGrid::Chunk::pack() {
+  if (!v) return true;
+  u8 slot[256];
+  memset(slot, 0xff, sizeof slot);
+  u8 p[16];
+  int np = 0;
+  for (int i = 0; i < GC3; i++)
+    if (slot[v[i]] == 0xff) {
+      if (np == 16) return false;
+      slot[v[i]] = (u8)np;
+      p[np++] = v[i];
+    }
+  if (np == 1) {   // one material everywhere (empty chunks never exist)
+    uni = p[0];
+    v.reset();
+    return true;
+  }
+  int b = np <= 2 ? 1 : np <= 4 ? 2 : 4;
+  std::unique_ptr<u8[]> q(new u8[GC3 * b / 8]());
+  for (int i = 0; i < GC3; i++) {
+    int o = i * b;
+    q[o >> 3] |= u8(slot[v[i]] << (o & 7));
+  }
+  memcpy(pal, p, np);
+  npal = (u8)np, bits = (u8)b;
+  pk = std::move(q);
+  v.reset();
+  return true;
+}
+
 u8 VoxelGrid::get(ivec3 p) const {
   auto it = chunks_.find(key(p >> 4));
   if (it == chunks_.end()) return 0;
-  const Chunk& ch = it->second;
-  return ch.v ? ch.v[cidx(p & 15)] : ch.uni;
+  return it->second.at(cidx(p & 15));
 }
 
 void VoxelGrid::markMeshDirty(ivec3 p) {
@@ -69,12 +108,10 @@ void VoxelGrid::set(ivec3 p, u8 m) {
   }
   Chunk& ch = it->second;
   int i = cidx(p & 15);
-  u8 old = ch.v ? ch.v[i] : ch.uni;
+  u8 old = ch.at(i);
   if (old == m) return;
-  if (!ch.v) {
-    ch.v.reset(new u8[GC3]);
-    memset(ch.v.get(), ch.uni, GC3);
-  }
+  ch.dense();
+  packAt_[k] = nowSeconds();
   ch.v[i] = m;
   int delta = (m != 0) - (old != 0);
   ch.n += delta;
@@ -112,6 +149,7 @@ void VoxelGrid::fillBox(ivec3 a, ivec3 b, u8 m) {
           it = chunks_.emplace(k, Chunk{}).first;
           it->second.v.reset(new u8[GC3]());
           chunkAdded(c);
+          packAt_[k] = nowSeconds();
         }
         Chunk& ch = it->second;
         bool full = l0 == ivec3(0) && l1 == ivec3(GC - 1);
@@ -125,16 +163,16 @@ void VoxelGrid::fillBox(ivec3 a, ivec3 b, u8 m) {
             boundsValid_ = false;
             continue;
           }
-          ch.v.reset();
+          ch.v.reset(), ch.pk.reset();
+          ch.bits = ch.npal = 0;
           ch.uni = m;
           ch.n = GC3;
+          packAt_.erase(k);
           continue;
         }
-        if (!ch.v) {
-          if (ch.uni == m) continue;
-          ch.v.reset(new u8[GC3]);
-          memset(ch.v.get(), ch.uni, GC3);
-        }
+        if (ch.uniform() && ch.uni == m) continue;
+        ch.dense();
+        packAt_[k] = nowSeconds();
         for (int z = l0.z; z <= l1.z; z++)
           for (int y = l0.y; y <= l1.y; y++)
             for (int x = l0.x; x <= l1.x; x++) {
@@ -187,6 +225,7 @@ void VoxelGrid::fillSphere(vec3 c, float r, u8 m) {
           it = chunks_.emplace(k, Chunk{}).first;
           it->second.v.reset(new u8[GC3]());
           chunkAdded(cc);
+          packAt_[k] = nowSeconds();
         }
         Chunk& ch = it->second;
         bool full = true;
@@ -199,16 +238,16 @@ void VoxelGrid::fillSphere(vec3 c, float r, u8 m) {
             boundsValid_ = false;
             continue;
           }
-          ch.v.reset();
+          ch.v.reset(), ch.pk.reset();
+          ch.bits = ch.npal = 0;
           ch.uni = m;
           ch.n = GC3;
+          packAt_.erase(k);
           continue;
         }
-        if (!ch.v) {
-          if (ch.uni == m) continue;
-          ch.v.reset(new u8[GC3]);
-          memset(ch.v.get(), ch.uni, GC3);
-        }
+        if (ch.uniform() && ch.uni == m) continue;
+        ch.dense();
+        packAt_[k] = nowSeconds();
         for (int z = l0.z; z <= l1.z; z++)
           for (int y = l0.y; y <= l1.y; y++)
             for (int x = l0.x; x <= l1.x; x++) {
@@ -253,19 +292,20 @@ void VoxelGrid::tightBounds(ivec3& mn, ivec3& mx) const {
   mx = ivec3(INT32_MIN);
   for (auto& [k, ch] : chunks_) {
     ivec3 cb = unkey(k) * GC;
-    if (!ch.v) {
+    if (ch.uniform()) {
       mn = glm::min(mn, cb), mx = glm::max(mx, cb + GC - 1);
       continue;
     }
     for (int z = 0; z < GC; z++)
       for (int y = 0; y < GC; y++)
         for (int x = 0; x < GC; x++)
-          if (ch.v[cidx({x, y, z})]) mn = glm::min(mn, cb + ivec3(x, y, z)), mx = glm::max(mx, cb + ivec3(x, y, z));
+          if (ch.at(cidx({x, y, z}))) mn = glm::min(mn, cb + ivec3(x, y, z)), mx = glm::max(mx, cb + ivec3(x, y, z));
   }
 }
 
 void VoxelGrid::clear() {
   chunks_.clear();
+  packAt_.clear();
   boundsValid_ = false;
   count_ = 0;
   removed_.clear();
@@ -273,9 +313,11 @@ void VoxelGrid::clear() {
 }
 size_t VoxelGrid::memoryBytes() const {
   size_t b = sizeof(*this) + chunks_.bucket_count() * sizeof(void*) + chunks_.size() * (sizeof(Chunk) + 32);
-  for (auto& [k, ch] : chunks_)
+  for (auto& [k, ch] : chunks_) {
     if (ch.v) b += GC3;
-  return b + dirtyMesh_.size() * 24 + removed_.capacity() * sizeof(ivec3);
+    if (ch.pk) b += GC3 * ch.bits / 8;
+  }
+  return b + dirtyMesh_.size() * 24 + packAt_.size() * 32 + removed_.capacity() * sizeof(ivec3);
 }
 bool VoxelGrid::takeDirty(std::vector<ivec3>& out) {
   bool all = allDirty_;
@@ -303,14 +345,16 @@ std::vector<ivec3> VoxelGrid::chunkCoords() const {
   std::sort(r.begin(), r.end(), keyLess);
   return r;
 }
-const u8* VoxelGrid::chunkData(ivec3 c, u8& uniform) const {
+const u8* VoxelGrid::chunkData(ivec3 c, u8& uniform, u8* scratch) const {
   auto it = chunks_.find(key(c));
-  if (it == chunks_.end()) {
-    uniform = 0;
-    return nullptr;
-  }
-  uniform = it->second.uni;
-  return it->second.v.get();
+  uniform = 0;
+  if (it == chunks_.end()) return nullptr;
+  const Chunk& ch = it->second;
+  uniform = ch.uni;
+  if (ch.v) return ch.v.get();
+  if (!ch.pk) return nullptr;
+  for (int i = 0; i < GC3; i++) scratch[i] = ch.at(i);
+  return scratch;
 }
 void VoxelGrid::extract(ivec3 o, ivec3 size, u8* out) const {
   memset(out, 0, (size_t)size.x * size.y * size.z);
@@ -327,17 +371,26 @@ void VoxelGrid::extract(ivec3 o, ivec3 size, u8* out) const {
           for (int y = l0.y; y <= l1.y; y++) {
             u8* dst = out + ((size_t)(z - o.z) * size.y + (y - o.y)) * size.x + (l0.x - o.x);
             if (ch.v) memcpy(dst, &ch.v[cidx(ivec3(l0.x, y, z) - cb)], len);
-            else memset(dst, ch.uni, len);
+            else if (ch.pk) {
+              int i0 = cidx(ivec3(l0.x, y, z) - cb);
+              for (int x = 0; x < len; x++) dst[x] = ch.at(i0 + x);
+            } else memset(dst, ch.uni, len);
           }
       }
 }
 void VoxelGrid::compact() {
-  for (auto& [k, ch] : chunks_) {
-    if (!ch.v || ch.n != GC3) continue;
-    u8 first = ch.v[0];
-    bool same = true;
-    for (int i = 1; i < GC3 && same; i++) same = ch.v[i] == first;
-    if (same) ch.uni = first, ch.v.reset();
+  for (auto& [k, ch] : chunks_) ch.pack();
+  packAt_.clear();
+}
+void VoxelGrid::packIdle(double now, double after) {
+  for (auto it = packAt_.begin(); it != packAt_.end();) {
+    if (now - it->second < after) {
+      ++it;
+      continue;
+    }
+    auto c = chunks_.find(it->first);
+    if (c != chunks_.end()) c->second.pack();
+    it = packAt_.erase(it);
   }
 }
 
@@ -376,7 +429,7 @@ std::vector<VoxelGrid::Box> VoxelGrid::boxes() const {
   std::vector<u8> tmp(GC3);
   for (ivec3 c : chunkCoords()) {
     u8 uni;
-    const u8* v = chunkData(c, uni);
+    const u8* v = chunkData(c, uni, tmp.data());
     if (!v) {
       r.push_back({c * GC, c * GC + GC - 1, uni});
       continue;
@@ -578,9 +631,10 @@ json VoxelGrid::toJson() const {
   j["voxel"] = voxel;
   j["style"] = (int)style;
   json cs = json::array();
+  std::vector<u8> tmp(GC3);
   for (ivec3 c : chunkCoords()) {
     u8 uni;
-    const u8* v = chunkData(c, uni);
+    const u8* v = chunkData(c, uni, tmp.data());
     json rle = json::array();
     if (!v) rle = json::array({uni, GC3});
     else
@@ -599,6 +653,7 @@ json VoxelGrid::toJson() const {
 }
 void VoxelGrid::fromJson(const json& j) {
   chunks_.clear();
+  packAt_.clear();
   boundsValid_ = false;
   count_ = 0;
   voxel = j.value("voxel", 0.25f);
@@ -681,11 +736,12 @@ std::vector<u8> VoxelGrid::toBinary() const {
   auto cs = chunkCoords();
   o.var(cs.size());
   ivec3 prev(0);
+  std::vector<u8> tmp(GC3);
   for (ivec3 c : cs) {
     o.svar(c.x - prev.x), o.svar(c.y - prev.y), o.svar(c.z - prev.z);
     prev = c;
     u8 uni;
-    const u8* v = chunkData(c, uni);
+    const u8* v = chunkData(c, uni, tmp.data());
     if (!v) {
       o.u8_(0), o.u8_(uni);
       continue;
@@ -784,9 +840,9 @@ bool VoxelGrid::fromBinary(const u8* data, size_t size) {
   if (diff) {
     auto same = [](const Chunk& a, const Chunk& b) {
       if (a.n != b.n) return false;
-      if (!a.v && !b.v) return a.uni == b.uni;
+      if (a.uniform() && b.uniform()) return a.uni == b.uni;
       for (int i = 0; i < GC3; i++)
-        if ((a.v ? a.v[i] : a.uni) != (b.v ? b.v[i] : b.uni)) return false;
+        if (a.at(i) != b.at(i)) return false;
       return true;
     };
     for (auto& [k, ch] : chunks_) {
@@ -797,6 +853,7 @@ bool VoxelGrid::fromBinary(const u8* data, size_t size) {
       if (!chunks_.count(k)) markMeshDirtyBox(unkey(k) * GC, unkey(k) * GC + GC - 1);
   }
   chunks_ = std::move(cs);
+  packAt_.clear();
   boundsValid_ = false;
   count_ = total;
   voxel = vx;

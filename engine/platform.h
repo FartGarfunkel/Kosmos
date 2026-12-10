@@ -37,6 +37,7 @@ struct Gamepad {
   SDL_GameController* gc = nullptr;
   std::string name;
   float axis[PAD_AXES] = {};       // sticks -1..1 with a radial dead zone; triggers 0..1
+  float axisPrev[PAD_AXES] = {};   // last frame's (so a stick or trigger binding is "pressed" once, not every frame)
   bool btn[PAD_BUTTONS] = {}, prev[PAD_BUTTONS] = {};
   bool pressed(int b) const { return btn[b] && !prev[b]; }
   vec2 stick(int which) const { return which ? vec2(axis[PAD_RX], axis[PAD_RY]) : vec2(axis[PAD_LX], axis[PAD_LY]); }
@@ -52,6 +53,10 @@ struct Input {
   bool uiWantsKeyboard = false, uiWantsMouse = false;   // set from ImGui each frame
   std::string text;                                     // text typed this frame
   std::vector<Gamepad> pads;
+  // Who reads which gamepad: player 1 (pad -1) has the keyboard, the mouse and its own pad (sharedPad: the first pad
+  // nobody else claimed that was touched); split-screen players 2+ claim theirs (claimedPads, set by the engine).
+  u32 claimedPads = 0;
+  int sharedPad = -1;
 
   bool down(int scancode) const { return key[scancode]; }
   bool pressed(int scancode) const { return key[scancode] && !keyPrev[scancode]; }
@@ -70,19 +75,24 @@ struct Input {
 // Named actions bound to keys, mouse buttons and gamepad buttons/axes, from data/input.json (engine defaults) and
 // projects/<p>/data/input.json (the game's, overriding by action). Bindings: "key:W", "key:Left Shift", "mouse:left",
 // "mouse:right", "pad:A" (A B X Y Back Start LS RS LB RB Up Down Left Right), "axis:LX+" "axis:LY-" "axis:RT" ...
-// pad = -1 reads keyboard and mouse, 0.. reads that gamepad.
+// pad = -1 reads keyboard and mouse plus player 1's gamepad (Input::sharedPad), 0.. reads that gamepad.
+// kbm = false leaves out the keyboard and mouse (gameplay passes Engine::gameInput, so the player doesn't walk while
+// you type in the editor, but a gamepad still plays).
 class Actions {
  public:
   void load();
-  float value(const std::string& action, const Input& in, int pad = -1) const;   // 0..1
-  bool down(const std::string& action, const Input& in, int pad = -1) const { return value(action, in, pad) > 0.5f; }
-  bool pressed(const std::string& action, const Input& in, int pad = -1) const;
-  float axis(const std::string& neg, const std::string& pos, const Input& in, int pad = -1) const { return value(pos, in, pad) - value(neg, in, pad); }
+  float value(const std::string& action, const Input& in, int pad = -1, bool kbm = true) const;   // 0..1
+  bool down(const std::string& action, const Input& in, int pad = -1, bool kbm = true) const { return value(action, in, pad, kbm) > 0.5f; }
+  bool pressed(const std::string& action, const Input& in, int pad = -1, bool kbm = true) const;
+  float axis(const std::string& neg, const std::string& pos, const Input& in, int pad = -1, bool kbm = true) const {
+    return value(pos, in, pad, kbm) - value(neg, in, pad, kbm);
+  }
   json& bindings() { return map_; }   // {"action": ["key:W", "axis:LY-"], ...}
   bool save();                        // into the project's data/input.json
+  std::string projectFile = "data/input.json";   // the project's bindings, relative to it (Project Settings)
  private:
   json map_ = json::object();
-  float one(const std::string& b, const Input& in, int pad, bool prev) const;
+  float one(const std::string& b, const Input& in, int pad, bool prev, bool kbm = true) const;
 };
 Actions& actions();
 

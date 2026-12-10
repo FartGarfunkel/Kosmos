@@ -295,6 +295,11 @@ static json gridStats(Entity& e, Grid& g, bool measure) {
     j["lastChunkJobMs"] = g.rt->lastMeshMs;
     j["lastSplitMs"] = g.rt->lastSplitMs;
     j["body"] = g.body != NO_BODY;
+    j["physicsParts"] = g.rt->shapeKind == 0 ? "none" : g.rt->shapeKind == 1 ? "boxes" : "triangles";
+    {
+      std::lock_guard lk(g.rt->shared->mu);
+      j["compoundMs"] = g.rt->shared->compoundMs;
+    }
   }
   if (measure) {
     double t0 = nowSeconds();
@@ -313,7 +318,15 @@ static std::string gPanelMsg;
 static json gPanelStats;
 static double gStatsAt = 0;
 
+static bool gPanelFront = false;
 static void voxelPanel() {
+  if (gPanelFront) {   // voxel.panel: float it in view
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 520, vp->WorkPos.y + 60), ImGuiCond_Always);
+    ImGui::SetWindowSize(ImVec2(500, 600), ImGuiCond_Always);
+    ImGui::SetWindowFocus();
+    gPanelFront = false;
+  }
   Engine& en = engine();
   Scene& s = en.scene;
   Entity* e = s.get(editorSelection());
@@ -542,9 +555,10 @@ static json cmdImport(const std::vector<std::string>& a) {
   g->grid.palette = tmp.palette;
   // stand it on its lowest voxel, centred
   ivec3 off(-(mn.x + mx.x) / 2, -mn.y, -(mn.z + mx.z) / 2);
+  std::vector<u8> scratch(4096);
   for (ivec3 c : tmp.chunkCoords()) {
     u8 uni;
-    const u8* v = tmp.chunkData(c, uni);
+    const u8* v = tmp.chunkData(c, uni, scratch.data());
     for (int i = 0; i < 4096; i++) {
       u8 m = v ? v[i] : uni;
       if (m) g->grid.set(c * 16 + ivec3(i & 15, (i >> 4) & 15, i >> 8) + off, m);
@@ -659,6 +673,22 @@ static json cmdSelfTest(const std::vector<std::string>&) {
   VoxelGrid k;
   k.fromJson(g.toJson());
   r["jsonRoundTrip"] = same(k);
+  // packed chunks read the same, and edits through them unpack correctly
+  size_t denseBytes = g.memoryBytes();
+  g.compact();
+  r["packedSame"] = same(h);
+  r["memoryDenseKB"] = denseBytes / 1024;
+  r["memoryPackedKB"] = g.memoryBytes() / 1024;
+  bool editOk = true;
+  for (int e = 0; e < 2000 && editOk; e++) {
+    ivec3 p(rng.irange(-100, 100), rng.irange(-50, 70), rng.irange(-100, 100));
+    u8 m = (u8)rng.irange(0, 20);
+    g.set(p, m);
+    h.set(p, m);
+    editOk = g.get(p) == m;
+  }
+  g.packIdle(nowSeconds() + 10);
+  r["editsThroughPacked"] = editOk && same(h);
   // ray casts: the chunk-skipping DDA must find what stepping voxel by voxel finds
   int agree = 0, rays = 300;
   for (int i = 0; i < rays; i++) {
@@ -703,9 +733,10 @@ void registerVoxelTools() {
     for (ivec3 c : g->grid.chunkCoords()) seeds.push_back(c * 16 + 8);   // a seed per chunk: every component
     VoxelAccess acc(g->grid);
     std::erase_if(seeds, [&](ivec3 p) { return !acc.get(p); });
+    std::vector<u8> scratch(4096);
     for (ivec3 c : g->grid.chunkCoords()) {   // chunks whose centre is empty: any voxel of them
       u8 uni;
-      const u8* v = g->grid.chunkData(c, uni);
+      const u8* v = g->grid.chunkData(c, uni, scratch.data());
       if (v)
         for (int i = 0; i < 4096; i++)
           if (v[i]) {
@@ -716,6 +747,10 @@ void registerVoxelTools() {
     SplitResult r = voxelSplit(engine().scene, *e, *g, seeds);
     gLastSplit = r;
     return {{"islands", r.islands}, {"pieces", r.pieces}, {"debris", r.debris}, {"moved", r.moved}, {"visited", r.visited}, {"ms", r.ms}};
+  });
+  registerCommand("voxel.panel", "voxel.panel: bring the Voxels panel to the front (View menu opens it)", [](const std::vector<std::string>&) -> json {
+    gPanelFront = true;
+    return "ok";
   });
   editorAddPanel("Voxels", voxelPanel);
   engine().addUpdateHook(voxelFrame);

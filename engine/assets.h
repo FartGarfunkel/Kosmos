@@ -75,6 +75,9 @@ struct Skin {
   std::string name;
   std::vector<int> joints;           // node indices
   std::vector<mat4> inverseBind;
+  // per joint: bounds of the vertices it moves most, in the joint's own bind-pose frame (ragdoll capsules, hit boxes)
+  std::vector<vec3> boundsMin, boundsMax;
+  std::vector<int> boundsCount;      // 0 = no vertex follows this joint mostly
 };
 enum class AnimPath : u8 { Translation, Rotation, Scale };
 enum class Interp : u8 { Linear, Step, Cubic };

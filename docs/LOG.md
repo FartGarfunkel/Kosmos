@@ -21,6 +21,64 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-09 (night, 6): netcode v2 and VFX merged; router incident
+- Merged netcode v2 with the DokuQuest connection kit (§9o) and VFX (§9p). Tested after merging:
+  - a client joined over UDP and stayed in the world (2 players, ping 9-17 ms, its player record restored);
+  - rain, clouds, grass and trees together.
+- **Router incident:** UPnP is on by default, and the netcode agent's early test really asked the owner's router to
+  forward port 27150 (TCP+UDP). The agent removed the forwards. A read-only query of the router (UPnP
+  GetGenericPortMappingEntry) later showed no forwards left. Test runs now set KOSMOS_NO_UPNP (tools/headless.sh),
+  and the running agents were told to use `noupnp`.
+- The auto-restart can race the linker ("invalid ELF header"/"file too short"): seen by several agents. To fix.
+
+## 2026-12-09 (night, 5): world building, editor v2, animation v2 merged
+- Merged world building (§9l), the editor (§9n) and animation (§9m). Release exports carry their licences and
+  `--release`.
+- Merge fixes:
+  - world building's viewport-tool hook was moved into the split editor (`editor_viewport.cpp`);
+  - two agents both registered `ui.click`/`ui.type`, so the editor's raw input commands are now `window.*`;
+  - two copies of the same flat-world "up" fix were merged into one helper.
+- Checked after merging: the scatter on a flat world, the UI regression test (all steps), and a fox blending
+  Walk/Run at 0.52/0.48 with a ragdoll.
+- The machine runs 6-8 agents; load average 17-35 on 12 threads. One UI test run failed on timing under that load
+  and passed when rerun.
+
+## 2026-12-09 (night, 4): audits in, UI and 2D merged, fixes from the audits
+- All five audits are in (`docs/audit/A_rendering.md` ... `E_editor.md`). RESEARCH §29 sums them up.
+- Merged:
+  - 2D toolkit (§9j);
+  - game UI (§9i). Its regression test `tools/ui_test.sh` passes after the merge.
+- Fixed from the audits:
+  - Standing characters slid downhill (gravity along the slope while grounded).
+  - A gamepad did nothing for a single player; triggers repeated every frame; cars ignored input actions; Start on a
+    pad spawned player 2 (§9k).
+  - Autosave froze the game (full-size screenshot read back and encoded on the main thread). Thumbnails are now a GPU
+    downscale with an async readback and PNG encoding on a job.
+  - A dedicated server never saved its `--world`. It now saves every 2 minutes and on shutdown.
+- My first input change cut keyboard actions whenever the game didn't own the keyboard, which broke the UI's menu
+  keys. Caught by the UI regression test; actions now take an explicit keyboard flag.
+
+## 2026-12-09 (night, 3): DokuQuest netcode, best-of audit
+- Owner: DokuQuest's netcode solved real connection problems and must be in the engine. Kosmos had only part of it:
+  UPnP for UDP, off by default. Missing:
+  - TCP and IPv6 router requests, and CGNAT advice;
+  - the TCP relay fallback;
+  - patient join timeouts with progress;
+  - firewall help;
+  - password, MOTD and max players;
+  - player records kept by name.
+  The netcode agent got all of it as its top priority.
+- Saves: DokuQuest uses a world folder saved continuously, with only modified chunks in region files and a record per
+  player. Kosmos has snapshot slots. Both belong in the engine; the audit (below) designs the persistence layer.
+  Ported DokuQuest's zip backups and imports, plus renaming (`save.backup`, `save.import`, `save.rename`, and buttons
+  in the Saves panel). Tested: back up, delete, import, then load.
+- Merged Luau scripting (ARCHITECTURE §9h). Its agent also fixed a real bug: a second Play never restarted any
+  behaviour, because `Script::started` stayed true. Tested the demo scene together with save/load and a second Play.
+- Open: on a fresh user folder, subsystem panels (Input, Navigation) open as floating windows over the viewport.
+- Five read-only auditors compare Kosmos, DokuQuest and the reference engines area by area: rendering, world and
+  persistence, simulation, networking, and editor and usability. Their reports become RESEARCH §29 and the next work
+  orders.
+
 ## 2026-12-09 (night, 2): open-source reuse, save games
 - The owner asked for research on GitHub engine code (Godot is MIT). RESEARCH §28 maps reusable code by subsystem,
   with licences checked from each repository's licence file. Reference copies of 14 repositories are in
@@ -36,6 +94,14 @@ game projects only hold small test scenes, and every feature is general engine c
   on a flat world, so a scene that already held a player got no ground colliders and the player fell forever. It now
   uses the planet or the terrain.
 - Open: the Character sinks about 2 cm/s while standing (seen at play start too).
+- The owner sent voxel links (Cubiquity, BinaryMeshFitting, VoxelHex/Shocovox, Lepton, Qubatron, VoxyEnginePlus,
+  Lin20's isosurface work). RESEARCH §28.3 covers them; a ninth agent started on voxels v2:
+  - chunked big grids;
+  - destruction;
+  - ray-marched micro-voxels;
+  - dual-contouring "Sharp" style;
+  - compact grid storage;
+  - .vox import/export.
 
 ## 2026-12-09 (evening): toward a full engine
 Owner: "a full-fledged game engine, versatile, no limits", for many games: the space sandbox, driving games (The Long

@@ -3,9 +3,12 @@
 //   works on round planets (up follows gravity) and flat worlds. Props (Script::props): speed, runSpeed, jump,
 //   thirdPerson, camDistance, local (which local player drives it).
 // A project replaces it by registering its own behaviour named "Player" (the space game does).
+// Movement is one command per step (characterStep): offline it runs every frame; online the network runs it at its
+// fixed tick on the player's machine (prediction) and on the server (net_predict.cpp), and the behaviour only looks.
 #include <SDL.h>
 
 #include "app.h"
+#include "net.h"
 
 namespace kosmos {
 
@@ -21,6 +24,24 @@ static dquat fromTo(dvec3 a, dvec3 b) {
   }
   dvec3 c = glm::cross(a, b);
   return glm::normalize(dquat(1 + d, c.x, c.y, c.z));
+}
+
+// one step of walking from a command (orientation, walk/run velocity, jump); reads nothing but the command
+static void characterStep(Scene&, Entity& e, Script& s, const NetCmd& c, float dt) {
+  Character* ch = engine().character(e.id);
+  if (!ch) return;
+  dvec3 up = dvec3(ch->up());
+  dquat q = glm::normalize(c.view);
+  q = glm::normalize(fromTo(q * dvec3(0, 1, 0), up) * q);
+  e.rot = q;
+  dvec3 fwd = q * dvec3(0, 0, -1), right = q * dvec3(1, 0, 0);
+  vec2 move = c.move;
+  if (glm::length(move) > 1) move = glm::normalize(move);
+  double speed = c.down("run") ? s.props.value("runSpeed", 8.0) : s.props.value("speed", 4.2);
+  ch->jumpSpeed = (float)s.props.value("jump", 5.0);
+  ch->update(dt, vec3((fwd * (double)move.y + right * (double)move.x) * speed), c.pressed("jump"), 0.0f);
+  if (ch->manual) ch->simulate(dt);
+  e.pos = ch->position();
 }
 
 static void characterUpdate(Scene& sc, Entity& e, Script& s, double dt) {
@@ -39,13 +60,14 @@ static void characterUpdate(Scene& sc, Entity& e, Script& s, double dt) {
   bool jump = false, run = false, toggleView = false;
   Input& in = en.input;
   Actions& A = actions();   // data/input.json (rebind in the editor's Input panel)
-  if ((lp.pad >= 0 || en.gameInput) && dt > 0) {
-    move = vec2(A.axis("move_left", "move_right", in, lp.pad), A.axis("move_back", "move_forward", in, lp.pad));
-    if (lp.pad < 0) look = glm::clamp(in.mouseDelta, vec2(-150), vec2(150)) * settings().value("mouseSensitivity", 0.12f) * 0.0174533f;
-    else look = vec2(A.axis("look_left", "look_right", in, lp.pad), A.axis("look_up", "look_down", in, lp.pad)) * (float)dt * 2.6f;
-    jump = A.pressed("jump", in, lp.pad);
-    run = A.down("run", in, lp.pad);
-    toggleView = A.pressed("toggle_view", in, lp.pad);
+  if (dt > 0 && !en.paused) {   // keyboard/mouse only when they belong to the game (gameInput), gamepads always
+    bool kbm = en.gameInput;
+    move = vec2(A.axis("move_left", "move_right", in, lp.pad, kbm), A.axis("move_back", "move_forward", in, lp.pad, kbm));
+    look = vec2(A.axis("look_left", "look_right", in, lp.pad, kbm), A.axis("look_up", "look_down", in, lp.pad, kbm)) * (float)dt * 2.6f;
+    if (lp.pad < 0 && kbm) look += glm::clamp(in.mouseDelta, vec2(-150), vec2(150)) * settings().value("mouseSensitivity", 0.12f) * 0.0174533f;
+    jump = A.pressed("jump", in, lp.pad, kbm);
+    run = A.down("run", in, lp.pad, kbm);
+    toggleView = A.pressed("toggle_view", in, lp.pad, kbm);
   }
   if (toggleView) s.props["thirdPerson"] = !s.props.value("thirdPerson", false);
 
@@ -60,18 +82,21 @@ static void characterUpdate(Scene& sc, Entity& e, Script& s, double dt) {
   double pitch = std::clamp(s.props.value("pitch", 0.0) - look.y, -1.5, 1.5);
   s.props["pitch"] = pitch;
   s.props["q"] = {q.w, q.x, q.y, q.z};
-
-  dvec3 fwd = q * dvec3(0, 0, -1), right = q * dvec3(1, 0, 0);
-  if (glm::length(move) > 1) move = glm::normalize(move);
-  double speed = run ? s.props.value("runSpeed", 8.0) : s.props.value("speed", 4.2);
-  ch->jumpSpeed = (float)s.props.value("jump", 5.0);
-  ch->update((float)dt, vec3((fwd * (double)move.y + right * (double)move.x) * speed), jump, 0.0f);
-  e.pos = ch->position();
   e.rot = q;
 
-  // camera
+  if (!net::movesFromCommands(e)) {   // offline (or client-authoritative): move now, physics steps it this frame
+    NetCmd c;
+    c.move = move;
+    c.view = q;
+    c.pitch = (float)pitch;
+    c.set("jump", jump);
+    c.set("run", run);
+    characterStep(sc, e, s, c, (float)dt);
+  }
+
+  // camera (from the entity: online it is where the network draws the predicted player)
   dquat camL = q * glm::angleAxis(pitch, dvec3(1, 0, 0));
-  dvec3 eye = ch->position() + up * (ch->height * 0.5 - 0.12);
+  dvec3 eye = e.pos + up * (ch->height * 0.5 - 0.12);
   lp.cam.fovY = glm::radians(settings().value("fov", 70.0f));
   lp.cam.nearZ = 0.03f;
   if (s.props.value("thirdPerson", false)) {
@@ -81,10 +106,10 @@ static void characterUpdate(Scene& sc, Entity& e, Script& s, double dt) {
     if (physics().raycast(eye + up * 0.4, vec3(back), dist, hit)) dist = std::max(0.3, hit.dist - 0.2);
     eye = eye + up * 0.4 + back * dist;
     // the body, drawn as an outline until the character has a model
-    WorldXf cx{fxf.toWorld(ch->position()), fxf.rot * q};
+    WorldXf cx{fxf.toWorld(e.pos), fxf.rot * q};
     renderer().circle(cx.pos + fxf.rot * up * (double)(ch->height * 0.5 - ch->radius), fxf.rot * up, ch->radius, vec4(0.9f, 0.8f, 0.5f, 1));
     renderer().circle(cx.pos - fxf.rot * up * (double)(ch->height * 0.5 - ch->radius), fxf.rot * up, ch->radius, vec4(0.9f, 0.8f, 0.5f, 1));
-    renderer().line(cx.pos, cx.pos + fxf.rot * fwd * 0.6, vec4(1, 0.4f, 0.2f, 1));
+    renderer().line(cx.pos, cx.pos + fxf.rot * (q * dvec3(0, 0, -1)) * 0.6, vec4(1, 0.4f, 0.2f, 1));
   }
   lp.cam.pos = fxf.toWorld(eye);
   lp.cam.rot = glm::normalize(fxf.rot * camL);
@@ -93,6 +118,7 @@ static void characterUpdate(Scene& sc, Entity& e, Script& s, double dt) {
 void registerBuiltinBehaviours() {
   registerBehaviour({"Character", "Built-in player: walk, run (Shift), jump, V = first/third person, gamepad. Works on planets and flat worlds.",
                      nullptr, nullptr, characterUpdate});
+  net::registerMover({"Character", characterStep, nullptr});   // predicted online, moved by the server from commands
 }
 
 }  // namespace kosmos

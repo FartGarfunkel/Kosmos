@@ -1,0 +1,219 @@
+// anim.h: animation system v2: state machines, blend spaces, layers, events, root motion, IK and ragdolls.
+//
+// Anim graphs are assets (JSON, conventionally projects/<p>/anim/<name>.animgraph.json) used by the Animator component
+// (graphics.h): set `Animator::graph` and the graph drives the pose instead of the single `clip`.
+//  - parameters: float, int, bool, trigger. A parameter can fill itself from the entity's motion every frame
+//    (`source`: speed, forwardSpeed, sideSpeed, direction, turnRate, verticalSpeed, grounded), so anything that moves
+//    an entity (the Character controller, a NavAgent, physics, game code) animates it with no code.
+//  - layers: each has a state machine, a weight, a bone mask (bones and everything under them) and a blend mode
+//    (override, or additive: the layer's difference from its first frame is added on top).
+//  - states play a clip, a 1D blend space (one parameter) or a 2D blend space (two parameters, freeform cartesian
+//    gradient-band weights). Clips in a blend space play in sync (one normalized phase, so feet stay in step).
+//  - transitions: conditions on parameters, an optional exit time (normalized), a cross-fade duration, an offset or
+//    phase sync for the destination, interruption. From "*" = from any state.
+//  - events: named markers at clip times; delivered to Behaviour::animEvent of the entity's Script, to animOnEvent
+//    listeners, and listed by animEvents() for the frame they fired in.
+//  - root motion: the root bone's horizontal travel and yaw are taken out of the pose and moved onto the entity
+//    (Animator::rootMotion = Apply) or offered as a velocity for controllers (Velocity: animRootVelocity()).
+// Components here post-process the Animator's pose after physics, before drawing:
+//  - FootIK: legs found by name (or listed), ground found with physics rays (terrain SDF rays where there are no
+//    colliders), pelvis lowered, feet planted and aligned, optional body tilt; works with any "up" (round planets).
+//  - LookAt: a spine/neck/head chain turns toward an entity, the camera or a point (animLookAt).
+//  - IKTarget: put it on any entity to pull a character's bone (hand, foot) there with two-bone IK.
+//  - Ragdoll: capsules and joint limits built from the skeleton (limits learned from the clips' range of motion);
+//    `active` = simulate (Jolt), off = blend back to the animation over `blendBack` seconds.
+// Evaluation runs once per frame in an engine update hook (after the world moved, before drawing), in parallel on the
+// job system when there are many characters.
+#pragma once
+#include "graphics.h"
+
+namespace kosmos {
+
+// ---- the anim graph asset -------------------------------------------------------------------------------------------
+enum class AnimParamType : u8 { Float, Int, Bool, Trigger };
+const char* animParamTypeName(AnimParamType t);
+struct AnimParamDef {
+  std::string name;
+  AnimParamType type = AnimParamType::Float;
+  float value = 0;             // default
+  std::string source;          // "" = set by code; else filled from motion (see above)
+};
+enum class AnimMotion : u8 { Clip, Blend1D, Blend2D };
+struct AnimBlendPoint {
+  std::string clip;
+  vec2 pos{0};                 // where the clip sits in the blend space (1D: x)
+  float speed = 1;             // playback speed of the clip inside the blend
+  float phase = 0;             // sync offset (0..1 of the clip): cycles that start on the other foot
+};
+struct AnimStateDef {
+  std::string name;
+  AnimMotion motion = AnimMotion::Clip;
+  std::string clip;            // Clip
+  std::string paramX, paramY;  // blend space parameters
+  std::vector<AnimBlendPoint> points;
+  float speed = 1;
+  std::string speedParam;      // optional float parameter multiplying the speed
+  bool loop = true;
+  vec2 pos{0};                 // where the editor draws it
+};
+enum class AnimCondOp : u8 { Greater, Less, Equal, NotEqual, IsTrue, IsFalse };
+struct AnimCondition {
+  std::string param;
+  AnimCondOp op = AnimCondOp::IsTrue;   // triggers: IsTrue (consumed when the transition fires)
+  float value = 0;
+};
+struct AnimTransitionDef {
+  std::string from, to;        // from "*" = any state
+  float duration = 0.25f;      // cross-fade seconds
+  float exitTime = -1;         // normalized source time it waits for (< 0: none). With no conditions it fires there.
+  float offset = 0;            // normalized time the destination starts at
+  bool syncPhase = false;      // the destination starts at the source's phase (walk -> run in step)
+  bool interruptible = true;   // other transitions may cut in while it blends
+  bool toSelf = false;         // any-state transitions: may restart the state already playing
+  std::vector<AnimCondition> conditions;   // all must hold
+};
+enum class AnimLayerBlend : u8 { Override, Additive };
+struct AnimLayerDef {
+  std::string name = "Base";
+  float weight = 1;
+  std::string weightParam;         // optional float parameter that sets the weight (0..1)
+  AnimLayerBlend blend = AnimLayerBlend::Override;
+  std::vector<std::string> mask;   // bones, each with everything under it; empty = the whole skeleton
+  std::string entry;               // first state ("" = the first in the list)
+  std::vector<AnimStateDef> states;
+  std::vector<AnimTransitionDef> transitions;
+};
+struct AnimEventDef {
+  std::string clip;
+  float time = 0;              // seconds into the clip
+  std::string name, data;
+};
+struct AnimGraphDef {
+  std::string path;            // project-relative (or absolute)
+  u64 version = 1;             // bumps on every load/edit: instances re-bind
+  i64 mtime = 0;
+  std::string rootBone;        // root motion bone ("" = the topmost bone with translation keys)
+  std::vector<AnimParamDef> params;
+  std::vector<AnimLayerDef> layers;
+  std::vector<AnimEventDef> events;
+  int findParam(const std::string& n) const;
+  int findState(int layer, const std::string& n) const;
+};
+using AnimGraphRef = std::shared_ptr<AnimGraphDef>;
+AnimGraphRef animGraphAsset(const std::string& path);   // cached; reloaded when the file changes; null if unreadable
+bool animGraphFromJson(const json& j, AnimGraphDef& out, std::string& err);
+json animGraphToJson(const AnimGraphDef& g);
+bool animGraphSave(AnimGraphDef& g);                     // writes g.path
+void animGraphEdited(AnimGraphDef& g);                   // changed in memory: users re-bind at once
+AnimGraphDef animGraphDefault(const Model& m);           // a starting graph from a model's clips
+
+// ---- events ---------------------------------------------------------------------------------------------------------
+struct AnimEvent {
+  u32 entity = 0;
+  std::string name, data, clip, state;
+  int layer = 0;
+  float time = 0;              // clip time of the marker (s)
+  float weight = 1;            // the clip's blend weight when it fired
+  double at = 0;               // scene time it fired at (s)
+  float late = 0;              // how far (s of clip time) playback had passed the marker when it fired (< one frame)
+};
+// Every event of every entity (main thread). Lives as long as the module that registered it.
+// Luau scripts get them as the script event "anim": events.on("anim", function(entity, name, data, clip, state, clipTime)),
+// and drive graphs with run("anim.set <id> <param> <value>"), run("anim.trigger <id> <param>"), run("anim.ragdoll <id> on").
+void animOnEvent(std::function<void(const AnimEvent&)> fn);
+
+// ---- API for game code and scripts (entity ids; false / empty when the entity has no Animator with a graph) --------
+bool animSetFloat(u32 entity, const std::string& param, float v);
+bool animSetInt(u32 entity, const std::string& param, int v);
+bool animSetBool(u32 entity, const std::string& param, bool v);
+bool animTrigger(u32 entity, const std::string& param);
+bool animResetTrigger(u32 entity, const std::string& param);
+float animGetFloat(u32 entity, const std::string& param);   // also ints, bools (0/1)
+std::string animState(u32 entity, int layer = 0);            // the state playing (the destination while blending)
+float animStateTime(u32 entity, int layer = 0);              // normalized; loops count up (2.5 = half way, third loop)
+bool animInTransition(u32 entity, int layer = 0);
+bool animPlay(u32 entity, const std::string& state, float crossfade = 0.2f, int layer = 0);   // jump to a state
+bool animSetLayerWeight(u32 entity, int layer, float w);
+const std::vector<AnimEvent>& animEvents(u32 entity);        // fired this frame
+vec3 animRootVelocity(u32 entity);                           // root motion this frame, frame space (m/s)
+float animRootTurnRate(u32 entity);                          // root motion yaw (rad/s, + = left about up)
+// IK goals from code (two-bone: the bone's parent and grandparent bend). Kept until cleared (weight 0 clears).
+bool animIKGoal(u32 entity, const std::string& endBone, dvec3 worldPos, float weight = 1, const dquat* worldRot = nullptr);
+bool animLookAt(u32 entity, dvec3 worldPoint, float weight = 1);   // overrides the LookAt target; weight 0 clears
+// ragdolls (play mode). impulse (frame space, N s) is spread over the parts; blendBack < 0 keeps the component's.
+bool animRagdoll(u32 entity, bool on, vec3 impulse = vec3(0), float blendBack = -1);
+bool animRagdollActive(u32 entity);
+
+// ---- components -----------------------------------------------------------------------------------------------------
+struct FootIKRt;
+struct FootIK : Component {
+  static constexpr const char* TYPE = "FootIK";
+  const char* typeName() const override { return TYPE; }
+  std::string legs;            // "upper lower foot; ..." per leg; empty = found by name (foot/ankle/hand/paw near the ground)
+  std::string pelvis;          // bone lowered to let the lowest foot reach; empty = the legs' common ancestor
+  float weight = 1;
+  float rayUp = 0.5f;          // metres above the animated foot the ground search starts
+  float rayDown = 0.8f;        // metres below it the search ends
+  float maxPelvisDrop = 0.45f; // metres
+  float footAlign = 1;         // 0..1: feet turn to the ground's slope
+  double maxFootAngle = 0.7;   // radians
+  float bodyTilt = 0;          // 0..1: the body pitches/rolls with the ground under the feet (four legs: ~0.8)
+  float smoothing = 14;        // 1/s: how fast the pelvis, feet and tilt follow
+  float lodDistance = 60;      // metres from the camera beyond which it stays off
+  bool debug = false;          // draw rays, hits and targets
+  std::shared_ptr<FootIKRt> rt;
+  void onEdited(Scene&, const Field&) override { rt.reset(); }
+};
+struct LookAtRt;
+struct LookAt : Component {
+  static constexpr const char* TYPE = "LookAt";
+  const char* typeName() const override { return TYPE; }
+  std::string target;          // entity name/id, "camera"; empty = only animLookAt()
+  std::string bones;           // "spine neck head" (root first); empty = found by name (spine, neck, head)
+  float weight = 1;
+  double maxAngle = 1.3;       // radians off the body's forward it will turn (beyond: it fades out)
+  float speed = 5;             // 1/s
+  std::shared_ptr<LookAtRt> rt;
+  void onEdited(Scene&, const Field&) override { rt.reset(); }
+};
+struct IKTarget : Component {   // on any entity: pulls `character`'s `bone` here
+  static constexpr const char* TYPE = "IKTarget";
+  const char* typeName() const override { return TYPE; }
+  std::string character;       // entity name or id with the Animator
+  std::string bone;            // the end bone (hand, foot); its parent and grandparent bend
+  float weight = 1;
+  bool alignRotation = false;  // the end bone also takes this entity's rotation
+  std::string pole;            // optional entity the elbow/knee points toward
+};
+struct RagdollRt;
+struct Ragdoll : Component {
+  static constexpr const char* TYPE = "Ragdoll";
+  const char* typeName() const override { return TYPE; }
+  bool active = false;         // simulate (play mode); turning it off blends back to the animation
+  float blendBack = 0.6f;      // seconds
+  float density = 1000;        // kg/m3 of the bone capsules
+  float thickness = 1;         // capsule radius scale (radii come from the mesh skinned to each bone)
+  float minBone = 0.07f;       // bones shorter than this fraction of the model height join their parent
+  double limitMargin = 0.35;   // radians added to the joint limits learned from the clips
+  float friction = 0.8f;
+  float jointFriction = 0.5f;  // N m per kg of the part: stiff joints settle instead of jiggling
+  bool followRoot = true;      // the entity follows the ragdoll's root (pelvis) while it is down
+  std::shared_ptr<RagdollRt> rt;
+  void onEdited(Scene&, const Field&) override;
+  void onRemove(Scene&) override;
+};
+
+// ---- stats ----------------------------------------------------------------------------------------------------------
+struct AnimStats {
+  int animators = 0, graphs = 0, footIK = 0, lookAt = 0, ikGoals = 0, ragdolls = 0;
+  double evalMs = 0;           // last frame: graphs (state machines, sampling, blending, events, root motion)
+  double lateMs = 0;           // last frame: IK, ragdoll poses, matrices
+  double totalMs = 0;          // wall time of the whole pass
+  double usPerCharacter = 0;   // CPU time (all threads) per animated character, averaged over a second
+  bool parallel = false;
+};
+AnimStats animStats();
+
+void registerAnimation();      // Engine::init: components, anim.* commands, the Animation panel, the update hook
+
+}  // namespace kosmos

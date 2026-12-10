@@ -9,6 +9,8 @@
 //    shows them, saves are tiny (seed + edits) and edits replicate over the network as small messages.
 // All positions here are in the planet's local frame: origin at its centre, rotating with it.
 #pragma once
+#include <map>
+
 #include "voxel.h"
 
 namespace kosmos {
@@ -47,11 +49,47 @@ struct PlanetParams {
   // palette (the shader paints soil/grass/rock/sand/snow from these; ores use their own material colours)
   vec3 grassColor{0.30f, 0.42f, 0.16f}, soilColor{0.36f, 0.26f, 0.16f}, rockColor{0.42f, 0.40f, 0.38f};
   vec3 sandColor{0.76f, 0.68f, 0.48f}, snowColor{0.92f, 0.94f, 0.97f};
+  // flat terrains: a 16-bit heightmap (PNG or RAW) as the base height, centred on the origin, blended with the
+  // generator (whose detail noise always stays on top). heightmap.cpp
+  std::string heightmap;         // project-relative or absolute path; empty = none
+  float hmPixel = 4;             // metres per pixel
+  float hmHeight = 200;          // metres for the full 16-bit range
+  float hmOffset = 0;            // metres added to every height (0 = the base surface)
+  float hmBlend = 1;             // 0 the generator only .. 1 the heightmap only
+  bool hmTile = false;           // repeat the image; else the generator takes over outside it
+  float hmFade = 150;            // metres over which the image fades into the generator at its border
   json toJson() const;
   void fromJson(const json& j);
 };
 
-struct EditList;   // ordered edit log (copy-on-write snapshots shared with worker jobs)
+// A 16-bit height image (heightmap.cpp): PNG (16 or 8 bit, grey) or RAW/R16 (little-endian, square or with a width
+// from the file name: name_<w>x<h>.raw). Cached by path and file time, shared by every generator that uses it.
+struct Heightmap {
+  int w = 0, h = 0;
+  std::vector<u16> px;
+  double sample(double x, double y, bool tile) const;   // bilinear, in pixels; 0..1 (clamped at the border unless tile)
+};
+std::shared_ptr<const Heightmap> loadHeightmap(const std::string& path, std::string* err = nullptr);
+
+// A procedural change of the generated ground (roads, rivers, building pads): applied inside the generator at every
+// level of detail, before edits. Unlike edits it is not logged or saved: whatever made it (a spline, the road
+// generator) regenerates it from its own data. PlanetTerrain::setShaper adds/replaces/removes one by key.
+struct TerrainShaper {
+  virtual ~TerrainShaper() = default;
+  dvec3 lo{0}, hi{0};      // terrain-local box round the ground it makes (plane: its x/z extent and lowest/highest
+                           // target height; sphere: the shaped surface points)
+  float maxDelta = 0;      // the most it moves the ground from the generator's height (deepest cut / highest fill), m
+  // the ground it wants at q (a base-surface point: plane (x, 0, z), sphere dir * radius): `height` above the base
+  // surface and `w` 0..1 how much (1 = exactly that). False = no change here.
+  virtual bool sample(dvec3 q, float& height, float& w) const = 0;
+  virtual bool touches(dvec3 boxLo, dvec3 boxHi) const {   // finer test than the box: which chunks must rebuild
+    return boxLo.x <= hi.x && boxHi.x >= lo.x && boxLo.y <= hi.y + maxDelta + 50 && boxHi.y >= lo.y - maxDelta - 50 &&
+           boxLo.z <= hi.z && boxHi.z >= lo.z;
+  }
+};
+using ShaperPtr = std::shared_ptr<const TerrainShaper>;
+
+struct EditList;   // ordered edit log + the shapers (copy-on-write snapshots shared with worker jobs)
 
 class PlanetGen {
  public:
@@ -76,11 +114,15 @@ class PlanetGen {
   float detail(dvec3 p) const;
   u8 pickMaterial(dvec3 p, float d, float ore, int oreType, float voxel = 0) const;
   int oreTypeAt(dvec3 p) const;
+  std::shared_ptr<const Heightmap> hm_;
+  float heightNoise(dvec3 q) const;   // the generator's own relief (heightAt blends a heightmap over it)
+  // pull d toward the ground the shapers want (roads, rivers); wOut = their strongest weight here
+  float shape(dvec3 p, float d, const std::vector<const TerrainShaper*>& list, float* wOut) const;
 };
 
-// A snapshot of a terrain's field (generator + edit log) that any thread can mesh from while the terrain changes: the
-// exact surface of any area, loaded or not (navigation meshes, AI). Chunk c at `level` has its origin at
-// c * chunkSize(level); level 0 is what players walk on.
+// A snapshot of a terrain's field (generator + edit log + shapers) that any thread can mesh from while the terrain
+// changes: the exact surface of any area, loaded or not (navigation meshes, AI, scatter). Chunk c at `level` has its
+// origin at c * chunkSize(level); level 0 is what players walk on.
 struct TerrainField {
   std::shared_ptr<const PlanetGen> gen;
   std::shared_ptr<const EditList> edits;
@@ -88,6 +130,8 @@ struct TerrainField {
   int surfaceClass(int level, ivec3 c) const;   // cheap estimate: 0 all air, 1 may hold the surface, 2 under it (caves)
   bool meshChunk(int level, ivec3 c, MeshData& out) const;   // no skirts; false if the chunk has no surface
   const std::vector<SdfEdit>& editList() const;              // compare two snapshots to find what changed
+  const std::vector<ShaperPtr>& shapers() const;
+  float shapedWeight(dvec3 p) const;                         // 0..1: how much shapers (roads, rivers) own the ground here
 };
 
 struct TerrainStats {
@@ -130,6 +174,9 @@ class PlanetTerrain {
   json editsToJson() const;
   void editsFromJson(const json& j);
   void clearEdits();
+  // shapers (roads, rivers: see TerrainShaper), one per key; null removes. Chunks the old or new one touches rebuild.
+  void setShaper(u64 key, ShaperPtr s);
+  int shaperCount() const;
   const TerrainStats& stats() const { return stats_; }
   void dropColliders();                           // when the physics world goes away
   int colliderCount() const;
@@ -147,6 +194,10 @@ class PlanetTerrain {
   u64 frame_ = 0;
   int rootLevel_ = 0;
   double c0_ = 8;   // LOD0 chunk size, metres
+  std::map<u64, ShaperPtr> shaperMap_;
+  std::vector<dvec3> lookPrev_, lookVel_;   // viewers' last positions and smoothed velocities (look-ahead)
+  double lookTime_ = 0;
+  u64 key(int level, ivec3 c) const;   // octree node key (planes: +-33,000 km at LOD0 with 0.25 m voxels)
   Chunk* touch(int level, ivec3 c);
   void request(Chunk& ch, double dist);
   void select(int level, ivec3 c, dvec3 cam, std::vector<std::pair<double, Chunk*>>& want, int depth);
