@@ -580,6 +580,7 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   voxelDrawGrids(I, f, stats);         // building grids (voxel_render.cpp)
   lightingMrt(f.motion, true);         // models also write their motion (TAA)
   pbrDrawModels(I, f, stats, false);   // glTF models, opaque and alpha-tested
+  impostorDraw(I, f, stats);           // far models as cards (render_impostor.cpp)
   lightingMrt(f.motion, true);         // (foliage writes its wind sway's motion)
   worldDraw(I, f, stats);              // foliage, rocks, roads, rivers (render_world.cpp)
   glStencilMask(0xff);

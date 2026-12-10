@@ -411,8 +411,10 @@ void lightingInit(Renderer::Impl& I) {
   lookInit(I);
   spaceInit(I);
   occlusionInit(I);
+  impostorInit(I);
 }
 void lightingShutdown(Renderer::Impl& I) {
+  impostorShutdown(I);
   occlusionShutdown(I);
   spaceShutdown(I);
   lookShutdown(I);

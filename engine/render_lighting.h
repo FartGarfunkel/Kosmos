@@ -90,6 +90,15 @@ bool occlusionHidden(const FrameCtx& f, vec3 centerRel, float radius);   // a ba
 void occlusionBuild(Renderer::Impl& I, FrameCtx& f);       // after the opaque pass: this frame's map, read back later
 json occlusionStats();
 
+// ---- render_impostor.cpp: octahedral impostor cards for far models -------------------------------------------------
+void impostorInit(Renderer::Impl& I);
+void impostorShutdown(Renderer::Impl& I);
+bool impostorAllowed(const Model& m);                      // not skinned, no blended materials
+void impostorBegin();                                      // a view's cards start empty (pbrPrepare)
+void impostorAdd(const Model* m, vec3 centerRel, float radius, quat rot, float fadeA, float fadeB);
+void impostorDraw(Renderer::Impl& I, FrameCtx& f, RenderStats& st);   // after the opaque models
+json impostorStats();
+
 // ---- render_space.cpp: real stars (Galaxy), baked nebula backdrop, planet globe impostors ---------------------------
 void spaceInit(Renderer::Impl& I);
 void spaceShutdown(Renderer::Impl& I);

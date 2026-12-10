@@ -158,10 +158,13 @@ float gLodStep = 1;
 constexpr float kLodPx[MODEL_LODS] = {100.0f, 45.0f, 20.0f};   // projected radius (px) under which level 1, 2, 3 is drawn
 constexpr float kLodFadeSeconds = 0.35f;
 
-int lodFor(float px, int cur, float bias) {
+constexpr float kImpostorPx = 9.0f;   // under this projected radius (px), an impostor card (render_impostor.cpp)
+constexpr int LOD_IMPOSTOR = MODEL_LODS + 1;
+int lodFor(float px, int cur, float bias, bool impostor) {
   int l = 0;
-  for (int i = 0; i < MODEL_LODS; i++) {
-    float t = kLodPx[i] * bias * (i < cur ? 1.1f : 0.9f);   // (hysteresis: a level is left only clearly past its edge)
+  for (int i = 0; i < MODEL_LODS + 1; i++) {
+    float edge = i < MODEL_LODS ? kLodPx[i] : (impostor ? kImpostorPx : 0.0f);
+    float t = edge * bias * (i < cur ? 1.1f : 0.9f);   // (hysteresis: a level is left only clearly past its edge)
     if (px < t) l = i + 1;
   }
   return l;
@@ -178,10 +181,11 @@ inline void primRange(const Primitive& pr, int lod, u32& first, u32& count) {
 }  // namespace
 json pbrLodStats();
 json pbrLodStats() {
-  int n[MODEL_LODS + 1] = {}, fading = 0;
+  int n[MODEL_LODS + 2] = {}, fading = 0;
   for (auto& [k, s] : gLod)
     if (s.frame + 2 >= gLodFrame) n[s.cur]++, fading += s.p < 1.0f;
-  return json{{"lod0", n[0]}, {"lod1", n[1]}, {"lod2", n[2]}, {"lod3", n[3]}, {"fading", fading}};
+  return json{{"lod0", n[0]}, {"lod1", n[1]}, {"lod2", n[2]}, {"lod3", n[3]}, {"impostor", n[4]}, {"fading", fading},
+              {"impostors", impostorStats()}};
 }
 
 // ---- prepare: sun, lights, clusters, visible instances --------------------------------------------------------------
@@ -316,6 +320,16 @@ void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   }
   float pxPerRad = f.vt->size.y / (2.0f * std::tan(cam.fovY * 0.5f));
   size_t fadeItems = 0;
+  impostorBegin();
+  // an item at the impostor level: a card in this view (render_impostor.cpp), and the coarsest mesh for shadow maps only
+  auto pushItem = [&](Renderer::Impl::PbrState::Item it, quat rot) {
+    if (it.lod == LOD_IMPOSTOR) {
+      if (it.visible) impostorAdd(it.d->model, it.c, it.r, rot, it.fadeA / 255.0f, it.fadeB / 255.0f);
+      if (!it.primary) return;
+      it.lod = MODEL_LODS, it.visible = false, it.fadeA = 255, it.fadeB = 0;
+    }
+    S.items.push_back(it);
+  };
   for (auto& d : sc.models) {
     const Model* m = d.model;
     if (!m || !m->ready() || !m->vbo) continue;
@@ -360,14 +374,16 @@ void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
       }
     }
     // level of detail: by the radius on screen; the entity's level changes with a cross-fade
-    int target = rs.modelLods && !cam.ortho ? lodFor(it.r / std::max(glm::length(it.c), 1e-3f) * pxPerRad, 0, rs.lodBias) : 0;
+    bool imp = rs.impostors && impostorAllowed(*m);
+    quat rot = quat(d.rot);
+    int target = rs.modelLods && !cam.ortho ? lodFor(it.r / std::max(glm::length(it.c), 1e-3f) * pxPerRad, 0, rs.lodBias, imp) : 0;
     if (target > 0 && m->vertexCount < 64) target = 0;
     it.lod = target;
     if (d.entity && rs.modelLods) {
       LodState& ls = gLod[hashCombine(d.entity, (u64)(uintptr_t)m)];
       if (ls.frame == 0) ls.cur = ls.prev = (u8)target, ls.p = 1;   // (first seen: no fade)
       else if (ls.frame != gLodFrame) {
-        int t = lodFor(it.r / std::max(glm::length(it.c), 1e-3f) * pxPerRad, ls.cur, rs.lodBias);
+        int t = lodFor(it.r / std::max(glm::length(it.c), 1e-3f) * pxPerRad, ls.cur, rs.lodBias, imp);
         if (t != ls.cur) ls.prev = ls.p >= 1.0f ? ls.cur : ls.prev, ls.cur = (u8)t, ls.p = 0;
         ls.p = std::min(1.0f, ls.p + gLodStep);
       }
@@ -376,14 +392,14 @@ void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
       if (ls.p < 1.0f && ls.prev != ls.cur && it.visible) {
         u8 q = (u8)std::clamp((int)std::lround(ls.p * 255.0f), 1, 254);
         it.fadeA = q;
-        S.items.push_back(it);   // the coming level
+        pushItem(it, rot);   // the coming level
         it.lod = ls.prev, it.fadeA = 255, it.fadeB = q, it.primary = false;
-        S.items.push_back(it);   // the going one
+        pushItem(it, rot);   // the going one
         fadeItems++;
         continue;
       }
     }
-    S.items.push_back(it);
+    pushItem(it, rot);
   }
   (void)fadeItems;
 }
@@ -406,8 +422,8 @@ static void buildBatches(Renderer::Impl::PbrState& S, std::vector<Renderer::Impl
     size_t b = a;
     const Model* m = v[a]->d->model;
     bool rd = v[a]->d->receiveDecals;
-    int lod = v[a]->lod;
-    while (b < v.size() && v[b]->d->model == m && v[b]->d->receiveDecals == rd && v[b]->lod == lod) b++;
+    int lod = std::min(v[a]->lod, MODEL_LODS);
+    while (b < v.size() && v[b]->d->model == m && v[b]->d->receiveDecals == rd && std::min(v[b]->lod, MODEL_LODS) == lod) b++;
     for (int ni : m->drawNodes) {
       const ModelNode& n = m->nodes[ni];
       Renderer::Impl::Batch bt;

@@ -179,6 +179,7 @@ struct RenderSettings {
   bool globes = true;            // distant planets drawn as painted globes, cross-fading to their terrain
   bool modelLods = true;         // models draw simplified levels by their size on screen (assets_lod.cpp), cross-faded
   float lodBias = 1.0f;          // > 1: simpler levels sooner (cheaper), < 1: later
+  bool impostors = true;         // far models (a few pixels across) as octahedral impostor cards
   bool occlusionCulling = true;  // skip models and terrain chunks hidden behind what earlier frames drew (render_occlusion.cpp)
 };
 // Low / Medium / High / Ultra: every quality field above (and shadows, bloom). Keeps the look fields (exposure, colour,

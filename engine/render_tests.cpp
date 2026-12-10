@@ -178,11 +178,12 @@ void registerRenderTests() {
                     j["on"] = rs.occlusionCulling;
                     return j;
                   });
-  registerCommand("render.lods", "render.lods [on|off] [bias]: model levels of detail (simplified by size on screen); answers how many instances draw each level",
+  registerCommand("render.lods", "render.lods [on|off] [bias] | impostors on|off: model levels of detail (simplified by size on screen); answers how many instances draw each level",
                   [](auto& a) {
                     RenderSettings& rs = engine().rs;
-                    if (a.size() > 1) rs.modelLods = a[1] == "on" || a[1] == "1";
-                    if (a.size() > 2) rs.lodBias = std::stof(a[2]);
+                    if (a.size() > 1 && a[1] != "impostors") rs.modelLods = a[1] == "on" || a[1] == "1";
+                    if (a.size() > 2 && (a[1] == "impostors")) rs.impostors = a[2] == "on" || a[2] == "1";
+                    else if (a.size() > 2) rs.lodBias = std::stof(a[2]);
                     json j = pbrLodStats();
                     j["on"] = rs.modelLods;
                     j["bias"] = rs.lodBias;
