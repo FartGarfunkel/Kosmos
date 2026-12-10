@@ -27,6 +27,7 @@
 #include <SDL.h>
 #include <glad/gl.h>
 #include <imgui.h>
+#include <imgui_internal.h>   // (polishC) debugPauseLoop: is a frame being built
 #include <imgui_impl_opengl3.h>
 #include <imgui_impl_sdl2.h>
 
@@ -1131,7 +1132,24 @@ void Engine::frameOnce() {
   ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
   KPROFILE_END(profUi);
 
-  // screenshots asked for this frame
+  takeShots(ws);   // screenshots asked for this frame
+  KPROFILE_BEGIN(profSwap, "present (vsync)");
+  window.swap();
+  KPROFILE_END(profSwap);
+  renderer().endFrame();
+  const RenderStats& rst = renderer().stats;   // GPU stage times (timer queries, a few frames old)
+  profiler::gpu("shadows + light culling", rst.shadowMs);
+  profiler::gpu("scene", rst.opaqueMs);
+  profiler::gpu("post", rst.postMs);
+
+  if (smokeFrames > 0 && (int)frame == smokeFrames) {
+    if (!smokeShot.empty()) requestScreenshot(smokeShot, -2);
+  }
+  if (smokeFrames > 0 && (int)frame >= smokeFrames + 1) quit = true;
+}
+
+// the screenshots asked for this frame (the whole window, or a view)
+void Engine::takeShots(ivec2 ws) {
   for (auto& s : impl->shots) {
     if (s.view == -2) {   // the whole window, UI included
       std::vector<u8> px((size_t)ws.x * ws.y * 4), flip(px.size());
@@ -1153,19 +1171,47 @@ void Engine::frameOnce() {
     lastScreenshot = s.path;
   }
   impl->shots.clear();
-  KPROFILE_BEGIN(profSwap, "present (vsync)");
-  window.swap();
-  KPROFILE_END(profSwap);
-  renderer().endFrame();
-  const RenderStats& rst = renderer().stats;   // GPU stage times (timer queries, a few frames old)
-  profiler::gpu("shadows + light culling", rst.shadowMs);
-  profiler::gpu("scene", rst.opaqueMs);
-  profiler::gpu("post", rst.postMs);
+}
 
-  if (smokeFrames > 0 && (int)frame == smokeFrames) {
-    if (!smokeShot.empty()) requestScreenshot(smokeShot, -2);
+// (polishC) a script stopped at a breakpoint (script_debug.cpp): the frame being built is dropped, and until drawUi lets
+// go the window shows the debugger (its ImGui), the live API answers (debug.* commands; others are gated) and
+// screenshots are taken. Afterwards a new ImGui frame starts, so the interrupted frame's code carries on.
+void Engine::debugPauseLoop(const std::function<bool()>& drawUi) {
+  ImGuiContext* g = ImGui::GetCurrentContext();
+  bool inFrame = g && g->WithinFrameScope;
+  if (inFrame) ImGui::EndFrame();
+  for (bool go = true; go && !quit;) {
+    input.beginFrame();
+    SDL_Event ev;
+    while (SDL_PollEvent(&ev)) {
+      ImGui_ImplSDL2_ProcessEvent(&ev);
+      input.handle(ev);
+    }
+    if (input.quit) {   // the window's close button: the script runs on, then the engine quits
+      input.quit = false;
+      quit = true;
+    }
+    ImGui_ImplOpenGL3_NewFrame();
+    ImGui_ImplSDL2_NewFrame();
+    ImGui::NewFrame();
+    go = drawUi();
+    livePump();
+    ivec2 ws = window.size();
+    ImGui::Render();
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, ws.x, ws.y);
+    glClearColor(0.06f, 0.07f, 0.09f, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    takeShots(ws);
+    window.swap();
+    SDL_Delay(8);   // (no vsync offscreen: no busy loop)
   }
-  if (smokeFrames > 0 && (int)frame >= smokeFrames + 1) quit = true;
+  if (inFrame) {
+    ImGui_ImplOpenGL3_NewFrame();
+    ImGui_ImplSDL2_NewFrame();
+    ImGui::NewFrame();
+  }
 }
 
 // one step of the world without input or drawing: the dedicated server calls this at its fixed tick

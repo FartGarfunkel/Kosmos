@@ -79,6 +79,7 @@ static void onInterrupt(lua_State* L, int gc) {
 // ---- errors ---------------------------------------------------------------------------------------------------------
 static int errorHandler(lua_State* L) {   // message + a short Luau stack
   std::string msg = lua_isstring(L, 1) ? lua_tostring(L, 1) : strf("(error object: %s)", luaL_typename(L, 1));
+  dbg::onError(L, msg);   // (polishC) the debugger: break on errors (script_debug.cpp)
   lua_Debug ar;
   int shown = 0;
   for (int level = 1; level < 12 && shown < 4; level++) {
@@ -197,10 +198,11 @@ static ScriptFile* getFile(const std::string& path) {
   return r;
 }
 
-static std::string compileSource(const std::string& src) {
+static std::string compileSource(const std::string& src, bool debug = false) {
   lua_CompileOptions o = {};
-  o.optimizationLevel = 1;   // keeps line numbers and names exact (2 inlines)
-  o.debugLevel = 1;
+  o.optimizationLevel = debug ? 0 : 1;   // keeps line numbers and names exact (2 inlines); (polishC) 0 for a file with
+                                         // breakpoints: 1 folds constant locals away (no line to stop on, no local to show)
+  o.debugLevel = 2;          // (polishC) + local names: the script debugger shows locals (script_debug.cpp)
   o.vectorCtor = "vec3";     // vec3(x, y, z) is the builtin vector constructor (folded and fast-pathed)
   o.vectorType = "vec3";
   o.vectorPrecision = 1;     // double components, like every transform in Kosmos
@@ -232,7 +234,8 @@ static bool compileAndRun(ScriptFile& f, std::string* err) {
     reportError(&f, f.error);
     return false;
   }
-  std::string bc = compileSource(src);
+  f.debugBuild = dbg::debugBuild(f.path);
+  std::string bc = compileSource(src, f.debugBuild);
   lua_State* T = lua_newthread(L);   // its own environment: globals it sets stay its own
   luaL_sandboxthread(T);
   lua_setmemcat(T, f.memcat);
@@ -244,6 +247,7 @@ static bool compileAndRun(ScriptFile& f, std::string* err) {
     reportError(&f, m);
     return false;
   }
+  dbg::onLoad(T, f);   // (polishC) the file's breakpoints into its new code (script_debug.cpp)
   lua_xmove(T, L, 1);   // L: thread, fn
   lua_remove(L, -2);
   std::vector<std::string> oldReq = std::move(f.deps);
@@ -1267,6 +1271,7 @@ void registerScripting() {
   lua_State* L = V.L;
   lua_callbacks(L)->useratom = userAtom;   // before any string exists
   lua_callbacks(L)->interrupt = onInterrupt;
+  dbg::init(L);   // (polishC) the script debugger's callbacks, commands and panel (script_debug.cpp)
   luaL_openlibs(L);   // base, coroutine, table, os (clock/date/time only), string, math, debug (info/traceback), utf8, bit32, buffer, vector
   lua_pushcfunction(L, errorHandler, "errorHandler");
   V.errHandler = lua_ref(L, -1);

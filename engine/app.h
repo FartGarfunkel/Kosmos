@@ -130,6 +130,9 @@ class Engine {
   std::string lastScreenshot;
   bool requestScreenshot(const std::string& path, int view = -1);   // taken at the end of this frame
   void injectInput(int kind, int code, int frames, vec2 delta);     // tests/agents: 0 key, 1 mouse button, 2 look
+  // (polishC) the script debugger holds a script at a breakpoint (script_debug.cpp): the world stands still while window
+  // events, drawUi (its ImGui), the live API and screenshots go on, until drawUi returns false or the window closes
+  void debugPauseLoop(const std::function<bool()>& drawUi);
 
   struct Impl;
   Impl* impl = nullptr;
@@ -137,6 +140,7 @@ class Engine {
   bool init(int argc, char** argv);
   void shutdown();
   void frameOnce();
+  void takeShots(ivec2 ws);   // the screenshots asked for this frame (frameOnce, debugPauseLoop)
   void drawGameUi();
   bool resumeSession();
   void registerCommands();

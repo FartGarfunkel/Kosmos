@@ -51,6 +51,8 @@ struct ScriptFile {
   std::vector<std::string> deps;   // modules it required (reloaded with them)
   double msFrame = 0, msAvg = 0;       // callback time this frame / smoothed
   u64 calls = 0;
+  int chunk = LUA_NOREF;       // (polishC) its compiled chunk: breakpoints are set in it (script_debug.cpp)
+  bool debugBuild = false;     // compiled for the debugger (no optimisation: every line and local is there)
   ScriptFile() { for (int& f : fn) f = LUA_NOREF; }
 };
 struct Instance {
@@ -186,3 +188,11 @@ void flushDestroy();
 void apiFrame();                                       // per frame: engine events (play, stop, sceneLoaded, playerSpawned)
 
 }  // namespace kosmos::lua
+
+namespace kosmos::lua::dbg {   // (polishC) the script debugger (script_debug.cpp)
+void init(lua_State* L);                       // its VM callbacks, commands and panel
+void onLoad(lua_State* T, ScriptFile& f);      // a file's chunk (on T's top) was just loaded: its breakpoints
+bool paused();                                 // holding a script at a breakpoint
+void onError(lua_State* L, const std::string& msg);   // the error handler: break there (if asked)
+bool debugBuild(const std::string& file);      // compile it unoptimised (the editor, and it has breakpoints)
+}  // namespace kosmos::lua::dbg

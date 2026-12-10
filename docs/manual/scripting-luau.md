@@ -45,3 +45,24 @@ The full list is in **Help > Reference > Luau scripting API**.
 The error appears in the **Problems** panel with the file and line. Click it to open the script at that line. A
 script that runs too long is stopped and switched off until you save it again, so a mistake cannot freeze the
 editor.
+
+## Debugging a script
+Open **View > Debugger**.
+
+1. Set a **breakpoint**: put the cursor on a line in the Code panel and press **F9**, or pick the script in the
+   Debugger panel and click left of a line number. A red dot marks it.
+2. Press **Play**. When the script reaches that line, the game stops and the debugger fills the window: where it
+   stopped, the **call stack**, the **locals** of the selected call (click a table to open it), its upvalues, and the
+   source with the current line.
+3. **Continue** (F5) runs on. **Step over** (F10) goes to the next line, **Step into** (F11) follows a call into the
+   function, **Step out** (Shift+F11) runs until the function returns. **Stop playing** ends the game.
+
+**Break on errors** (in the Debugger panel) stops where a script error happens, before it is reported.
+**Pause at the next line** stops at whatever script code runs next. Breakpoints work while editing too, for tool
+scripts. They are kept per project and only affect the editor. Exported games ignore them.
+
+A file with breakpoints runs without optimisation, so every line and local is there to stop on.
+
+From a terminal or an agent: `kctl debug.break door 12`, `kctl debug.state` (where, the stack, locals),
+`kctl debug.step over|into|out`, `kctl debug.continue`, `kctl debug.onerror on`. While a script is held, only
+`debug.*` and read-only commands run.

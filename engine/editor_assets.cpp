@@ -502,7 +502,22 @@ void openDocAt(const std::string& path, int line, int col) {
   g_gotoFrames = 30;   // (it gives up if the text box never becomes active)
   (void)col;
 }
+static std::string g_cursorPath;   // (polishC) the Code panel's file and cursor line, for F9 breakpoints (script_debug.cpp)
+static int g_cursorLine = 0, g_cursorFrame = 0;
+int codeCursorLine(std::string& path) {
+  if ((int)ImGui::GetFrameCount() - g_cursorFrame > 2) return 0;   // the text box is not being edited
+  path = g_cursorPath;
+  return g_cursorLine;
+}
 static int gotoCallback(ImGuiInputTextCallbackData* d) {
+  if (d->EventFlag == ImGuiInputTextFlags_CallbackAlways && E.activeDoc != -1) {   // where the cursor is (F9)
+    int line = 1;
+    for (int i = 0; i < d->CursorPos && i < d->BufTextLen; i++)
+      if (d->Buf[i] == '\n') line++;
+    g_cursorLine = line;
+    g_cursorFrame = ImGui::GetFrameCount();
+    if (d->UserData) g_cursorPath = *(const std::string*)d->UserData;
+  }
   if (g_gotoPath.empty() || d->EventFlag != ImGuiInputTextFlags_CallbackAlways) return 0;
   int line = 1, pos = 0;
   while (line < g_gotoLine && pos < d->BufTextLen)
@@ -587,7 +602,7 @@ void panelCode() {
             ImGui::SetNextWindowScroll(ImVec2(0, std::max(0, g_gotoLine - 6) * ImGui::GetTextLineHeightWithSpacing()));
           ImGuiID textId = ImGui::GetID("##text");
           ImGui::InputTextMultiline("##text", &d.text, ImGui::GetContentRegionAvail(), ImGuiInputTextFlags_AllowTabInput | ImGuiInputTextFlags_CallbackAlways,
-                                    gotoCallback);
+                                    gotoCallback, (void*)&d.path);
           if (jump && !ImGui::IsItemActive()) {
             ImGui::ActivateItemByID(textId);
             if (--g_gotoFrames <= 0) g_gotoPath.clear();

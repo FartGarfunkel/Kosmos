@@ -154,6 +154,9 @@ struct CommandInfo {
 };
 void registerCommand(const std::string& name, const std::string& help, CommandFn fn);
 json runCommand(const std::string& line);   // parses words ("quoted words" allowed)
+// (polishC) a gate every command passes first: a non-empty answer refuses it with that error (the script debugger
+// while it holds a script: only commands that cannot re-enter the paused scripts run)
+void setCommandGate(std::function<std::string(const std::string& name)> gate);
 const std::string& commandLine();           // the raw line of the command running now (for commands taking code: lua)
 std::vector<std::string> splitWords(const std::string& line);
 const std::vector<CommandInfo>& commands();
