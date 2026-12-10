@@ -378,6 +378,13 @@ struct CharacterImpl : public Character {
     cv->SetLinearVelocity(Vec3::sZero());
   }
   bool enabled() const override { return on; }
+  void simulate(float dt) override {
+    if (on && dt > 0) substep(dt);
+  }
+  void refresh() override {
+    ObjectLayer L = OL(PhysLayer::Character);
+    cv->RefreshContacts(P->sys.GetDefaultBroadPhaseLayerFilter(L), P->sys.GetDefaultLayerFilter(L), {}, {}, *P->temp);
+  }
 };
 
 static void joltTrace(const char* fmt, ...) {
@@ -498,7 +505,7 @@ void Physics::step(float dt) {
       impl_->dbgContacts.clear();
     }
     for (auto* c : impl_->chars)
-      if (c->on) c->substep(h);
+      if (c->on && !c->manual) c->substep(h);
     impl_->sys.Update(h, 1, impl_->temp.get(), impl_->jobs.get());
     impl_->checkJoints(h);
     accum_ -= h;

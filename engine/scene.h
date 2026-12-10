@@ -209,6 +209,7 @@ struct SpawnPoint : Component {
 };
 
 // behaviours: game code attached to entities through Script
+struct NetCall;   // net.h
 struct Behaviour {
   std::string name, help;
   std::function<void(Scene&, Entity&, Script&)> start, stop;
@@ -216,6 +217,7 @@ struct Behaviour {
   std::function<void(Scene&, Entity&, Script&, const ContactEvent&)> contact;   // optional: physics events (userA = self)
   std::function<void(Scene&, Entity&, Script&, double dt)> lateUpdate;          // optional: after the physics step
   std::function<void(Scene&, Entity&, Script&, const AnimEvent&)> animEvent;   // optional: its Animator's events (anim.h)
+  std::function<void(Scene&, Entity&, Script&, const NetCall&)> netEvent;       // optional: net::sendEvent (net.h)
   int module = 0;
 };
 void registerBehaviour(Behaviour b);

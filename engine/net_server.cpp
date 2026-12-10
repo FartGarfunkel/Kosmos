@@ -1,5 +1,5 @@
 // net_server.cpp: the dedicated server. `kosmos --server [--scene file | --world name] [--port N] [--name text]
-// [--rate hz] [--upnp] [--live-port P] [--userdir dir]` runs the scene with no window, GPU or UI: behaviours, physics
+// [--rate hz] [--noupnp] [--password p] [--motd text] [--max n] [--live-port P] [--userdir dir]` runs the scene with no window, GPU or UI: behaviours, physics
 // and terrain jobs at a fixed tick (30 Hz unless --rate), the network serviced between ticks (packets are handled as
 // they arrive, not once a tick), commands typed on stdin (any console command; results printed as JSON), and the live
 // API (127.0.0.1, port 7870 unless --live-port). Engine::init skips the window when --server is given; Engine::run
@@ -40,7 +40,14 @@ int runServer() {
   net::S().rate = rate;
   if (net::S().name == "Player") net::S().name = "Server";
   if (std::string n = serverArg("--name", ""); !n.empty()) net::S().sessionName = n;
-  if (!net::host(port, has("--upnp"), true)) {
+  HostOptions o;
+  o.port = port;
+  o.upnp = !has("--noupnp");   // (the router is asked unless told not to)
+  o.dedicated = true;
+  o.password = serverArg("--password", "");
+  o.motd = serverArg("--motd", "");
+  o.maxPlayers = std::clamp(atoi(serverArg("--max", "32").c_str()), 1, 63);
+  if (!net::host(o)) {
     en.scene.playing = false;
     return 2;
   }
