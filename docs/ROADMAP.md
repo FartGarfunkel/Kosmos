@@ -308,9 +308,9 @@ Assignment plan (2026-12-10 night; each agent stabilises its written work first,
 
 **O. Engine gaps found by Project-Kosmos (2026-12-11)**
 - [ ] Luau: set UI data and receive UI button events directly (games use console commands today)
-- [ ] A model spawned by file path never loads (only prefab spawns work)
+- [x] A model spawned by file path never loads (only prefab spawns work)
 - [ ] Luau: an item definition's model; raycast ignore list should skip the caller's own character capsule
 - [ ] A Static body switched to Dynamic at runtime doesn't start simulating
-- [ ] Surface-crawling movement + navigation (spiders on walls/ceilings: per-creature "down" from the surface, NavAgent on vertical/ceiling surfaces)
-- [ ] Procedural gaits/foot planting for imported creature models (today only generated creatures)
+- [x] Surface-crawling movement + navigation (spiders on walls/ceilings: per-creature "down" from the surface, NavAgent on vertical/ceiling surfaces)
+- [x] Procedural gaits/foot planting for imported creature models (today only generated creatures)
 - [ ] Flicker far from the planet centre: shadow cascade stability; PS1 vertex snap jitter option

@@ -65,7 +65,7 @@ Read this first, then `AGENTS.md` (code map and rules), then `docs/ROADMAP.md` (
 |---|---|---|
 | `worldgen` | Biomes from climate, per-biome ground cover/trees (game data), ore layers/veins/tiers, caverns, dungeons, tree felling (promote scatter trees, topple with physics), wind sway on game prefabs | running; merge when READY, then switch Project-Kosmos to it |
 | `polishB` | Flicker and line artefacts seen in Project-Kosmos (shadows far from the centre, PS1 vertex jitter, z-fighting, seams, atlas bleeding) | running |
-| `polishA` | Procedural gaits/foot planting for imported creatures, spiders crawling on walls/ceilings (+navigation), models spawned by path not loading | running |
+| `polishA` | MERGED 2026-12-11: CreatureMover (imported creatures walk with procedural legs; `crawl = true` walks walls/ceilings; `creature.go/stop/info/crawl`), FootIK on slopes, spawn by path in outside projects. Limits: crawler steering not navmesh; feet slip above 2.5x clip speed | idle |
 | `polishC` | Luau `ui.set`/`ui.on`, `items.def`, raycast ignoreSelf, Static→Dynamic at runtime, C++ modules for external projects, the "PedP" and tween-height bugs | running |
 | `polishD` | Physical melee (blade sweeps), shields that block, dismemberment, tool actions by target (chop/mine/fight) | running |
 | `platform`, `parity1b`, `parity2` | finished and merged; idle (resume for their areas) | idle |
