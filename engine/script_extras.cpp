@@ -236,6 +236,7 @@ static void httpOptions(lua_State* L, int opts, http::Request& r) {
   r.timeout = (float)optField(L, opts, "timeout", r.timeout);
   r.contentType = optStr(L, opts, "contentType", r.contentType);
   r.method = optStr(L, opts, "method", r.method);
+  r.caFile = optStr(L, opts, "caFile", r.caFile);   // https: trust this PEM bundle (parity1b)
   lua_getfield(L, opts, "headers");
   if (lua_istable(L, -1)) {
     int t = lua_gettop(L);
