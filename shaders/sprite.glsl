@@ -94,9 +94,9 @@ layout(std140, binding = 5) uniform Lights2D {
 };
 layout(binding = 2) uniform sampler2D uShadow2D;   // polar: x the angle around the light, a row per light; nearest occluder (m)
 
-// Ported in idea from Godot's canvas.glsl light shadow lookup (MIT, Copyright (c) 2014-present Godot Engine
-// contributors, (c) 2007-2014 Juan Linietsky, Ariel Manzur): the fragment's angle picks the texel, its distance is
-// compared with the stored one, and neighbouring angles are filtered for a soft edge (PCF).
+// 2D shadows (twod_shadow.cpp), after the approach of Godot's canvas light shadows (ideas only, no code taken): the
+// fragment's angle round the light picks the texel, its distance is compared with the stored one, and neighbouring
+// angles are filtered for a soft edge (PCF).
 float shadow2D(int i, vec2 d) {
   vec4 sh = uLShadow[i];
   if (sh.x < 0.0) return 1.0;
