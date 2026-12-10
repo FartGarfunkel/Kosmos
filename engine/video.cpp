@@ -279,7 +279,7 @@ void frameHook(double) {
 std::string video::resolve(const std::string& p, const std::string& relativeTo) {
   if (p.empty()) return "";
   std::vector<std::string> tries;
-  if (p[0] == '/') tries.push_back(p);
+  if (isAbsPath(p)) tries.push_back(p);   // (platform)
   else {
     if (!relativeTo.empty()) {   // (a document's folder: absolute, project- or root-relative)
       std::string r = (fs::path(relativeTo) / p).string();

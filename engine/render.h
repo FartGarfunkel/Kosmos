@@ -231,6 +231,7 @@ class Renderer {
   void endFrame();
   void reloadShaders();
   void pollShaderChanges();
+  json dumpShaderSources(const std::string& dir);   // (platform) every program's stages, for tools/shadercheck
   const std::string& shaderLog() const { return shaderLog_; }
   RenderStats stats;
   u32 unitBox() const { return unitBox_; }

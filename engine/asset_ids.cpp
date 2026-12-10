@@ -122,7 +122,7 @@ bool assetRename(const std::string& from, const std::string& to, std::string* er
   if (a.empty() || !fileExists(a)) return fail("no such file: " + from);
   if (to.empty()) return fail("no new name");
   std::string b = to.find('/') == std::string::npos ? (fs::path(a).parent_path() / to).string()   // just a new name: same folder
-                  : to[0] == '/'                   ? to
+                  : isAbsPath(to) /* (platform) */   ? to
                   : to.rfind("projects/", 0) == 0  ? assets().resolve(to)
                                                    : paths::projectFile(to);
   if (fileExists(b)) return fail("already exists: " + b);

@@ -336,12 +336,14 @@ void rayUniforms(Shader& S, const GridGpu& G, const GridDraw& gd, const mat4& M,
   glBindTextureUnit(19, G.regionMap);
 }
 // every chunk of a grid's mesh buffer that passes `keep` (grid-local bounds), in one call. Returns the chunk count.
+// pull: voxel.glsl reads the vertices itself (SSBOs 8/9, no indices); else the VAO's attributes (the shadow shader)
 template <class Keep>
-int multiDraw(Renderer::Impl& I, GridGpu& G, Keep keep, size_t& tris) {
+int multiDraw(Renderer::Impl& I, GridGpu& G, Keep keep, size_t& tris, bool pull) {
   static std::vector<std::pair<u32, u32>> vis;   // index offset, count
   static std::vector<GLsizei> counts;
-  static std::vector<const void*> offs;
-  vis.clear(), counts.clear(), offs.clear();
+  static std::vector<GLint> firsts;          // first index of each range (pull)
+  static std::vector<const void*> offs;      // its byte offset (indexed)
+  vis.clear(), counts.clear(), offs.clear(), firsts.clear();
   for (auto& [k, c] : G.chunks) {
     if (!keep(c.bmin, c.bmax)) continue;
     vis.push_back({c.i, c.solid});
@@ -353,6 +355,7 @@ int multiDraw(Renderer::Impl& I, GridGpu& G, Keep keep, size_t& tris) {
   u32 start = vis[0].first, end = vis[0].first + vis[0].second;
   auto flush = [&] {
     counts.push_back((GLsizei)(end - start));
+    firsts.push_back((GLint)start);
     offs.push_back((const void*)(uintptr_t)((size_t)start * 4));
   };
   for (size_t k = 1; k < vis.size(); k++) {
@@ -360,6 +363,13 @@ int multiDraw(Renderer::Impl& I, GridGpu& G, Keep keep, size_t& tris) {
     else flush(), start = vis[k].first, end = vis[k].first + vis[k].second;
   }
   flush();
+  if (pull) {
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, G.vbo);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 9, G.ibo);
+    glBindVertexArray(I.emptyVao);
+    glMultiDrawArrays(GL_TRIANGLES, firsts.data(), counts.data(), (GLsizei)counts.size());
+    return (int)vis.size();
+  }
   glBindVertexArray(I.vao);
   glVertexArrayVertexBuffer(I.vao, 0, G.vbo, 0, sizeof(VoxelVertex));
   glVertexArrayElementBuffer(I.vao, G.ibo);
@@ -512,12 +522,13 @@ void voxelDrawGrids(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
       bool in = f.fr.sphere(vec3(M * vec4((lo + hi) * 0.5f, 1.0f)), glm::length(hi - lo) * 0.5f);
       if (!in) gStats.chunksCulled++;
       return in;
-    }, st.triangles);
+    }, st.triangles, true);
     st.drawCalls += n > 0;
     gStats.chunksDrawn += n;
   }
   S.set("uUsePalette", 0);
   S.set("uSelected", 0.0f);
+  glBindVertexArray(I.vao);   // (multiDraw's vertex pulling leaves the empty one bound)
   if (!anyRay || !shaders()) return;
   // ray-marched grids
   u32 box = renderer().unitBox();
@@ -580,7 +591,7 @@ void voxelDrawGridShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st, const
     mat4 M = gridModel(gd, cam);
     V.set("uModel", M);
     size_t tris = 0;
-    int n = multiDraw(I, *G, [&](vec3 lo, vec3 hi) { return keep(vec3(M * vec4((lo + hi) * 0.5f, 1.0f)), glm::length(hi - lo) * 0.5f); }, tris);
+    int n = multiDraw(I, *G, [&](vec3 lo, vec3 hi) { return keep(vec3(M * vec4((lo + hi) * 0.5f, 1.0f)), glm::length(hi - lo) * 0.5f); }, tris, false);
     st.shadowDraws += n > 0;
     gStats.shadowAcc += n;
   }

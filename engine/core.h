@@ -137,6 +137,12 @@ bool localTime(i64 t, std::tm& out);
 void netInit();                                // sockets ready (Winsock); once, any thread
 void consoleInit();                            // Windows: a GUI program prints into the console it was started from
 FILE* fopenUtf8(const std::string& path, const char* mode);
+// blocking read of what stdin has (raw: no C stdio, whose stream lock a blocked reader would hold while exit() flushes
+// every stream: the dedicated server hung there). false at end of input or on an error
+bool readStdin(std::string& chunk);
+// ends the process now: no static destructors or DLL detach (after a finished shutdown). Windows' dedicated server
+// uses it: a thread blocked reading the console kept ExitProcess from finishing (under Wine, for ever)
+[[noreturn]] void exitNow(int code);
 }  // namespace os
 
 // ---- hashing and random numbers (deterministic everywhere: the galaxy and planets come from these) ------------------

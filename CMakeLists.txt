@@ -170,6 +170,13 @@ if(WIN32 AND CMAKE_HOST_WIN32)   # (native Windows builds) see cmake/move_aside.
   endforeach()
 endif()
 
+# (platform) shader portability check: every variant to SPIR-V with glslang (a build tool; tools/run_tests.sh, CI)
+if(TARGET kosmos_glslang)
+  add_executable(kosmos_shadercheck EXCLUDE_FROM_ALL tools/shadercheck.cpp)
+  target_link_libraries(kosmos_shadercheck PRIVATE kosmos_glslang kosmos_headers)
+  target_compile_options(kosmos_shadercheck PRIVATE ${KOSMOS_WARN})
+endif()
+
 # install / package: the program, its libraries and the data folders next to them
 install(TARGETS kosmos kosmos_engine ${KOSMOS_GAME_TARGETS} RUNTIME DESTINATION . LIBRARY DESTINATION .)
 install(DIRECTORY data assets shaders projects DESTINATION .)

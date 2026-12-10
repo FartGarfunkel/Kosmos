@@ -22,7 +22,7 @@ jobs:
         run: cmake -S . -B build -G Ninja
       - name: build
         run: ninja -C build -j4
-      - name: self-tests (software GL)
+      - name: self-tests + shader portability (software GL; kosmos_shadercheck builds on demand)
         # llvmpipe through EGL: slow, and the GPU checks may not apply; the CPU tests are what this step guards
         continue-on-error: true
         env:

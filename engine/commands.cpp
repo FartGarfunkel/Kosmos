@@ -144,6 +144,11 @@ void Engine::registerCommands() {
     return json{{"frames", n}, {"_deferFrames", n + 1}};
   });
   registerCommand("game.reload", "hot-reload the game module now", [](auto&) { engine().reloadGameModule(); return json(engine().gameModuleStatus); });
+  registerCommand("render.shaderdump", "render.shaderdump <folder>: every shader variant's stage sources + manifest.json (tools/shadercheck: SPIR-V portability)", [](auto& a) {
+    if (a.size() < 2) return fail("render.shaderdump <folder>");
+    json l = renderer().dumpShaderSources(a[1]);
+    return json{{"programs", l.size()}, {"folder", a[1]}};
+  });
   registerCommand("render.reload", "recompile shaders", [](auto&) { renderer().reloadShaders(); return json(renderer().shaderLog().empty() ? "ok" : renderer().shaderLog()); });
   registerCommand("render.view", "render.view 0..5: lit, normals, LOD, AO, materials, faces", [](auto& a) { engine().rs.debugView = a.size() > 1 ? std::stoi(a[1]) : 0; return json(engine().rs.debugView); });
   registerCommand("render.wire", "toggle wireframe", [](auto&) { engine().rs.wireframe = !engine().rs.wireframe; return json(engine().rs.wireframe); });

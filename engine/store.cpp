@@ -121,7 +121,7 @@ void flush() {
 
 std::string trText(const std::string& s) { return !s.empty() && s[0] == '#' ? ui::tr(s.substr(1)) : s; }
 std::string absPath(const std::string& rel) {
-  if (rel.empty() || rel[0] == '/') return rel;
+  if (rel.empty() || isAbsPath(rel)) return rel;   // (platform)
   std::string p = paths::projectFile(rel);
   return fileExists(p) ? p : paths::root() + "/" + rel;
 }

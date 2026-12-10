@@ -224,3 +224,26 @@ target_link_libraries(behaviortree_cpp PUBLIC kosmos_headers PRIVATE Threads::Th
 if(NOT MSVC)
   target_compile_options(behaviortree_cpp PRIVATE -w)
 endif()
+
+# glslang 16.7.0 (BSD-3-Clause / BSD-2 / MIT / Apache-2.0, LICENSE.txt; the Bison-generated parser carries the Bison
+# exception): a BUILD TOOL only, never linked into the engine. tools/shadercheck.cpp compiles every shader variant to
+# SPIR-V under Vulkan rules (tools/run_tests.sh, CI). GLSL front end + SPIR-V back end; no HLSL, no optimizer.
+# Built on demand (EXCLUDE_FROM_ALL): ninja -C build kosmos_shadercheck
+if(NOT CMAKE_CROSSCOMPILING)
+  set(GLSLANG_DIR ${CMAKE_CURRENT_SOURCE_DIR}/glslang)
+  file(GLOB GLSLANG_SRC ${GLSLANG_DIR}/glslang/MachineIndependent/*.cpp ${GLSLANG_DIR}/glslang/MachineIndependent/preprocessor/*.cpp
+    ${GLSLANG_DIR}/glslang/GenericCodeGen/*.cpp ${GLSLANG_DIR}/SPIRV/*.cpp ${GLSLANG_DIR}/glslang/ResourceLimits/ResourceLimits.cpp)
+  if(WIN32)
+    list(APPEND GLSLANG_SRC ${GLSLANG_DIR}/glslang/OSDependent/Windows/ossource.cpp)
+  else()
+    list(APPEND GLSLANG_SRC ${GLSLANG_DIR}/glslang/OSDependent/Unix/ossource.cpp)
+  endif()
+  add_library(kosmos_glslang STATIC EXCLUDE_FROM_ALL ${GLSLANG_SRC})
+  file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/glslang_gen/glslang/build_info.h "#pragma once\n#define GLSLANG_VERSION_MAJOR 16\n#define GLSLANG_VERSION_MINOR 7\n#define GLSLANG_VERSION_PATCH 0\n#define GLSLANG_VERSION_FLAVOR \"\"\n")
+  target_include_directories(kosmos_glslang PUBLIC ${GLSLANG_DIR} ${CMAKE_CURRENT_BINARY_DIR}/glslang_gen)
+  target_compile_features(kosmos_glslang PUBLIC cxx_std_17)
+  target_link_libraries(kosmos_glslang PUBLIC Threads::Threads)
+  if(NOT MSVC)
+    target_compile_options(kosmos_glslang PRIVATE -w)
+  endif()
+endif()
