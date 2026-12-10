@@ -78,6 +78,10 @@ void Animator::update(Scene&, double dt) {
 }
 
 // ---- frame ----------------------------------------------------------------------------------------------------------
+static std::vector<std::function<void(const Scene&, FrameScene&)>>& frameModelFns() {
+  static std::vector<std::function<void(const Scene&, FrameScene&)>> v;
+  return v;
+}
 void graphicsBuildFrame(const Scene& sc, FrameScene& fs) {
   fs.models.clear();
   fs.lights.clear();
@@ -143,7 +147,9 @@ void graphicsBuildFrame(const Scene& sc, FrameScene& fs) {
       renderer().line(xf.pos + fwd * 3.0, xf.pos + fwd * 2.5 - right * 0.3, c);
     }
   }
+  for (auto& fn : frameModelFns()) fn(sc, fs);   // soft bodies, dented vehicle bodies (addFrameModels)
 }
+void addFrameModels(std::function<void(const Scene&, FrameScene&)> fn) { frameModelFns().push_back(std::move(fn)); }
 
 bool raycastModel(const Entity& e, const WorldXf& xf, dvec3 o, dvec3 dir, double& best, dvec3& hit, dvec3& normal) {
   MeshRenderer* mr = e.get<MeshRenderer>();

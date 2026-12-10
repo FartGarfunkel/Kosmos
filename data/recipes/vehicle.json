@@ -1,0 +1,9 @@
+{
+  "_comment": "Mending vehicles (vehicle_damage.h): repair kits from scrap, and the simple parts a workbench can make.",
+  "recipes": [
+    { "id": "repair_kit", "name": "Repair kit", "inputs": { "scrap_metal": 3 }, "outputs": { "repair_kit": 1 }, "time": 2, "keep": ["#wrench"] },
+    { "id": "bumper", "name": "Bumper", "inputs": { "scrap_metal": 4 }, "outputs": { "bumper": 1 }, "station": "workbench", "time": 4, "keep": ["#hammer"] },
+    { "id": "hood", "name": "Hood", "inputs": { "scrap_metal": 6 }, "outputs": { "hood": 1 }, "station": "workbench", "time": 5, "keep": ["#hammer"] },
+    { "id": "door", "name": "Door", "inputs": { "scrap_metal": 8 }, "outputs": { "door": 1 }, "station": "workbench", "time": 6, "keep": ["#hammer"] }
+  ]
+}

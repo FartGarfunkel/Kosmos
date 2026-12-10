@@ -72,5 +72,8 @@ void registerGraphicsComponents();                 // components, model./light./
 // ray against the entity's model bounds (an oriented box; animated models are padded). Updates best/hit/normal.
 bool raycastModel(const Entity& e, const WorldXf& xf, dvec3 origin, dvec3 dir, double& best, dvec3& hit, dvec3& normal);
 void graphicsBuildFrame(const Scene& sc, FrameScene& fs);   // models + lights of every enabled entity
+// Models other systems draw (soft bodies, dented vehicle bodies: softbody.h): called at the end of graphicsBuildFrame
+// with the frame's models and lights so far (they may add their own or swap a MeshRenderer's model for a copy).
+void addFrameModels(std::function<void(const Scene&, FrameScene&)> fn);
 
 }  // namespace kosmos
