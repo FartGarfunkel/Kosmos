@@ -102,7 +102,23 @@ void mergeNamed(json& into, const json& add) {
   }
 }
 
+static std::shared_ptr<WorldgenData> buildImpl(bool withProject);
+// A game's biome files must never take the engine down: a field of the wrong type (a number given as a list...) threw
+// out of here at startup and aborted the editor. Now the error is reported and the engine's own biomes are used.
 std::shared_ptr<WorldgenData> build() {
+  try {
+    return buildImpl(true);
+  } catch (const std::exception& e) {
+    KERR("worldgen: the project's data/biomes files could not be used (%s); using the engine's biomes until they are fixed", e.what());
+    try {
+      return buildImpl(false);
+    } catch (const std::exception& e2) {
+      KERR("worldgen: data/biomes.json could not be used either (%s)", e2.what());
+      return std::make_shared<WorldgenData>();
+    }
+  }
+}
+static std::shared_ptr<WorldgenData> buildImpl(bool withProject) {
   json all = json::object();
   auto take = [&](const json& j) {
     if (!j.is_object()) return;
@@ -114,7 +130,7 @@ std::shared_ptr<WorldgenData> build() {
   json j;
   if (loadJson(paths::data("biomes.json"), j)) take(j);
   std::string dir = paths::projectFile("data/biomes");
-  if (!paths::project().empty()) {
+  if (withProject && !paths::project().empty()) {
     std::vector<std::string> files = listDir(dir);
     std::sort(files.begin(), files.end());
     for (auto& f : files) {
