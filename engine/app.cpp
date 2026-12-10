@@ -172,7 +172,9 @@ bool Engine::init(int argc, char** argv) {
   }
   editorInit();
   loadGameModule();
-  if (!argFlag(argc, argv, "--no-live")) liveStart(atoi(argValue(argc, argv, "--live-port", server ? "7870" : "7878").c_str()));
+  release = argFlag(argc, argv, "--release");
+  if (release) autoRestart = false;
+  if (!release && !argFlag(argc, argv, "--no-live")) liveStart(atoi(argValue(argc, argv, "--live-port", server ? "7870" : "7878").c_str()));
 
   spawnPlanet = (u32)atoi(argValue(argc, argv, "--focus", "0").c_str());
   if (server) return true;
@@ -1035,7 +1037,7 @@ void Engine::drawGameUi() {
     input.setRelativeMouse(true);
   }
   if (ImGui::Button("Save", ImVec2(-1, 40))) saveWorld();
-  if (ImGui::Button("Open in editor", ImVec2(-1, 40))) {
+  if (!release && ImGui::Button("Open in editor", ImVec2(-1, 40))) {
     impl->gameMenu = false;
     paused = false;
     mode = Mode::Editor;

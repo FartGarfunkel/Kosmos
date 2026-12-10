@@ -37,6 +37,7 @@ class Engine {
   bool quit = false;
   bool headless = false;
   bool server = false;              // dedicated server (--server): no window, GPU or UI; runServer() drives tick()
+  bool release = false;             // a shipped game (--release, set by exported play.sh): no live API, no editor links
   double dt = 0, fps = 0, frameMs = 0, time = 0;
   u64 frame = 0;
   std::string worldName;            // the save the game plays (user()/worlds/<name>/scene.json)
