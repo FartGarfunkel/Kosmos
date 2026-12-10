@@ -162,3 +162,6 @@ build/bin/kosmos --game                 # the game alone (what "Run in window" /
   Defold, Spartan, Unreal...) is ideas only.
 - Never push, tag or release without the owner's OK. Commit locally with clear messages.
 - Owner's rules (from DokuQuest; confirm if unsure): full controller support everywhere; no hunger mechanic.
+- Owner's rule (2026-12-10): "things that are rough will have to be fixed". A known gap is a bug: fix it before
+  reporting, or add it to docs/ROADMAP.md "Known gaps" with the exact reason. Every report ends with a status
+  table of its gaps.

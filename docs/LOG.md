@@ -21,6 +21,17 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-10 (4): rough edges are bugs
+- Owner: "things that are rough will have to be fixed". Every known gap from every report is now one checklist in
+  ROADMAP ("Known gaps"), grouped by file ownership:
+  - A: life, animation, AI;
+  - B: rendering, water, VFX;
+  - C: editor, UI, scripting, 2D;
+  - D: networking, kits authority, voxels, persistence;
+  - E: physics, vehicles, flight.
+- Four polish agents (A-D) started. The flight agent got E after its flight work. A rule in AGENTS.md now makes
+  gaps bugs for every agent.
+
 ## 2026-12-10 (3): audio v2 and persistence merged
 - Merged audio v2 (§9z) and persistence and streaming (§9aa).
 - Fixed while merging:
