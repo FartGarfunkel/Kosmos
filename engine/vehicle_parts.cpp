@@ -376,6 +376,9 @@ static json partTag(const VehiclePart& p) {
 }
 
 u32 vehicleDetach(Scene& sc, Entity& e, const std::string& slot, bool fly, vec3 kick) {
+  // (polishD: a network client never takes a part off its copy of a networked vehicle: the server does it, and the
+  // loose part comes as a spawn. Asked through the "vehicle.detach" RPC below / the part's interaction.)
+  if (!authority() && e.get<NetObject>()) return 0;
   VehiclePart* p = vehicleSlot(e, slot);
   if (!p || p->item.empty() || p->kind == PartKind::Body || !p->entity) return 0;
   WorldXf vx = sc.world(&e), sx = sc.world(p->entity);
@@ -1077,12 +1080,33 @@ void registerVehicleParts() {
     if (!vehicleInstall(sc, *e, a[1], a[2])) return fail("that item does not fit " + a[1]);
     return json{{"slot", a[1]}, {"fitted", a[2]}, {"oldDropped", old}, {"part", partJson(*vehicleSlot(*e, a[1]))}};
   });
+  {   // (polishD) a client's request to take a part off: the server checks it has a player next to the vehicle
+    RpcOptions any;
+    any.from = RpcFrom::AnyPeer;
+    any.perSecond = 4;
+    net::rpcRegister("vehicle.detach", [](const NetCall& c) {
+      if (!authority() || c.from <= 0) return;
+      Scene& sc = engine().scene;
+      Entity* e = sc.get(c.args.value("vehicle", 0u));
+      if (!e || !vehicleOf(*e)) return;
+      bool near = false;
+      for (auto& [id, pe] : sc.entities())
+        if (auto* n = pe->get<NetObject>(); n && n->owner == c.from && pe->get<Script>())
+          near |= glm::distance(sc.world(pe.get()).pos, sc.world(e).pos) < 8.0;
+      if (!near) return KWARN("vehicle: peer %d asked to take a part off a vehicle it is not next to", c.from);
+      vehicleDetach(sc, *e, c.args.value("slot", std::string()), c.args.value("fly", false), vec3(0, 4, -3));
+    }, any);
+  }
   registerCommand("vehicle.detach", "vehicle.detach <slot> [fly] [entity]: take a part off (fly: thrown, as in a crash)", [](auto& a) {
     Scene& sc = engine().scene;
     if (a.size() < 2) return fail("vehicle.detach <slot> [fly] [entity]");
     bool fly = a.size() > 2 && a[2] == "fly";
     Entity* e = vehicleArg(sc, a, fly ? 3 : 2);
     if (!e) return fail("no vehicle");
+    if (!authority() && e->get<NetObject>()) {   // (a network client: the server takes it off)
+      net::rpc(0, "vehicle.detach", json{{"vehicle", e->id}, {"slot", a[1]}, {"fly", fly}});
+      return json{{"asked", "the server"}};
+    }
     u32 id = vehicleDetach(sc, *e, a[1], fly, vec3(0, 4, -3));
     return id ? json{{"loose", id}} : fail("nothing to take off there");
   });

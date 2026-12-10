@@ -8,6 +8,7 @@
 #include "audio.h"
 #include "kit_internal.h"
 #include "nav.h"
+#include "net.h"
 
 namespace kosmos {
 using namespace kiti;
@@ -54,6 +55,7 @@ BodyId bodyOf(const Entity& e) {
 // a push of `dv` m/s (world) on whatever moves the entity
 void push(Scene& sc, Entity& e, dvec3 dv) {
   if (glm::length(dv) < 1e-4) return;
+  pushRemote(sc, e, dv);   // (the server pushing a client's player: its machine moves it)
   vec3 df = vec3(glm::inverse(frameXf(sc).rot) * dv);
   if (Character* ch = engine().character(e.id, false)) {
     ch->setVelocity(ch->velocity() + df);
@@ -94,7 +96,7 @@ void die(Scene& sc, Entity& e, Health& h, DamageInfo& d) {
     ch->setVelocity(vec3(0));
     ch->setEnabled(false);
   }
-  if (!h.deathSound.empty()) audio::playAt(h.deathSound, kit::actorCenter(sc, e), 1.0f);
+  if (!h.deathSound.empty()) fx(sc, kit::actorCenter(sc, e), "", vec4(1), h.deathSound, 1.0f);
   json args = {{"type", d.type}, {"amount", d.dealt}, {"zone", d.zone}};
   kit::send(sc, "died", e.id, d.source, args);
   if (d.source && sc.get(d.source)) kit::send(sc, "killed", d.source, e.id, args);
@@ -178,12 +180,12 @@ float damage(Scene& sc, u32 target, DamageInfo& d) {
   h->lastType = d.type;
   knockback(sc, *e, h, d);
   dvec3 at = d.hasPoint ? d.point : actorCenter(sc, *e);
-  if (h->numbers && settings().value("damageNumbers", true)) {
+  {   // numbers and the hurt sound: here, and from the server on every machine (kiti::fx)
     vec4 col = typeColor(d.type);
     if (d.multiplier > 1.2f) col = vec4(1.0f, 0.9f, 0.3f, 1);
-    floatText(at + upAt(sc, at) * 0.3, strf(amt < 10 ? "%.1f" : "%.0f", amt), col, 1.0f, 0.9f);
+    bool num = h->numbers && settings().value("damageNumbers", true);
+    fx(sc, at, num ? strf(amt < 10 ? "%.1f" : "%.0f", amt) : "", col, h->current > 0 ? h->hurtSound : "", 0.9f, 0.9f);
   }
-  if (h->current > 0 && !h->hurtSound.empty()) audio::playAt(h->hurtSound, at, 0.9f);
   json args = {{"amount", amt}, {"type", d.type}, {"zone", d.zone}, {"current", std::max(0.0f, h->current)}, {"max", h->max}};
   if (d.hasPoint) args["point"] = vecJson(d.point);
   send(sc, "hurt", target, d.source, args);
@@ -206,7 +208,7 @@ float heal(Scene& sc, u32 target, float amount, u32 source) {
   h->current = std::min(h->max, h->current + amount);
   float got = h->current - before;
   if (got > 0) {
-    if (h->numbers && settings().value("damageNumbers", true)) floatText(actorCenter(sc, *e) + upAt(sc, actorCenter(sc, *e)) * 0.4, strf("+%.0f", got), vec4(0.45f, 1, 0.5f, 1));
+    if (h->numbers && settings().value("damageNumbers", true)) fx(sc, actorCenter(sc, *e) + upAt(sc, actorCenter(sc, *e)) * 0.1, strf("+%.0f", got), vec4(0.45f, 1, 0.5f, 1), "", 0);
     send(sc, "healed", target, source, json{{"amount", got}, {"current", h->current}});
   }
   return got;
@@ -372,7 +374,7 @@ void healthFrame(Scene& sc, double dt) {
   std::vector<u32> gone;
   for (auto& [id, e] : sc.entities()) {
     Health* h = e->get<Health>();
-    if (!h || !e->enabled || !ownsHere(sc, id)) continue;
+    if (!h || !e->enabled || !authority(sc, id)) continue;   // (the server decides clients' players' health too)
     if (!homes().count(id)) homes()[id] = e->pos;
     if (hasStat(sc, id, "maxHealth")) {
       float m = std::max(1.0f, statOr(sc, id, "maxHealth", h->max));
@@ -392,6 +394,7 @@ void healthFrame(Scene& sc, double dt) {
           ch->setVelocity(vec3(0));
         }
         e->pos = p;
+        net::place(id);   // (a client's player: its machine puts it there too)
         kit::revive(sc, id, 1);
       } else if (!player && h->destroyAfter >= 0 && h->deadFor >= h->destroyAfter) gone.push_back(id);
       continue;

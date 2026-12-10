@@ -12,8 +12,9 @@ struct _ENetPeer;
 
 namespace kosmos::net {
 
-constexpr u16 PROTO = 3;            // bump when an older peer could no longer understand a newer one (3: 32-byte edits,
-                                    // binary terrain logs, baked terrain regions on request)
+constexpr u16 PROTO = 4;            // bump when an older peer could no longer understand a newer one (3: 32-byte edits,
+                                    // binary terrain logs, baked terrain regions on request; 4: split-screen records and
+                                    // resumes in the welcome, voxel edit operations, address rebinding)
 constexpr int CHANNELS = 4;
 constexpr int CH_WORLD = 0;         // reliable, ordered: everything that changes the scene (and the scene itself)
 constexpr int CH_EVENT = 1;         // reliable, its own order: hello, players, chat, kicks, corrections
@@ -28,10 +29,11 @@ constexpr size_t SNAP_MTU = 1150;   // a snapshot packet is cut here (no fragmen
 enum Msg : u8 {
   // client -> server
   C_HELLO = 1, C_STATE = 2, C_SPAWN = 3, C_DESTROY = 4, C_PATCH = 5, C_TEDIT = 6, C_VEDIT = 7, C_CHAT = 8, C_TSYNC = 9,
-  C_CMDS = 10, C_RPC = 11, C_TBAKE = 12,
+  C_CMDS = 10, C_RPC = 11, C_TBAKE = 12, C_VOP = 13, C_REBIND = 14,
   // server -> client
   S_REFUSE = 32, S_WELCOME = 33, S_SCENE = 34, S_SNAP = 35, S_SPAWN = 36, S_DESTROY = 37, S_PATCH = 38, S_TEDIT = 39,
   S_VEDIT = 40, S_TSYNC = 41, S_PLAYERS = 42, S_CHAT = 43, S_KICK = 44, S_CORRECT = 45, S_RPC = 46, S_TLOG = 47, S_TBAKED = 48,
+  S_VOP = 49, S_REBIND = 50,
 };
 // disconnect reasons (ENet's disconnect data), logged on both sides (DokuQuest protocol.h Bye)
 // disconnect codes. 0 is what ENet reports when a peer stops answering (a timeout: the line dropped), so a goodbye must
@@ -245,9 +247,17 @@ struct Peer {                           // server: one connected machine
   double floodAt = 0;
   int floodSeconds = 0;                 // seconds in a row over the limits
   int spawned = 0;                      // live entities it made (not players)
-  u32 resume = 0;                       // a player entity it takes back (it reconnected)
+  int locals = 1;                       // split-screen players on that machine (its hello)
+  std::vector<std::pair<int, u32>> resumes;   // (split-screen index, player entity) it takes back (it reconnected)
   double motdAt = -1;
   u32 patchSeq = 0;                     // its last field patch the server took in
+  // NAT rebinding: its packets came from a new address; on trial until it proves who it is (S_REBIND / C_REBIND)
+  u64 rebindNonce = 0;                  // 0: not on trial
+  double rebindUntil = 0, rebindAt = -100;
+  u32 oldHost = 0;                      // the address it had (put back if it cannot prove it)
+  u16 oldPort = 0;
+  std::string oldAddress;
+  int rebinds = 0;
 };
 
 // net.sim: lag, jitter and loss on this machine's packets, both ways (half the lag each way)
@@ -309,6 +319,7 @@ struct JoinState {
 
 struct LanBeacon;
 struct PortMapper;
+struct MsgCount { u64 msgs = 0, bytes = 0; };
 
 struct State {
   NetRole role = NetRole::Off;
@@ -355,8 +366,9 @@ struct State {
   HostOptions hostOpts;
   std::unique_ptr<TcpRelayServer> tcp;  // server: the TCP relay
   JoinState join;                       // client: the join in progress
-  u32 resumeEntity = 0;                 // client: the server kept our player (we reconnected): take it back
-  json record;                          // client: our player's saved record from the server
+  std::unordered_map<u32, int> resumeEntities;   // client: players the server kept for us (we reconnected) -> split-screen index
+  json records;                         // client: our players' saved records from the server {"0": {...}, "1": ...}
+  std::unordered_set<u32> recordApplied;   // client: players whose record is in
   u32 patchSeq = 0;                     // client: field patches sent
   std::unordered_map<u64, u32> patchPending;   // client: (entity, component/field) -> the patch seq that changed it
   // server: players who dropped, kept for a while to come back to (identity hash -> entity, until)
@@ -369,6 +381,8 @@ struct State {
   double appOutRate = 0, appInRate = 0;
   double tickMs = 0, tickMsMax = 0, scopeMs = 0;   // server: CPU per replication tick (mean, max), of it interest management
   u64 decodeFails = 0;
+  std::array<MsgCount, 256> typeIn{}, typeOut{};   // per message type: messages and bytes (net.msgstats)
+  std::unordered_map<std::string, MsgCount> rpcIn, rpcOut;   // per RPC / entity event name
   struct Graph {                        // the Network panel's net graph (10 samples a second, 30 s)
     static constexpr int N = 300;
     float rtt[N]{}, up[N]{}, down[N]{}, loss[N]{}, corr[N]{}, err[N]{}, scope[N]{};
@@ -382,6 +396,9 @@ struct State {
 State& S();
 
 // transport (net.cpp); with net.sim on, packets wait in NetSim's queue (simPump releases them)
+u64 schemaHash();                                       // the component types and fields (peers must agree)
+void countMsg(bool out, u8 type, size_t bytes);         // per-message-type stats (sendTo/broadcast/dispatch do it)
+json msgStats();                                        // net.msgstats
 void sendTo(_ENetPeer* p, int ch, const Writer& w);
 void toServer(int ch, const Writer& w);
 void broadcast(int ch, const Writer& w, int exceptPeer = -1);   // to every machine in the world
@@ -445,13 +462,24 @@ void predictForget(u32 entity);                       // server: a new owner sta
 // players (net_players.cpp): records, identity claims, reconnect
 void loadPlayerRecords();
 void savePlayerRecords();
-std::string claimRecord(Peer& p);                     // "" or why the name isn't theirs; finds a player kept for it
-json recordFor(const Peer& p);
+std::string claimRecord(Peer& p);                     // "" or why the name isn't theirs; finds players kept for it
+json recordFor(const Peer& p);                        // its players' records by split-screen index {"0": .., "1": ..}
+json recordForLocal(const Peer& p, int local);        // one of them (null if none)
+std::string recordKeyFor(const Peer& p, int local);   // "name" for player 1, "name#2".."name#4" for the others
 bool keepOrDropPlayer(const Peer& p, Entity& e, bool keep);   // true: kept for a reconnect (not destroyed)
-void resumePlayer(Peer& p);                           // its kept player goes back to it
+void resumePlayer(Peer& p);                           // its kept players go back to it
+void playerArrived(Peer& p, Entity& e, bool resumed); // net_repl.cpp: the onPlayerArrive hooks
 void playerRecordsFrame(double now);
 void applyRecordHere(Entity& e, const json& r);       // the player's own machine
 void registerPlayerCommands();
+
+// running a server (net_admin.cpp): bans, permissions, chat commands, the remote console
+std::string banRefusal(const Peer& p);                // "" or why it is turned away
+int permLevel(const Peer& p);                         // 0 player, 1 moderator, 2 admin, 3 owner
+bool isMuted(const Peer& p);
+bool chatCommand(Peer& p, const std::string& line);   // "/..." from a player: run with its level (true: it was one)
+void registerAdmin();
+void registerBots();                                  // net_bots.cpp: bot clients for load tests (net.bots)
 
 // lag compensation (net_lagcomp.cpp)
 void historyRecord(double now);                       // server: once a frame, after the world moved
@@ -487,7 +515,10 @@ void findPublicAddress();               // asks api.ipify.org on a worker (only 
 bool enetUp();
 void enetDown();
 
-int knockIntercept(_ENetHost* h, struct _ENetEvent* e);     // server: "Heard from X"
+int knockIntercept(_ENetHost* h, struct _ENetEvent* e);     // server: "Heard from X"; a known player at a new address (rebind)
+std::string rebindProof(const std::string& idHash, u64 nonce);   // the answer to S_REBIND
+bool rebindAnswer(Peer& p, Reader& r);                     // server: C_REBIND (true: it is them)
+void rebindFrame(double now);                              // server: trials that ran out go back to the old address
 int hairpinIntercept(_ENetHost* h, struct _ENetEvent* e);   // client: the host's answer from another address
 bool privateAddress(const std::string& ip);
 std::string vpnOn();                    // the VPN's name, or ""

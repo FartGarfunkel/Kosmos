@@ -418,7 +418,9 @@ int give(Scene& sc, u32 e, const std::string& id, int n, bool dropRest) {
 }
 int take(Scene& sc, u32 e, const std::string& want, int n) {
   Inventory* inv = invOf(sc, e);
-  return inv ? n - remove(*inv, want, n) : 0;
+  if (!inv || n <= 0) return 0;
+  if (routeOp(sc, e, json{{"op", "remove"}, {"want", want}, {"n", n}})) return std::min(n, count(*inv, want));   // (the server takes them)
+  return n - remove(*inv, want, n);
 }
 int count(Scene& sc, u32 e, const std::string& want) {
   Inventory* inv = invOf(sc, e);
@@ -432,6 +434,7 @@ bool use(Scene& sc, u32 user, int slot) {
   ItemStack s = inv->slots[slot];
   const ItemDef* d = def(s.id);
   if (!d) return false;
+  if (routeOp(sc, user, json{{"op", "use"}, {"slot", slot}})) return true;   // (a client's own items: the server uses them)
   if (!d->equip.empty() && !d->use.is_object()) return equip(sc, user, slot);
   if (!d->use.is_object()) return false;
   const json& u = d->use;
@@ -473,6 +476,7 @@ bool equip(Scene& sc, u32 ent, int slot) {
   if (!inv || slot < 0 || slot >= (int)inv->slots.size() || inv->slots[slot].empty()) return false;
   const ItemDef* d = def(inv->slots[slot].id);
   if (!d || d->equip.empty()) return false;
+  if (routeOp(sc, ent, json{{"op", "equip"}, {"slot", slot}})) return true;
   Equipment* eq = e->get<Equipment>();
   if (!eq) eq = sc.add<Equipment>(e);
   auto names = eq->names();
@@ -497,6 +501,7 @@ bool unequip(Scene& sc, u32 ent, const std::string& slotName) {
   Entity* e = sc.get(ent);
   Equipment* eq = e ? e->get<Equipment>() : nullptr;
   if (!eq || !eq->worn.count(slotName) || eq->worn[slotName].empty()) return false;
+  if (routeOp(sc, ent, json{{"op", "unequip"}, {"slotName", slotName}})) return true;
   Inventory* inv = e->get<Inventory>();
   ItemStack s = eq->worn[slotName];
   if (inv) {
@@ -539,37 +544,46 @@ u32 drop(Scene& sc, u32 ent, int slot, int n) {
   Entity* e = sc.get(ent);
   Inventory* inv = e ? e->get<Inventory>() : nullptr;
   if (!inv || slot < 0 || slot >= (int)inv->slots.size() || inv->slots[slot].empty()) return 0;
+  dvec3 fwd = sc.world(e).rot * dvec3(0, 0, -1);
+  int lp = kit::localPlayerOf(ent);
+  if (lp >= 0) fwd = engine().players[lp].cam.forward();
+  if (routeOp(sc, ent, json{{"op", "drop"}, {"slot", slot}, {"n", n}, {"dir", vecJson(fwd)}})) return ent;   // (the server drops it: the pickup comes as a spawn)
+  return kiti::dropNow(sc, ent, slot, n, fwd);
+}
+}  // namespace items
+namespace kiti {
+u32 dropNow(Scene& sc, u32 ent, int slot, int n, dvec3 fwd) {
+  Entity* e = sc.get(ent);
+  Inventory* inv = e ? e->get<Inventory>() : nullptr;
+  if (!inv || slot < 0 || slot >= (int)inv->slots.size() || inv->slots[slot].empty()) return 0;
   ItemStack s = inv->slots[slot];
   s.n = n < 0 ? s.n : std::min(n, s.n);
+  if (s.n <= 0) return 0;
   inv->slots[slot].n -= s.n;
   if (inv->slots[slot].n <= 0) inv->slots[slot].clear();
   inv->changed();
-  dvec3 c = kit::actorCenter(sc, *e), up = kiti::upAt(sc, c), fwd = sc.world(e).rot * dvec3(0, 0, -1);
-  int lp = kit::localPlayerOf(ent);
-  if (lp >= 0) fwd = engine().players[lp].cam.forward();
+  dvec3 c = kit::actorCenter(sc, *e), up = kiti::upAt(sc, c);
   fwd = fwd - up * glm::dot(fwd, up);
   fwd = glm::length(fwd) > 1e-6 ? glm::normalize(fwd) : dvec3(1, 0, 0);
-  u32 id = spawnPickup(sc, s, c + fwd * 0.8 + up * 0.3, vec3(fwd * 2.0 + up * 1.5));
+  u32 id = items::spawnPickup(sc, s, c + fwd * 0.8 + up * 0.3, vec3(fwd * 2.0 + up * 1.5));
   kit::send(sc, "dropped", ent, id, json{{"item", s.id}, {"n", s.n}});
   return id;
 }
+}  // namespace kiti
+namespace items {
 bool pickUp(Scene& sc, u32 collector, u32 pickup) {
   Entity* p = sc.get(pickup);
   ItemPickup* ip = p ? p->get<ItemPickup>() : nullptr;
   Inventory* inv = invOf(sc, collector);
   if (!ip || !inv) return false;
-  if (!ownsHere(sc, pickup)) {   // the server's item: ask for it (once a second while it is still there)
+  if (!authority(sc, pickup)) {   // the server's item: ask for it (once a second while it is still there)
     static std::unordered_map<u32, double> asked;
+    if (asked.size() > 256) asked.clear();
     double& t = asked[pickup];
     if (engine().time - t > 1.0) t = engine().time, routeOp(sc, pickup, json{{"op", "pickup"}, {"collector", collector}});
     return true;
   }
-  if (!ownsHere(sc, collector)) {   // someone else's inventory: the item goes to its owner, the pickup goes here
-    ItemStack s = ip->stack();
-    sc.destroy(pickup);
-    routeOp(sc, collector, json{{"op", "give"}, {"stack", s.toJson()}});
-    return true;
-  }
+  if (!authority(sc, collector)) return false;   // (an item only this machine has cannot go into the server's inventory)
   ItemStack s = ip->stack();
   int before = s.n;
   int left = add(*inv, s);
@@ -752,7 +766,7 @@ void itemsFrame(Scene& sc, double dt) {
   if (pickups.empty()) return;
   for (auto& [id, e] : sc.entities()) {
     Inventory* inv = e->get<Inventory>();
-    if (!inv || !inv->autoPickup || !e->enabled || !ownsHere(sc, id)) continue;
+    if (!inv || !inv->autoPickup || !e->enabled || !authority(sc, id)) continue;   // (the server collects for clients' players)
     if (Health* h = e->get<Health>(); h && h->dead) continue;
     dvec3 c = kit::actorCenter(sc, *e);
     for (u32 pid : pickups) {
@@ -814,43 +828,36 @@ void registerItems() {
   ui::onEvent("inv_unequip", [](const ui::Event& e) {
     if (!e.args.empty()) items::unequip(engine().scene, kit::playerEntity(e.player), e.args[0]);
   });
+  // (in a network session these are requests to the server, which owns the player's items: kiti::invOp)
   ui::onEvent("inv_split", [=](const ui::Event& e) {
-    if (Inventory* inv = playerInv(e)) items::split(*inv, argInt(e, 0, selectedOf(e.player, "inventory")));
+    if (Inventory* inv = playerInv(e)) invOp(engine().scene, inv->entity->id, json{{"op", "split"}, {"slot", argInt(e, 0, selectedOf(e.player, "inventory"))}});
   });
   ui::onEvent("inv_sort", [=](const ui::Event& e) {
-    if (Inventory* inv = playerInv(e)) items::sort(*inv);
+    if (Inventory* inv = playerInv(e)) invOp(engine().scene, inv->entity->id, json{{"op", "sort"}});
   });
   ui::onEvent("inv_move", [=](const ui::Event& e) {
-    if (Inventory* inv = playerInv(e)) items::move(*inv, argInt(e, 0, -1), *inv, argInt(e, 1, -1), argInt(e, 2, -1));
+    if (Inventory* inv = playerInv(e)) invOp(engine().scene, inv->entity->id, json{{"op", "move"}, {"from", argInt(e, 0, -1)}, {"to", argInt(e, 1, -1)}, {"n", argInt(e, 2, -1)}});
   });
   auto container = [](const ui::Event& e) -> Inventory* {
     if (e.player < 0 || e.player >= (int)g_ui.size()) return nullptr;
     Entity* c = engine().scene.get(g_ui[e.player].container);
     return c ? c->get<Inventory>() : nullptr;
   };
-  // (a container another machine owns: the request goes there and the items come back as a "give")
+  // (a container on the server: the server moves the items, between its copies of both inventories)
   ui::onEvent("inv_take", [=](const ui::Event& e) {   // container slot -> the player's inventory
     Inventory *c = container(e), *inv = playerInv(e);
     if (!c || !inv) return;
-    int slot = argInt(e, 0, selectedOf(e.player, "container"));
-    if (!routeOp(engine().scene, c->entity->id, json{{"op", "take"}, {"slot", slot}, {"to", inv->entity->id}})) items::transfer(*c, slot, *inv);
+    invOp(engine().scene, c->entity->id, json{{"op", "take"}, {"slot", argInt(e, 0, selectedOf(e.player, "container"))}, {"to", inv->entity->id}});
   });
   ui::onEvent("inv_put", [=](const ui::Event& e) {    // the player's slot -> the container
     Inventory *c = container(e), *inv = playerInv(e);
     if (!c || !inv) return;
-    int slot = argInt(e, 0, selectedOf(e.player, "inventory"));
-    if (ownsHere(engine().scene, c->entity->id)) items::transfer(*inv, slot, *c);
-    else if (slot >= 0 && slot < (int)inv->slots.size() && !inv->slots[slot].empty()) {
-      ItemStack s = inv->slots[slot];
-      inv->slots[slot].clear();
-      inv->changed();
-      routeOp(engine().scene, c->entity->id, json{{"op", "give"}, {"stack", s.toJson()}});
-    }
+    invOp(engine().scene, inv->entity->id, json{{"op", "put"}, {"slot", argInt(e, 0, selectedOf(e.player, "inventory"))}, {"container", c->entity->id}});
   });
   ui::onEvent("inv_takeall", [=](const ui::Event& e) {
     Inventory *c = container(e), *inv = playerInv(e);
     if (!c || !inv) return;
-    if (!routeOp(engine().scene, c->entity->id, json{{"op", "takeall"}, {"to", inv->entity->id}})) items::transferAll(*c, *inv);
+    invOp(engine().scene, c->entity->id, json{{"op", "takeall"}, {"to", inv->entity->id}});
   });
   ui::onEvent("craft", [](const ui::Event& e) {
     if (e.args.empty()) return;
@@ -916,13 +923,15 @@ void registerItems() {
     Inventory* inv = invArg(a[1], e);
     Inventory* to = a.size() > 5 ? invArg(a[5], e2) : inv;
     if (!inv || !to) return fail("no Inventory");
-    return json(items::move(*inv, (int)num(a[2], -1), *to, (int)num(a[3], -1), a.size() > 4 ? (int)num(a[4], -1) : -1));
+    json op = {{"op", "move"}, {"from", (int)num(a[2], -1)}, {"to", (int)num(a[3], -1)}, {"n", a.size() > 4 ? (int)num(a[4], -1) : -1}};
+    if (e2) op["toEntity"] = e2->id;
+    return json(invOp(engine().scene, e->id, op));
   });
   registerCommand("inv.split", "inv.split <entity> <slot> [n]", [=](auto& a) {
     if (a.size() < 3) return fail("inv.split <entity> <slot> [n]");
     Entity* e = nullptr;
     Inventory* inv = invArg(a[1], e);
-    return inv ? json(items::split(*inv, (int)num(a[2], -1), a.size() > 3 ? (int)num(a[3], -1) : -1)) : fail("no Inventory");
+    return inv ? json(invOp(engine().scene, e->id, json{{"op", "split"}, {"slot", (int)num(a[2], -1)}, {"n", a.size() > 3 ? (int)num(a[3], -1) : -1}})) : fail("no Inventory");
   });
   registerCommand("inv.transfer", "inv.transfer <from> <slot|all> <to>: quick-move a stack (or everything) between inventories", [=](auto& a) {
     if (a.size() < 4) return fail("inv.transfer <from> <slot|all> <to>");
@@ -930,12 +939,19 @@ void registerItems() {
     Inventory* from = invArg(a[1], e);
     Inventory* to = invArg(a[3], e2);
     if (!from || !to) return fail("no Inventory");
+    Scene& sc = engine().scene;
+    if (!authority(sc, e->id) || !authority(sc, e2->id)) {   // a network client: asked of the server (container <-> its player)
+      if (a[2] == "all") return json{{"asked", invOp(sc, e->id, json{{"op", "takeall"}, {"to", e2->id}})}};
+      bool fromPlayer = e->get<Health>() || e->get<Script>();
+      return json{{"asked", fromPlayer ? invOp(sc, e->id, json{{"op", "put"}, {"slot", (int)num(a[2], -1)}, {"container", e2->id}})
+                                       : invOp(sc, e->id, json{{"op", "take"}, {"slot", (int)num(a[2], -1)}, {"to", e2->id}})}};
+    }
     return json{{"moved", a[2] == "all" ? items::transferAll(*from, *to) : items::transfer(*from, (int)num(a[2], -1), *to)}};
   });
   registerCommand("inv.sort", "inv.sort <entity>", [=](auto& a) {
     Entity* e = nullptr;
     Inventory* inv = invArg(a.size() > 1 ? a[1] : "player", e);
-    return inv ? json(items::sort(*inv)) : fail("no Inventory");
+    return inv ? json(invOp(engine().scene, e->id, json{{"op", "sort"}})) : fail("no Inventory");
   });
   registerCommand("inv.use", "inv.use <entity> <slot>", [](auto& a) {
     Entity* e = kit::entityArg(a.size() > 1 ? a[1] : "player");
