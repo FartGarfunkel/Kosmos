@@ -132,6 +132,37 @@ void blendPose(Pose& a, const Pose& b, float w);                    // a = mix(a
 // node globals (model space) and every skin's joint matrices (skinOffset layout) for a pose
 void poseMatrices(const Model& m, const Pose& p, std::vector<mat4>& nodes, std::vector<mat4>& joints);
 
+// ---- procedural models ----------------------------------------------------------------------------------------------
+// A path "<scheme>:<rest>" (scheme of two or more letters, e.g. "life:creature/1234") whose scheme has a provider is
+// built by code instead of read from a file: on a worker thread, deterministically from the path, so scenes, saves,
+// prefabs and network peers only keep the path and all get the same model. The provider fills the same pieces a glTF
+// file gives; `images` are RGBA8 pictures uploaded with the model, used as base colour by materials through
+// `materialImage` (per material: an image index, -1 = none). Bounds, rest matrices and joint bounds are worked out as
+// for files. Assets::reload(path) builds it again (after the provider's code changed).
+struct ModelImage {
+  int w = 0, h = 0;
+  std::vector<u8> rgba;
+  bool srgb = true;
+  bool clamp = false;                // clamp to edge (else repeat)
+};
+struct ModelData {
+  std::vector<ModelVertex> verts;
+  std::vector<u32> indices;
+  std::vector<ModelMesh> meshes;
+  std::vector<PbrMaterial> materials;
+  std::vector<int> materialImage;
+  std::vector<ModelImage> images;
+  std::vector<ModelNode> nodes;      // parents before children (global matrices are computed)
+  std::vector<int> drawNodes;        // nodes with a mesh
+  std::vector<Skin> skins;           // joints + inverse binds (bounds are computed)
+  std::vector<AnimClip> clips;
+};
+// return false (and say why in err) when the path names nothing; runs on worker threads
+using ModelProvider = std::function<bool(const std::string& path, ModelData& out, std::string& err)>;
+void assetsAddModelProvider(const std::string& scheme, ModelProvider fn);
+u32 packModelNormal(vec3 n);                 // ModelVertex::normal (w = 0)
+u32 packModelTangent(vec4 t);                // ModelVertex::tangent (w = handedness)
+
 // ---- the cache ------------------------------------------------------------------------------------------------------
 struct AssetStats {
   int textures = 0, models = 0, loading = 0, failed = 0;

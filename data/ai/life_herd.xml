@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<!-- Procedural creatures (engine/life.h): a herd. The leader roams and grazes; the others keep a formation slot behind it,
+     graze when it grazes, and the whole herd flees together when any member is hurt or sees a threat. -->
+<root BTCPP_format="4" main_tree_to_execute="LifeHerdTree">
+  <BehaviorTree ID="LifeHerdTree">
+    <ReactiveFallback>
+      <ReactiveSequence>
+        <LifeTamed/>
+        <LifeFollowOwner/>
+      </ReactiveSequence>
+      <ReactiveSequence>
+        <Fallback>
+          <LifeHurt seconds="6"/>
+          <LifeThreat radius="16"/>
+          <LifeHerdAlarm/>
+        </Fallback>
+        <LifeFlee from="{threat}" distance="30"/>
+      </ReactiveSequence>
+      <ReactiveSequence>
+        <LifeShouldRest/>
+        <LifeRest/>
+      </ReactiveSequence>
+      <LifeFollowHerd/>
+      <Sequence>
+        <LifeRoam radius="{roam}"/>
+        <LifeGraze seconds="8"/>
+      </Sequence>
+    </ReactiveFallback>
+  </BehaviorTree>
+</root>

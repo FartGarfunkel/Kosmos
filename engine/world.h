@@ -25,7 +25,7 @@
 namespace kosmos {
 
 // ---- scatter --------------------------------------------------------------------------------------------------------
-enum class ScatterKind : u8 { Grass, Bush, Conifer, Broadleaf, Rock, Model };
+enum class ScatterKind : u8 { Grass, Bush, Conifer, Broadleaf, Rock, Model, Flora };
 enum class ScatterCollider : u8 { None, Trunk, Sphere, Box };
 struct ScatterRt;
 struct Scatter : Component {
@@ -33,6 +33,7 @@ struct Scatter : Component {
   const char* typeName() const override { return TYPE; }
   ScatterKind kind = ScatterKind::Grass;   // changing it loads that kind's defaults
   std::string model;                        // Model: glTF path (project-relative)
+  std::string species;                      // Flora: a procedural species id ("tree:1234", life.h), grown by the species provider
   u64 seed = 1;                             // mixed with the terrain's seed: layers differ, worlds repeat
   float density = 2.5f;                     // instances per square metre
   float maxDistance = 60;                   // metres: nothing beyond
@@ -72,6 +73,14 @@ struct Scatter : Component {
 };
 void scatterPreset(Scatter& s, ScatterKind k);
 void scatterInvalidate(u32 terrainEntity, dvec3 lo, dvec3 hi);   // regenerate every layer's tiles in a terrain-local box
+// Flora layers: a subsystem (life_flora.cpp) grows the meshes of a species id and may refuse a candidate point (its
+// biome niche). `mesh` runs on the main thread (lo: the simpler LOD); `keep` runs on placement jobs (thread-safe):
+// rnd is a 0..1 value fixed for that candidate. Both get the terrain's parameters (climate, palette, seed).
+struct ScatterSpeciesProvider {
+  std::function<bool(const std::string& species, const PlanetParams& terrain, bool lo, WMesh& out)> mesh;
+  std::function<bool(const std::string& species, const PlanetGen& gen, dvec3 p, dvec3 up, float rnd)> keep;
+};
+void scatterSetSpeciesProvider(ScatterSpeciesProvider p);
 
 // ---- splines --------------------------------------------------------------------------------------------------------
 enum class SplineType : u8 { CatmullRom, Bezier, Linear };

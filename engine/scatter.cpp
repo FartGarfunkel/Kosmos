@@ -198,7 +198,8 @@ void buildKind(ScatterKind k, bool lo, WMesh& m) {
     case ScatterKind::Rock:
       addBlob(m, vec3(0, 0.15f, 0), vec3(1.0f, 0.62f, 0.85f), lo ? 1 : 2, 0.35f, 501, vec4(0.85f, 0.85f, 0.85f, 1), 0.06f, WMAT_ROCK, 0);
       break;
-    case ScatterKind::Model: break;
+    case ScatterKind::Model:
+    case ScatterKind::Flora: break;   // a glTF model / a species provider's mesh
   }
 }
 
@@ -292,8 +293,17 @@ struct LinearFalloffRange {
   }
 };
 
+std::mutex g_speciesMu;
+ScatterSpeciesProvider g_species;   // Flora layers (scatterSetSpeciesProvider)
+ScatterSpeciesProvider speciesProvider() {
+  std::lock_guard lk(g_speciesMu);
+  return g_species;
+}
+
 struct LayerParams {   // what a placement job needs from the component (a copy)
   ScatterKind kind = ScatterKind::Grass;
+  std::string species;                       // Flora
+  std::function<bool(const std::string&, const PlanetGen&, dvec3, dvec3, float)> keep;
   u64 seed = 1;
   float density = 1, minSlope = 0, maxSlope = 90, slopeFalloff = 0, minAlt = -1e4f, maxAlt = 1e4f, altFalloff = 0;
   bool aboveWater = true;
@@ -395,7 +405,7 @@ void placeTile(const LayerParams& L, const TerrainField& F, const TileGeom& g, T
     Rng ri(hashCombine(tileSeed, (u64)k));   // per instance: a rejection never moves the others
     double s = ri.uniform(), t = ri.uniform();
     float rNoise = (float)ri.uniform(), rSlope = (float)ri.uniform(), rAlt = (float)ri.uniform(), rScale = (float)ri.uniform();
-    float rYaw = (float)ri.uniform(), rCol = (float)ri.uniform(), rFade = (float)ri.uniform();
+    float rYaw = (float)ri.uniform(), rCol = (float)ri.uniform(), rFade = (float)ri.uniform(), rKeep = (float)ri.uniform();
     dvec3 q = g.point(s, t), up = plane ? dvec3(0, 1, 0) : glm::normalize(q);
     // clumps: godot_voxel's noise filter (threshold, quadratic falloff)
     if (L.noiseScale > 0) {
@@ -422,6 +432,7 @@ void placeTile(const LayerParams& L, const TerrainField& F, const TileGeom& g, T
     bool edited = false;
     for (const SdfEdit* ed : edits) edited |= glm::distance(p, ed->center) < ed->reach() + 0.3;
     if (edited) continue;   // nothing grows where the ground was dug, built up or painted
+    if (L.keep && !L.keep(L.species, gen, p, up, rKeep)) continue;   // Flora: the species' biome niche
     float scale = glm::mix(L.scaleMin, L.scaleMax, rScale);
     dvec3 axis = glm::normalize(glm::mix(up, nrm, (double)std::clamp(L.align, 0.0f, 1.0f)));
     quat rot = glm::rotation(vec3(0, 1, 0), vec3(axis));
@@ -469,6 +480,8 @@ struct ScatterRt {
   u32 meshHi = 0, meshLo = 0;
   float meshRadius = 1;
   ScatterKind meshKind = ScatterKind::Model;
+  std::string meshSpecies;         // Flora: the species (and terrain settings) the meshes were grown for
+  vec3 meshBmin{-0.5f, 0, -0.5f}, meshBmax{0.5f, 1, 0.5f};
   ModelRef model;
   u32 version = 1;
   LayerParams lp;
@@ -532,6 +545,23 @@ void scatterPreset(Scatter& s, ScatterKind k) {
       s.density = 0.01f, s.maxDistance = 300, s.fadeStart = 0.85f, s.castShadows = true, s.wind = 0.3f, s.materials = "";
       s.collider = ScatterCollider::Box;
       break;
+    case ScatterKind::Flora:   // a procedural species (the life subsystem sets the rest from the species)
+      s.density = 0.004f, s.maxDistance = 500, s.fadeStart = 0.85f, s.lodDistance = 90, s.castShadows = true, s.wind = 0.4f;
+      s.materials = "", s.maxSlope = 30, s.alignToNormal = 0.05f, s.sink = 0.2f;
+      s.collider = ScatterCollider::Trunk, s.colliderRadius = 0.3f, s.colliderHeight = 5;
+      break;
+  }
+}
+void scatterSetSpeciesProvider(ScatterSpeciesProvider p) {
+  {
+    std::lock_guard lk(g_speciesMu);
+    g_species = std::move(p);
+  }
+  for (Scatter* s : layers()) {   // grown and placed again with the new provider
+    if (!s->rt || s->kind != ScatterKind::Flora) continue;
+    s->rt->meshSpecies.clear();
+    s->rt->version++;
+    for (auto& [k, t] : s->rt->tiles) t.version = s->rt->version;
   }
 }
 
@@ -633,9 +663,11 @@ void Scatter::update(Scene& sc, double) {
   double T = c0;
   while (T < want) T *= 2;
   // settings that change every tile: start over
-  std::string key = P.toJson().dump() + strf("|%g|%d", T, (int)kind);
+  std::string pj = P.toJson().dump();
+  std::string key = pj + strf("|%g|%d", T, (int)kind) + (kind == ScatterKind::Flora ? "|" + species : "");
   LayerParams lp;
   lp.kind = kind, lp.seed = seed, lp.density = std::max(0.0f, density);
+  if (kind == ScatterKind::Flora) lp.species = species, lp.keep = speciesProvider().keep;
   lp.minSlope = minSlope, lp.maxSlope = maxSlope, lp.slopeFalloff = slopeFalloff;
   lp.minAlt = minAltitude, lp.maxAlt = maxAltitude, lp.altFalloff = altitudeFalloff, lp.aboveWater = aboveWater;
   lp.noiseScale = noiseScale, lp.noiseThreshold = noiseThreshold, lp.noiseFalloff = noiseFalloff;
@@ -682,18 +714,29 @@ void Scatter::update(Scene& sc, double) {
     R.field = F;
   }
   // meshes / model
-  if (gpu && R.meshKind != kind) {
+  std::string floraKey = kind == ScatterKind::Flora ? species + "|" + strf("%llu", (unsigned long long)hashString(pj)) : "";
+  if (gpu && (R.meshKind != kind || R.meshSpecies != floraKey)) {
     if (R.meshHi) wrDestroyMesh(R.meshHi);
     if (R.meshLo && R.meshLo != R.meshHi) wrDestroyMesh(R.meshLo);
     R.meshHi = R.meshLo = 0;
     R.meshKind = kind;
+    R.meshSpecies = floraKey;
     if (kind != ScatterKind::Model) {
       WMesh hi, lo;
-      buildKind(kind, false, hi);
-      buildKind(kind, true, lo);
+      if (kind == ScatterKind::Flora) {
+        auto prov = speciesProvider();
+        if (prov.mesh && !species.empty()) {
+          prov.mesh(species, P, false, hi);
+          prov.mesh(species, P, true, lo);
+        }
+      } else {
+        buildKind(kind, false, hi);
+        buildKind(kind, true, lo);
+      }
       R.meshHi = wrCreateMesh(hi);
       R.meshLo = lo.empty() ? R.meshHi : wrCreateMesh(lo);
-      R.meshRadius = std::max(glm::length(hi.bmin), glm::length(hi.bmax));
+      R.meshRadius = hi.empty() ? 1.0f : std::max(glm::length(hi.bmin), glm::length(hi.bmax));
+      if (!hi.empty()) R.meshBmin = hi.bmin, R.meshBmax = hi.bmax;
     }
   }
   if (kind == ScatterKind::Model) {
@@ -889,6 +932,7 @@ void Scatter::update(Scene& sc, double) {
           d.pos = foot + axis * (double)(rad * 0.45f);
         } else {
           vec3 bmin = R.model && R.model->ready() ? R.model->bmin : vec3(-0.5f, 0, -0.5f), bmax = R.model && R.model->ready() ? R.model->bmax : vec3(0.5f, 1, 0.5f);
+          if (kind == ScatterKind::Flora) bmin = R.meshBmin, bmax = R.meshBmax;
           if (!sp) sp = makeBoxShape(glm::max((bmax - bmin) * 0.5f * q, vec3(0.05f)));
           d.pos = foot + rot * dvec3((bmin + bmax) * 0.5f * q);
         }
@@ -944,10 +988,10 @@ static void scatterSource(const Camera& cam, std::vector<WBatch>& out) {
       b.phaseOrigin = vec3(po);
       b.shadows = s->castShadows;
       // grass and pebbles only into the near cascades; trees everywhere (beyond lodDistance with the simple mesh)
-      static const float kTexels[] = {24, 10, 3, 3, 8, 4};
+      static const float kTexels[] = {24, 10, 3, 3, 8, 4, 4};
       b.instanceRadius = R.meshRadius * (s->scaleMin + s->scaleMax) * 0.5f;
       b.minShadowTexels = kTexels[(int)s->kind];
-      b.twoSided = s->kind == ScatterKind::Grass;
+      b.twoSided = s->kind == ScatterKind::Grass || s->kind == ScatterKind::Flora;   // blades, fronds, petals
       b.entity = s->entity->id;
       out.push_back(b);
     }
@@ -955,7 +999,7 @@ static void scatterSource(const Camera& cam, std::vector<WBatch>& out) {
 }
 
 // ---- commands and panel ---------------------------------------------------------------------------------------------
-static const char* kKindNames[] = {"grass", "bush", "conifer", "broadleaf", "rock", "model"};
+static const char* kKindNames[] = {"grass", "bush", "conifer", "broadleaf", "rock", "model", "flora"};
 
 static Entity* focusTerrain(Scene& sc) {
   Engine& en = engine();
@@ -1023,8 +1067,9 @@ void registerScatter() {
   t.make = [] { return std::make_unique<Scatter>(); };
   const char* G = "Where", *H = "How", *Ph = "Physics";
   t.fields = {
-      enumField(KFIELD(Scatter, kind, FieldType::Enum), {"Grass", "Bush", "Conifer", "Broadleaf", "Rock", "Model"}),
+      enumField(KFIELD(Scatter, kind, FieldType::Enum), {"Grass", "Bush", "Conifer", "Broadleaf", "Rock", "Model", "Flora"}),
       KFIELD(Scatter, model, FieldType::String, 0, 0, "Model: glTF path"),
+      KFIELD(Scatter, species, FieldType::String, 0, 0, "Flora: procedural species id, e.g. tree:1234 (life.flora)"),
       KFIELD(Scatter, seed, FieldType::U64),
       KFIELD(Scatter, density, FieldType::Float, 0, 10, "instances per square metre"),
       KFIELD(Scatter, maxDistance, FieldType::Float, 5, 3000, "metres: nothing beyond"),
@@ -1060,14 +1105,14 @@ void registerScatter() {
   registerComponentType(t);
   wrAddSource(scatterSource);
 
-  registerCommand("scatter.add", "scatter.add <grass|bush|conifer|broadleaf|rock|model> [model path]: a scatter layer on the terrain in view",
+  registerCommand("scatter.add", "scatter.add <grass|bush|conifer|broadleaf|rock|model|flora> [model path | species]: a scatter layer on the terrain in view",
                   [](auto& a) {
                     Scene& sc = engine().scene;
                     std::string k = a.size() > 1 ? a[1] : "grass";
                     int kind = -1;
-                    for (int i = 0; i < 6; i++)
+                    for (int i = 0; i < 7; i++)
                       if (k == kKindNames[i]) kind = i;
-                    if (kind < 0) return fail("scatter.add <grass|bush|conifer|broadleaf|rock|model> [model]");
+                    if (kind < 0) return fail("scatter.add <grass|bush|conifer|broadleaf|rock|model|flora> [model | species]");
                     Entity* te = focusTerrain(sc);
                     if (!te) return fail("no terrain");
                     editorPushUndo("scatter.add");
@@ -1076,7 +1121,7 @@ void registerScatter() {
                     Entity* e = sc.create(nm, te->id);
                     Scatter* s = sc.add<Scatter>(e);
                     scatterPreset(*s, (ScatterKind)kind);
-                    if (a.size() > 2) s->model = a[2];
+                    if (a.size() > 2) (kind == (int)ScatterKind::Flora ? s->species : s->model) = a[2];
                     s->seed = hashString(nm) % 1000;
                     return json{{"id", e->id}, {"name", e->name}, {"terrain", te->id}};
                   });
