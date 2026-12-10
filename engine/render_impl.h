@@ -121,8 +121,6 @@ struct FrameCtx {
   int spotShadows = 0;
   mat4 spotVP[MAX_SPOT_SHADOWS];
   vec4 spotSphere[MAX_SPOT_SHADOWS];     // camera-relative position, range (caster culling)
-  std::vector<std::pair<const PlanetDraw*, TerrainDraw>> shadowChunks;   // terrain chunks, collected once per view
-  bool chunksCollected = false;
 };
 
 struct Renderer::Impl {
@@ -160,8 +158,13 @@ struct Renderer::Impl {
   bool stampPending[4] = {};
   int stampFrame = 0;
 
+  // terrain from the arena (render_terrain.cpp): no geometry stage; LODFADE dithers fading chunks
+  Shader voxelTerrain{"voxel", "TERRAIN NO_GEOMETRY"}, voxelTerrainFade{"voxel", "TERRAIN NO_GEOMETRY LODFADE"};
+  Shader terrainShadow{"shadow", "TERRAIN"}, terrainTexgen{"terrain_texgen"};
+
   std::vector<Shader*> shaders() {
-    return {&voxel, &lines, &post, &pbr, &pbrShadow, &voxelShadow, &cluster, &bloom, &expHist, &expAvg, &tonemap, &fxaa};
+    return {&voxel, &lines, &post, &pbr, &pbrShadow, &voxelShadow, &cluster, &bloom, &expHist, &expAvg, &tonemap, &fxaa,
+            &voxelTerrain, &voxelTerrainFade, &terrainShadow, &terrainTexgen};
   }
 };
 
@@ -171,8 +174,19 @@ bool compileShader(Shader& sh, std::string& log);
 // under the camera (ground texture and wave noise jump once per grid line, 8 km apart). render.cpp
 constexpr double FLAT_WRAP = 8192;
 dvec3 flatAnchor(const PlanetDraw& pd, dvec3 camPos);
-// terrain chunks into a shadow map; `keep` decides by bounding sphere (camera-relative centre, radius). render.cpp
+// render_terrain.cpp: the terrain arena and its multi-draw passes (render_terrain.h for the settings and the arena API)
+void terrainRenderInit(Renderer::Impl& I);
+void terrainRenderShutdown(Renderer::Impl& I);
+void terrainPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st);    // collect + cull this view's chunks (once)
+void terrainDrawMain(Renderer::Impl& I, FrameCtx& f, RenderStats& st);   // into the bound view
+// terrain chunks into a shadow map; `keep` decides by bounding sphere (camera-relative centre, radius). Leaves
+// voxelShadow and the VoxelVertex vao bound.
 void drawTerrainShadows(Renderer::Impl& I, FrameCtx& f, const mat4& lightVP, RenderStats& st, const std::function<bool(vec3, float)>& keep);
+json terrainRenderStats();
+// render_terrain_tex.cpp: material textures (generated on the GPU or loaded), the noise lattice, their uniforms
+void terrainTexInit(Renderer::Impl& I);
+void terrainTexShutdown(Renderer::Impl& I);
+void terrainBindMaterials(Renderer::Impl& I, Shader& s);
 
 // render_pbr.cpp
 void pbrInit(Renderer::Impl& I);

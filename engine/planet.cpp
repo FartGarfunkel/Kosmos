@@ -7,6 +7,7 @@
 
 #include "physics.h"
 #include "render.h"
+#include "render_terrain.h"
 
 namespace kosmos {
 
@@ -347,6 +348,7 @@ struct PlanetTerrain::Chunk {
   ShapePtr shape;
   BodyId body = NO_BODY;
   i8 maySurface = -1;   // -1 unknown, 0 no (all air or all rock: never generated), 1 yes
+  double shownAt = -1, hiddenAt = -1;   // LOD fades: when it entered / left the draw set (-1: not)
 };
 
 struct PlanetTerrain::Shared {
@@ -354,7 +356,7 @@ struct PlanetTerrain::Shared {
   struct Result {
     u64 key;
     u32 version;
-    MeshData mesh;
+    PackedTerrainMesh mesh;   // packed for the GPU arena on the worker (render_terrain.h)
     ShapePtr shape;
     double ms;
   };
@@ -589,10 +591,13 @@ void PlanetTerrain::request(Chunk& ch, double cost) {
         r.key = key;
         r.version = version;
         vec3 down = gen->flat() ? vec3(0, -1, 0) : vec3(-glm::normalize(origin + dvec3(CHUNK * 0.5 * voxel)));
+        thread_local MeshData mesh;
+        mesh.clear();
         if (gen->fillChunk(*samples, origin, voxel, edits.get())) {
-          meshSamples(*samples, voxel, (MeshStyle)gen->params().style, true, r.mesh, down);
+          meshSamples(*samples, voxel, (MeshStyle)gen->params().style, true, mesh, down);
         }
-        if (level == 0 && r.mesh.solidIndexCount) r.shape = makeMeshShape(r.mesh);
+        if (level == 0 && mesh.solidIndexCount) r.shape = makeMeshShape(mesh);
+        if (terrainGpuEnabled()) packTerrainMesh(mesh, voxel, r.mesh);   // (a dedicated server draws nothing)
         r.ms = (nowSeconds() - t0) * 1000;
         std::lock_guard lk(sh->mu);
         sh->results.push_back(std::move(r));
@@ -602,7 +607,7 @@ void PlanetTerrain::request(Chunk& ch, double cost) {
 }
 
 void PlanetTerrain::freeChunk(Chunk& ch) {
-  if (ch.mesh) renderer().destroyMesh(ch.mesh);
+  if (ch.mesh) terrainGpuFree(ch.mesh);
   if (ch.body != NO_BODY && physics().ready()) physics().remove(ch.body);
   ch.mesh = 0;
   ch.body = NO_BODY;
@@ -615,7 +620,8 @@ void PlanetTerrain::applyResults() {
     std::lock_guard lk(shared_->mu);
     res.swap(shared_->results);
   }
-  double t0 = nowSeconds();
+  // upload budget: shared by every terrain this frame (TerrainGfx::uploadBudgetMs); the rest waits a frame
+  double t0 = nowSeconds(), spent = terrainUploadMs(), budget = terrainGfx().uploadBudgetMs;
   size_t i = 0;
   for (; i < res.size(); i++) {
     auto& r = res[i];
@@ -624,11 +630,11 @@ void PlanetTerrain::applyResults() {
     Chunk& ch = *it->second;
     ch.queued = false;
     if (r.version < ch.built) continue;
-    if (ch.mesh) renderer().destroyMesh(ch.mesh);
-    ch.mesh = r.mesh.empty() ? 0 : renderer().createMesh(r.mesh);
+    if (ch.mesh) terrainGpuFree(ch.mesh);
+    ch.mesh = r.mesh.empty() ? 0 : terrainGpuUpload(r.mesh);
     ch.empty = r.mesh.empty();
-    ch.tris = r.mesh.indices.size() / 3;
-    ch.bytes = r.mesh.verts.size() * sizeof(VoxelVertex) + r.mesh.indices.size() * 4;
+    ch.tris = r.mesh.tris;
+    ch.bytes = r.mesh.verts.size() * sizeof(TerrainVertexP) + r.mesh.indices.size() * 2;
     ch.bmin = r.mesh.bmin;
     ch.bmax = r.mesh.bmax;
     ch.ready = true;
@@ -645,11 +651,12 @@ void PlanetTerrain::applyResults() {
       physics().wakeIn(o - 1.0, o + S + 1.0);
     }
     stats_.lastGenMs = stats_.lastGenMs * 0.95 + r.ms * 0.05;
-    if (nowSeconds() - t0 > 0.006) {   // upload budget: the rest next frame
+    if (spent + (nowSeconds() - t0) * 1000 > budget) {   // (at least one result per terrain per frame)
       i++;
       break;
     }
   }
+  terrainUploadSpend((nowSeconds() - t0) * 1000);
   if (i < res.size()) {
     std::lock_guard lk(shared_->mu);
     shared_->results.insert(shared_->results.begin(), std::make_move_iterator(res.begin() + i), std::make_move_iterator(res.end()));
@@ -774,6 +781,7 @@ void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vect
   }
   std::sort(drawSet_.begin(), drawSet_.end());
   drawSet_.erase(std::unique(drawSet_.begin(), drawSet_.end()), drawSet_.end());
+  updateFades();
   stats_.chunks = (int)chunks_.size();
   stats_.drawn = (int)drawSet_.size();
   stats_.queued = shared_->inFlight.load();
@@ -788,13 +796,73 @@ void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vect
   stats_.edits = (int)edits_->v.size();
 }
 
+// LOD cross-fades. A node entering the draw set fades in while the nodes it replaces (its parent on a split, its
+// children on a merge) fade out over the same time from the same moment, so their dithers are exact complements
+// (lod_fade.glsl): no popping, no holes. Edits rebuild a node in place (same key): no fade. Fading-out nodes are kept
+// alive (not evicted) until they are gone from the screen.
+void PlanetTerrain::updateFades() {
+  double now = nowSeconds(), T = terrainGfx().lodFade;
+  fadeNow_ = now;
+  auto find = [&](u64 k) -> Chunk* {
+    auto it = chunks_.find(k);
+    return it == chunks_.end() ? nullptr : it->second.get();
+  };
+  // entered: fade in (a node still fading out comes back from where it was)
+  for (u64 k : drawSet_) {
+    Chunk* ch = find(k);
+    if (!ch || ch->shownAt >= 0) continue;
+    double back = ch->hiddenAt >= 0 && T > 0 ? std::max(0.0, T - (now - ch->hiddenAt)) : 0.0;   // still visible share * T
+    ch->shownAt = T > 0 ? now - back : now - 1.0;
+    ch->hiddenAt = -1;
+  }
+  // left: fade out (from where its own fade-in had got to)
+  std::vector<u64> gone;
+  std::set_difference(shown_.begin(), shown_.end(), drawSet_.begin(), drawSet_.end(), std::back_inserter(gone));
+  for (u64 k : gone) {
+    Chunk* ch = find(k);
+    if (!ch || ch->shownAt < 0) continue;
+    double in = T > 0 ? std::min(T, now - ch->shownAt) : 0.0;   // how far it had faded in, seconds
+    ch->shownAt = -1;
+    if (T <= 0 || !ch->ready || !ch->mesh) continue;
+    ch->hiddenAt = now - (T - in);
+    fadingOut_.push_back(k);
+  }
+  shown_ = drawSet_;
+  // drop the finished ones; keep the rest from eviction
+  size_t n = 0;
+  for (u64 k : fadingOut_) {
+    Chunk* ch = find(k);
+    if (!ch || ch->hiddenAt < 0 || now - ch->hiddenAt >= T || !ch->ready || !ch->mesh) {
+      if (ch && ch->shownAt < 0) ch->hiddenAt = -1;
+      continue;
+    }
+    ch->lastUsed = frame_;
+    fadingOut_[n++] = k;
+  }
+  fadingOut_.resize(n);
+  std::sort(fadingOut_.begin(), fadingOut_.end());
+  fadingOut_.erase(std::unique(fadingOut_.begin(), fadingOut_.end()), fadingOut_.end());
+}
+
 void PlanetTerrain::collect(std::vector<TerrainDraw>& out) const {
+  double T = terrainGfx().lodFade;
+  auto add = [&](const Chunk& ch, float in, float outF) {
+    double S = c0_ * double(1 << ch.level);
+    out.push_back({ch.mesh, dvec3(ch.c) * S, params_.voxel * float(1 << ch.level), ch.level, ch.bmin, ch.bmax, in, outF});
+  };
   for (u64 k : drawSet_) {
     auto it = chunks_.find(k);
     if (it == chunks_.end() || !it->second->mesh) continue;
     const Chunk& ch = *it->second;
-    double S = c0_ * double(1 << ch.level);
-    out.push_back({ch.mesh, dvec3(ch.c) * S, params_.voxel * float(1 << ch.level), ch.level, ch.bmin, ch.bmax});
+    float in = T > 0 && ch.shownAt >= 0 ? (float)std::clamp((fadeNow_ - ch.shownAt) / T, 0.0, 1.0) : 1.0f;
+    add(ch, in, 0.0f);
+  }
+  for (u64 k : fadingOut_) {
+    auto it = chunks_.find(k);
+    if (it == chunks_.end() || !it->second->mesh || it->second->hiddenAt < 0) continue;
+    const Chunk& ch = *it->second;
+    float o = T > 0 ? (float)std::clamp((fadeNow_ - ch.hiddenAt) / T, 0.0, 1.0) : 1.0f;
+    if (o < 1.0f) add(ch, 1.0f, o);
   }
 }
 
