@@ -1,0 +1,67 @@
+{
+ "name": "Door (press E to open)",
+ "category": "Gameplay",
+ "order": 33,
+ "lift": 1.1,
+ "description": "A door that opens when a player presses E (pad X) at it (Interactable + a script). Set Needs to an item id (key) to make it locked.",
+ "entities": [
+  {
+   "components": {
+    "Interactable": {
+     "action": "interact",
+     "consume": false,
+     "cooldown": 0.30000001192092896,
+     "enabled": true,
+     "hold": 0.0,
+     "needLook": true,
+     "needs": "",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "prompt": "Open",
+     "range": 2.5,
+     "uses": 0
+    },
+    "RigidBody": {
+     "color": [
+      0.4000000059604645,
+      0.2800000011920929,
+      0.1599999964237213
+     ],
+     "density": 600.0,
+     "friction": 0.6000000238418579,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Static",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.6000000238418579,
+      1.100000023841858,
+      0.07999999821186066
+     ]
+    },
+    "Script": {
+     "behaviour": "lua:data/scripts/kit_door.lua",
+     "props": {}
+    }
+   },
+   "enabled": true,
+   "id": 29,
+   "name": "Door",
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ ]
+}

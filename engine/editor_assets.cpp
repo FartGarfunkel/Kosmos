@@ -6,6 +6,7 @@
 // themselves. One thumbnail renders per frame; models that are still loading are retried.
 #include <glad/gl.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <imgui_stdlib.h>
 
 #include <algorithm>
@@ -285,6 +286,15 @@ static Thumb* thumbFor(const std::string& abs) {
   return &t;
 }
 
+u32 assetThumbnail(const std::string& abs, bool& flipY) {
+  flipY = false;
+  if (!(isModel(abs) || isPrefab(abs) || isImage(abs)) || !fileExists(abs)) return 0;
+  Thumb* t = thumbFor(abs);
+  if (t->image && t->image->id) return t->image->id;
+  flipY = t->flipY;
+  return t->tex;
+}
+
 void thumbnailsUpdate() {
   double now = nowSeconds();
   for (size_t tries = 0; tries < g_queue.size() && tries < 8; tries++) {
@@ -460,7 +470,14 @@ void panelAssets() {
 // saving game code and pressing Build (F7) rebuilds the game module, which swaps in while everything keeps running.
 void openDoc(const std::string& path) {
   for (int i = 0; i < (int)E.docs.size(); i++)
-    if (E.docs[i].path == path) { E.activeDoc = i; return; }
+    if (E.docs[i].path == path) {
+      E.activeDoc = i;
+      std::string now;   // changed on disk (an agent, a build): show the new text unless there are edits here
+      if (E.docs[i].text == E.docs[i].saved && readFile(path, now) && now != E.docs[i].saved) E.docs[i].text = E.docs[i].saved = now;
+      E.showCode = true;
+      ImGui::SetWindowFocus("Code");
+      return;
+    }
   EditorState::Doc d;
   d.path = path;
   if (!readFile(path, d.text)) { KERR("cannot open %s", path.c_str()); return; }
@@ -470,6 +487,30 @@ void openDoc(const std::string& path) {
   E.showCode = true;
   ImGui::SetWindowFocus("Code");
 }
+// open at a line (Problems panel): the cursor goes there and the line is selected
+static std::string g_gotoPath;
+static int g_gotoLine = 0, g_gotoFrames = 0;
+void openDocAt(const std::string& path, int line, int col) {
+  openDoc(path);
+  g_gotoPath = line > 0 ? path : "";
+  g_gotoLine = line;
+  g_gotoFrames = 30;   // (it gives up if the text box never becomes active)
+  (void)col;
+}
+static int gotoCallback(ImGuiInputTextCallbackData* d) {
+  if (g_gotoPath.empty() || d->EventFlag != ImGuiInputTextFlags_CallbackAlways) return 0;
+  int line = 1, pos = 0;
+  while (line < g_gotoLine && pos < d->BufTextLen)
+    if (d->Buf[pos++] == '\n') line++;
+  int end = pos;
+  while (end < d->BufTextLen && d->Buf[end] != '\n') end++;
+  d->CursorPos = end;
+  d->SelectionStart = pos;
+  d->SelectionEnd = end;
+  g_gotoPath.clear();
+  return 0;
+}
+
 static void saveDoc(EditorState::Doc& d) {
   if (writeFile(d.path, d.text)) {
     d.saved = d.text;
@@ -531,8 +572,21 @@ void panelCode() {
           ImGui::SameLine();
           ImGui::TextDisabled(isGame ? "game code: build swaps it in live" : isEngine ? "engine code: rebuild, the editor restarts into this session"
                                                                               : "saved files hot-reload");
+          bool jump = !g_gotoPath.empty() && g_gotoPath == d.path;
+          if (jump) {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "  line %d", g_gotoLine);
+          }
           ImGui::PushFont(en.monoFont);
-          ImGui::InputTextMultiline("##text", &d.text, ImGui::GetContentRegionAvail(), ImGuiInputTextFlags_AllowTabInput);
+          if (jump)   // scroll the line into view now; the cursor and selection follow once the box is active
+            ImGui::SetNextWindowScroll(ImVec2(0, std::max(0, g_gotoLine - 6) * ImGui::GetTextLineHeightWithSpacing()));
+          ImGuiID textId = ImGui::GetID("##text");
+          ImGui::InputTextMultiline("##text", &d.text, ImGui::GetContentRegionAvail(), ImGuiInputTextFlags_AllowTabInput | ImGuiInputTextFlags_CallbackAlways,
+                                    gotoCallback);
+          if (jump && !ImGui::IsItemActive()) {
+            ImGui::ActivateItemByID(textId);
+            if (--g_gotoFrames <= 0) g_gotoPath.clear();
+          }
           if (ImGui::IsItemFocused() && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S)) saveDoc(d);
           ImGui::PopFont();
           ImGui::EndTabItem();

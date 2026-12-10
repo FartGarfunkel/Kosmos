@@ -1,0 +1,17 @@
+{
+ "name": "Music zone",
+ "category": "Audio",
+ "order": 51,
+ "description": "Music while the player is inside (radius 0: everywhere). Moods: surface:forest, cave, menu...",
+ "entities": [
+  {
+   "name": "Music",
+   "components": {
+    "MusicZone": {
+     "mood": "surface:meadow",
+     "radius": 0
+    }
+   }
+  }
+ ]
+}

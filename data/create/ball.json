@@ -1,0 +1,29 @@
+{
+ "name": "Physics ball",
+ "category": "Basic",
+ "order": 2,
+ "description": "A bouncy ball.",
+ "lift": 0.6,
+ "entities": [
+  {
+   "name": "Ball",
+   "components": {
+    "RigidBody": {
+     "shape": "Sphere",
+     "size": [
+      0.4,
+      0.4,
+      0.4
+     ],
+     "motion": "Dynamic",
+     "color": [
+      0.2,
+      0.55,
+      0.9
+     ],
+     "restitution": 0.7
+    }
+   }
+  }
+ ]
+}

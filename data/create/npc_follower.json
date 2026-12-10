@@ -1,0 +1,31 @@
+{
+ "name": "NPC (follows the player)",
+ "category": "Characters",
+ "order": 41,
+ "description": "Follows player 1 around (NavAgent Follow; leave Target entity empty for the player).",
+ "entities": [
+  {
+   "name": "Follower",
+   "scale": [
+    0.01,
+    0.01,
+    0.01
+   ],
+   "components": {
+    "MeshRenderer": {
+     "model": "data/samples/Fox/Fox.gltf"
+    },
+    "Animator": {
+     "clip": "Walk",
+     "loop": true,
+     "playing": true
+    },
+    "NavAgent": {
+     "mode": "Follow",
+     "speed": 3,
+     "arrivalDistance": 2.5
+    }
+   }
+  }
+ ]
+}

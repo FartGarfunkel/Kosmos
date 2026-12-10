@@ -1,6 +1,7 @@
 // scene.cpp: reflection helpers, the built-in components, behaviours and the Scene. See scene.h.
 #include "scene.h"
 
+#include "crash.h"
 #include "graphics.h"
 
 #include <algorithm>
@@ -28,6 +29,24 @@ Field enumField(Field f, std::vector<std::string> names) {
 Field inGroup(Field f, const char* g) {
   f.group = g;
   return f;
+}
+Field assetField(Field f, const char* kinds) {
+  f.hint = std::string("asset:") + kinds;
+  return f;
+}
+Field entityField(Field f) {
+  f.hint = "entity";
+  return f;
+}
+PropSpec propSpec(const std::string& name, json def, const std::string& tip, float mn, float mx, const std::string& type) {
+  PropSpec p;
+  p.name = name;
+  p.def = std::move(def);
+  p.tip = tip;
+  p.min = mn;
+  p.max = mx;
+  p.type = type;
+  return p;
 }
 
 json fieldGet(void* c, const Field& f) {
@@ -102,6 +121,7 @@ static std::vector<Behaviour>& behList() {
   return v;
 }
 void registerBehaviour(Behaviour b) {
+  b = crash::guardBehaviour(std::move(b));   // a throw switches it off for that entity instead of ending the editor
   b.module = currentModule();
   auto& v = behList();
   v.erase(std::remove_if(v.begin(), v.end(), [&](auto& x) { return x.name == b.name; }), v.end());
@@ -287,7 +307,7 @@ void registerBuiltinComponents() {
     registerComponentType(t);
   }
   {
-    ComponentType t{"Script", "Game", "Runs a game-module behaviour.", {}, [] { return std::make_unique<Script>(); }};
+    ComponentType t{"Script", "Game", "Runs a behaviour: built into the engine, from the game code, or a Luau script.", {}, [] { return std::make_unique<Script>(); }};
     t.fields = {KFIELD(Script, behaviour, FieldType::String)};
     registerComponentType(t);
   }

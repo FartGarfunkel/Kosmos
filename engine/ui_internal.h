@@ -180,6 +180,8 @@ void setTextScale(float k);             // accessibility: every document's base 
 // ui_options.cpp: press-to-bind. While it listens it gets the raw input first (ui_input.cpp) and everything is held
 // back from the menus and the game.
 bool bindCaptureActive();
+void bindCaptureStart(int player, const std::string& action, bool pad);   // the editor's Input panel listens the same way
+std::string bindCaptureAction(bool* pad = nullptr);                       // the action listening now ("": none)
 void bindCaptureFrame(const bool* key, const bool* keyPrev, const bool* mouse, const bool* mousePrev, const Input& in);
 void optionsFrame();                    // per frame: wizard / calibration / capture timers, refreshed rows
 bool optionsBack(int player);           // Back on the options screen while something listens: cancels it (true)

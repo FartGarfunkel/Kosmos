@@ -1,0 +1,30 @@
+{
+ "name": "Player tools (dig and build)",
+ "category": "Gameplay",
+ "order": 34,
+ "description": "Lets player 1 dig, add, flatten, smooth and paint the land and build voxel grids while playing (TerrainTool + BuildTool). 1/2 or LB/RB switch.",
+ "entities": [
+  {
+   "id": 1,
+   "name": "Player Tools",
+   "components": {
+    "Script": {
+     "behaviour": "TerrainTool",
+     "props": {}
+    }
+   }
+  },
+  {
+   "id": 2,
+   "parent": 1,
+   "name": "Build Tool",
+   "components": {
+    "Script": {
+     "behaviour": "BuildTool",
+     "props": {}
+    }
+   }
+  }
+ ],
+ "place": "origin"
+}

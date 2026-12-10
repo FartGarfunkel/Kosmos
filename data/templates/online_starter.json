@@ -1,0 +1,140 @@
+{
+ "name": "Online multiplayer starter",
+ "order": 50,
+ "base": "flat",
+ "seed": 11,
+ "description": "A flat world ready for multiplayer: four spawn points, dig-and-build tools and things to collect. Host from the Network panel; friends join by address, or on the same network from the list.",
+ "items": [
+  {
+   "item": "spawn_point",
+   "at": [
+    -6,
+    0,
+    -6
+   ],
+   "name": "Spawn 1"
+  },
+  {
+   "item": "spawn_point",
+   "at": [
+    6,
+    0,
+    -6
+   ],
+   "name": "Spawn 2"
+  },
+  {
+   "item": "spawn_point",
+   "at": [
+    -6,
+    0,
+    6
+   ],
+   "name": "Spawn 3"
+  },
+  {
+   "item": "spawn_point",
+   "at": [
+    6,
+    0,
+    6
+   ],
+   "name": "Spawn 4"
+  },
+  {
+   "item": "player_tools"
+  },
+  {
+   "item": "cube",
+   "at": [
+    3,
+    0,
+    0
+   ]
+  },
+  {
+   "item": "ball",
+   "at": [
+    -3,
+    0,
+    0
+   ]
+  },
+  {
+   "item": "kit_chest",
+   "at": [
+    0,
+    0,
+    10
+   ]
+  },
+  {
+   "item": "kit_pickup_coin",
+   "at": [
+    0,
+    0,
+    -8
+   ]
+  },
+  {
+   "item": "kit_pickup_coin",
+   "at": [
+    4,
+    0,
+    -8
+   ]
+  }
+ ],
+ "checklist": [
+  {
+   "text": "Press Play (F5) to try it alone first.",
+   "done": "playing"
+  },
+  {
+   "text": "Open the Network panel (View > Online) and press Host. (A test on one machine: Run in window, F6, then join 127.0.0.1 from it.)"
+  },
+  {
+   "text": "Ask a friend to join your address, or on the same network pick your game in the LAN list."
+  },
+  {
+   "text": "Dig and build together: edits are sent to everyone.",
+   "done": "dug"
+  },
+  {
+   "text": "Save the scene (Ctrl+S).",
+   "done": "saved"
+  },
+  {
+   "text": "Read Help > Manual > Making each game type: Online.",
+   "done": "help"
+  }
+ ],
+ "key": "online_starter",
+ "project": {
+  "startCamera": {
+   "from": [
+    -12,
+    10,
+    -14
+   ],
+   "at": [
+    0,
+    0
+   ]
+  },
+  "kits": {
+   "player": {
+    "Health": {
+     "max": 100,
+     "current": 100,
+     "respawnTime": 3
+    },
+    "Inventory": {
+     "size": 16,
+     "autoPickup": true,
+     "title": "Backpack"
+    }
+   }
+  }
+ }
+}

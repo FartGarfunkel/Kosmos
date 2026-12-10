@@ -1,6 +1,7 @@
 // editor_panels.cpp: Hierarchy (multi-select with Ctrl/Shift, inline rename, filter, drag to reparent), Inspector
-// (one entity, or the fields several entities share: an edit applies to all of them, mixed values are marked; the
-// MeshRenderer's material overrides), Tools, Universe, Console, Stats, Render.
+// (one entity, or the fields several entities share: an edit applies to all of them, mixed values are marked; a
+// filter box; reset to default; behaviour settings as widgets (editor_fields.cpp); the MeshRenderer's material
+// overrides), Tools, Universe, Console, Stats, Render.
 #include <SDL.h>
 #include <imgui.h>
 #include <imgui_stdlib.h>
@@ -11,57 +12,6 @@
 #include "graphics.h"
 
 namespace kosmos {
-
-// ---- reflected fields -----------------------------------------------------------------------------------------------
-static bool editField(Component* c, const Field& f) {
-  void* p = f.ptr(c);
-  const char* n = f.name.c_str();
-  bool ch = false;
-  float spd = f.max > f.min ? (f.max - f.min) / 400.0f : 0.05f;
-  switch (f.type) {
-    case FieldType::Bool: ch = ImGui::Checkbox(n, (bool*)p); break;
-    case FieldType::Int: ch = f.max > f.min ? ImGui::SliderInt(n, (int*)p, (int)f.min, (int)f.max) : ImGui::DragInt(n, (int*)p); break;
-    case FieldType::Float: ch = f.max > f.min ? ImGui::SliderFloat(n, (float*)p, f.min, f.max) : ImGui::DragFloat(n, (float*)p, spd); break;
-    case FieldType::Double: {
-      double mn = f.min, mx = f.max;
-      ch = f.max > f.min ? ImGui::SliderScalar(n, ImGuiDataType_Double, p, &mn, &mx, "%.4g", ImGuiSliderFlags_Logarithmic)
-                         : ImGui::DragScalar(n, ImGuiDataType_Double, p, std::max(0.001, std::abs(*(double*)p) * 0.002), nullptr, nullptr, "%.6g");
-      break;
-    }
-    case FieldType::Angle: {
-      float deg = (float)glm::degrees(*(double*)p);
-      ch = ImGui::SliderFloat(n, &deg, f.min, f.max, "%.2f deg");
-      if (ch) *(double*)p = glm::radians((double)deg);
-      break;
-    }
-    case FieldType::U64: {
-      std::string s = std::to_string(*(u64*)p);
-      if (ImGui::InputText(n, &s, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CharsDecimal)) {
-        try { *(u64*)p = std::stoull(s); ch = true; } catch (...) {}
-      }
-      ImGui::SameLine();
-      if (ImGui::SmallButton((std::string("dice##") + n).c_str())) { *(u64*)p = Rng((u64)(nowSeconds() * 1e6)).next() % 1000000000ULL; ch = true; }
-      break;
-    }
-    case FieldType::Vec3: ch = ImGui::DragFloat3(n, (float*)p, spd); break;
-    case FieldType::Color: ch = ImGui::ColorEdit3(n, (float*)p, ImGuiColorEditFlags_Float); break;
-    case FieldType::DVec3: ch = ImGui::DragScalarN(n, ImGuiDataType_Double, p, 3, 0.05f); break;
-    case FieldType::String: ch = ImGui::InputText(n, (std::string*)p, ImGuiInputTextFlags_EnterReturnsTrue); break;
-    case FieldType::Enum: {
-      u8& v = *(u8*)p;
-      const char* cur = v < f.enumNames.size() ? f.enumNames[v].c_str() : "?";
-      if (ImGui::BeginCombo(n, cur)) {
-        for (size_t i = 0; i < f.enumNames.size(); i++)
-          if (ImGui::Selectable(f.enumNames[i].c_str(), v == i)) { v = (u8)i; ch = true; }
-        ImGui::EndCombo();
-      }
-      break;
-    }
-  }
-  if (ImGui::IsItemActivated()) editorPushUndo(f.name.c_str());
-  if (!f.tip.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", f.tip.c_str());
-  return ch;
-}
 
 static void mixedMark() {   // a small dot left of the last item: the selected entities disagree on this value
   ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
@@ -131,6 +81,10 @@ static void entityContextMenu(Entity* e) {
   if (ImGui::MenuItem("New child entity")) {
     editorPushUndo("create");
     selectOnly(sc.create("Entity", id)->id);
+  }
+  if (ImGui::BeginMenu("Create child")) {
+    createMenuItems(nullptr, 0, id);
+    ImGui::EndMenu();
   }
   ImGui::Separator();
   if (ImGui::MenuItem("Copy", "Ctrl+C")) clipboardCopy(false);
@@ -217,14 +171,11 @@ void panelHierarchy() {
       startRename(E.selected);
     }
     ImGui::SameLine();
-    if (ImGui::Button("+ Crate")) {
-      editorPushUndo("crate");
-      u32 planet = engine().focusPlanet();
-      Entity* e = sc.create("Crate", planet);
-      WorldXf xf = sc.world(planet);
-      e->pos = xf.toLocal(engine().editorCam.pos + engine().editorCam.forward() * 4.0);
-      sc.add<RigidBody>(e);
-      selectOnly(e->id);
+    if (ImGui::Button("+ Create")) ImGui::OpenPopup("hcreate");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Add a ready-made object where the camera looks (also the Create menu, or right-click the view)");
+    if (ImGui::BeginPopup("hcreate")) {
+      createMenuItems(nullptr, 0, 0);
+      ImGui::EndPopup();
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(-1);
@@ -252,6 +203,16 @@ void panelHierarchy() {
       for (u32 r : sc.roots()) hierarchyNode(r);
     ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, std::max(40.0f, ImGui::GetContentRegionAvail().y)));
     if (ImGui::IsItemClicked() && !ImGui::GetIO().KeyCtrl) selectOnly(0);   // empty space: clear the selection
+    if (ImGui::BeginPopupContextItem("hempty")) {   // right-click on empty space: add something
+      createMenuItems(nullptr, 0, 0);
+      ImGui::Separator();
+      if (ImGui::MenuItem("Empty entity")) {
+        editorPushUndo("create");
+        selectOnly(sc.create("Entity")->id);
+      }
+      if (ImGui::MenuItem("Paste", "Ctrl+V")) clipboardPaste("");
+      ImGui::EndPopup();
+    }
     if (ImGui::BeginDragDropTarget()) {
       if (auto* pl = ImGui::AcceptDragDropPayload("ENTS")) {
         editorPushUndo("reparent");
@@ -327,36 +288,66 @@ static void materialReadout(MeshRenderer* mr) {   // what the model's materials 
   ImGui::TreePop();
 }
 
+static std::string g_iFilter;   // the Inspector's search box
+static bool fieldMatches(const ComponentType* t, const Field& f) {
+  if (g_iFilter.empty()) return true;
+  return fuzzyScore(g_iFilter, f.name) >= 0 || fuzzyScore(g_iFilter, t->name) >= 0 || (!f.tip.empty() && fuzzyScore(g_iFilter, f.tip) >= 0) ||
+         (!f.group.empty() && fuzzyScore(g_iFilter, f.group) >= 0);
+}
+
 static void componentSection(Entity* e, Component* c, bool multi, Component*& removeMe) {
   Scene& sc = engine().scene;
   const ComponentType* t = componentType(c->typeName());
+  if (t && !g_iFilter.empty() && fuzzyScore(g_iFilter, t->name) < 0 && !dynamic_cast<Script*>(c) &&
+      std::none_of(t->fields.begin(), t->fields.end(), [&](const Field& f) { return fieldMatches(t, f); }))
+    return;   // nothing here matches the filter
   ImGui::PushID(c);
+  if (!g_iFilter.empty()) ImGui::SetNextItemOpen(true, ImGuiCond_Always);
   bool open = ImGui::CollapsingHeader(c->typeName(), ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
+  if (t && !t->help.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s (%s)\n%s", t->name.c_str(), t->category.c_str(), t->help.c_str());
+  ImGui::SameLine(ImGui::GetContentRegionAvail().x - 34);
+  if (ImGui::SmallButton("?")) helpOpen(std::string("ref:") + c->typeName());
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Help: every setting of %s", c->typeName());
   ImGui::SameLine(ImGui::GetContentRegionAvail().x - 10);
   if (ImGui::SmallButton("x")) removeMe = c;
   if (ImGui::IsItemHovered()) ImGui::SetTooltip(multi ? "remove from every selected entity" : "remove");
   if (open && t) {
-    if (!t->help.empty()) ImGui::TextDisabled("%s", t->help.c_str());
+    if (!t->help.empty() && g_iFilter.empty()) ImGui::TextDisabled("%s", t->help.c_str());
+    const json& defs = fieldDefaults(t->name);
     std::string group;
     bool groupOpen = true;
     for (auto& f : t->fields) {
+      if (dynamic_cast<Script*>(c) && f.name == "behaviour") continue;   // (the Script section's own picker)
+      if (!fieldMatches(t, f)) continue;
       if (f.group != group) {
         if (!group.empty() && groupOpen) ImGui::TreePop();
         group = f.group;
+        if (!g_iFilter.empty() && !group.empty()) ImGui::SetNextItemOpen(true, ImGuiCond_Always);
         groupOpen = group.empty() || ImGui::TreeNodeEx(group.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
       }
       if (!groupOpen) continue;
-      json before = multi ? fieldGet(c, f) : json();
+      json before = fieldGet(c, f);
       bool mixed = false;
       if (multi)
         for (u32 id : E.selection)
           if (Entity* o = sc.get(id); o && o != e)
             if (Component* oc = o->get(c->typeName()); oc && fieldGet(oc, f) != before) mixed = true;
+      ImGui::PushID(f.name.c_str());
       if (editField(c, f)) {
         c->onEdited(sc, f);
         if (multi) applyToOthers(c->typeName(), f, before, fieldGet(c, f));
       }
       if (mixed) mixedMark();
+      if (auto d = defs.find(f.name); d != defs.end() && !d->is_null() && fieldGet(c, f) != *d &&
+          resetButton("reset", ("Back to the default: " + (d->is_number_float() ? strf("%.4g", d->get<double>()) : d->dump())).c_str())) {
+        editorPushUndo(("reset " + f.name).c_str());
+        json old = fieldGet(c, f);
+        if (fieldSet(c, f, *d)) {
+          c->onEdited(sc, f);
+          if (multi) applyToOthers(c->typeName(), f, old, *d);
+        }
+      }
+      ImGui::PopID();
     }
     if (!group.empty() && groupOpen) ImGui::TreePop();
     // live readouts
@@ -383,12 +374,7 @@ static void componentSection(Entity* e, Component* c, bool multi, Component*& re
       ImGui::SameLine();
       if (ImGui::Button("Test cube 8^3")) { editorPushUndo("cube"); g->grid.fillBox({0, 0, 0}, {7, 7, 7}, (u8)std::max(1, materials().find("concrete"))); }
     }
-    if (Script* s = dynamic_cast<Script*>(c)) {
-      const Behaviour* b = findBehaviour(s->behaviour);
-      ImGui::TextDisabled("%s", b ? b->help.c_str() : "(no such behaviour in the game module)");
-      std::string pj = s->props.dump(1);
-      ImGui::InputTextMultiline("props", &pj, ImVec2(-1, 90), ImGuiInputTextFlags_ReadOnly);
-    }
+    if (Script* s = dynamic_cast<Script*>(c)) scriptSection(e, s, multi, g_iFilter);
     if (MeshRenderer* mr = dynamic_cast<MeshRenderer*>(c)) materialReadout(mr);
   }
   ImGui::PopID();
@@ -425,7 +411,10 @@ void panelInspector() {
       ImGui::SameLine();
       ImGui::TextDisabled("#%u", e->id);
     }
-    if (ImGui::CollapsingHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen)) transformSection(e, multi);
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputTextWithHint("##ifilter", "search settings (name, component, description)", &g_iFilter);
+    if (g_iFilter.empty() || fuzzyScore(g_iFilter, "transform position rotation scale") >= 0)
+      if (ImGui::CollapsingHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen)) transformSection(e, multi);
     Component* removeMe = nullptr;
     for (auto& c : e->comps) {
       if (multi) {   // only what every selected entity has
@@ -476,18 +465,7 @@ void panelTools() {
                         "Ctrl+P command palette, RMB+WASD fly");
     ImGui::Separator();
     if (E.tool == Tool::Terrain) {
-      const char* kinds[] = {"Dig", "Add", "Flatten", "Paint"};
-      ImGui::Combo("Brush", &E.brushKind, kinds, 4);
-      const char* shapes[] = {"Sphere", "Cube", "Cylinder"};
-      ImGui::Combo("Shape", &E.brushShape, shapes, 3);
-      ImGui::SliderFloat("Radius", &E.brushRadius, 0.25f, 40.0f, "%.2f m", ImGuiSliderFlags_Logarithmic);
-      ImGui::SliderFloat("Strength", &E.brushStrength, 0.05f, 1.0f);
-      if (ImGui::BeginCombo("Material", materials()[E.brushMaterial].name.c_str())) {
-        for (int i = 1; i < materials().count(); i++)
-          if (ImGui::Selectable(materials()[i].name.c_str(), E.brushMaterial == i)) E.brushMaterial = i;
-        ImGui::EndCombo();
-      }
-      ImGui::TextWrapped("Left mouse in the viewport: apply. Hold to keep digging. Flatten levels to where the stroke started.");
+      terrainBrushPanel();
     } else if (E.tool == Tool::Build) {
       ImGui::Combo("Voxel size", &E.gridVoxelIdx, kGridNames, 6);
       const char* styles[] = {"Cubes", "Smooth"};

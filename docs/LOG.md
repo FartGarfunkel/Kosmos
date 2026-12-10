@@ -21,6 +21,52 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-09 (night, 15): one physical environment
+- Owner: physics must apply to water, flags, cloth, hair and everything, with real weather and wind.
+- Already covered or in progress: ocean waves and floating (water agent), cloth/flags/ropes (soft-body work),
+  foliage sway, particles in wind, rain/snow.
+- Missing:
+  - one shared wind (foliage, particles and weather each had their own);
+  - hair/fur physics;
+  - a weather simulation;
+  - snow accumulation;
+  - flowing and pourable water.
+- `engine/environment.h` (`env::windAt`, `windMeanAt`, `temperatureAt`, `humidityAt`, `weatherAt`, `addWindSource`) is
+  on main. Its first version uses the Weather zones and the scatter wind.
+- The "envsim" agent is building the real system behind it:
+  - wind field with terrain shelter and a GPU wind texture;
+  - deterministic weather simulation with seasons from orbits;
+  - snow, wetness and ice;
+  - SpringBones for hair, tails and capes (port of Godot's spring_bone_simulator_3d);
+  - currents and a shallow-water sandbox fluid.
+- Five running agents (vdamage, water, flight, audio2, life) were told to use `env::` for cloth wind, wave spectra,
+  aerodynamics and downwash, ambience and plant sway.
+
+## 2026-12-09 (night, 14): soft bodies and vehicle damage requested
+- Owner: driving games (Arctic Drive, The Long Drive, Drive Beyond Horizons) need soft-body damage BeamNG-style
+  (where you hit is what deforms), repair, and swapping parts. Engine support first; games later.
+- A "vdamage" agent started, working in new files beside the flight agent's physics/vehicle files:
+  - a soft-body core (Jolt SoftBody);
+  - mesh-dent damage (default) and node-beam damage with plastic and breaking beams;
+  - vehicle parts with condition, effects and fluids;
+  - detach, carry, bolt on, repair, and swap variants;
+  - saving and network replication; a Vehicle panel.
+- MagicaVoxel: free to use for any project (its site). Use it as a tool; Kosmos imports and exports `.vox`.
+  The lamp posts the owner saw are the CC0 Lantern glTF sample and the road generator's poles, not MagicaVoxel.
+
+## 2026-12-09 (night, 13): editor ease of use merged; three new agents
+- Merged editor ease of use (§9w) with no conflicts. Checked after the merge:
+  - 33/33 shaders compiled; no problems listed;
+  - the UI regression test passes.
+- A UI test run "failed" because its instance took port 7901 (my previous instance still held 7900), so kctl drove
+  the wrong instance, and the failed run's instance was left running. Test runs now set KOSMOS_STRICT_PORT and stop
+  if their port is taken. Leftover instances were stopped.
+- Started:
+  - procedural flora and fauna ("life");
+  - flight, ships and seamless frames ("flight");
+  - water: FFT ocean, water surfaces, underwater, and the horizon haze seam ("water").
+- Still running: persistence and streaming.
+
 ## 2026-12-09 (night, 12): feel and terrain rendering v3 merged; /tmp incident
 - Merged feel (§9u) and terrain rendering v3 (§9v).
 - Checked after merging:

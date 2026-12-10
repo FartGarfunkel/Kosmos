@@ -1,0 +1,16 @@
+<rml>
+<head>
+  <title>Sign</title>
+  <link type="text/rcss" href="../../ui/theme.rcss"/>
+  <style>
+    body { background-color: #1a2430; color: #f2f6fa; border-radius: 10dp; padding: 16dp; }
+    h1 { font-size: 30dp; color: #ffd27a; margin-bottom: 6dp; }
+    p { font-size: 20dp; }
+  </style>
+</head>
+<!-- A sign in the world, made by Create > UI. Edit and save: it reloads. -->
+<body>
+  <h1>Welcome</h1>
+  <p>Edit data/create/ui/sign.rml to change this sign.</p>
+</body>
+</rml>
