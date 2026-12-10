@@ -364,7 +364,7 @@ AnimGraphRef animGraphAsset(const std::string& path) {
   if (path.empty()) return nullptr;
   auto& c = graphCache();
   auto it = c.find(path);
-  if (it != c.end()) return it->second;
+  if (it != c.end() && it->second) return it->second;
   auto g = std::make_shared<AnimGraphDef>();
   g->path = path;
   if (!loadGraphFile(*g)) {
@@ -379,7 +379,6 @@ bool animGraphSave(AnimGraphDef& g) {
   std::string file = absPath(g.path);
   if (!writeFile(file, animGraphToJson(g).dump(2) + "\n")) return false;
   g.mtime = fileMTime(file);
-  graphCache()[g.path];   // (it is already there when it came from the cache)
   return true;
 }
 void animGraphEdited(AnimGraphDef& g) { g.version = ++g_graphVersion; }
@@ -389,6 +388,7 @@ static void hotReloadGraphs() {
   if (now - last < 0.5) return;
   last = now;
   for (auto& [p, g] : graphCache()) {
+    if (!g) continue;
     i64 mt = fileMTime(absPath(p));
     if (mt && mt != g->mtime) {
       if (loadGraphFile(*g)) KLOG("anim graph %s reloaded", p.c_str());

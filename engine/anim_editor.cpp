@@ -45,6 +45,16 @@ static json stateJson(Entity* e) {
     const LayerRt& L = in->layers[l];
     auto name = [&](int s) { return s >= 0 && s < (int)G.layers[l].states.size() ? G.layers[l].states[s].name : std::string(); };
     json lj{{"layer", G.layers[l].name}, {"state", name(L.cur.state)}, {"time", L.cur.u}, {"cycleSeconds", L.cur.dur}};
+    if (L.cur.state >= 0 && l < in->bg.layers.size() && L.cur.state < (int)in->bg.layers[l].states.size()) {   // blend weights
+      const BoundState& bs = in->bg.layers[l].states[L.cur.state];
+      std::vector<float> w;
+      animComputeWeights(*in, bs, w);
+      json wj = json::object();
+      const Model* m = animModel(*e);
+      for (size_t i = 0; i < w.size(); i++)
+        if (w[i] > 1e-4f && bs.pts[i].clip >= 0 && m) wj[m->clips[bs.pts[i].clip].name] = std::round(w[i] * 1000) / 1000;
+      lj["weights"] = wj;
+    }
     if (L.fading) lj["from"] = L.frozen ? std::string("(interrupted blend)") : name(L.prev.state), lj["fade"] = L.fade;
     ls.push_back(lj);
   }
