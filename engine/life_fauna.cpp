@@ -110,9 +110,10 @@ static bool inWater(Scene& sc, const Frame& f, dvec3 local, double minDepth, Wat
 }
 
 // ---- the creature -------------------------------------------------------------------------------------------------------
-Creature::~Creature() { creatures().erase(this); }
+static void forgetCreature(Creature* c);   // (below: also out of its herd)
+Creature::~Creature() { forgetCreature(this); }
 void Creature::onRemove(Scene&) {
-  creatures().erase(this);
+  forgetCreature(this);
   rt.reset();
 }
 
@@ -395,11 +396,18 @@ void stopAll(ai::NodeCtx& n) {
   if (Creature* c = n.self.get<Creature>(); c && c->rt && c->plan == BodyPlan::Swimmer) c->rt->goal = n.self.pos, c->rt->goalSpeed = 0.2f;
 }
 
-// herds: members by herd id (rebuilt each frame by the fauna hook)
-std::unordered_map<u64, std::vector<Creature*>>& herds() {
+}  // namespace
+// herds: members by herd id (rebuilt each frame by the fauna hook; a creature that goes leaves at once, so brains that
+// tick before the hook never see a dangling member)
+static std::unordered_map<u64, std::vector<Creature*>>& herds() {
   static std::unordered_map<u64, std::vector<Creature*>> h;
   return h;
 }
+static void forgetCreature(Creature* c) {
+  creatures().erase(c);
+  for (auto& [k, v] : herds()) std::erase(v, c);
+}
+namespace {
 Creature* herdLeader(Scene& sc, Creature& self) {
   auto it = herds().find(self.herd);
   if (it == herds().end()) return nullptr;
@@ -899,6 +907,8 @@ struct FaunaRt {
   };
   std::unordered_map<u64, Slot> cells;    // cells decided (with or without creatures out)
   double next = 0;
+  bool adopted = false;                   // leftovers from a loaded save were cleared
+  int wasPlaying = -1;                    // play started or stopped: the cells start over
   std::string climateKey;
   Climate climate;
 };
@@ -934,6 +944,7 @@ void Fauna::step(Scene& sc) {
   if (!rt) rt = std::make_shared<FaunaRt>();
   FaunaRt& R = *rt;
   Engine& en = engine();
+  if (R.wasPlaying != (int)sc.playing) R.cells.clear(), R.adopted = false, R.wasPlaying = (int)sc.playing;
   bool client = net::role() == NetRole::Client;
   bool active = enabled && ter && ter->rt && !client && (sc.playing || inEditor);
   if (!active) {
@@ -944,6 +955,14 @@ void Fauna::step(Scene& sc) {
   if (now < R.next) return;
   R.next = now + 0.5;
   double t0 = nowSeconds();
+  if (!R.adopted) {   // creatures a save kept from earlier cells: they come back from their cells (only killed and tamed are state)
+    R.adopted = true;
+    std::vector<u32> old;
+    for (auto& [id, ep] : sc.entities())
+      if (Creature* cr = ep->get<Creature>(); cr && cr->spawnKey && !cr->tamed && ep->parent == te->id) old.push_back(id);
+    for (u32 id : old) sc.destroy(id);
+    if (!old.empty()) KLOG("life: %zu creatures from earlier cells cleared (they respawn from their cells)", old.size());
+  }
   // the world's roster (by its climate) and its cells
   Climate c = lifeClimateOf(sc, te->id);
   u64 rk = hashCombine(c.seed, seed * 31 + (u64)species);
