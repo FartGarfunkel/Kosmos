@@ -154,7 +154,7 @@ class KCondition : public BT::ConditionNode {
 class KDelay : public BT::DecoratorNode {
  public:
   KDelay(const std::string& n, const BT::NodeConfig& c) : BT::DecoratorNode(n, c) {}
-  static BT::PortsList providedPorts() { return {BT::InputPort<std::string>("delay_msec")}; }
+  static BT::PortsList providedPorts() { return {BT::InputPort<BT::AnyTypeAllowed>("delay_msec")}; }
   void halt() override {
     started_ = false;
     BT::DecoratorNode::halt();
@@ -173,7 +173,7 @@ class KDelay : public BT::DecoratorNode {
 class KTimeout : public BT::DecoratorNode {
  public:
   KTimeout(const std::string& n, const BT::NodeConfig& c) : BT::DecoratorNode(n, c) {}
-  static BT::PortsList providedPorts() { return {BT::InputPort<std::string>("msec")}; }
+  static BT::PortsList providedPorts() { return {BT::InputPort<BT::AnyTypeAllowed>("msec")}; }
   void halt() override {
     started_ = false;
     BT::DecoratorNode::halt();
@@ -208,7 +208,7 @@ void addToFactory(const std::shared_ptr<NodeEntry>& e) {
   BT::TreeNodeManifest m;
   m.type = e->condition ? BT::NodeType::CONDITION : BT::NodeType::ACTION;
   m.registration_ID = e->name;
-  for (auto& p : e->ports) m.ports.insert(BT::InputPort<std::string>(p));
+  for (auto& p : e->ports) m.ports.insert(BT::InputPort<BT::AnyTypeAllowed>(p));   // (untyped: any blackboard value)
   auto& f = factory();
   f.unregisterBuilder(e->name);
   if (e->condition) f.registerBuilder(m, [e](const std::string& n, const BT::NodeConfig& c) { return std::make_unique<KCondition>(n, c, e); });
@@ -274,17 +274,32 @@ void face(ai::NodeCtx& c, dvec3 w) {
   c.self.rot = glm::quatLookAt(fl, ul);
 }
 
+// navigation orders remember the node that gave them: a branch being halted after another one started (BT.CPP halts
+// the old branch after ticking the new one) must not cancel the new branch's order
+std::unordered_map<u32, const void*>& navOwner() { static std::unordered_map<u32, const void*> m; return m; }
+void own(ai::NodeCtx& c) { navOwner()[c.self.id] = c.impl; }
+bool mode(ai::NodeCtx& c, NavMode m) {
+  NavAgent* na = c.self.get<NavAgent>();
+  return na && na->mode == m;
+}
+
 void builtins() {
   using ai::Status;
-  auto stopNav = [](ai::NodeCtx& c) { navStop(c.self.id); };
+  auto stopNav = [](ai::NodeCtx& c) {
+    auto it = navOwner().find(c.self.id);
+    if (it == navOwner().end() || it->second != c.impl) return;   // someone else's order now
+    navOwner().erase(it);
+    navStop(c.self.id);
+  };
   ai::registerAction("MoveTo", [](ai::NodeCtx& c) {
     Tgt t = target(c, "target");
     if (!t.ok) return Status::Failure;
     double arrive = c.portNum("distance", 0.8);
     dvec3 goal = t.ent ? feetOf(c.sc, t.ent) : t.w;
     if (c.first) g_unreachable.erase(c.self.id);
-    if (c.first || g_clock > c.state().value("re", 0.0)) {
+    if (c.first || g_clock > c.state().value("re", 0.0) || !mode(c, NavMode::MoveTo)) {
       c.state()["re"] = g_clock + 0.5;
+      own(c);
       navSetTarget(c.self.id, toNav(c.sc, c.self.id, goal));
       if (NavAgent* na = c.self.get<NavAgent>()) na->arrivalDistance = (float)std::max(0.3, arrive * 0.8);
     }
@@ -295,18 +310,23 @@ void builtins() {
     Tgt t = target(c, "target");
     if (!t.ok || !t.ent) return Status::Failure;
     double d = c.portNum("distance", 1.5);
-    if (c.first || (u32)c.state().value("who", 0u) != t.ent) {
+    if (c.first || (u32)c.state().value("who", 0u) != t.ent || !mode(c, NavMode::Follow)) {
       c.state()["who"] = t.ent;
+      own(c);
       navFollow(c.self.id, t.ent, (float)d);
     }
     return distTo(c, t) <= d + 0.2 ? Status::Success : Status::Running;
   }, {"target", "distance"}, stopNav);
   ai::registerAction("Wander", [](ai::NodeCtx& c) {
-    if (c.first) navWander(c.self.id, (float)c.portNum("radius", 10));
+    if (c.first || !mode(c, NavMode::Wander)) {
+      own(c);
+      navWander(c.self.id, (float)c.portNum("radius", 10));
+    }
     return Status::Running;
   }, {"radius"}, stopNav);
   ai::registerAction("Patrol", [](ai::NodeCtx& c) {
-    if (c.first) {
+    if (c.first || (!mode(c, NavMode::Patrol) && !mode(c, NavMode::Wander))) {
+      own(c);
       std::string pts = c.port("points", "");
       NavAgent* na = c.self.get<NavAgent>();
       if (pts.empty() && na) pts = na->patrol;
@@ -329,8 +349,9 @@ void builtins() {
     double want = c.portNum("distance", 15);
     dvec3 me = feetOf(c.sc, c.self.id);
     if (glm::distance(me, t.w) >= want) return Status::Success;
-    if (c.first || g_clock > c.state().value("re", 0.0)) {
+    if (c.first || g_clock > c.state().value("re", 0.0) || !mode(c, NavMode::MoveTo)) {
       c.state()["re"] = g_clock + 1.0;
+      own(c);
       dvec3 up = upAt(c.sc, me), away = me - t.w;
       away -= up * glm::dot(away, up);
       away = glm::length(away) > 1e-4 ? glm::normalize(away) : dvec3(1, 0, 0);
@@ -659,6 +680,7 @@ void brainsFrame(Scene& sc, double dt) {
       }
     g_unreachable.clear();
     g_lastAttack.clear();
+    navOwner().clear();
     return;
   }
   if (dt <= 0) return;

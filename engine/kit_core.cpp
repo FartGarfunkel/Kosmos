@@ -671,6 +671,53 @@ void registerKits() {
                 {"entities", {{"Health", hp}, {"Inventory", inv}, {"Brain", br}, {"Perception", per}, {"WaterVolume", wv}, {"Interactable", it}}},
                 {"players", pl}};
   });
+  // test helpers for agents and scripted playtests: stand a player near something, and look at it
+  registerCommand("kits.goto", "kits.goto <entity> [distance] [player]: put a local player's character in front of an entity, facing it", [](auto& a) {
+    Scene& sc = engine().scene;
+    Entity* t = kit::entityArg(a.size() > 1 ? a[1] : "");
+    int p = a.size() > 3 ? (int)num(a[3]) : 0;
+    Entity* pe = sc.get(kit::playerEntity(p));
+    Character* ch = pe ? engine().character(pe->id, false) : nullptr;
+    if (!t || !ch) return fail("kits.goto <entity> [distance] [player] (while playing)");
+    double d = a.size() > 2 ? num(a[2], 2) : 2.0;
+    dvec3 tw = kit::actorCenter(sc, *t), me = fromFrame(sc, ch->position()), up = upAt(sc, tw);
+    dvec3 away = me - tw;
+    away -= up * glm::dot(away, up);
+    away = glm::length(away) > 1e-3 ? glm::normalize(away) : dvec3(0, 0, 1);
+    dvec3 to = toFrame(sc, tw + away * d);
+    if (Entity* f = sc.get(sc.activeFrame))
+      if (Terrain* tr = f->get<Terrain>(); tr && tr->rt) to = tr->rt->groundBelow(to + dvec3(0, 3, 0)) + tr->rt->upAt(to) * (double)(ch->height * 0.5f + 0.05f);
+    ch->setPosition(to);
+    ch->setVelocity(vec3(0));
+    pe->pos = to;
+    return runCommand(strf("kits.face %u %d", t->id, p));
+  });
+  registerCommand("kits.face", "kits.face <entity | x y z> [player]: turn a local player (built-in Character) to look at it", [](auto& a) {
+    Scene& sc = engine().scene;
+    dvec3 w;
+    int p = 0;
+    if (a.size() >= 4) w = dvec3(num(a[1]), num(a[2]), num(a[3])), p = a.size() > 4 ? (int)num(a[4]) : 0;
+    else if (Entity* t = kit::entityArg(a.size() > 1 ? a[1] : "")) {
+      w = kit::actorCenter(sc, *t);
+      if (Interactable* it = t->get<Interactable>()) w = sc.world(t).toWorld(dvec3(it->offset));
+      p = a.size() > 2 ? (int)num(a[2]) : 0;
+    } else return fail("kits.face <entity | x y z> [player]");
+    Entity* pe = sc.get(kit::playerEntity(p));
+    Script* s = pe ? pe->get<Script>() : nullptr;
+    if (!s || p >= (int)engine().players.size()) return fail("no such player");
+    WorldXf fx = frameXf(sc);
+    dvec3 eye = engine().players[p].cam.pos;
+    if (Character* ch = engine().character(pe->id, false))   // (the camera follows next frame: use the body)
+      eye = fx.toWorld(ch->position() + dvec3(ch->up()) * (double)(ch->height * 0.5f - 0.12f));
+    dvec3 d = glm::inverse(fx.rot) * (w - eye), up = glm::inverse(fx.rot) * upAt(sc, eye);
+    dvec3 flat = d - up * glm::dot(d, up);
+    if (glm::length(flat) < 1e-4) return fail("straight above or below");
+    dquat q = glm::quatLookAt(glm::normalize(flat), up);
+    double pitch = std::atan2(glm::dot(d, up), glm::length(flat));
+    s->props["q"] = {q.w, q.x, q.y, q.z};
+    s->props["pitch"] = pitch;
+    return json{{"yaw", glm::degrees(std::atan2(-flat.x, -flat.z))}, {"pitch", glm::degrees(pitch)}};
+  });
   editorAddPanel("Gameplay", panel);
   KLOG("kits: interaction, health, items (%d), crafting (%d), stats/effects (%d), water, AI", (int)items::all().size(), (int)crafting::all().size(),
        (int)stats::effects().size());

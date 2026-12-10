@@ -191,10 +191,9 @@ BehaviorTreeFactory::operator=(BehaviorTreeFactory&& other) noexcept = default;
 
 bool BehaviorTreeFactory::unregisterBuilder(const std::string& ID)
 {
-  if(builtinNodes().count(ID) != 0)
-  {
-    throw LogicError("You can not remove the builtin registration ID [", ID, "]");
-  }
+  // Kosmos patch: builtins may be replaced (Kosmos swaps Sleep/Delay/Timeout, which run a timer thread per node on the
+  // wall clock, for versions on the game clock: engine/kit_brain.cpp). Upstream throws a LogicError here.
+  _p->builtin_IDs.erase(ID);
   auto it = _p->builders.find(ID);
   if(it == _p->builders.end())
   {

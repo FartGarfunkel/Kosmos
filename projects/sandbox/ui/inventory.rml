@@ -32,7 +32,7 @@
                  data-class-selected="i == inventory.selected" data-class-empty="item.count == 0"
                  data-class-rarity-rare="item.rarity == 'rare'" data-class-rarity-epic="item.rarity == 'epic'"
                  data-class-rarity-legendary="item.rarity == 'legendary'"
-                 data-event-click="emit('inv_select', i)" data-event-focus="emit('inv_select', i)">
+                 data-event-click="emit('inv_select', i)">
               <div class="icon" data-if="item.count &gt; 0" data-style-background-color="item.color"></div>
               <div class="count" data-if="item.count &gt; 1">{{ item.count }}</div>
             </div>

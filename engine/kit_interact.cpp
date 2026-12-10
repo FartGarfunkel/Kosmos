@@ -82,6 +82,7 @@ u32 pick(Scene& sc, const PlayerView& pv, const std::vector<u32>& cands) {
   return best;
 }
 
+json hidden() { return json{{"show", false}, {"text", ""}, {"key", ""}, {"button", ""}, {"pad", false}, {"hold", false}, {"progress", 0}, {"blocked", false}, {"reason", ""}}; }
 void sendPrompt(int player, const json& j) {
   PState& st = g_ps[player];
   if (st.last == j) return;
@@ -141,9 +142,9 @@ void interactFrame(Scene& sc, double dt) {
   bool live = sc.playing && dt > 0;
   for (size_t i = 0; i < g_ps.size(); i++) {   // players that left / not playing: no prompt
     bool here = live && std::any_of(players.begin(), players.end(), [&](auto& p) { return p.index == (int)i; });
-    if (!here && (g_ps[i].target || g_ps[i].last.value("show", false))) {
+    if (!here && (g_ps[i].target || (g_ps[i].last.is_object() && g_ps[i].last.value("show", false)))) {
       g_ps[i] = PState{};
-      if (i < en.players.size()) sendPrompt((int)i, json{{"show", false}});
+      if (i < en.players.size()) sendPrompt((int)i, hidden());
     }
   }
   if (!live) return;
@@ -155,7 +156,11 @@ void interactFrame(Scene& sc, double dt) {
     PState& st = g_ps[pv.index];
     if (en.time > st.nextDocCheck) {   // the prompt document (re-opened if something closed it)
       st.nextDocCheck = en.time + 1.0;
-      if (!en.server && !ui::isOpen(PROMPT_DOC, pv.index)) ui::open(PROMPT_DOC, pv.index);
+      if (!en.server && !ui::isOpen(PROMPT_DOC, pv.index)) {
+        st.last = hidden();
+        ui::setVar("interact", st.last, pv.index);   // (before it loads: its bindings never see nothing)
+        ui::open(PROMPT_DOC, pv.index);
+      }
     }
     Entity* self = sc.get(pv.entity);
     Health* h = self ? self->get<Health>() : nullptr;
@@ -165,7 +170,7 @@ void interactFrame(Scene& sc, double dt) {
     Interactable* it = te ? te->get<Interactable>() : nullptr;
     if (!it) {
       st.holding = 0, st.hold = 0;
-      sendPrompt(pv.index, json{{"show", false}});
+      sendPrompt(pv.index, hidden());
       continue;
     }
     bool blocked = !it->needs.empty() && items::count(sc, pv.entity, it->needs) <= 0;
@@ -189,7 +194,7 @@ void interactFrame(Scene& sc, double dt) {
     }
     Entity* again = sc.get(st.target);   // (the interaction may have removed it: a pickup)
     if (!again || !again->get<Interactable>()) {
-      sendPrompt(pv.index, json{{"show", false}});
+      sendPrompt(pv.index, hidden());
       continue;
     }
     json p = {{"show", true}, {"text", ui::tr(it->prompt)}, {"name", te->name}, {"key", bindingLabel(it->action, false)},

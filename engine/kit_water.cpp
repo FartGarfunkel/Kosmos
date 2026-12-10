@@ -173,7 +173,9 @@ void waterFrame(Scene& sc, double dt) {
     float want = (float)std::clamp((wq.depth - 0.35) * 2.5, -2.0, 2.0);   // float with the head out
     if (actions().down("jump", en.input, lp.pad, kbm)) want = 3.0f;          // swim up
     if (actions().down("crouch", en.input, lp.pad, kbm)) want = -2.5f;       // dive
-    vel += up * (want - vUp) * std::min(1.0f, 5.0f * (float)dt);
+    float g = (float)glm::length(P.gravityAt(ch->position()));
+    vel += up * g * (float)dt;                                   // buoyancy holds the body up (cancels gravity)...
+    vel += up * (want - vUp) * std::min(1.0f, 5.0f * (float)dt);   // ...and a spring floats it to the surface
     vec3 flowF = vec3(toF * dvec3(wq.flow)), horiz = vel - up * glm::dot(vel, up);
     if (glm::length(flowF) > 0) vel += (flowF - horiz) * std::min(1.0f, wq.drag * 0.3f * (float)dt);   // drift with the current
     ch->setVelocity(vel);

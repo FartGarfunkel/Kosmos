@@ -99,12 +99,14 @@ json buildDemo(Engine* en) {
     ItemStack coins("coin", 5 + g * 3), key("key", 1);
     items::add(*inv, coins);
     if (g == 1) items::add(*inv, key);
-    Entity* body = sc.create("body", e->id);   // a visible body (a model would go here)
-    body->pos = dvec3(0, 0.9, 0);
-    box(body, vec3(0.28f, 0.85f, 0.22f), vec3(0.75f, 0.2f, 0.15f), Motion::Kinematic);
+    // a visible body (a model with an Animator would go here). Children of the guard get no physics body, so
+    // Dynamic only means "not baked into the navmesh" (static/kinematic RigidBodies are walls for navigation)
+    Entity* body = sc.create("body", e->id);
+    body->pos = dvec3(0, 0.75, 0);
+    box(body, vec3(0.28f, 0.7f, 0.2f), vec3(0.75f, 0.2f, 0.15f), Motion::Dynamic);
     Entity* head = sc.create("head", e->id);
-    head->pos = dvec3(0, 1.62, -0.05);
-    box(head, vec3(0.16f), vec3(0.95f, 0.8f, 0.65f), Motion::Kinematic);
+    head->pos = dvec3(0, 1.62, -0.03);
+    box(head, vec3(0.15f), vec3(0.95f, 0.8f, 0.65f), Motion::Dynamic);
     n++;
   }
   // a chest with things in it (interact: the container screen)
@@ -146,7 +148,10 @@ json buildDemo(Engine* en) {
   }
   // a pool: a hole in the ground with a water volume in it, and a crate that floats
   {
-    dvec3 pc = ground(-8, 2);
+    dvec3 pc = ground(-8, 2);   // (well above the sea, or the sea shows in the pit: the highest ground near by)
+    for (int gx = -3; gx <= 3; gx++)
+      for (int gz = -3; gz <= 3; gz++)
+        if (std::abs(gx) + std::abs(gz) >= 2 && ground(gx * 8.0, gz * 8.0).y > pc.y) pc = ground(gx * 8.0, gz * 8.0);
     SdfEdit ed;
     ed.kind = EditKind::Dig;
     ed.shape = BrushShape::Cube;
@@ -155,16 +160,16 @@ json buildDemo(Engine* en) {
     ed.normal = vec3(0, 1, 0);
     t->rt->edit(ed);
     Entity* w = sc.create("Pool", sc.activeFrame);
-    w->pos = pc + dvec3(0, -1.9, 0);
+    w->pos = pc + dvec3(0, -2.2, 0);   // the surface 0.8 m under the rim (hillside rims are uneven)
     WaterVolume* wv = sc.add<WaterVolume>(w);
-    wv->size = vec3(2.55f, 1.75f, 2.55f);
-    wv->flow = vec3(0.6f, 0, 0);
+    wv->size = vec3(2.5f, 1.4f, 2.5f);
+    wv->flow = vec3(0.3f, 0, 0);
     Entity* crate = sc.create("Floating crate", sc.activeFrame);
-    crate->pos = pc + dvec3(0, 1.0, 0);
+    crate->pos = pc + dvec3(0, -0.5, 0);
     RigidBody* rb = box(crate, vec3(0.35f), vec3(0.7f, 0.55f, 0.3f), Motion::Dynamic);
     rb->density = 450;
     Entity* rock = sc.create("Sinking rock", sc.activeFrame);
-    rock->pos = pc + dvec3(1.0, 1.0, 1.0);
+    rock->pos = pc + dvec3(1.0, -0.5, 1.0);
     RigidBody* rr = box(rock, vec3(0.25f), vec3(0.45f, 0.45f, 0.48f), Motion::Dynamic);
     rr->shape = PropShape::Sphere;
     rr->density = 2600;
@@ -233,11 +238,13 @@ void registerKitsDemo(Engine* en) {
     kit::explode(sc, at, o);
     return true;
   });
-  // guards spill what they carried when they die
+  // NPCs fall over (no ragdoll yet: the anim kit's ragdoll can hang off kit::onDeath) and spill what they carried
   kit::on("died", [](Scene& sc, const kit::Event& ev) {
     Entity* e = sc.get(ev.entity);
-    Inventory* inv = e ? e->get<Inventory>() : nullptr;
-    if (!inv || kit::localPlayerOf(ev.entity) >= 0) return;
+    if (!e || kit::localPlayerOf(ev.entity) >= 0) return;
+    if (e->get<NavAgent>()) e->rot = glm::normalize(e->rot * glm::angleAxis(1.45, dvec3(1, 0, 0)));
+    Inventory* inv = e->get<Inventory>();
+    if (!inv) return;
     dvec3 at = kit::actorCenter(sc, *e);
     int i = 0;
     for (auto& s : inv->slots)
