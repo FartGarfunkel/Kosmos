@@ -159,10 +159,14 @@ BodyId Physics::addVehicle(const VehicleDesc& d) {
   Ref<VehicleCollisionTester> tester = new VehicleCollisionTesterCastCylinder(OL(PhysLayer::Vehicle), collideRadiusFraction);
   tester->SetObjectLayerFilter(v->wheelLayers.get());
   v->c->SetVehicleCollisionTester(tester);
-  // tyre grip on this ground: its surface's friction and grip (ice, mud, asphalt), else the body's friction
-  v->c->SetCombineFriction([](uint, float& lon, float& lat, const Body& b2, const SubShapeID& sub2) {
+  // tyre grip on this ground: its surface's friction and grip (ice, mud, asphalt), else the body's friction; times what
+  // lies on it (snow, ice, wet: groundGrip)
+  Physics* self = this;
+  VehicleConstraint* vcon = v->c;
+  v->c->SetCombineFriction([self, vcon](uint wheel, float& lon, float& lat, const Body& b2, const SubShapeID& sub2) {
     int si = surfaceIndexOf(b2, sub2);
     float f = si >= 0 ? surface(si).friction : b2.GetFriction(), g = si >= 0 ? surface(si).grip : 1.0f;
+    if (self->groundGrip) g *= self->groundGrip(toD(vcon->GetWheel(wheel)->GetContactPosition()));
     lon = std::sqrt(std::max(0.0f, lon * f)) * g;
     lat = std::sqrt(std::max(0.0f, lat * f)) * g;
   });
@@ -285,7 +289,14 @@ bool Physics::vehicleTelemetry(BodyId id, VehicleTelemetry& t) const {
       t.wheelsOnGround++;
       s.groundUser = bi.GetUserData(w->GetContactBodyID());
       BodyLockRead lock(impl_->sys.GetBodyLockInterface(), w->GetContactBodyID());
-      if (lock.Succeeded()) s.surface = impl_->surfaceOf(lock.GetBody(), w->GetContactSubShapeID());
+      // (a ground collider rebuilt since the last step: the wheel's sub-shape id belongs to the old mesh; reading it
+      // in the new one ran off its end and crashed. Use the body's surface until the step refreshes the contact.)
+      bool stale = impl_->reshaped.count(w->GetContactBodyID().GetIndexAndSequenceNumber()) > 0;
+      if (stale) {
+        auto it = impl_->bodySurfaces.find(w->GetContactBodyID().GetIndexAndSequenceNumber());
+        s.surface = it == impl_->bodySurfaces.end() ? -1 : it->second;
+      } else if (lock.Succeeded())
+        s.surface = impl_->surfaceOf(lock.GetBody(), w->GetContactSubShapeID());
     }
     s.suspension = w->GetSuspensionLength();
     s.angularVelocity = w->GetAngularVelocity();

@@ -209,6 +209,7 @@ void CharacterImpl::substep(float dt) {
   if (wasGround) {
     const PhysSurface& s = surface(groundSurf);
     traction = std::clamp(s.traction, 0.02f, 4.0f);
+    if (P->owner->groundGrip) traction *= P->owner->groundGrip(feet());   // snow, ice, wet ground (environment.h)
     want3 *= std::clamp(s.speed, 0.05f, 4.0f);
   }
   if (water && !swim) want3 *= 1.0f - 0.55f * submerged;   // wading

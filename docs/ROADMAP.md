@@ -29,8 +29,8 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 | Physics: bodies, characters, vehicles, joints, triggers, queries, buoyancy | all | ✅ |
 | Procedural flora and creatures (body plans, gaits, temperaments, deterministic spawning) | S R M | ✅ (true step planning ⬜, creature ragdolls ⬜) |
 | Water: FFT ocean, wave-following buoyancy, pools/rivers, underwater | all | ✅ (river volumes ⬜, water settings panel ⬜) |
-| One physical environment: shared wind field (foliage, particles, cloth, hair, water, clouds, flight, audio), weather simulation (climate, fronts, seasons), snow/wet accumulation, hair/fur spring bones, flowing water + shallow-water sandbox fluid | all | 🔄 (env API ✅) |
-| Soft bodies (cloth, rope, volumes); vehicle damage (mesh dents or BeamNG-style node-beam), parts, repair, swapping, fluids | D S F | 🔄 |
+| One physical environment: shared wind field (foliage, particles, cloth, hair, water, clouds, flight, audio), weather simulation (climate, fronts, seasons), snow/wet accumulation, hair/fur spring bones, flowing water + shallow-water sandbox fluid | all | ✅ (ground cover not networked/saved ⬜) |
+| Soft bodies (cloth, rope, volumes); vehicle damage (mesh dents or BeamNG-style node-beam), parts, repair, swapping, fluids | D S F | ✅ (see Known gaps H) |
 | Destruction (blocks fall as bodies) | F S | ✅ grids (terrain islands ⬜, structural stress ⬜) |
 | Micro-voxels (2.5 cm) at scale: chunked grids, ray-marched bricks, sharp (dual contouring) meshing, .vox import | S F | ✅ (edit operations over the network ⬜) |
 | Navigation (navmesh, crowds) | R M S | ✅ flat worlds, 🔶 planets (long trips) |
@@ -195,3 +195,34 @@ Collected from every agent's report. Tick when fixed AND verified. Groups match 
 - [ ] `kit::waterAt` scans every entity per character per step (spatial index)
 - [ ] Per-voxel physics surfaces on building grids; a skid sound
 - [ ] Camera rig settings (bob, shake, FOV kick, landing dip) on the options screen
+- [ ] Seamless travel between star systems: fly out of one system and into the next without `Scene::clear()` (system
+      frames, sphere-of-influence hysteresis, velocity carried over; the neighbour system streams in, the old one out)
+
+**F. Environment** (`environment.*`, `env_*.cpp`, `anim_spring.cpp`, `fluid_water.cpp`)
+- [ ] Snow/wetness maps, tracks and poured water saved (WorldStore) and the same for every player (network)
+- [ ] Snow grip identical in client prediction and on the server
+- [ ] Poured water freezes; sea ice drawn on the sea
+- [ ] Full overcast reads as a cloud deck, not one solid mass; fronts drawn as bands, not three round zones
+- [ ] Waterfall spray outside play mode (editor)
+- [ ] Terrain wind maps include terrain edits; forests shelter the wind
+- [ ] SpringBones: automatic body colliders; fur/hair-card rendering that sways in the wind
+- [ ] Planet temperature from the star's distance and luminosity (not a flat 14 °C base)
+- [ ] Wind sources apply the frame they are added; `env.at` aboveGround includes edits
+- [ ] Explosions push the air (`env::addWindSource` from the kits' explode)
+- [ ] `env.gpucheck` says "warming up" until the wind texture is filled (a reading taken at startup looked like a 1.6 m/s error)
+
+**G. Planets and galaxy for games** (`space.*`, `planet.cpp` generator side; after polish B merges)
+- [ ] Space scale as a project setting (planet size range, AU in metres, year length, day length; real scale allowed)
+- [ ] Data-driven planet generator: the game defines layers (strata by depth), its ores (depth range, vein shape,
+      rarity, biome), cave kinds (tunnels, caverns, lava tubes), a core and mantle, biomes; the engine only runs them
+      (DokuQuest's generator as the first preset)
+- [ ] Digging reaches the planet's centre (no fixed 120 m floor), with the octree/LOD and colliders keeping up
+- [ ] More than one galaxy (a seed per galaxy), and asteroid belts/rings as places
+
+**H. Soft bodies and vehicle damage** (`softbody*`, `physics_softbody.cpp`, `vehicle_damage*`, `vehicle_parts.cpp`, `vehicle_nodebeam.cpp`, `vehicle_editor.cpp`)
+- [ ] A 60 km/h head-on `vehicle.crash` in the sandbox left rear wheels, rear suspension, trunk and doors at 0% (the agent's own test damaged only the front): find the extra hits and fix
+- [ ] A client removing/installing a part over the network (was blocked by the kit-player join bug, fixed on main)
+- [ ] The Vehicle panel opened and checked; a held part used up on the server for network clients
+- [ ] Crates slide off the rope bridge deck in `softbody.demo`
+- [ ] glTF car bodies tested with a real model; dents on a dedicated server for glTF bodies
+- [ ] Free soft bodies (jelly) synced over the network; sharper crumples in node-beam mode

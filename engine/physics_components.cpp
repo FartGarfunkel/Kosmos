@@ -18,6 +18,8 @@
 
 namespace kosmos {
 
+u32 vehicleDamageDrawMask(const Entity& e);   // vehicle_damage.h (what Vehicle::draw leaves to the damage system)
+
 PhysicsDebugState& physicsDebug() {
   static PhysicsDebugState s;
   return s;
@@ -380,9 +382,10 @@ void Vehicle::draw(const Scene&, const WorldXf& xf, FrameScene& fs) const {
   u32 box = renderer().unitBox(), ball = renderer().unitSphere();
   vec3 hs = d.halfSize;
   vec4 paint(color, 1), dark(0.07f, 0.07f, 0.08f, 1), glass(0.12f, 0.15f, 0.19f, 1);
-  add(box, vec3(0), I, hs, paint);
-  if (d.type == VehicleType::Wheeled) add(box, vec3(0, hs.y * 1.7f, hs.z * 0.12f), I, vec3(hs.x * 0.86f, hs.y * 0.7f, hs.z * 0.42f), glass);
-  if (d.type == VehicleType::Tracked) {
+  u32 vdm = entity ? vehicleDamageDrawMask(*entity) : 0;   // vehicle_damage.cpp: bit 0 it draws the (dented) body, bit 1+i wheel i is off
+  if (!(vdm & 1)) add(box, vec3(0), I, hs, paint);
+  if (d.type == VehicleType::Wheeled && !(vdm & 1)) add(box, vec3(0, hs.y * 1.7f, hs.z * 0.12f), I, vec3(hs.x * 0.86f, hs.y * 0.7f, hs.z * 0.42f), glass);
+  if (d.type == VehicleType::Tracked && !(vdm & 1)) {
     add(box, vec3(0, hs.y * 1.55f, hs.z * 0.1f), I, vec3(hs.x * 0.55f, hs.y * 0.55f, hs.z * 0.38f), paint * vec4(0.8f, 0.8f, 0.8f, 1));
     add(box, vec3(0, hs.y * 1.55f, -hs.z * 0.75f), I, vec3(0.09f, 0.09f, hs.z * 0.55f), dark);
   }
@@ -405,6 +408,7 @@ void Vehicle::draw(const Scene&, const WorldXf& xf, FrameScene& fs) const {
     return;
   }
   for (auto& w : *ws) {
+    if ((vdm >> (1 + (&w - ws->data()))) & 1) continue;   // (a wheel that came off)
     add(ball, w.localPos, w.localRot, vec3(w.radius, w.width * 0.5f, w.radius), dark);
     add(box, w.localPos, w.localRot, vec3(w.radius * 0.72f, w.width * 0.52f, w.radius * 0.13f), vec4(0.55f, 0.56f, 0.6f, 1));
   }

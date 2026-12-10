@@ -17,6 +17,9 @@
 #if defined(KEYS)
 #include "lighting.glsl"
 #endif
+#if defined(SIM)
+#include "env_wind.glsl"
+#endif
 
 layout(std430, binding = 11) buffer AliveCur { uint aliveCur[]; };
 layout(std430, binding = 12) buffer AliveNext { uint aliveNext[]; };
@@ -163,7 +166,11 @@ void main() {
     vel += texture(uCurl, q).xyz * s.wind.w * uDt;
   }
   float drag = s.gravC.w;
-  if (drag > 0.0) vel = s.wind.xyz + (vel - s.wind.xyz) * exp(-drag * uDt);   // drag pulls it to the air's speed
+  if (drag > 0.0) {   // drag pulls it to the air's speed: the environment's wind field where it is, else the emitter's
+    vec3 air = s.wind.xyz;
+    if (uEnvOn != 0 && s.env.x != 0.0) air = transpose(mat3(s.toWorld)) * envWind((s.toWorld * vec4(pos, 1.0)).xyz) * s.env.x;
+    vel = air + (vel - air) * exp(-drag * uDt);
+  }
   pos += vel * uDt;
   float rot = unpackHalf2x16(P.info.w).x, rs = unpackHalf2x16(P.info.w).y;
   rot = mod(rot + rs * uDt, 6.2831853);

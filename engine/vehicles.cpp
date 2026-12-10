@@ -21,6 +21,7 @@
 
 namespace kosmos {
 void registerVehicleBehaviours(Engine* en);
+void vehicleDamageOnSpawn(Scene& sc, Entity& vehicle, const std::string& kind);   // vehicle_damage.h
 }
 
 using namespace kosmos;
@@ -531,6 +532,7 @@ void kosmos::registerVehicleBehaviours(Engine* en) {
       s->props["driver"] = 0;
       addDrivePrompt(sc, *ce);
     }
+    vehicleDamageOnSpawn(sc, *ce, kind);   // vehicle_damage.h: dents and parts (project.json "vehicleDamage": false: none)
     return json{{"id", ce->id}, {"name", ce->name}, {"pos", {ce->pos.x, ce->pos.y, ce->pos.z}}, {"ground", ground}};
   });
   registerCommand("vehicle.info", "vehicle.info [entity]: the vehicle being driven (or the nearest): speed, rpm, gear, wheels", [](auto& a) {
