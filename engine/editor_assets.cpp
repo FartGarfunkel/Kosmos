@@ -29,7 +29,7 @@ static std::string assetRef(const std::string& abs) {
   return abs.rfind(r + "/", 0) == 0 ? abs.substr(r.size() + 1) : abs;
 }
 static std::string absPath(const std::string& p) {
-  if (p.empty() || p[0] == '/') return p;
+  if (p.empty() || isAbsPath(p)) return p;   // (platform)
   if (fileExists(paths::projectFile(p))) return paths::projectFile(p);
   return paths::root() + "/" + p;
 }

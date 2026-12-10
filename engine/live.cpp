@@ -155,10 +155,7 @@ static void serve(intptr_t c) {
 }
 
 bool liveStart(int port) {
-#ifdef _WIN32
-  WSADATA wsa;
-  WSAStartup(MAKEWORD(2, 2), &wsa);
-#endif
+  os::netInit();   // (platform) Winsock
   // a port asked for explicitly by a test (KOSMOS_STRICT_PORT, set by tools/headless.sh) is that port or nothing: moving
   // to the next one made a test drive another instance that happened to hold its port
   const char* strictEnv = getenv("KOSMOS_STRICT_PORT");
@@ -169,7 +166,12 @@ bool liveStart(int port) {
     fcntl((int)s, F_SETFD, FD_CLOEXEC);   // a restarted editor (crash, rebuild) can take the same port
 #endif
     int yes = 1;
+#ifdef _WIN32
+    // (platform) Windows' SO_REUSEADDR would let a second program take a port in use: this one is ours alone
+    setsockopt((SOCKET)s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char*)&yes, sizeof yes);
+#else
     setsockopt((int)s, SOL_SOCKET, SO_REUSEADDR, (const char*)&yes, sizeof yes);
+#endif
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_port = htons((u16)p);

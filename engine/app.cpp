@@ -37,13 +37,6 @@
 #include <algorithm>
 #include <filesystem>
 #include <thread>
-#ifndef _WIN32
-#include <signal.h>
-#include <spawn.h>
-#include <sys/wait.h>
-#include <unistd.h>
-extern char** environ;
-#endif
 
 namespace kosmos {
 
@@ -120,6 +113,19 @@ bool Engine::init(int argc, char** argv) {
   }
   KLOG("Kosmos %s | project %s | root %s | user %s", KOSMOS_VERSION, proj.empty() ? "(none)" : paths::projectName().c_str(),
        paths::root().c_str(), paths::user().c_str());
+  if (argFlag(argc, argv, "--export")) {   // (platform) kosmos --project P --export DIR [--target linux|windows] [--no-pack] [--no-strip]
+    ExportOptions o;
+    o.out = argValue(argc, argv, "--export");
+    if (o.out.starts_with("--")) o.out.clear();
+    o.target = argValue(argc, argv, "--target", "host");
+    o.pack = !argFlag(argc, argv, "--no-pack");
+    o.strip = !argFlag(argc, argv, "--no-strip");
+    std::string err;
+    bool ok = exportProject(o, err);
+    if (!ok) KERR("export failed: %s", err.c_str());
+    fflush(stdout);
+    std::_Exit(ok ? 0 : 1);   // (nothing else started: no window, workers or live API)
+  }
   smokeFrames = atoi(argValue(argc, argv, "--smoke-frames", "0").c_str());
   smokeShot = argValue(argc, argv, "--smoke-shot");
   int hw = (int)std::thread::hardware_concurrency();
@@ -160,7 +166,7 @@ bool Engine::init(int argc, char** argv) {
   registerEnvironment();             // environment.h: env::windAt / temperatureAt / weatherAt shared by every system
   registerVehicleBehaviours(this);   // vehicles.cpp: "Car" and "Checkpoint" behaviours, vehicle.* commands, the car HUD
   registerSaveGames();               // savegame.h: save slots, autosave, quick save/load, save.* commands, Saves panel
-  if (server) setenv("KOSMOS_AUDIO", "off", 1);   // a dedicated server plays no sound
+  if (server) os::setEnv("KOSMOS_AUDIO", "off");   // a dedicated server plays no sound
   registerAudioComponents();   // audio.h: the device and mixer, audio components, audio.* commands, the Audio panel
   registerNetComponents();     // net.h: sessions, replication, the Network panel
   registerPhysicsComponents();
@@ -188,7 +194,7 @@ bool Engine::init(int argc, char** argv) {
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));
-  impl->exeMTime = fileMTime(paths::exeDir() + "/kosmos");
+  impl->exeMTime = fileMTime(paths::exeDir() + "/" + os::exeName("kosmos"));
 
   // a scene to start with: a restarted session, --scene, --system, the editor's last scene, else the home system
   bool resumed = argFlag(argc, argv, "--resume") && resumeSession();
@@ -270,7 +276,27 @@ static i64 fileSize(const std::string& path) {
 }
 static bool binaryComplete(const std::string& path) {
 #ifdef _WIN32
-  return fileSize(path) > 0;
+  // (platform) a whole PE file: its last section's data fits inside the file
+  FILE* f = os::fopenUtf8(path, "rb");
+  if (!f) return false;
+  unsigned char h[4096] = {};
+  size_t n = fread(h, 1, sizeof h, f);
+  fclose(f);
+  if (n < 0x40 || h[0] != 'M' || h[1] != 'Z') return false;
+  u32 pe = 0;
+  memcpy(&pe, h + 0x3C, 4);
+  if (pe + 24 > n || memcmp(h + pe, "PE\0\0", 4)) return false;
+  u16 nsec = 0, optSize = 0;
+  memcpy(&nsec, h + pe + 6, 2);
+  memcpy(&optSize, h + pe + 20, 2);
+  u64 end = 0;
+  for (u32 i = 0, at = pe + 24 + optSize; i < nsec && at + 40 <= n; i++, at += 40) {
+    u32 size = 0, ptr = 0;
+    memcpy(&size, h + at + 16, 4);
+    memcpy(&ptr, h + at + 20, 4);
+    end = std::max<u64>(end, (u64)ptr + size);
+  }
+  return end > 0 && (i64)end <= fileSize(path);
 #else
   FILE* f = fopen(path.c_str(), "rb");
   if (!f) return false;
@@ -289,7 +315,7 @@ static bool binaryComplete(const std::string& path) {
 
 // a restart may run the new build: the engine library and the program are linked completely and quiet for a moment
 bool engineBinariesReady() {
-  std::string lib = paths::exeDir() + "/" + sharedLibName("kosmos_engine"), exe = paths::exeDir() + "/kosmos";
+  std::string lib = paths::exeDir() + "/" + sharedLibName("kosmos_engine"), exe = paths::exeDir() + "/" + os::exeName("kosmos");
   i64 a = fileMTime(lib), b = fileMTime(exe);
   if (!binaryComplete(lib) || !binaryComplete(exe)) return false;
   std::this_thread::sleep_for(std::chrono::milliseconds(700));
@@ -335,48 +361,32 @@ bool Engine::resumeSession() {
 }
 
 // ---- run the game in its own window ---------------------------------------------------------------------------------
-bool Engine::gameWindowRunning() {
-#ifndef _WIN32
+bool Engine::gameWindowRunning() {   // (platform) os::spawn / processExited / terminate: Linux and Windows
   if (impl->child <= 0) return false;
-  int st = 0;
-  if (waitpid(impl->child, &st, WNOHANG) == impl->child) {
+  if (os::processExited(impl->child)) {
     KLOG("game window closed");
     impl->child = -1;
     return false;
   }
   return true;
-#else
-  return false;
-#endif
 }
 void Engine::stopGameWindow() {
-#ifndef _WIN32
-  if (impl->child > 0) kill(impl->child, SIGTERM);
-#endif
+  if (impl->child > 0) os::terminate(impl->child);
 }
 bool Engine::runGameWindow() {
-#ifndef _WIN32
   if (gameWindowRunning()) stopGameWindow();
   std::string path = paths::userFile("run/scene.json");
   saveJson(path, playing() ? impl->playSnapshot : scene.save());
-  std::string exe = paths::exeDir() + "/kosmos";
-  std::vector<std::string> a = {exe, "--game", "--project", paths::project(), "--scene", path, "--userdir", paths::user(),
-                                "--live-port", "7880", "--focus", std::to_string(focusPlanet())};
-  std::vector<char*> av;
-  for (auto& x : a) av.push_back(x.data());
-  av.push_back(nullptr);
-  pid_t pid = 0;
-  if (posix_spawn(&pid, exe.c_str(), nullptr, nullptr, av.data(), environ) != 0) {
+  std::string exe = paths::exeDir() + "/" + os::exeName("kosmos");
+  long pid = os::spawn(exe, {"--game", "--project", paths::project(), "--scene", path, "--userdir", paths::user(), "--live-port", "7880",
+                             "--focus", std::to_string(focusPlanet())});
+  if (pid < 0) {
     KERR("could not start the game window");
     return false;
   }
   impl->child = pid;
-  KLOG("game running in its own window (pid %d, live API 7880+)", (int)pid);
+  KLOG("game running in its own window (pid %ld, live API 7880+)", pid);
   return true;
-#else
-  KWARN("Run in window: not on Windows yet (use Play)");
-  return false;
-#endif
 }
 
 // ---- build the game module from the editor --------------------------------------------------------------------------
@@ -394,9 +404,14 @@ void Engine::buildGame() {
   std::thread([this, dir] {
     KLOG("building the game module...");
     // re-configure first: a new project's module target only exists after cmake has seen its folder
-    std::string cmd = "cmake -S \"" + paths::root() + "\" -B \"" + dir + "\" > /dev/null 2>&1; cmake --build \"" + dir +
-                      "\" --target game_" + paths::projectName() + " 2>&1";
-    FILE* f = popen(cmd.c_str(), "r");
+#ifdef _WIN32
+    const char* then = " & ";   // (platform) one after the other whatever the first did: cmd's "&", sh's ";"
+#else
+    const char* then = "; ";
+#endif
+    std::string cmd = "cmake -S " + os::shellQuote(paths::root()) + " -B " + os::shellQuote(dir) + " > " + os::nullDevice() + " 2>&1" + then +
+                      "cmake --build " + os::shellQuote(dir) + " --target game_" + paths::projectName() + " 2>&1";
+    FILE* f = os::popenRead(cmd);   // (platform)
     bool errors = false;
     if (f) {
       char line[2048];
@@ -409,7 +424,7 @@ void Engine::buildGame() {
         errors |= err;
         if (err || l.find(": warning:") != std::string::npos) logMsg(err ? LogLevel::Error : LogLevel::Warn, "build: %s", l.c_str());
       }
-      int rc = pclose(f);
+      int rc = os::pcloseRead(f);
       if (rc == 0) KLOG("build OK: the game module swaps in a moment");
       else KERR("build failed (%d)%s", rc, errors ? ": see the errors above" : "");
     }
@@ -1036,7 +1051,7 @@ void Engine::frameOnce() {
     else if (!impl->game.loaded() && !building && fileExists(moduleFile())) loadGameModule();   // first build of a new project
     // the engine itself was rebuilt: restart into this session once the build has settled (all outputs quiet 1.5 s)
     if (mode == Mode::Editor && autoRestart) {
-      std::string ef = paths::exeDir() + "/" + sharedLibName("kosmos_engine"), xf = paths::exeDir() + "/kosmos";
+      std::string ef = paths::exeDir() + "/" + sharedLibName("kosmos_engine"), xf = paths::exeDir() + "/" + os::exeName("kosmos");
       i64 e = fileMTime(ef), x = fileMTime(xf);
       if ((e && e != impl->engineMTime) || (x && x != impl->exeMTime)) {
         if (impl->engineChangedAt == 0) KLOG("engine rebuilt: restarting when the build settles");

@@ -15,7 +15,7 @@ static json fail(const std::string& m) { return json{{"error", m}}; }
 
 std::string resolve2DPath(const std::string& p) {
   if (p.empty()) return "";
-  if (p[0] == '/') return p;
+  if (isAbsPath(p)) return p;   // (platform)
   if (!paths::project().empty()) {
     std::string f = paths::projectFile(p);
     if (fileExists(f)) return f;
@@ -103,7 +103,7 @@ static void loadAtlas(SpriteAtlas& a) {
     img = file.substr(file.find_last_of('/') + 1);
     img = img.substr(0, img.rfind('.')) + ".png";
   }
-  a.image = img[0] == '/' ? img : dirOf(file) + img;
+  a.image = isAbsPath(img) ? img : dirOf(file) + img;   // (platform)
   a.tex = assets().texture(a.image, true);
   a.version++;
 }
@@ -168,7 +168,7 @@ static void loadTileset(Tileset& t) {
   }
   t.tileSize = glm::max(t.tileSize, ivec2(1));
   std::string dir = dirOf(file);
-  auto res = [&](const std::string& f) { return f.empty() ? f : f[0] == '/' ? f : dir + f; };
+  auto res = [&](const std::string& f) { return f.empty() ? f : isAbsPath(f) ? f : dir + f; };   // (platform)
   t.image = res(j.value("image", ""));
   t.normalImage = res(j.value("normalImage", ""));
   t.tex = t.image.empty() ? nullptr : assets().texture(t.image, true);
