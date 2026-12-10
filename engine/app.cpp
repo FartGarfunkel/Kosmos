@@ -394,7 +394,7 @@ int Engine::run(int argc, char** argv) {
   double last = nowSeconds();
   while (!quit) {
     double t = nowSeconds();
-    dt = std::min(t - last, 0.1);
+    dt = fixedDt > 0 ? fixedDt : std::min(t - last, 0.1);
     last = t;
     time += dt;
     frameOnce();
@@ -668,7 +668,7 @@ void Engine::updatePlay(double dtp) {
       c->setVelocity(vec3(0));
       KWARN("character %u was inside the ground: put back on the surface", id);
     }
-    if (Entity* e = scene.get(id)) e->pos = c->position();
+    if (Entity* e = scene.get(id); e && !c->manual) e->pos = c->drawPosition();   // between steps: no judder at any refresh rate
     scene.physicsViewers.push_back({scene.activeFrame, c->position()});
   }
   for (auto& [id, e] : scene.entities()) {
@@ -676,7 +676,7 @@ void Engine::updatePlay(double dtp) {
     if (auto* rb = e->get<RigidBody>(); rb && rb->motion == Motion::Dynamic) b = rb->body;
     if (auto* g = e->get<Grid>(); g && g->physicsMode == GridPhysics::Dynamic) b = g->body;
     if (b == NO_BODY) continue;
-    physics().transform(b, e->pos, e->rot);
+    physics().drawTransform(b, e->pos, e->rot);   // interpolated between the last two steps
     if (physics().isActive(b)) scene.physicsViewers.push_back({scene.activeFrame, e->pos});
   }
   KPROFILE("physics after step");

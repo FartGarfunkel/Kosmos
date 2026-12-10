@@ -1,5 +1,7 @@
-// physics_components.cpp: Vehicle and Joint components, the after-step glue (bodies -> entities, events -> behaviours,
-// lateUpdate, water, debug drawing), physics commands and the Physics editor panel. See physics_components.h.
+// physics_components.cpp: Vehicle, Joint, Ladder and PhysicsSurface components, feel events (footsteps, landings,
+// impacts with sounds by surface), the after-step glue (bodies -> entities, interpolated drawn poses, network-followed
+// vehicles, events -> behaviours, lateUpdate, water, ladders, Coriolis, debug drawing), physics commands and the Physics
+// editor panel. See physics_components.h.
 #include "physics_components.h"
 
 #include <imgui.h>
@@ -10,12 +12,147 @@
 #include <sstream>
 
 #include "app.h"
+#include "audio.h"
+#include "camera_rig.h"
+#include "net.h"
 
 namespace kosmos {
 
 PhysicsDebugState& physicsDebug() {
   static PhysicsDebugState s;
   return s;
+}
+
+// ---- feel events ----------------------------------------------------------------------------------------------------
+namespace {
+struct FeelListener {
+  std::function<void(const FeelEvent&)> fn;
+  int module = 0;
+  std::weak_ptr<int> alive;   // a module's token: expires with its update hooks (hot reload, unload)
+};
+std::vector<FeelListener>& feelListeners() {
+  static std::vector<FeelListener> v;
+  return v;
+}
+std::deque<std::pair<double, FeelEvent>>& feelLog() {
+  static std::deque<std::pair<double, FeelEvent>> q;
+  return q;
+}
+}  // namespace
+void onFeelEvent(std::function<void(const FeelEvent&)> fn) {
+  FeelListener l;
+  l.fn = std::move(fn);
+  l.module = currentModule();
+  if (l.module) {
+    auto tok = std::make_shared<int>(0);
+    l.alive = tok;
+    engine().addUpdateHook([tok](double) {});
+  }
+  feelListeners().push_back(std::move(l));
+}
+std::string surfaceSound(int surf) {
+  if (surf == -2) return "ladder";
+  std::string s = surf >= 0 ? surface(surf).sound : "stone";
+  return s.empty() || s == "default" ? "stone" : s;
+}
+void feelEvent(const FeelEvent& e) {
+  auto& q = feelLog();
+  q.push_back({engine().scene.time, e});
+  if (q.size() > 200) q.pop_front();
+  auto& ls = feelListeners();
+  std::erase_if(ls, [](const FeelListener& l) { return l.module && l.alive.expired(); });
+  for (auto& l : ls) l.fn(e);
+  if (!settings().value("feelSounds", true) || !audio::running()) return;
+  std::string step = "synth:" + surfaceSound(e.surface) + ".step";
+  if (e.kind == "step") audio::playAt(step, e.pos, e.quiet ? 0.3f : 0.55f);
+  else if (e.kind == "jump") audio::playAt(step, e.pos, 0.3f);
+  else if (e.kind == "land" || e.kind == "impact") {
+    audio::playAt(step, e.pos, std::min(1.0f, 0.35f + e.speed * 0.07f));
+    if (e.speed > 6) audio::playAt("synth:thud", e.pos, std::min(1.0f, (e.speed - 6) * 0.12f));
+  } else if (e.kind == "splash") audio::playAt(e.speed > 5 ? "synth:splash" : "synth:splash_small", e.pos, std::min(1.0f, 0.3f + e.speed * 0.1f));
+}
+
+// ---- ladders (what Physics::ladderQuery sees: rebuilt after every step, frame space) --------------------------------
+namespace {
+struct LadderBox {
+  dvec3 pos;
+  dquat rot;
+  vec3 size;
+  float speed, reach;
+};
+std::vector<LadderBox>& ladders() {
+  static std::vector<LadderBox> v;
+  return v;
+}
+bool ladderAt(dvec3 p, LadderSample& o) {
+  for (const LadderBox& L : ladders()) {
+    dvec3 l = glm::inverse(L.rot) * (p - L.pos);   // the standing capsule's centre in the ladder's frame
+    double feetY = l.y - 0.9;
+    if (std::abs(l.x) > L.size.x + 0.25 || l.z < -L.size.z - 0.1 || l.z > L.size.z + L.reach || feetY > L.size.y + 0.05 || l.y < -L.size.y - 0.9)
+      continue;
+    o.on = true;
+    o.up = vec3(L.rot * dvec3(0, 1, 0));
+    o.out = vec3(L.rot * dvec3(0, 0, 1));
+    o.speed = L.speed;
+    o.top = L.size.y - feetY;
+    return true;
+  }
+  return false;
+}
+}  // namespace
+void Ladder::draw(const Scene&, const WorldXf& xf, FrameScene& fs) const {
+  if (!visible) return;
+  u64 id = entity ? entity->id : 0;
+  auto add = [&](vec3 c, vec3 half, vec4 tint) {
+    MeshDraw m;
+    m.mesh = renderer().unitBox();
+    m.pos = xf.toWorld(dvec3(c));
+    m.rot = xf.rot;
+    m.scale = half;
+    m.tint = tint;
+    m.entity = id;
+    fs.meshes.push_back(m);
+  };
+  vec4 wood(0.45f, 0.32f, 0.2f, 1);
+  for (float sx : {-1.0f, 1.0f}) add(vec3(sx * size.x, 0, 0), vec3(0.025f, size.y, 0.025f), wood);
+  int rungs = std::max(1, (int)std::floor(size.y * 2 / 0.3f));
+  for (int i = 0; i < rungs; i++) add(vec3(0, -size.y + 0.15f + i * 0.3f, 0), vec3(size.x, 0.018f, 0.018f), wood);
+}
+
+// ---- drawn-pose offsets (corrections eased out) ---------------------------------------------------------------------
+namespace {
+struct DrawOffset {
+  dvec3 pos{0};
+  dquat rot{1, 0, 0, 0};
+};
+std::unordered_map<u32, DrawOffset>& drawOffsets() {
+  static std::unordered_map<u32, DrawOffset> m;
+  return m;
+}
+}  // namespace
+void addDrawOffset(u32 entity, dvec3 dpos, dquat drot) {
+  DrawOffset& o = drawOffsets()[entity];
+  o.pos += dpos;
+  o.rot = glm::normalize(drot * o.rot);
+  if (glm::length(o.pos) > 6) drawOffsets().erase(entity);   // (too far to hide: shown as the jump it is)
+}
+void applyDrawOffset(Entity& e, double dt) {
+  auto it = drawOffsets().find(e.id);
+  if (it == drawOffsets().end()) return;
+  DrawOffset& o = it->second;
+  e.pos += o.pos;
+  e.rot = glm::normalize(o.rot * e.rot);
+  double k = std::exp(-std::max(0.0, dt) / 0.2);
+  o.pos *= k;
+  o.rot = glm::normalize(glm::slerp(dquat(1, 0, 0, 0), o.rot, k));
+  if (glm::length(o.pos) < 1e-4 && std::abs(o.rot.w) > 0.999999) drawOffsets().erase(it);
+}
+
+// ---- which machine's body is the truth ------------------------------------------------------------------------------
+bool simulatedHere(const Entity& e) {
+  if (net::role() != NetRole::Client) return true;   // offline, or the server (a client's car moves from its commands here)
+  const Engine& en = engine();
+  return !en.simulates || en.simulates(e);
 }
 
 namespace {
@@ -220,6 +357,7 @@ VehicleDesc Vehicle::desc() const {
   if (!g.empty()) r.gears = g;
   r.maxSteer = glm::radians(std::clamp(maxSteerDeg, 0.0f, 80.0f));
   r.maxPitchRoll = glm::radians(std::clamp(maxPitchRollDeg, 5.0f, 180.0f));
+  r.towed = trailer;
   return r;
 }
 void Vehicle::onRemove(Scene&) {
@@ -351,12 +489,30 @@ void physicsAfterStep(Scene& s, double dt) {
   P.water.flat = terr && terr->p.shape == TerrainShape::Plane;
   P.water.up = dvec3(0, 1, 0);
   P.water.radius = !terr ? 0 : P.water.flat ? terr->p.seaLevel : terr->p.radius + terr->p.seaLevel;   // flat: the sea's height
+  // the frame's spin (a planet turns under fast bodies: Coriolis); project.json "coriolis": false turns it off
+  Body* fb = frameE ? frameE->get<Body>() : nullptr;
+  bool cor = engine().project.value("coriolis", true);
+  P.frameSpin = fb && cor && fb->spin.period != 0 ? vec3(0, (float)(TAU / fb->spin.period), 0) : vec3(0);
   std::vector<u32> ids;
   for (auto& [id, e] : s.entities()) ids.push_back(id);
   std::sort(ids.begin(), ids.end());
+  // ladders in the active frame, and the surfaces bodies were given
+  ladders().clear();
+  WorldXf fxf = frameXf(s);
+  for (u32 id : ids) {
+    Entity* e = s.get(id);
+    if (!e || !e->enabled) continue;
+    if (Ladder* l = e->get<Ladder>()) {
+      WorldXf w = s.world(e);
+      ladders().push_back({fxf.toLocal(w.pos), glm::normalize(glm::inverse(fxf.rot) * w.rot), l->size, l->speed, l->reach});
+    }
+    if (PhysicsSurface* ps = e->get<PhysicsSurface>()) {
+      BodyId b = entityBody(e);
+      if (b != NO_BODY && b != ps->applied) P.setBodySurface(b, surfaceIndex(ps->surface)), ps->applied = b;
+    }
+  }
 
   // vehicles: create (play, direct children of the active frame), sync chassis -> entity, terrain colliders round them
-  float ahead = P.stepRemainder();
   for (u32 id : ids) {
     Entity* e = s.get(id);
     Vehicle* v = e ? e->get<Vehicle>() : nullptr;
@@ -370,18 +526,26 @@ void physicsAfterStep(Scene& s, double dt) {
         d.rot = e->rot;
         d.user = id;
         v->body = P.addVehicle(d);
-        if (v->body != NO_BODY) v->drive(0, 0, 0, 1);   // parked
+        if (v->body != NO_BODY) v->drive(0, 0, 0, v->trailer ? 0.0f : 1.0f);   // parked (a trailer rolls free)
       }
       continue;
     }
-    P.transform(v->body, e->pos, e->rot);
-    vec3 lv = P.velocity(v->body), av = P.angularVelocity(v->body);
-    e->pos += dvec3(lv) * (double)ahead;   // extrapolate by the time the fixed step still owes: no judder
-    if (glm::length(av) > 1e-4f) e->rot = glm::normalize(glm::angleAxis((double)(glm::length(av) * ahead), dvec3(glm::normalize(av))) * e->rot);
+    vec3 lv = P.velocity(v->body);
+    if (simulatedHere(*e)) P.drawTransform(v->body, e->pos, e->rot), applyDrawOffset(*e, dt);   // between the last two steps: no judder
+    else {   // someone else drives it: our copy follows the network's (interpolated) pose, pushing what it meets
+      static std::unordered_map<u32, std::pair<dvec3, double>> last;
+      auto& [lp, lt] = last[id];
+      lv = dt > 0 && s.time > lt && glm::distance(lp, e->pos) < 20 ? vec3((e->pos - lp) / std::max(1e-3, s.time - lt)) : vec3(0);
+      lp = e->pos, lt = s.time;
+      P.setTransform(v->body, e->pos, e->rot, glm::length(lv) > 0.05f);
+      P.setVelocity(v->body, lv);
+    }
     P.vehicleTelemetry(v->body, v->telemetry);
     s.physicsViewers.push_back({s.activeFrame, e->pos});
     if (glm::length(lv) > 3) s.physicsViewers.push_back({s.activeFrame, e->pos + dvec3(lv) * 0.6});   // colliders ahead of it
   }
+
+  vehicleKindsAfterStep(s);   // hovercraft, flyers
 
   // contact events -> recent log, broken joints, behaviours
   if (dt > 0) {
@@ -406,6 +570,15 @@ void physicsAfterStep(Scene& s, double dt) {
     for (const ContactEvent& ev : evs) {
       deliver(s, ev.userA, ev, false);
       if (ev.userB != ev.userA) deliver(s, ev.userB, ev, true);
+      if (ev.kind == ContactKind::Hit && ev.speed > 2.0f && ev.impulse > 15) {   // things knocking together: a sound by surface
+        FeelEvent fe;
+        fe.kind = "impact";
+        fe.entity = (u32)ev.userA, fe.other = (u32)ev.userB;
+        fe.pos = frameXf(s).toWorld(ev.point);
+        fe.speed = ev.speed;
+        fe.surface = ev.surfaceB >= 0 ? ev.surfaceB : ev.surfaceA;
+        feelEvent(fe);
+      }
     }
   }
 
@@ -470,6 +643,7 @@ void physicsAfterStep(Scene& s, double dt) {
 }
 
 // ---- registration ---------------------------------------------------------------------------------------------------
+void registerFeelTests();   // feel_tests.cpp
 void registerPhysicsComponents() {
   {
     ComponentType t{"Vehicle", "Physics", "A drivable vehicle (car/truck, motorcycle, tracked). Forward is -Z.", {}, [] { return std::make_unique<Vehicle>(); }};
@@ -509,9 +683,31 @@ void registerPhysicsComponents() {
         inGroup(KFIELD(Vehicle, d.limitedSlip, FieldType::Float, 1, 100, "limited-slip ratio (large = open differential)"), "Engine"),
         inGroup(KFIELD(Vehicle, maxPitchRollDeg, FieldType::Float, 5, 180, "180 = may roll over"), "Body"),
         inGroup(KFIELD(Vehicle, d.friction, FieldType::Float, 0, 2, "chassis friction"), "Body"),
+        inGroup(KFIELD(Vehicle, trailer, FieldType::Bool, 0, 0, "a trailer: no engine or driver, wheels roll free (hitch it with a Joint)"), "Body"),
+        inGroup(KFIELD(Vehicle, d.velocitySteps, FieldType::Int, 0, 40, "solver iterations (0 = default; heavy trucks, tanks: 15+)"), "Body"),
     };
     registerComponentType(t);
   }
+  {
+    ComponentType t{"Ladder", "Physics", "A climbable ladder: characters in front of its face (+Z) climb it (local Y is up).", {}, [] { return std::make_unique<Ladder>(); }};
+    t.fields = {
+        KFIELD(Ladder, size, FieldType::Vec3, 0.05f, 50, "half extents: width, height, depth (m)"),
+        KFIELD(Ladder, speed, FieldType::Float, 0.2f, 10, "climbing speed (m/s)"),
+        KFIELD(Ladder, reach, FieldType::Float, 0, 2, "how far in front of its face you can climb from (m)"),
+        KFIELD(Ladder, visible, FieldType::Bool, 0, 0, "draw rails and rungs"),
+    };
+    registerComponentType(t);
+  }
+  {
+    ComponentType t{"PhysicsSurface", "Physics", "The surface of this entity's body (a data/materials.json name): friction, bounce, tyre grip, footstep and impact sounds.",
+                    {}, [] { return std::make_unique<PhysicsSurface>(); }};
+    t.fields = {KFIELD(PhysicsSurface, surface, FieldType::String, 0, 0, "material name: metal, wood, ice, mud, asphalt...")};
+    registerComponentType(t);
+  }
+  physics().ladderQuery = [](dvec3 p, LadderSample& o) { return !ladders().empty() && ladderAt(p, o); };
+  registerVehicleKinds();
+  registerCameraRig();
+  registerFeelTests();
   {
     ComponentType t{"Joint", "Physics", "Joins this entity's body to another entity's body (or the world).", {}, [] { return std::make_unique<Joint>(); }};
     t.fields = {
@@ -668,6 +864,44 @@ void registerPhysicsComponents() {
         j->id = NO_JOINT;
       }
     return json("ok");
+  });
+  registerCommand("physics.feel", "physics.feel [n]: the latest feel events (steps, landings, jumps, impacts) with their surfaces", [](auto& a) {
+    size_t n = a.size() > 1 ? std::stoul(a[1]) : 20;
+    auto& q = feelLog();
+    json r = json::array();
+    for (size_t i = q.size() > n ? q.size() - n : 0; i < q.size(); i++) {
+      const FeelEvent& e = q[i].second;
+      r.push_back({{"t", q[i].first}, {"kind", e.kind}, {"entity", e.entity}, {"speed", e.speed}, {"surface", e.surface},
+                   {"name", e.surface >= 0 ? surface(e.surface).name : e.surface == -2 ? "ladder" : ""}, {"sound", surfaceSound(e.surface)}});
+    }
+    return r;
+  });
+  registerCommand("physics.surfaces", "the surfaces (data/materials.json physics fields): friction, restitution, grip, traction, speed, sound", [](auto&) {
+    json r = json::array();
+    for (int i = 0; i < surfaceCount(); i++) {
+      const PhysSurface& x = surface(i);
+      r.push_back({{"i", i}, {"name", x.name}, {"friction", x.friction}, {"restitution", x.restitution}, {"grip", x.grip}, {"traction", x.traction},
+                   {"speed", x.speed}, {"sound", x.sound}});
+    }
+    return r;
+  });
+  registerCommand("physics.gravity", "physics.gravity [depth fractions...]: gravity of the active frame's planet at its surface and at fractions of its radius (inside it falls to 0 at the centre)", [](auto& a) {
+    Scene& sc = engine().scene;
+    Entity* f = sc.get(sc.activeFrame);
+    Body* b = f ? f->get<Body>() : nullptr;
+    if (!b) return json{{"error", "the active frame is not a planet"}};
+    json r = json::array();
+    std::vector<double> fr = {2.0, 1.5, 1.0, 0.75, 0.5, 0.25, 0.0};
+    if (a.size() > 1) {
+      fr.clear();
+      for (size_t i = 1; i < a.size(); i++) fr.push_back(std::stod(a[i]));
+    }
+    for (double k : fr) r.push_back({{"radiusFraction", k}, {"g", glm::length(b->gravityAt(dvec3(0, b->radius * k, 0)))}});
+    return json{{"radius", b->radius}, {"surfaceG", b->surfaceGravity()}, {"spin", physics().frameSpin.y}, {"samples", r}};
+  });
+  registerCommand("physics.interp", "physics.interp [on|off]: drawn poses between physics steps (off: raw step poses, to compare)", [](auto& a) {
+    if (a.size() > 1) physics().interpolate = a[1] == "on" || a[1] == "1";
+    return json{{"interpolate", physics().interpolate}, {"alpha", physics().alpha()}, {"stepRate", physics().stepRate}};
   });
   editorAddPanel("Physics", panel);
 }
