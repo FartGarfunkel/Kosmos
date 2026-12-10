@@ -549,6 +549,23 @@ Update this file when a design decision changes.
   records.
 - 30-minute endurance: ≤0.94 ms CPU per frame for persistence; reload matched exactly.
 
+## 9ab. The physical environment (merged 2026-12-10)
+- One snapshot per frame (worlds, climate, weather systems, zones, sources, terrain maps): every `env::` query reads
+  it, safe from any thread, ~3 µs each.
+- Wind = prevailing (trade winds/westerlies by latitude, or `Climate.windHeading`) + weather systems + authored zones +
+  height profile + terrain shelter/crest/valley maps (96² × 6 m round viewers) + gusts advected downwind + sources. A
+  32×12×32 GPU texture round each view (`env_wind.glsl`) matches the CPU within ~3% (`env.gpucheck`).
+- Users: foliage per instance, particles per particle, rain/snow streaks, clouds aloft, SpringBones, audio, physics
+  grip; cloth, flight and water should call it too.
+- Weather: a pure function of seed + weather clock (scene time + `Climate.timeOffset`), so every machine agrees with
+  no networking. Seasons from axial tilt and orbit; fronts, lows, thunder cells, highs. Weather panel: forecast,
+  time-lapse, skip.
+- Ground cover: snow and wetness maps (192² × 0.5 m) round viewers, puddles, drifting, tracks, still water freezing;
+  `Physics::groundGrip` → `env::gripAt` for tyres and feet.
+- SpringBones: after animation and IK, fixed 60 Hz, chains by bone names, collisions, wind.
+- Water that moves: spline rivers (`Spline.flowSpeed`), waterfalls with spray, a 128² shallow-water sim (pour, pools,
+  fills pits, rain) drawn through `waterFieldSet`.
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular

@@ -29,7 +29,7 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 | Physics: bodies, characters, vehicles, joints, triggers, queries, buoyancy | all | ✅ |
 | Procedural flora and creatures (body plans, gaits, temperaments, deterministic spawning) | S R M | ✅ (true step planning ⬜, creature ragdolls ⬜) |
 | Water: FFT ocean, wave-following buoyancy, pools/rivers, underwater | all | ✅ (river volumes ⬜, water settings panel ⬜) |
-| One physical environment: shared wind field (foliage, particles, cloth, hair, water, clouds, flight, audio), weather simulation (climate, fronts, seasons), snow/wet accumulation, hair/fur spring bones, flowing water + shallow-water sandbox fluid | all | 🔄 (env API ✅) |
+| One physical environment: shared wind field (foliage, particles, cloth, hair, water, clouds, flight, audio), weather simulation (climate, fronts, seasons), snow/wet accumulation, hair/fur spring bones, flowing water + shallow-water sandbox fluid | all | ✅ (ground cover not networked/saved ⬜) |
 | Soft bodies (cloth, rope, volumes); vehicle damage (mesh dents or BeamNG-style node-beam), parts, repair, swapping, fluids | D S F | 🔄 |
 | Destruction (blocks fall as bodies) | F S | ✅ grids (terrain islands ⬜, structural stress ⬜) |
 | Micro-voxels (2.5 cm) at scale: chunked grids, ray-marched bricks, sharp (dual contouring) meshing, .vox import | S F | ✅ (edit operations over the network ⬜) |
@@ -195,3 +195,16 @@ Collected from every agent's report. Tick when fixed AND verified. Groups match 
 - [ ] `kit::waterAt` scans every entity per character per step (spatial index)
 - [ ] Per-voxel physics surfaces on building grids; a skid sound
 - [ ] Camera rig settings (bob, shake, FOV kick, landing dip) on the options screen
+
+**F. Environment** (`environment.*`, `env_*.cpp`, `anim_spring.cpp`, `fluid_water.cpp`)
+- [ ] Snow/wetness maps, tracks and poured water saved (WorldStore) and the same for every player (network)
+- [ ] Snow grip identical in client prediction and on the server
+- [ ] Poured water freezes; sea ice drawn on the sea
+- [ ] Full overcast reads as a cloud deck, not one solid mass; fronts drawn as bands, not three round zones
+- [ ] Waterfall spray outside play mode (editor)
+- [ ] Terrain wind maps include terrain edits; forests shelter the wind
+- [ ] SpringBones: automatic body colliders; fur/hair-card rendering that sways in the wind
+- [ ] Planet temperature from the star's distance and luminosity (not a flat 14 °C base)
+- [ ] Wind sources apply the frame they are added; `env.at` aboveGround includes edits
+- [ ] Explosions push the air (`env::addWindSource` from the kits' explode)
+- [ ] `env.gpucheck` says "warming up" until the wind texture is filled (a reading taken at startup looked like a 1.6 m/s error)
