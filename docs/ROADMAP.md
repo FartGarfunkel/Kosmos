@@ -121,3 +121,77 @@ Status: `[x]` done · `[~]` started · `[ ]` to do. Keep items short; details go
 - [ ] Windows build (spawn/run-in-window and restart use POSIX today)
 - [ ] MCP server wrapping the live API (so any MCP client can drive the editor)
 - [ ] Vulkan renderer (only if GL limits us)
+
+## Known gaps: every one must be fixed (owner, 2026-12-10: "things that are rough will have to be fixed")
+Collected from every agent's report. Tick when fixed AND verified. Groups match the polish agents' file ownership.
+
+**A. Life, animation, AI** (`life_*`, `anim_*`, `assets`, `agents.cpp`, `kit_ai/brain/perception`)
+- [ ] Creature feet slip when blending walk/run or turning on the spot: true step planning (planted feet locked until lift)
+- [ ] Serpent bodies follow the ground along their length
+- [ ] Flyers and swimmers avoid obstacles (not only the ground)
+- [ ] Killed creatures go ragdoll (test with generated skeletons); death clip as fallback
+- [ ] A herd appeared tipped over once in Play (find and fix)
+- [ ] Brain option to not add a NavAgent (flyers/swimmers); NavAgent "arrived" log flood
+- [ ] Untamed spawned creatures not written into saves; killed list pruned
+- [ ] Animation on a dedicated server (no GPU): skeletons and clips load CPU-side so graphs, events and root motion run
+- [ ] Anim graph triggers reliable over the network
+- [ ] Root motion Apply follows the ground; the Character consumes root-motion Velocity
+- [ ] Look-at axis configurable (not only +Z); ragdoll total-mass setting; partial/powered ragdolls for hit reactions
+- [ ] Animation retargeting between skeletons
+- [ ] Perception: spatial index + budget cap; hearing from footsteps, gunshots and explosions automatically
+- [ ] Late joiners and bandwidth with many creatures tested
+
+**B. Rendering, lighting, water, VFX, terrain** (`render*`, shaders, `vfx_*`, `water_*`)
+- [ ] Planet fly-over frame spikes (LOD selection traversal up to ~14 ms): select only when the camera moved enough, child pointers
+- [ ] Grass/rock borders seen from orbit follow coarse triangles (per-pixel material on far chunks)
+- [ ] Point-light shadows (atlas); GPU culling (frustum + Hi-Z)
+- [ ] Local reflection probes; clouds in the sky light; sky light must not light caves (sky visibility/occlusion)
+- [ ] Motion vectors for particles and far planets
+- [ ] Planet globes: rings, cloud shell, air rim
+- [ ] Dynamic resolution and the first-run GPU benchmark verified under real load
+- [ ] UI and colour filter correct at render scale < 1; `kctl shot` in editor Play returns the play view
+- [ ] Water: river volumes (swim/float in rivers), settings saved + a Water panel, planet-sea cascade blending, ring jump at 1.5 km, whitecap shape
+- [ ] Particles: fog/haze under clouds and below the sea surface, hidden behind clouds; GPU sub-emitters; off-screen collisions
+- [ ] Decals: a "receive decals" mask (not on characters); normal-mapped decals
+- [ ] Lightning bolt geometry with a position (audio thunder uses it)
+- [ ] glTexStorage2D with a zero size (GL error seen in Problems)
+
+**C. Editor, UI, options, scripting, 2D** (`editor_*`, `ui*`, `script*`, `twod*`, `project.cpp`, `projects/kosmos`)
+- [ ] A Camera component (create menu item); imported models auto-scaled; Input panel hold/toggle/double-tap modes
+- [ ] Shader errors at exact lines (#line directives through includes)
+- [ ] Undo of Body/DayCycle transforms; right dock with too many tabs (layout)
+- [ ] Stats panel shows garbage altitude in 2D
+- [ ] Options per split-screen player; Escape opens the pause menu in editor Play
+- [ ] `projects/kosmos` example game on input actions, look settings and CameraRig/drawPosition
+- [ ] Game shell and engine strings translated (de, fr, es at least); language switch keeps focus
+- [ ] World-space UI panels lit; HarfBuzz text shaping (complex scripts, RTL); UI sounds
+- [ ] Luau: type checking + a luau-lsp definitions file; editor tool scripts and autoload (entity-less) scripts; joint zero angle
+- [ ] 2D: light occluders/shadows; one-way platforms; networked tile edits; tilemap mipmaps; ortho clustered lights; missing-scene fallback for 2D projects
+- [ ] The engine's hang after `quit` (seen once): find and fix
+- [ ] A Camera/arena template with weapons (needs the combat kit in D)
+
+**D. Networking, kits authority, voxels, persistence** (`net_*`, `kit_*` gameplay, `voxel_*`, `worldstore`, `terrain_*`)
+- [ ] Server-owned Health/Inventory/Stats/Equipment on client players (anti-cheat), clients request changes
+- [ ] Join spot on flat worlds (client spawned ~1.2 km from the host)
+- [ ] Player records and reconnect for split-screen players 2-4; lag compensation across frames
+- [ ] IPv6 UDP; per-message-type stats; bot clients for load tests; LAN announce switch; NAT rebinding; forwards left by a crashed dedicated server
+- [ ] Admin kit: ban/op lists, permissions, kick/ban by identity, token-protected remote console
+- [ ] Voxel edits replicated as operations (spheres/boxes), not per-voxel cells
+- [ ] Voxel structural support (pieces that are barely attached fall); terrain islands fall
+- [ ] Sharp-style slivers; AO on meshed cube grids; ray-march precision past 8k voxels; spot-shadow LOD
+- [ ] `.vox` materials (MATL) and layers; glTF voxelisation with vertex colours, texture transforms, data URIs
+- [ ] Navmesh builds static grids per chunk (big grids)
+- [ ] Combat kit: melee move timing, stamina, parry (DokuQuest attack_moves) and a weapons kit (hitscan/projectile guns, ammo, reload) for shooter templates
+- [ ] Item icons rendered from models; floating text in RmlUi instead of ImGui
+- [ ] Props in a saved scene sink before terrain colliders exist at Play start
+- [ ] World store: evict baked chunks from memory; two-level chunk map; sector-based region files; clients bake; region bandwidth budget; grids encoded off the main thread; SQLite backend for servers; client chunk cache
+- [ ] Loading saves during network sessions (host re-sends the world)
+
+**E. Physics, vehicles, cameras, flight** (the "flight" agent's files: `physics*`, `vehicles*`, `camera_rig`, `controllers`)
+- [ ] Remote players drawn at raw positions on the host; footsteps for remote players
+- [ ] Network driving: rolled-over cars diverge; hovercraft/flyer/trailer over the network
+- [ ] Auto-crawl into low gaps; ledge hang and climb
+- [ ] Fall gravity ×1.35 vs Health fallSpeed default (falls from 3 m hurt)
+- [ ] `kit::waterAt` scans every entity per character per step (spatial index)
+- [ ] Per-voxel physics surfaces on building grids; a skid sound
+- [ ] Camera rig settings (bob, shake, FOV kick, landing dip) on the options screen
