@@ -319,7 +319,8 @@ static void titleModel(int player) {
 }
 
 static void closeShellScreens(int player) {
-  for (const char* s : {"title", "pause", "load", "multiplayer", "credits", "options", "padsetup", "calibrate", "achievements"}) ui::close(shellPath(s), player);   // (parity2: achievements, store_ui.cpp)
+  for (const char* s : {"title", "pause", "load", "multiplayer", "credits", "options", "padsetup", "calibrate", "achievements", "mods"})   // (parity2: achievements; polishC: mods)
+    ui::close(shellPath(s), player);
 }
 
 static void leavePlayer(int p) {   // a split-screen player (2-4) leaves: their entity goes, the others close up

@@ -11,6 +11,7 @@
 #include <deque>
 
 #include "addons.h"
+#include "mods.h"
 #include "script_internal.h"
 
 namespace kosmos::lua {
@@ -34,7 +35,7 @@ struct CompSpec {
 std::deque<CompSpec> g_specs;   // (stable addresses: components point at their spec for good)
 u64 g_seen = 0;                 // addons::version() last synced
 std::unordered_map<u64, u32> g_inst;   // (entity << 32 | spec index) -> its instance id
-u32 g_nextId = 0xF0000000u;            // instance ids of components (entity ids stay below; tools/autoloads above)
+u32 g_nextId = kComponentIds;          // instance ids of components (entity ids stay below; tools/autoloads above)
 
 struct Slot {
   bool b = false;
@@ -92,7 +93,7 @@ struct LuauComponent : Component {
 };
 
 void registerType(CompSpec& s) {
-  ComponentType t{s.name, "Add-on: " + s.addon, s.help.empty() ? "A Luau component (" + s.path + ")" : s.help + "  (" + s.path + ")", {},
+  ComponentType t{s.name, s.addon.rfind("mod ", 0) == 0 ? "Mod: " + s.addon.substr(4) : "Add-on: " + s.addon, s.help.empty() ? "A Luau component (" + s.path + ")" : s.help + "  (" + s.path + ")", {},
                   [sp = &s] { return std::make_unique<LuauComponent>(sp); }};
   for (size_t i = 0; i < s.fields.size(); i++) {
     Field f;
@@ -151,7 +152,7 @@ void readSpec(CompSpec& s) {
       up = false;
     }
   }
-  if (const ComponentType* ct = componentType(name); ct && !s.registered && !ct->category.starts_with("Add-on: ")) {
+  if (const ComponentType* ct = componentType(name); ct && !s.registered && !ct->category.starts_with("Add-on: ") && !ct->category.starts_with("Mod: ")) {
     s.error = "'" + name + "' is a component Kosmos has already: give the file another `component` name";
     return;
   }
@@ -176,7 +177,21 @@ void readSpec(CompSpec& s) {
 // every add-on's component files: types made or brought up to date; existing components carry their values over
 void sync(Scene& sc) {
   bool any = false;
-  for (auto& a : addons::list())
+  struct Source {   // add-ons' (enabled or not) and active player mods' components
+    std::string name;
+    bool enabled;
+    std::vector<std::string> components;
+    std::string id;
+  };
+  std::vector<Source> sources;
+  for (auto& a : addons::list()) sources.push_back({a.name, a.enabled, a.components, a.id});
+  for (auto& m : mods::list()) {
+    std::vector<std::string> mine;
+    for (auto& f : mods::files("components"))
+      if (f.rfind("mods/" + m.id + "/", 0) == 0) mine.push_back(f);
+    if (!mine.empty()) sources.push_back({"mod " + m.name, true, mine, m.id});
+  }
+  for (auto& a : sources)
     for (auto& path : a.components) {
       auto it = std::find_if(g_specs.begin(), g_specs.end(), [&](auto& s) { return s.path == path; });
       CompSpec* s = it == g_specs.end() ? &g_specs.emplace_back() : &*it;
@@ -190,7 +205,7 @@ void sync(Scene& sc) {
       std::vector<FieldSpec> old = s->fields;
       if (fresh || s->mtime != fileMTime(paths::projectFile(path))) readSpec(*s);
       if (!s->error.empty()) {
-        KWARN("add-on %s: %s: %s", a.id.c_str(), path.c_str(), s->error.c_str());
+        KWARN("%s: %s: %s", a.name.c_str(), path.c_str(), s->error.c_str());
         continue;
       }
       registerType(*s);
@@ -210,7 +225,7 @@ void sync(Scene& sc) {
     }
   for (auto& s : g_specs) {   // add-ons gone or switched off: not offered, not running (their data stays)
     bool present = false;
-    for (auto& a : addons::list())
+    for (auto& a : sources)
       for (auto& p : a.components) present |= p == s.path && a.enabled;
     if (!present && s.enabled) {
       s.enabled = false;
@@ -267,7 +282,7 @@ void frame(double dt) {
     auto it = g_inst.find(key);
     if (it == g_inst.end()) {   // a new instance: self = {entity, props}, then start()
       id = g_nextId++;
-      if (g_nextId >= 0xFD000000u) g_nextId = 0xF0000000u;
+      if (g_nextId >= 0xFD000000u) g_nextId = kComponentIds;
       Instance* in = makeInstance(id, lc->spec->path, lc->props(), false);
       if (!in) continue;
       lua_getref(L, in->self);
@@ -302,6 +317,8 @@ void frame(double dt) {
   }
 }
 }  // namespace
+
+void syncLuauComponents() { sync(engine().scene); }
 
 void registerLuauComponents() {
   g_seen = addons::version();

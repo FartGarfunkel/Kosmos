@@ -1,6 +1,7 @@
 // app.cpp: the Engine: start-up, the main loop, game mode, play/stop, run-in-window, session restart, the game module,
 // engine commands.
 #include "app.h"
+#include "mods.h"
 #include "store.h"   // (parity2)
 #include "streaming.h"
 #include "worldstore.h"
@@ -112,6 +113,7 @@ bool Engine::init(int argc, char** argv) {
     loadJson(paths::projectFile("project.json"), project);
     settings()["lastProject"] = paths::projectName();
   }
+  mods::startup(argc, argv);   // (polishC) player mods: before any project data loads (mods.cpp)
   KLOG("Kosmos %s | project %s | root %s | user %s", KOSMOS_VERSION, proj.empty() ? "(none)" : paths::projectName().c_str(),
        paths::root().c_str(), paths::user().c_str());
   if (argFlag(argc, argv, "--export")) {   // (platform) kosmos --project P --export DIR [--target linux|windows] [--no-pack] [--no-strip]

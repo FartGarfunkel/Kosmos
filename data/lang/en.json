@@ -69,7 +69,8 @@
     "player_left": "Player {n} left the game",
     "password": "Password",
     "locked": "password",
-    "achievements": "Achievements"
+    "achievements": "Achievements",
+    "mods": "Mods"
   },
   "opt": {
     "page": {
@@ -346,5 +347,18 @@
     "locked": "Locked",
     "joining": "Joining {addr}...",
     "invite_copied": "Address copied: {addr}. Send it to a friend."
+  },
+  "mods": {
+    "title": "Mods",
+    "none": "No mods installed. Put mods (folders or .kmod files) in this folder:",
+    "on": "On",
+    "off": "Off",
+    "apply": "Apply",
+    "rescan": "Look again",
+    "apply_note": "Your changes take effect when you press Apply (the world starts again).",
+    "tip": "Later mods win where two change the same thing.",
+    "applied": "Mods applied",
+    "stopped": "{name} was stopped: its scripts were too slow",
+    "not_allowed": "This game does not use mods."
   }
 }

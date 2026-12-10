@@ -69,7 +69,8 @@
     "player_left": "El jugador {n} ha abandonado la partida",
     "password": "Contraseña",
     "locked": "contraseña",
-    "achievements": "Logros"
+    "achievements": "Logros",
+    "mods": "Mods"
   },
   "opt": {
     "page": {
@@ -338,5 +339,18 @@
     "locked": "Bloqueado",
     "joining": "Uniéndose a {addr}...",
     "invite_copied": "Dirección copiada: {addr}. Envíala a un amigo."
+  },
+  "mods": {
+    "title": "Mods",
+    "none": "No hay mods instalados. Pon los mods (carpetas o archivos .kmod) en esta carpeta:",
+    "on": "Activado",
+    "off": "Desactivado",
+    "apply": "Aplicar",
+    "rescan": "Buscar de nuevo",
+    "apply_note": "Los cambios se aplican al pulsar Aplicar (el mundo vuelve a empezar).",
+    "tip": "Los mods cargados después ganan cuando dos cambian lo mismo.",
+    "applied": "Mods aplicados",
+    "stopped": "{name} se detuvo: sus scripts eran demasiado lentos",
+    "not_allowed": "Este juego no usa mods."
   }
 }

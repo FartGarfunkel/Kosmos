@@ -11,6 +11,7 @@
 #include "anim.h"
 #include "graphics.h"
 #include "kit_internal.h"
+#include "mods.h"
 #include "nav.h"
 #include "savegame.h"
 #include "ui.h"
@@ -140,6 +141,7 @@ std::vector<std::string> dataFiles(const std::string& dir) {
     std::sort(fs.begin(), fs.end());
     out.insert(out.end(), fs.begin(), fs.end());
   }
+  mods::extendDataFiles(dir, out);   // (polishC) player mods' data: merged into these, and their own files
   return out;
 }
 i64 filesStamp(const std::vector<std::string>& files) {

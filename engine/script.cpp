@@ -17,6 +17,7 @@
 
 #include "physics_components.h"
 #include "addons.h"
+#include "mods.h"
 #include "script_internal.h"
 
 namespace kosmos {
@@ -316,6 +317,9 @@ int requireModule(lua_State* L) {
   std::string name = luaL_checkstring(L, 1);
   if (name.empty() || name[0] == '/' || isAbsPath(name) || name.find("..") != std::string::npos) luaL_error(L, "require: '%s' must be a path inside the project", name.c_str());
   std::string path = name.ends_with(".lua") || name.ends_with(".luau") ? name : name + ".lua";
+  if (std::string mod = mods::modOfCaller(L); !mod.empty() && path.find('/') == std::string::npos &&
+      fileExists(paths::projectFile("mods/" + mod + "/scripts/" + path)))   // (polishC) a mod's own module first
+    path = "mods/" + mod + "/scripts/" + path;
   if (path.find('/') == std::string::npos) path = "scripts/" + path;
   ScriptFile* f = getFile(path);
   VM& V = g_vm;
@@ -1321,6 +1325,7 @@ void registerScripting() {
   editorAddPanel("Scripts", panel);
   addons::registerAddons();    // (polishC) project add-ons: addon.* commands, the Add-ons panel (addons.cpp)
   registerLuauComponents();    // (polishC) their Luau components (script_components.cpp)
+  mods::registerMods();        // (polishC) player mods: commands, the Mods page, the CPU watch (mods.cpp)
 }
 
 }  // namespace kosmos

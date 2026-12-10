@@ -14,6 +14,7 @@
 #include <filesystem>
 
 #include "editor_internal.h"
+#include "mods.h"
 #include "prefabs.h"
 #include "script.h"
 
@@ -431,6 +432,7 @@ static void menuBar() {
     }
     ImGui::Separator();
     if (ImGui::MenuItem("New project...")) openNew = true;
+    mods::editorMenu();   // (polishC) Export Mod: pack the project's mods/<id>/ (mods.cpp)
     if (ImGui::BeginMenu("Export (standalone build)")) {   // (platform) export.cpp: dist/<project>[-windows]
       if (ImGui::MenuItem("Linux")) runCommand("project.export linux");
       if (ImGui::MenuItem("Windows")) runCommand("project.export windows");
