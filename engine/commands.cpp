@@ -210,7 +210,7 @@ void Engine::registerCommands() {
     if (!j["components"][comp].contains(f)) return fail("no field " + f);
     return j["components"][comp][f];
   });
-  registerCommand("ent.set", "ent.set <entity> <Component.field|name|pos|rot|scale> <json value>", [](auto& a) {
+  registerCommand("ent.set", "ent.set <entity> <Component.field|Script.props.<key>|name|pos|rot|scale> <json value>", [](auto& a) {
     if (a.size() < 4) return fail("ent.set <entity> <Component.field> <value>");
     Entity* e = entArg(a[1]);
     if (!e) return fail("no such entity");
@@ -223,6 +223,15 @@ void Engine::registerCommands() {
     if (a[2] == "scale") { e->scale = v.is_number() ? vec3(v.get<float>()) : vec3(v[0].get<float>(), v[1].get<float>(), v[2].get<float>()); return json("ok"); }
     auto dot = a[2].find('.');
     if (dot == std::string::npos) return fail("use Component.field");
+    if (a[2].rfind("Script.props", 0) == 0) {   // a behaviour setting: Script.props.<key> <json>, or Script.props {...}
+      Script* s = e->get<Script>();
+      if (!s) return fail("no Script component");
+      if (a[2] == "Script.props") {
+        if (!v.is_object()) return fail("Script.props takes a JSON object");
+        s->props = v;
+      } else s->props[a[2].substr(13)] = v;
+      return json{{"ok", true}, {"props", s->props}};
+    }
     Component* c = e->get(a[2].substr(0, dot));
     if (!c) return fail("no such component");
     const ComponentType* t = componentType(c->typeName());

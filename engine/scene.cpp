@@ -30,6 +30,24 @@ Field inGroup(Field f, const char* g) {
   f.group = g;
   return f;
 }
+Field assetField(Field f, const char* kinds) {
+  f.hint = std::string("asset:") + kinds;
+  return f;
+}
+Field entityField(Field f) {
+  f.hint = "entity";
+  return f;
+}
+PropSpec propSpec(const std::string& name, json def, const std::string& tip, float mn, float mx, const std::string& type) {
+  PropSpec p;
+  p.name = name;
+  p.def = std::move(def);
+  p.tip = tip;
+  p.min = mn;
+  p.max = mx;
+  p.type = type;
+  return p;
+}
 
 json fieldGet(void* c, const Field& f) {
   void* p = f.ptr(c);
@@ -335,7 +353,7 @@ void registerBuiltinComponents() {
     registerComponentType(t);
   }
   {
-    ComponentType t{"Script", "Game", "Runs a game-module behaviour.", {}, [] { return std::make_unique<Script>(); }};
+    ComponentType t{"Script", "Game", "Runs a behaviour: built into the engine, from the game code, or a Luau script.", {}, [] { return std::make_unique<Script>(); }};
     t.fields = {KFIELD(Script, behaviour, FieldType::String)};
     registerComponentType(t);
   }

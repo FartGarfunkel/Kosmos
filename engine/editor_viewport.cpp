@@ -398,6 +398,12 @@ static void viewportTools() {
     }
     return;
   }
+  if (entityPickActive()) {   // an inspector field's eyedropper: the next click picks its entity
+    ImGui::SetTooltip("Click the entity for the field (Esc cancels)");
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) entityPickDone(0);
+    else if (ImGui::IsMouseClicked(0)) entityPickDone(any ? id : 0);
+    return;
+  }
   if (!selectTool) return;
   // select: a click picks (Shift adds, Ctrl toggles); a drag from empty space (or with Shift/Ctrl) draws a box
   static ImVec2 pressAt;

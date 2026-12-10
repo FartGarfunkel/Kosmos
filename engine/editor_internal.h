@@ -209,6 +209,7 @@ void thumbnailsUpdate();                    // render queued thumbnails (start o
 void thumbnailsShutdown();
 bool thumbnailRender(const std::string& assetPath, const std::string& pngOut, int size);   // now (tests / commands)
 std::vector<std::string> projectAssets(); // every spawnable/openable file of the project (palette)
+u32 assetThumbnail(const std::string& abs, bool& flipY);   // a model's/prefab's/image's thumbnail texture (0: not yet)
 
 // editor_scenes.cpp
 void scenesInit();
@@ -246,6 +247,23 @@ int deleteSelection();
 void registerEditorCommands();
 void uiInjectPump();                        // ui.* commands: their SDL events, on their frames
 int fuzzyScore(const std::string& pattern, const std::string& text);   // -1: no match
+
+// editor_fields.cpp (the inspector's widgets)
+bool editField(Component* c, const Field& f);                      // one reflected field (pickers by its hint)
+std::string fieldHint(const char* comp, const Field& f);           // Field::hint, else the built-in table
+const json& fieldDefaults(const std::string& componentType);      // a fresh component's values (reset to default)
+bool resetButton(const char* id, const char* tip);                 // the small round arrow after a changed value
+bool assetPicker(const char* label, std::string& value, const std::string& kinds);
+bool entityPicker(const char* label, u32& id, bool byName, std::string* name);
+bool entityPickActive();                    // the eyedropper waits for a click in the viewport
+void entityPickDone(u32 id);                // that click (0: cancelled)
+bool editJsonValue(const char* label, json& v, const PropSpec* spec);   // a behaviour setting
+bool curveEditor(const char* label, json& pts, float ymin, float ymax);
+std::vector<PropSpec> behaviourProps(const std::string& behaviour);    // C++ Behaviour::props or a Luau script's
+void scriptSection(Entity* e, Script* s, bool multi, const std::string& filter);
+bool assetKindMatch(const std::string& file, const std::string& kinds);   // "model,prefab"...
+std::string assetRefPath(const std::string& abs);  // as fields store files: engine-root-relative when inside it
+std::vector<std::string> assetFilesOf(const std::string& kinds);
 
 // editor_undo.cpp
 void undoFinalize();                        // close the open step now (before tab switches, undo, agent commands)

@@ -668,6 +668,53 @@ json stats() {
   return json{{"scripts", files}, {"instances", V.instances.size()}, {"msPerFrame", V.msAvg}, {"memoryKB", V.bytes / 1024.0},
               {"timers", V.timers.size()}, {"listeners", V.listeners.size()}, {"budget", V.budget}, {"budgetMs", V.budgetSeconds * 1000}};
 }
+// ---- declared settings (the inspector) ------------------------------------------------------------------------------
+std::vector<PropSpec> declaredProps(const std::string& pathIn) {
+  std::vector<PropSpec> r;
+  VM& V = g_vm;
+  if (!V.L) return r;
+  ScriptFile* f = getFile(projectRel(pathIn));
+  if (!ensureLoaded(f) || f->isModule || f->ref == LUA_NOREF) return r;
+  lua_State* L = V.L;
+  int top = lua_gettop(L);
+  lua_getref(L, f->ref);
+  lua_getfield(L, -1, "props");
+  json defs = lua_istable(L, -1) ? toJson(L, -1) : json::object();
+  lua_pop(L, 1);
+  lua_getfield(L, -1, "propInfo");
+  json info = lua_istable(L, -1) ? toJson(L, -1) : json::object();
+  lua_settop(L, top);
+  if (!defs.is_object()) return r;
+  std::string src;   // the order the file lists them in
+  readFile(f->abs, src);
+  size_t at = src.find("props");
+  auto pos = [&](const std::string& k) {
+    for (size_t p = src.find(k, at == std::string::npos ? 0 : at); p != std::string::npos; p = src.find(k, p + 1)) {
+      size_t e = src.find_first_not_of(" \t", p + k.size());
+      bool word = (p == 0 || !(std::isalnum((unsigned char)src[p - 1]) || src[p - 1] == '_'));
+      if (word && e != std::string::npos && src[e] == '=') return p;
+    }
+    return std::string::npos;
+  };
+  for (auto& [k, v] : defs.items()) {
+    PropSpec p = propSpec(k, v);
+    if (info.is_object() && info.contains(k) && info[k].is_object()) {
+      const json& i = info[k];
+      p.min = i.value("min", 0.0f);
+      p.max = i.value("max", 0.0f);
+      p.tip = i.value("tip", std::string());
+      p.type = i.value("type", std::string());
+      p.group = i.value("group", std::string());
+      if (i.contains("options") && i["options"].is_array())
+        for (auto& o : i["options"]) p.options.push_back(o.is_string() ? o.get<std::string>() : o.dump());
+      if (!p.options.empty() && p.type.empty()) p.type = "enum";
+    }
+    r.push_back(std::move(p));
+  }
+  std::stable_sort(r.begin(), r.end(), [&](const PropSpec& a, const PropSpec& b) { return pos(a.name) < pos(b.name); });
+  return r;
+}
+
 }  // namespace script
 
 namespace lua {

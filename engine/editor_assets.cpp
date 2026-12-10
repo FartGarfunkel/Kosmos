@@ -285,6 +285,15 @@ static Thumb* thumbFor(const std::string& abs) {
   return &t;
 }
 
+u32 assetThumbnail(const std::string& abs, bool& flipY) {
+  flipY = false;
+  if (!(isModel(abs) || isPrefab(abs) || isImage(abs)) || !fileExists(abs)) return 0;
+  Thumb* t = thumbFor(abs);
+  if (t->image && t->image->id) return t->image->id;
+  flipY = t->flipY;
+  return t->tex;
+}
+
 void thumbnailsUpdate() {
   double now = nowSeconds();
   for (size_t tries = 0; tries < g_queue.size() && tries < 8; tries++) {

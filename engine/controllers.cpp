@@ -92,8 +92,15 @@ static void characterUpdate(Scene& sc, Entity& e, Script& s, double dt) {
 }
 
 void registerBuiltinBehaviours() {
-  registerBehaviour({"Character", "Built-in player: walk, run (Shift), jump, V = first/third person, gamepad. Works on planets and flat worlds.",
-                     nullptr, nullptr, characterUpdate});
+  Behaviour ch{"Character", "Built-in player: walk, run (Shift), jump, V = first/third person, gamepad. Works on planets and flat worlds.",
+               nullptr, nullptr, characterUpdate};
+  ch.props = {propSpec("speed", 4.2, "walking speed (m/s)", 0.5f, 20),
+              propSpec("runSpeed", 8.0, "speed while Run is held (m/s)", 0.5f, 40),
+              propSpec("jump", 5.0, "jump speed (m/s): 5 is about 1.2 m high", 0, 30),
+              propSpec("thirdPerson", false, "start in third person (V switches)"),
+              propSpec("camDistance", 4.0, "third person: camera distance (m)", 1, 20),
+              propSpec("local", 0, "which local player drives it (0 = player 1; split-screen 1..3)", 0, 3)};
+  registerBehaviour(ch);
 }
 
 }  // namespace kosmos
