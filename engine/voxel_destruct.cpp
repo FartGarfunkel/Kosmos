@@ -287,6 +287,10 @@ SplitResult voxelSplit(Scene& s, Entity& e, Grid& g, std::vector<ivec3> seeds) {
   if (g.body != NO_BODY && physics().ready() && g.physicsMode == GridPhysics::Dynamic) vel = physics().velocity(g.body), angVel = physics().angularVelocity(g.body);
   bool track = g.grid.trackRemovals;
   g.grid.trackRemovals = false;   // cutting pieces out is not an edit that needs another split
+  // nor a voxel edit to send: each piece goes out as a spawned entity (its voxels in the compact binary format) that
+  // names the grid and place it came from, and clients cut it out of their copy themselves (Grid::update)
+  auto journal = g.grid.journal;
+  g.grid.journal.reset();
   int made = 0;
   for (size_t k = 0; k < islands.size(); k++) {
     auto& isl = islands[k];
@@ -330,6 +334,9 @@ SplitResult voxelSplit(Scene& s, Entity& e, Grid& g, std::vector<ivec3> seeds) {
       }
       ng->rt->spawnAngular = angVel;
       ng->rt->waitFor = e.id;
+      ng->rt->splitApplied = true;
+      ng->splitFrom = (int)e.id;
+      ng->splitOffset = vec3(lo);
       res.spawned.push_back(pe->id);
       if (debris) res.debris++, liveDebris++;
       else res.pieces++, made++;
@@ -338,6 +345,7 @@ SplitResult voxelSplit(Scene& s, Entity& e, Grid& g, std::vector<ivec3> seeds) {
     res.moved += (int)isl.voxels.size();
   }
   g.grid.trackRemovals = track;
+  g.grid.journal = journal;
   if (g.rt) g.rt->blast = 0;
   res.ms = (nowSeconds() - t0) * 1000;
   if (g.rt) g.rt->lastSplitMs = res.ms;

@@ -153,6 +153,8 @@ struct Grid : Component {   // methods in voxel_runtime.cpp
   int debrisVoxels = 64;       // pieces smaller than this are debris (short-lived, debris layer)
   float debrisLifetime = 5;    // seconds
   float lifetime = 0;          // > 0: removed after this many seconds of play (debris)
+  int splitFrom = 0;           // a piece cut off this entity: clients remove its voxels there too (network)
+  vec3 splitOffset{0};         // the piece's voxel (0,0,0) in the source grid's coordinates
   BodyId body = NO_BODY;
   vec3 com{0};                 // centre of mass offset (dynamic grids)
   std::shared_ptr<GridRuntime> rt;

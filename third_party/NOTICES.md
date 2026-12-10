@@ -6,3 +6,4 @@ must ship this file.
 
 | Kosmos file | From (project, path) | Licence | Copyright |
 |---|---|---|---|
+| `engine/voxel_dc.cpp` (QEF / Jacobi SVD solver) | BinaryMeshFitting, `BinaryMeshFitting/qef_simd.h` (itself Nick Gildea's public-domain qef_simd), rewritten as scalar C++ | MIT | Copyright (c) 2018 John ("Lin20") |

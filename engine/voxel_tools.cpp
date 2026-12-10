@@ -628,7 +628,62 @@ static json cmdShot(const std::vector<std::string>& a) {
   return ok ? json{{"ok", a[1]}} : json{{"error", "screenshot failed"}};
 }
 
+// storage round trips (binary, JSON), chunk-skipping ray casts against a plain DDA, on a random grid
+static json cmdSelfTest(const std::vector<std::string>&) {
+  Rng rng(77);
+  VoxelGrid g;
+  g.voxel = 0.05f;
+  for (int k = 0; k < 40; k++) {
+    ivec3 a(rng.irange(-90, 90), rng.irange(-40, 60), rng.irange(-90, 90));
+    ivec3 b = a + ivec3(rng.irange(0, 40), rng.irange(0, 20), rng.irange(0, 40));
+    g.fillBox(a, b, (u8)rng.irange(1, 12));
+  }
+  for (int k = 0; k < 20; k++) g.fillSphere(vec3(rng.irange(-80, 80), rng.irange(-30, 50), rng.irange(-80, 80)), (float)rng.irange(3, 18), (u8)rng.irange(0, 3));
+  for (int k = 0; k < 5000; k++) g.set({rng.irange(-100, 100), rng.irange(-50, 70), rng.irange(-100, 100)}, (u8)rng.irange(0, 20));
+  g.palette = {0, 0xff00ff00u, 0xff0000ffu};
+  auto same = [&](const VoxelGrid& h) {
+    if (h.count() != g.count() || h.palette != g.palette) return false;
+    VoxelAccess a(g), b(h);
+    for (ivec3 c : g.chunkCoords())
+      for (int i = 0; i < 4096; i++) {
+        ivec3 p = c * 16 + ivec3(i & 15, (i >> 4) & 15, i >> 8);
+        if (a.get(p) != b.get(p)) return false;
+      }
+    return true;
+  };
+  json r;
+  auto bin = g.toBinary();
+  VoxelGrid h;
+  r["binaryRoundTrip"] = h.fromBinary(bin.data(), bin.size()) && same(h);
+  r["binaryBytes"] = bin.size();
+  VoxelGrid k;
+  k.fromJson(g.toJson());
+  r["jsonRoundTrip"] = same(k);
+  // ray casts: the chunk-skipping DDA must find what stepping voxel by voxel finds
+  int agree = 0, rays = 300;
+  for (int i = 0; i < rays; i++) {
+    vec3 o(rng.range(-8, 8), rng.range(-4, 6), rng.range(-8, 8));
+    vec3 d = glm::normalize(vec3(rng.range(-1, 1), rng.range(-1, 1), rng.range(-1, 1)));
+    ivec3 hit, before;
+    bool a = g.raycast(o, d, 30, hit, before);
+    ivec3 ref(0);
+    bool b = false;
+    for (float t = 0; t < 30 && !b; t += g.voxel * 0.02f) {
+      ivec3 c = ivec3(glm::floor((o + d * t) / g.voxel));
+      if (g.get(c)) b = true, ref = c;
+    }
+    bool ok = a == b && (!a || hit == ref);
+    agree += ok;
+    if (!ok && !r.contains("mismatch"))
+      r["mismatch"] = {{"dda", a}, {"ddaHit", {hit.x, hit.y, hit.z}}, {"stepped", b}, {"steppedHit", {ref.x, ref.y, ref.z}}, {"origin", {o.x, o.y, o.z}}, {"dir", {d.x, d.y, d.z}}};
+  }
+  r["raycastAgree"] = strf("%d/%d", agree, rays);
+  r["voxels"] = g.count();
+  return r;
+}
+
 void registerVoxelTools() {
+  registerCommand("voxel.selftest", "voxel.selftest: storage round trips and ray casts on a random grid", cmdSelfTest);
   registerCommand("voxel.terrain", "voxel.terrain <terrain> dig|add|flatten sphere|cube|cylinder x y z radius [material]: a shaped terrain edit", cmdTerrain);
   registerCommand("voxel.shot", "voxel.shot <file.png> [eye xyz look xyz] [w h]: render a camera (default the editor's) to a file, also in play", cmdShot);
   registerCommand("voxel.test", "voxel.test wall|tower|structure|shapes [voxel=0.025] [x z]: a destructible test grid on the ground (where the view looks)", cmdTest);

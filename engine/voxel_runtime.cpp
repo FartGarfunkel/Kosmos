@@ -7,6 +7,7 @@
 // meshed inline so a placed block shows the same frame.
 #include <algorithm>
 
+#include "net.h"
 #include "voxel_grid.h"
 
 namespace kosmos {
@@ -162,6 +163,31 @@ void Grid::update(Scene& s, double dt) {
     grid.markDirty();
   }
   grid.trackRemovals = destructible && s.playing;
+  if (s.playing) R.sinceSpawn += dt;
+  if (splitFrom && entity) {
+    if (!R.splitApplied) {   // a piece that arrived from the server: cut its voxels out of our copy of the source
+      Entity* se = s.get((u32)splitFrom);
+      if (Grid* sg = se ? se->get<Grid>() : nullptr) {
+        auto keep = sg->grid.journal;   // somebody else's edit: not sent back
+        sg->grid.journal.reset();
+        bool track = sg->grid.trackRemovals;
+        sg->grid.trackRemovals = false;
+        ivec3 off = ivec3(glm::round(splitOffset));
+        int before = sg->grid.count();
+        for (ivec3 c : grid.chunkCoords()) {
+          u8 uni;
+          const u8* v = grid.chunkData(c, uni);
+          for (int i = 0; i < 4096; i++)
+            if (v ? v[i] : uni) sg->grid.set(c * VoxelGrid::GC + ivec3(i & 15, (i >> 4) & 15, i >> 8) + off, 0);
+        }
+        KLOG("voxel: piece '%s' (%d voxels) cut out of '%s': %d -> %d", entity->name.c_str(), grid.count(), se->name.c_str(), before, sg->grid.count());
+        sg->grid.trackRemovals = track;
+        sg->grid.journal = keep;
+      }
+      R.splitApplied = true;
+    } else if (R.sinceSpawn > 3.0 && !(net::inSession() && net::role() == NetRole::Client))
+      splitFrom = 0;   // every client has it by now (and saves should not cut it again)
+  }
   if (!R.gpu && voxelGpuAvailable()) R.gpu = voxelGpuCreate();
   if (s.playing && lifetime > 0) R.age += dt;
   bool ray = voxelGpuAvailable() && (renderMode == (u8)GridRender::RayMarch || (renderMode == (u8)GridRender::Auto && autoRayMarch(*this)));

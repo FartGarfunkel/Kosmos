@@ -255,7 +255,9 @@ void registerBuiltinComponents() {
                 inGroup(KFIELD(Grid, maxPieces, FieldType::Int, 1, 256, "falling pieces per split"), "Destruction"),
                 inGroup(KFIELD(Grid, debrisVoxels, FieldType::Int, 0, 100000, "smaller pieces are short-lived debris"), "Destruction"),
                 inGroup(KFIELD(Grid, debrisLifetime, FieldType::Float, 0.5f, 60, "seconds"), "Destruction"),
-                inGroup(KFIELD(Grid, lifetime, FieldType::Float, 0, 600, "> 0: removed after this long in play"), "Destruction")};
+                inGroup(KFIELD(Grid, lifetime, FieldType::Float, 0, 600, "> 0: removed after this long in play"), "Destruction"),
+                inGroup(KFIELD(Grid, splitFrom, FieldType::Int, 0, 0, "the grid this piece was cut from (network sync)"), "Destruction"),
+                inGroup(KFIELD(Grid, splitOffset, FieldType::Vec3, 0, 0, "where in that grid (voxels)"), "Destruction")};
     registerComponentType(t);
   }
   {

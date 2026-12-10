@@ -55,6 +55,8 @@ struct GridRuntime {
   dvec3 blastCenter{0};                      // the last explosion that carved this grid (world), for its pieces
   float blast = 0;
   u32 waitFor = 0;                           // a new piece: no body until this grid's new shape is in (no overlap)
+  bool splitApplied = false;                 // this piece's voxels are already gone from its source grid
+  double sinceSpawn = 0;
   // stats
   int pending = 0, tris = 0, lastBatch = 0;
   double lastBatchMs = 0, lastBatchStart = 0, lastMeshMs = 0, lastSplitMs = 0;

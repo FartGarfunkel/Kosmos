@@ -750,7 +750,8 @@ bool VoxelGrid::fromBinary(const u8* data, size_t size) {
   int total = 0;
   ivec3 prev(0);
   for (u64 k = 0; k < nc && in.ok; k++) {
-    ivec3 c = prev + ivec3((int)in.svar(), (int)in.svar(), (int)in.svar());
+    int dx = (int)in.svar(), dy = (int)in.svar(), dz = (int)in.svar();   // (one at a time: argument order is unspecified)
+    ivec3 c = prev + ivec3(dx, dy, dz);
     prev = c;
     Chunk ch;
     u8 kind = in.u8_();
