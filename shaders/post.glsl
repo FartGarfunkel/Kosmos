@@ -54,6 +54,7 @@ uniform vec4 uGround[MAXP];      // rgb ground albedo (the sky light's bounce), 
 uniform mat3 uPlanetRot[MAXP];
 uniform vec4 uFog;               // height fog (render_look.cpp): x density/m at its base, y 1/falloff, z camera height over the base, w on
 uniform vec3 uFogUp;
+uniform float uUnderground;      // 0 in the open .. 1 the camera is metres under the ground (render_sky.cpp)
 // an HDRI sky (render_sky.cpp, the world's Look): 0 none, 1 the sky light only, 2 the background too
 uniform int uHdri;
 uniform mat3 uHdriRot;           // its frame (columns: x, up, z; camera-relative world axes)
@@ -462,6 +463,7 @@ void main() {
     vec3 ge;
     if (giIrradiance(rd * sceneT, -rd, ge)) giAir = smoothstep(0.02, 0.25, gGiVis);
   }
+  if (depth > 0.0) giAir = min(giAir, 1.0 - uUnderground);   // (without the GI too: the camera is under the ground)
 #endif
   // planets were sorted far to near on the CPU
   for (int i = 0; i < uPlanetCount; i++) {

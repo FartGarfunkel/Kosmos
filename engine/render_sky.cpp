@@ -468,6 +468,25 @@ void skyPostUniforms(Renderer::Impl& I, const FrameCtx& f, Shader& Pp) {
   if (!lookFog(f, fog, fogUp)) fog = vec4(0);
   Pp.set("uFog", fog);
   Pp.set("uFogUp", fogUp);
+  // (polishB) how far under the ground the camera is (a cave, a dig): no sunlit haze on what it sees there, with or
+  // without the GI (post.glsl). The terrain's own field, along "up"; again when the camera moved or now and then.
+  {
+    static dvec3 lastPos(1e300);
+    static u64 lastEnt = ~0ull, lastFrame = 0;
+    static float under = 0;
+    static u64 frames = 0;
+    frames++;
+    const PlanetDraw* pd = f.near;
+    if (!pd || !pd->terrain) under = 0, lastEnt = ~0ull;
+    else if (pd->entity != lastEnt || glm::distance(lastPos, cam.pos) > 0.25 || frames - lastFrame > 30) {
+      dvec3 local = glm::inverse(pd->terrainRot) * (cam.pos - pd->terrainPos);
+      dvec3 g = pd->terrain->groundBelow(local);
+      double depth = pd->flat ? g.y - local.y : glm::length(g) - glm::length(local);
+      under = (float)glm::smoothstep(1.0, 5.0, depth);
+      lastPos = cam.pos, lastEnt = pd->entity, lastFrame = frames;
+    }
+    Pp.set("uUnderground", under);
+  }
   // the HDRI sky: round the world's up at the camera, turned by its rotation
   std::string hp;
   float hInt = 1, hRot = 0;
