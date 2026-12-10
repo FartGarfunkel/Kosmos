@@ -145,7 +145,9 @@ std::vector<std::string> dataFiles(const std::string& dir) {
 i64 filesStamp(const std::vector<std::string>& files) {
   u64 h = files.size();
   for (auto& f : files) h = hashCombine(h, hashCombine(hashString(f), (u64)fileMTime(f)));
-  return (i64)h;
+  // never negative: callers keep -1 for "not loaded yet". A raw 64-bit hash was negative for about half of all install
+  // paths, and then quests/dialogue reloaded on every lookup, freeing the definitions a loop was reading (crash)
+  return (i64)(h >> 1);
 }
 std::string resolveData(const std::string& rel) {
   if (!paths::project().empty()) {
