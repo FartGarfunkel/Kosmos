@@ -341,6 +341,13 @@ bool PlanetTerrain::baking() const { return bakePass_ != nullptr; }
 std::shared_ptr<const BakedLayer> PlanetTerrain::baked() const { return edits_->baked; }
 u64 PlanetTerrain::editBase() const { return edits_->first; }
 
+static double g_bakeMainMs = 0;
+double takeBakeMainMs() {
+  double v = g_bakeMainMs;
+  g_bakeMainMs = 0;
+  return v;
+}
+
 void PlanetTerrain::bakeUpdate() {
   // start a pass when enough edits are old enough
   if (!bakePass_ && bake.enabled && edits_->count() >= (u64)std::max(1, bake.minEdits) && nowSeconds() >= bakeRetryAt_) {
@@ -353,6 +360,11 @@ void PlanetTerrain::bakeUpdate() {
     if (old + untimed >= (u64)bake.minEdits) bakeNow(false);
   }
   if (!bakePass_ || !bakePass_->planned || bakePass_->left.load() > 0) return;
+  double tMain = nowSeconds();
+  struct Account {
+    double t0;
+    ~Account() { g_bakeMainMs += (nowSeconds() - t0) * 1000; }
+  } account{tMain};
   auto bp = std::move(bakePass_);
   bakePass_.reset();
   if (!bp->missing.empty()) {   // some of its chunks were baked before and are still on disk / on the server: fetch, retry
@@ -393,6 +405,7 @@ void PlanetTerrain::bakeUpdate() {
        fmtBytes((double)bytes).c_str(), bp->cpuMs, stats_.bakeMs, (unsigned long long)(bp->cut - bp->snap->first),
        (unsigned long long)edits_->count());
   if (onBaked) onBaked(bp->done, bp->cut);
+  stats_.bakeMainMs = (nowSeconds() - tMain) * 1000;
 }
 
 

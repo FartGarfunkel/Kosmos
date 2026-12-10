@@ -95,7 +95,8 @@ struct EditList {
 // detail an edit reaches is baked, so the edit can leave the log and coarse levels still show it.
 u64 terrainNodeKey(bool plane, int level, ivec3 c);   // the octree node key (planes: +-33,000 km)
 u64 newBakedLineage();
-u64 bakedRegionOf(int level, ivec3 c);   // the region (8^3 level-0 chunks) a chunk's corner is in: files, network requests
+u64 bakedRegionOf(int level, ivec3 c);
+double takeBakeMainMs();   // main-thread milliseconds bake passes took since the last call (finishing: the new layer, retiring)   // the region (8^3 level-0 chunks) a chunk's corner is in: files, network requests
 struct BakedChunk {
   u64 id = 0;                // unique per bake (decode cache key)
   u64 seq = 0;               // the edits before this are in it

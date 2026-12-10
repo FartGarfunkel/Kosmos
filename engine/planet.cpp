@@ -901,7 +901,12 @@ void PlanetTerrain::collect(std::vector<TerrainDraw>& out) const {
   }
 }
 
-float PlanetTerrain::density(dvec3 p) const { return gen_->density(p, edits_.get()); }
+float PlanetTerrain::density(dvec3 p) const {
+  // ground baked and not here yet answers from the generator this time: ask for it (main thread: the stores live there)
+  if (edits_->baked && edits_->baked->stubs && onMissing && profiler::isMainThread())
+    if (const BakedChunk* b = edits_->baked->find(0, ivec3(glm::floor(p / c0_))); b && b->stub) onMissing(0, b->c);
+  return gen_->density(p, edits_.get());
+}
 
 bool PlanetTerrain::raycast(dvec3 o, dvec3 dir, double maxDist, dvec3& hit, dvec3* normal) const {
   dir = glm::normalize(dir);
@@ -952,21 +957,29 @@ bool PlanetTerrain::raycast(dvec3 o, dvec3 dir, double maxDist, dvec3& hit, dvec
 bool PlanetTerrain::readyAround(dvec3 p, double r, bool colliders) const {
   ivec3 lo = ivec3(glm::floor((p - r) / c0_)), hi = ivec3(glm::floor((p + r) / c0_));
   const BakedLayer* L = edits_->baked && edits_->baked->stubs ? edits_->baked.get() : nullptr;
+  bool ok = true;
   for (int z = lo.z; z <= hi.z; z++)
     for (int y = lo.y; y <= hi.y; y++)
       for (int x = lo.x; x <= hi.x; x++) {
         ivec3 c(x, y, z);
         if (!shellHit(0, c)) continue;
         if (L)
-          if (const BakedChunk* b = L->find(0, c); b && b->stub) return false;   // still on disk / on the server
+          if (const BakedChunk* b = L->find(0, c); b && b->stub) {   // still on disk / on the server: fetch it
+            if (onMissing && profiler::isMainThread()) onMissing(0, c);
+            ok = false;
+            continue;
+          }
+        if (!ok) continue;
         auto it = chunks_.find(key(0, c));
-        if (it == chunks_.end() || it->second->c != c || it->second->maySurface < 0) return false;   // not even looked at yet
+        if (it == chunks_.end() || it->second->c != c || it->second->maySurface < 0) {   // not even looked at yet
+          ok = false;
+          continue;
+        }
         const Chunk& ch = *it->second;
         if (!wanted(ch, 0)) continue;   // all air, or rock with no caves here
-        if (!ch.ready) return false;
-        if (colliders && ch.shape && ch.body == NO_BODY) return false;
+        if (!ch.ready || (colliders && ch.shape && ch.body == NO_BODY)) ok = false;
       }
-  return true;
+  return ok;
 }
 bool PlanetTerrain::groundKnown(dvec3 p) const {
   if (!edits_->baked || !edits_->baked->stubs) return true;

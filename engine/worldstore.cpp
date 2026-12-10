@@ -340,7 +340,9 @@ struct State {
   int saves = 0;
   double lastSaveMs = 0, lastCaptureMs = 0, worstSliceMs = 0, lastSaveBytes = 0;
   double sliceMs = 0;                   // this frame's
-  std::vector<double> sliceHistory;     // worst slice per save (tests)
+  // main-thread time persistence took per frame (bake passes finishing, journals, capture slices, finishing a save)
+  double worstFrameMs = 0, sumMs = 0;
+  u64 frames = 0, over1 = 0, over2 = 0, over4 = 0;
 };
 State& S() {
   static State s;
@@ -1031,10 +1033,24 @@ json world::status() {
           {"ioPending", io().pending()}, {"lastSaveMs", st.lastSaveMs}, {"lastCaptureMainMs", st.lastCaptureMs},
           {"worstSliceMs", st.worstSliceMs}, {"lastSceneBytes", st.lastSaveBytes}, {"diskBytes", bytes}, {"files", files},
           {"ioBytesWritten", io().bytesWritten.load()}, {"regionWrites", io().writes.load()}, {"terrains", ts},
-          {"players", P().records.size()}, {"autosaveSeconds", options().autosaveSeconds}};
+          {"players", P().records.size()}, {"autosaveSeconds", options().autosaveSeconds},
+          {"mainThread", {{"frames", st.frames}, {"worstMs", st.worstFrameMs}, {"meanMs", st.frames ? st.sumMs / st.frames : 0.0},
+                          {"over1ms", st.over1}, {"over2ms", st.over2}, {"over4ms", st.over4}}}};
 }
 
+static void updateInner();
 void world::update(double) {
+  State& st = S();
+  double t0 = nowSeconds();
+  updateInner();
+  double ms = (nowSeconds() - t0) * 1000 + takeBakeMainMs();
+  if (!st.open) return;
+  st.frames++;
+  st.sumMs += ms;
+  st.worstFrameMs = std::max(st.worstFrameMs, ms);
+  st.over1 += ms > 1, st.over2 += ms > 2, st.over4 += ms > 4;
+}
+static void updateInner() {
   State& st = S();
   Engine& en = engine();
   st.sliceMs = 0;
@@ -1042,7 +1058,7 @@ void world::update(double) {
   // terrains: journals follow the logs; new terrains join
   if (en.time - st.lastScan > 1.0) {
     st.lastScan = en.time;
-    attach(en.scene);
+    world::attach(en.scene);
   }
   for (auto& [g, ts] : st.terrains)
     if (Terrain* t = terrainByGuid(g)) followLog(ts, *t);
@@ -1057,8 +1073,8 @@ void world::update(double) {
       }
   }
   // autosave (playing worlds and servers)
-  if (en.playing() && options().autosaveSeconds > 0 && !st.cap && en.time - st.lastSave > options().autosaveSeconds) save(false);
-  stepCapture(options().sliceMs);
+  if (en.playing() && world::options().autosaveSeconds > 0 && !st.cap && en.time - st.lastSave > world::options().autosaveSeconds) world::save(false);
+  stepCapture(world::options().sliceMs);
 }
 
 // ---- registration ---------------------------------------------------------------------------------------------------------

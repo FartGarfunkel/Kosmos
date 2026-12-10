@@ -162,7 +162,7 @@ struct TerrainStats {
   u64 editSeq = 0;          // edits ever made (the next edit's sequence number)
   int bakedChunks = 0, bakes = 0;
   size_t bakedBytes = 0;
-  double lastGenMs = 0, bakeMs = 0;
+  double lastGenMs = 0, bakeMs = 0, bakeMainMs = 0;
 };
 
 struct TerrainDraw {   // one chunk to draw: the renderer adds the planet's transform
