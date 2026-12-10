@@ -126,19 +126,19 @@ Status: `[x]` done · `[~]` started · `[ ]` to do. Keep items short; details go
 Collected from every agent's report. Tick when fixed AND verified. Groups match the polish agents' file ownership.
 
 **A. Life, animation, AI** (`life_*`, `anim_*`, `assets`, `agents.cpp`, `kit_ai/brain/perception`)
-- [ ] Creature feet slip when blending walk/run or turning on the spot: true step planning (planted feet locked until lift)
-- [ ] Serpent bodies follow the ground along their length
-- [ ] Flyers and swimmers avoid obstacles (not only the ground)
-- [ ] Killed creatures go ragdoll (test with generated skeletons); death clip as fallback
+- [~] Creature feet slip when blending walk/run or turning on the spot: true step planning (planted feet locked until lift)
+- [x] Serpent bodies follow the ground along their length
+- [~] Flyers and swimmers avoid obstacles (not only the ground)
+- [x] Killed creatures go ragdoll (test with generated skeletons); death clip as fallback
 - [ ] A herd appeared tipped over once in Play (find and fix)
-- [ ] Brain option to not add a NavAgent (flyers/swimmers); NavAgent "arrived" log flood
-- [ ] Untamed spawned creatures not written into saves; killed list pruned
-- [ ] Animation on a dedicated server (no GPU): skeletons and clips load CPU-side so graphs, events and root motion run
-- [ ] Anim graph triggers reliable over the network
-- [ ] Root motion Apply follows the ground; the Character consumes root-motion Velocity
-- [ ] Look-at axis configurable (not only +Z); ragdoll total-mass setting; partial/powered ragdolls for hit reactions
-- [ ] Animation retargeting between skeletons
-- [ ] Perception: spatial index + budget cap; hearing from footsteps, gunshots and explosions automatically
+- [x] Brain option to not add a NavAgent (flyers/swimmers); NavAgent "arrived" log flood
+- [x] Untamed spawned creatures not written into saves; killed list pruned
+- [x] Animation on a dedicated server (no GPU): skeletons and clips load CPU-side so graphs, events and root motion run
+- [x] Anim graph triggers reliable over the network
+- [x] Root motion Apply follows the ground; the Character consumes root-motion Velocity
+- [x] Look-at axis configurable (not only +Z); ragdoll total-mass setting; partial/powered ragdolls for hit reactions
+- [x] Animation retargeting between skeletons
+- [x] Perception: spatial index + budget cap; hearing from footsteps, gunshots and explosions automatically
 - [ ] Late joiners and bandwidth with many creatures tested
 
 **B. Rendering, lighting, water, VFX, terrain** (`render*`, shaders, `vfx_*`, `water_*`)

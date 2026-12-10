@@ -21,6 +21,13 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-11 (2): polish A merged
+- Merged: creature ragdoll deaths (5 body plans), serpents on the ground (joints 7-11 cm over it), flyer avoidance,
+  animation on dedicated servers, graph triggers over the network (30/30), root motion on bumps (±1.4 cm),
+  retargeting (Godot port), and the perception budget with hearing.
+- Partly done: foot slide when turning (0.134 → 0.059 m/s). Still open: swimmers, the tipped herd, many-creature joins.
+- After the merge: Play in sandbox and kosmos (0 problems, no GL errors), feel.test and ui_test all pass.
+
 ## 2026-12-11 (1): polish C, polish D and the vehicle damage fixes merged
 - polishC: Camera component, auto-scaled imports, input modes, exact shader error lines, per-player options, de/fr/es,
   UI sounds, lit world panels, Luau type checking + luau-lsp definitions, editor tool and autoload scripts.
