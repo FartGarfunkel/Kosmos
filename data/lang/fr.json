@@ -1,0 +1,9 @@
+{
+  "_name": "Français",
+  "ui": {
+    "resume": "Reprendre", "settings": "Paramètres", "quit": "Quitter", "back": "Retour", "select": "Choisir", "close": "Fermer",
+    "paused": "En pause", "language": "Langue", "ui_scale": "Taille de l'interface", "yes": "Oui", "no": "Non", "ok": "OK",
+    "cancel": "Annuler", "continue": "Continuer", "save": "Enregistrer", "load": "Charger", "apply": "Appliquer", "on": "Activé", "off": "Désactivé",
+    "navigate": "Naviguer", "next": "Suivant", "previous": "Précédent"
+  }
+}

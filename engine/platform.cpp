@@ -218,7 +218,7 @@ static int padButtonByName(const std::string& n) {
   return -1;
 }
 
-float Actions::one(const std::string& b, const Input& in, int pad, bool prev) const {
+float Actions::one(const std::string& b, const Input& in, int pad, bool prev, bool kbm) const {
   auto colon = b.find(':');
   if (colon == std::string::npos) return 0;
   std::string kind = b.substr(0, colon), name = b.substr(colon + 1);
@@ -230,7 +230,7 @@ float Actions::one(const std::string& b, const Input& in, int pad, bool prev) co
     return v;
   }
   if (pad < 0) {
-    if (!in.kbmGame) return 0;
+    if (!kbm) return 0;
     if (kind == "key") {
       SDL_Scancode sc = SDL_GetScancodeFromName(name.c_str());
       return sc != SDL_SCANCODE_UNKNOWN && (prev ? in.keyPrev[sc] : in.key[sc]) ? 1.f : 0.f;
@@ -258,20 +258,20 @@ float Actions::one(const std::string& b, const Input& in, int pad, bool prev) co
   }
   return 0;
 }
-float Actions::value(const std::string& action, const Input& in, int pad) const {
+float Actions::value(const std::string& action, const Input& in, int pad, bool kbm) const {
   auto it = map_.find(action);
   if (it == map_.end()) return 0;
   float v = 0;
-  for (auto& b : *it) v = std::max(v, one(b.get<std::string>(), in, pad, false));
+  for (auto& b : *it) v = std::max(v, one(b.get<std::string>(), in, pad, false, kbm));
   return v;
 }
-bool Actions::pressed(const std::string& action, const Input& in, int pad) const {
+bool Actions::pressed(const std::string& action, const Input& in, int pad, bool kbm) const {
   auto it = map_.find(action);
   if (it == map_.end()) return false;
   bool now = false, before = false;
   for (auto& b : *it) {
-    now |= one(b.get<std::string>(), in, pad, false) > 0.5f;
-    before |= one(b.get<std::string>(), in, pad, true) > 0.5f;
+    now |= one(b.get<std::string>(), in, pad, false, kbm) > 0.5f;
+    before |= one(b.get<std::string>(), in, pad, true, kbm) > 0.5f;
   }
   return now && !before;
 }

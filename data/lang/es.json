@@ -1,0 +1,9 @@
+{
+  "_name": "Español",
+  "ui": {
+    "resume": "Continuar", "settings": "Ajustes", "quit": "Salir", "back": "Atrás", "select": "Elegir", "close": "Cerrar",
+    "paused": "En pausa", "language": "Idioma", "ui_scale": "Tamaño de la interfaz", "yes": "Sí", "no": "No", "ok": "Aceptar",
+    "cancel": "Cancelar", "continue": "Seguir", "save": "Guardar", "load": "Cargar", "apply": "Aplicar", "on": "Sí", "off": "No",
+    "navigate": "Moverse", "next": "Siguiente", "previous": "Anterior"
+  }
+}

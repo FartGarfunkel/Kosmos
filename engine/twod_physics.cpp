@@ -828,11 +828,12 @@ void platformerUpdate(Scene& sc, Entity& e, Script& s, double dt) {
   float move = 0;
   bool jumpPressed = false, jumpHeld = false, run = false;
   Actions& A = actions();
-  if (!en.paused) {   // keyboard through Actions (kbmGame), pads always
-    move = A.axis("move_left", "move_right", en.input, lp.pad);
-    jumpPressed = A.pressed("jump", en.input, lp.pad);
-    jumpHeld = A.down("jump", en.input, lp.pad);
-    run = A.down("run", en.input, lp.pad);
+  if (!en.paused) {   // keyboard/mouse only when they belong to the game (gameInput), gamepads always
+    bool kbm = en.gameInput;
+    move = A.axis("move_left", "move_right", en.input, lp.pad, kbm);
+    jumpPressed = A.pressed("jump", en.input, lp.pad, kbm);
+    jumpHeld = A.down("jump", en.input, lp.pad, kbm);
+    run = A.down("run", en.input, lp.pad, kbm);
   }
   vec2 gn;
   bool ground = physics2d::grounded(e.id, 0.08f, &gn);
@@ -924,7 +925,7 @@ void diggerUpdate(Scene& sc, Entity& e, Script& s, double dt) {
   rect2D(cc, vec2(tm->cellSize * 0.5f), 0, inReach ? vec4(1, 1, 1, 0.85f) : vec4(1, 0.3f, 0.2f, 0.6f));
   bool canAct = !en.paused;
   Actions& A = actions();
-  bool dig = canAct && A.down("use", en.input, lp.pad), place = canAct && A.down("alt_use", en.input, lp.pad);
+  bool dig = canAct && A.down("use", en.input, lp.pad, en.gameInput), place = canAct && A.down("alt_use", en.input, lp.pad, en.gameInput);
   PlatState& st = P().plat[e.id];
   st.digT -= dt;
   if (!inReach || (!dig && !place) || st.digT > 0) return;

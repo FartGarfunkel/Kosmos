@@ -1,0 +1,9 @@
+{
+  "_name": "English",
+  "ui": {
+    "resume": "Resume", "settings": "Settings", "quit": "Quit", "back": "Back", "select": "Select", "close": "Close",
+    "paused": "Paused", "language": "Language", "ui_scale": "Interface scale", "yes": "Yes", "no": "No", "ok": "OK",
+    "cancel": "Cancel", "continue": "Continue", "save": "Save", "load": "Load", "apply": "Apply", "on": "On", "off": "Off",
+    "navigate": "Navigate", "next": "Next", "previous": "Previous"
+  }
+}

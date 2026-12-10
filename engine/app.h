@@ -37,6 +37,7 @@ class Engine {
   bool quit = false;
   bool headless = false;
   bool server = false;              // dedicated server (--server): no window, GPU or UI; runServer() drives tick()
+  bool release = false;             // a shipped game (--release, set by exported play.sh): no live API, no editor links
   double dt = 0, fps = 0, frameMs = 0, time = 0;
   u64 frame = 0;
   std::string worldName;            // the save the game plays (user()/worlds/<name>/scene.json)
@@ -88,6 +89,12 @@ class Engine {
   void addUpdateHook(std::function<void(double dt)> fn);
   void addShutdownHook(std::function<void()> fn);
   void runUpdateHooks(double dt);  // called once per frame after the scene updated and before it is drawn
+  // input hooks run right after the frame's input is read, before the editor, the game or behaviours look at it: a
+  // subsystem that takes input (the game UI) consumes it there so gameplay does not react too. View hooks draw into a
+  // view after the renderer and before it is shown (world-space UI, the game UI); player is null for the editor camera.
+  void addInputHook(std::function<void()> fn);
+  void addViewHook(std::function<void(ViewTarget& view, const Camera& cam, LocalPlayer* player)> fn);
+  void drawViewHooks(ViewTarget& view, const Camera& cam, LocalPlayer* player);
 
   // focus helpers
   u32 focusPlanet() const;         // the planet the editor camera is nearest

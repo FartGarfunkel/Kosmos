@@ -15,6 +15,7 @@
 #include "scene.h"
 #include "script.h"
 #include "space.h"
+#include "ui.h"
 #include "voxel.h"
 
 #include <imgui.h>

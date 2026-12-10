@@ -1,0 +1,177 @@
+{
+  "entities": [
+    {
+      "components": {},
+      "enabled": true,
+      "id": 5,
+      "name": "Game UI",
+      "parent": 0,
+      "pos": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "UIDocument": {
+          "height": 0.8999999761581421,
+          "interactDistance": 5.0,
+          "interactive": true,
+          "order": 30,
+          "path": "ui/dialogue.rml",
+          "pixelsPerMetre": 600.0,
+          "player": -1,
+          "toggleAction": "talk",
+          "visible": false,
+          "width": 1.600000023841858,
+          "worldSpace": false
+        }
+      },
+      "enabled": true,
+      "id": 9,
+      "name": "Dialogue",
+      "parent": 5,
+      "pos": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "UIDocument": {
+          "height": 0.8999999761581421,
+          "interactDistance": 5.0,
+          "interactive": true,
+          "order": 20,
+          "path": "ui/inventory.rml",
+          "pixelsPerMetre": 600.0,
+          "player": -1,
+          "toggleAction": "inventory",
+          "visible": false,
+          "width": 1.600000023841858,
+          "worldSpace": false
+        }
+      },
+      "enabled": true,
+      "id": 8,
+      "name": "Inventory",
+      "parent": 5,
+      "pos": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "UIDocument": {
+          "height": 0.8999999761581421,
+          "interactDistance": 5.0,
+          "interactive": true,
+          "order": 50,
+          "path": "ui/pause.rml",
+          "pixelsPerMetre": 600.0,
+          "player": -1,
+          "toggleAction": "menu",
+          "visible": false,
+          "width": 1.600000023841858,
+          "worldSpace": false
+        }
+      },
+      "enabled": true,
+      "id": 7,
+      "name": "Pause menu",
+      "parent": 5,
+      "pos": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "UIDocument": {
+          "height": 0.8999999761581421,
+          "interactDistance": 5.0,
+          "interactive": true,
+          "order": 0,
+          "path": "ui/hud.rml",
+          "pixelsPerMetre": 600.0,
+          "player": -1,
+          "toggleAction": "",
+          "visible": true,
+          "width": 1.600000023841858,
+          "worldSpace": false
+        }
+      },
+      "enabled": true,
+      "id": 6,
+      "name": "HUD",
+      "parent": 5,
+      "pos": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    }
+  ],
+  "format": "kosmos.prefab/1",
+  "root": 5
+}
