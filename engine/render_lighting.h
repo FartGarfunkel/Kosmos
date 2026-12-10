@@ -80,7 +80,37 @@ void aoRun(Renderer::Impl& I, FrameCtx& f, RenderStats& st);          // after o
 void lookInit(Renderer::Impl& I);
 void lookShutdown(Renderer::Impl& I);
 void lookTonemapUniforms(Renderer::Impl& I, const FrameCtx& f, Shader& tonemap);   // tonemap.glsl extras
-bool lookFog(const FrameCtx& f, vec4& fog, vec3& up);       // height fog for post.glsl (the world's Look)
+bool lookFog(const FrameCtx& f, vec4& fog, vec3& up);
+bool lookHdri(const FrameCtx& f, std::string& path, float& intensity, float& rotation, bool& background);   // (polishB)       // height fog for post.glsl (the world's Look)
+
+// ---- render_occlusion.cpp: occlusion culling from the previous frames' depth (a farthest-depth tile map, read back) -----
+void occlusionInit(Renderer::Impl& I);
+void occlusionShutdown(Renderer::Impl& I);
+void occlusionBegin(FrameCtx& f);                          // first thing in a view: the newest map that arrived
+bool occlusionHidden(const FrameCtx& f, vec3 centerRel, float radius);   // a ball hidden behind earlier frames' depth
+void occlusionBuild(Renderer::Impl& I, FrameCtx& f);       // after the opaque pass: this frame's map, read back later
+json occlusionStats();
+
+// ---- render_dof.cpp: motion blur + depth of field after TAA ---------------------------------------------------------
+void dofInit(Renderer::Impl& I);
+void dofShutdown(Renderer::Impl& I);
+void dofMotionBlurRun(Renderer::Impl& I, FrameCtx& f, RenderStats& st);
+GLuint taaMotionTex(const FrameCtx& f);   // render_taa.cpp: this frame's resolved per-pixel motion (0 without TAA)
+
+// ---- render_probes.cpp: reflection probes (box-projected cubemaps; skylight.glsl skySpecularAt) ----------------------
+void probesInit(Renderer::Impl& I);
+void probesShutdown(Renderer::Impl& I);
+void probesPrepareView(Renderer::Impl& I, FrameCtx& f);   // this view's list (pbrPrepare)
+void probesBind();                                        // uniform block 10 + texture unit 17 (pbrBindFrame)
+
+// ---- render_impostor.cpp: octahedral impostor cards for far models -------------------------------------------------
+void impostorInit(Renderer::Impl& I);
+void impostorShutdown(Renderer::Impl& I);
+bool impostorAllowed(const Model& m);                      // not skinned, no blended materials
+void impostorBegin();                                      // a view's cards start empty (pbrPrepare)
+void impostorAdd(const Model* m, vec3 centerRel, float radius, quat rot, float fadeA, float fadeB);
+void impostorDraw(Renderer::Impl& I, FrameCtx& f, RenderStats& st);   // after the opaque models
+json impostorStats();
 
 // ---- render_space.cpp: real stars (Galaxy), baked nebula backdrop, planet globe impostors ---------------------------
 void spaceInit(Renderer::Impl& I);

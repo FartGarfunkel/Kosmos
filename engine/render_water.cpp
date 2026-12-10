@@ -108,6 +108,10 @@ bool fftReady(WaterState& w) {
   return true;
 }
 
+const int kWaterSetReg = (addShaderSet([](std::vector<Shader*>& out) {   // (start-up compile and count: render.cpp)
+  for (Shader* s : allShaders(W())) out.push_back(s);
+}), 0);
+
 void compileAll(Renderer::Impl& I, WaterState& w) {
   std::string log;
   for (Shader* s : allShaders(w)) compileShader(*s, log);

@@ -180,6 +180,7 @@ bool Engine::init(int argc, char** argv) {
   text::registerText();           // text.h (parity1): lang.* (plurals, CSV/PO, missing strings), ime.* commands
   registerGraphicsComponents();   // MeshRenderer, Light, Animator, model./light./anim. commands, Rendering panel
   registerSceneCamera();          // polishC: the Camera component (scene_camera.cpp)
+  registerReflectionProbe();      // polishB: the ReflectionProbe component (render_probes.cpp)
   registerVfx();                  // vfx.h: particles, weather, clouds, decals; vfx.* commands; Particles + Weather panels
   registerLighting();             // render.h: Look component (grade, fog), quality presets + first-run benchmark, Lighting panel
   registerNavComponents();
@@ -1131,6 +1132,7 @@ void Engine::frameOnce() {
     glViewport(0, 0, ws.x, ws.y);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
+    sceneCamerasRenderTargets(fs);   // (render-to-texture cameras first: monitors, minimaps; scene_camera.cpp)
     float scale = options::resolutionScale();   // Options > Graphics: views drawn smaller, blitted up; the UI stays crisp
     for (auto& p : players) {
       p.view.resize(glm::max(ivec2(vec2(p.rect.z, p.rect.w) * scale + 0.5f), ivec2(16)));

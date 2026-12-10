@@ -4,12 +4,14 @@
 // Variant SHADOW: depth only (alpha-tested materials still cut their holes).
 #include "common.glsl"
 #include "lighting.glsl"
+#include "lod_fade.glsl"
 
 struct Instance {
   mat4 model;     // camera-relative
   vec4 tint;
   uvec4 info;     // x joint base (0xffffffff: not skinned), y flags (1 selected, 2 metal/rough override, 4 extra emission),
                   // z metallic + roughness (half2x16), w emission (rgb / max, alpha: log2(max) as (a * 16 - 8))
+  uvec4 info2;    // x LOD cross-fade (render_pbr.cpp): presence | the finer level's << 8 (0: not fading)
 };
 layout(std430, binding = 4) readonly buffer InstanceBuf { Instance inst[]; };
 layout(std430, binding = 5) readonly buffer JointBuf { mat4 joints[]; };
@@ -113,7 +115,7 @@ void main() {
   vo.uv = vec2(cr * uvs.x + sr * uvs.y, -sr * uvs.x + cr * uvs.y) + uUvXf.xy;   // (KHR_texture_transform's rotation sense)
   vo.color = aColor;
   vo.tint = I.tint;
-  vo.flags = I.info.y;
+  vo.flags = (I.info.y & 0xffu) | (I.info2.x << 8);   // (the fragment's flags: low bits + the LOD fade; morph bits stay here)
   vo.mat = I.info.zw;
 #ifdef CUSTOM_SURFACE
   vo.localPos = p.xyz;
@@ -183,6 +185,9 @@ struct SurfaceIn {
 #endif
 
 void main() {
+  // LOD cross-fade (render_pbr.cpp): flags bits 8-15 presence, 16-23 the finer level's (0 and 0: not fading)
+  uint fa = (fi.flags >> 8) & 255u, fb = (fi.flags >> 16) & 255u;
+  if ((fa | fb) != 0u && lodFadeDiscard(gl_FragCoord.xy, float(fa) / 255.0, float(fb) / 255.0)) discard;
   vec4 base = uBaseColor * fi.tint * fi.color;
   if (uTexFlags.x != 0) base *= texture(tBase, fi.uv);
   if (uFlags.y == 1 && base.a < uEmissive.a) discard;
@@ -216,7 +221,8 @@ void main() {
     if (dot(T, T) > 1e-10) {
       T = normalize(T);
       vec3 B = cross(Ng, T) * fi.tangent.w;
-      vec3 tn = texture(tNormal, fi.uv).xyz * 2.0 - 1.0;
+      vec2 txy = texture(tNormal, fi.uv).xy * 2.0 - 1.0;   // (z rebuilt: normal maps may be two-channel BC5)
+      vec3 tn = vec3(txy, sqrt(max(1.0 - dot(txy, txy), 0.0)));
       tn.xy *= uMaterial.w;
       N = normalize(mat3(T, B, Ng) * tn);
     }
@@ -258,7 +264,7 @@ void main() {
   float NoV = max(dot(N, V), 1e-4);
   vec3 R = reflect(-V, N);
   vec3 ambient = dif * skyIrradiance(N) * ao;
-  ambient += skySpecular(R, rough) * envBRDF(f0, rough, NoV) * specularAO(NoV, ao, rough) * specularHorizon(R, Ng);
+  ambient += skySpecularAt(fi.worldRel, R, rough) * envBRDF(f0, rough, NoV) * specularAO(NoV, ao, rough) * specularHorizon(R, Ng);
   col += ambient;
 
   int count;

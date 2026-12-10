@@ -217,6 +217,12 @@ bool compileShader(Shader& sh, std::string& log) {
   return true;
 }
 
+static std::vector<std::function<void(std::vector<Shader*>&)>>& shaderSets() {
+  static std::vector<std::function<void(std::vector<Shader*>&)>> v;
+  return v;
+}
+void addShaderSet(std::function<void(std::vector<Shader*>&)> fn) { shaderSets().push_back(std::move(fn)); }
+
 // (platform) every program variant compiled in this session (any subsystem's), each stage's full source to
 // <dir>/<name>[.<defs>].<stage>.glsl, and <dir>/manifest.json: what tools/shadercheck compiles to SPIR-V (Vulkan rules)
 json Renderer::dumpShaderSources(const std::string& dir) {
@@ -376,6 +382,7 @@ bool Renderer::init() {
 void Renderer::shutdown() {
   if (!impl_) return;
   for (size_t i = 1; i < impl_->meshes.size(); i++) destroyMesh((u32)i);
+  renderTargetsShutdown();   // render_rtt.cpp (its views first)
   terrainTexShutdown(*impl_);
   terrainRenderShutdown(*impl_);
   shadowCacheShutdown(*impl_);
@@ -495,9 +502,37 @@ dvec3 flatAnchor(const PlanetDraw& pd, dvec3 camPos) {
   return pd.terrainPos + pd.terrainRot * dvec3(snap(l.x), 0, snap(l.z));
 }
 
+void Renderer::compileEverything() {
+  auto& I = *impl_;
+  std::vector<Shader*> all = I.shaders();
+  all.insert(all.end(), I.extraShaders.begin(), I.extraShaders.end());
+  for (auto& fn : shaderSets()) fn(all);
+  std::sort(all.begin(), all.end());
+  all.erase(std::unique(all.begin(), all.end()), all.end());
+  std::string log;
+  int ok = 0;
+  for (Shader* s : all) {
+    if (!s->prog) compileShader(*s, log);
+    ok += s->prog != 0;
+  }
+  if (!log.empty()) {
+    shaderLog_ += log;
+    KERR("%s", log.c_str());
+  }
+  KLOG("shaders (every subsystem): %d/%d compiled", ok, (int)all.size());
+}
+
 void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc, const RenderSettings& rs) {
   if (!impl_) return;
   auto& I = *impl_;
+  // a view that was never sized (a player's view on the frame play starts, before the viewport lays it out, e.g. a
+  // client joining a game): give it a small target for this frame instead of making zero-size textures and drawing
+  // into framebuffer 0 (the GL errors "glTexStorage2D(width, height or depth < 1)")
+  if (!vtOut.fbo || vtOut.size.x < 1 || vtOut.size.y < 1) vtOut.resize(ivec2(64, 36));
+  if (!I.everythingCompiled) {   // (once, on the first frame: every subsystem has registered its programs by then)
+    I.everythingCompiled = true;
+    compileEverything();
+  }
   // render scale / dynamic resolution: the 3D image goes into a smaller internal view, upscaled at the end (render_taa.cpp)
   ViewTarget& vt = taaRenderTarget(I, vtOut, rs, stats.gpuMs);
   if (materials().version() != I.matVersion) uploadMaterials(I);
@@ -535,6 +570,7 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   f.cam = &cam, f.sc = &sc, f.rs = &rs, f.vt = &vt;
   f.aspect = aspect, f.P = P, f.V = V, f.VP = VP;
   f.fr.from(VP);
+  occlusionBegin(f);         // the occlusion map earlier frames of this view left (render_occlusion.cpp)
   pbrPrepare(I, f, stats);   // the sun, lights -> clusters, model instances
   terrainPrepare(I, f, stats);   // terrain chunks: collected and culled once for the view and its shadow maps
   worldPrepare(I, f, stats); // scatter and spline batches (render_world.cpp)
@@ -628,10 +664,12 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   voxelDrawGrids(I, f, stats);         // building grids (voxel_render.cpp)
   lightingMrt(f.motion, true);         // models also write their motion (TAA)
   pbrDrawModels(I, f, stats, false);   // glTF models, opaque and alpha-tested
+  impostorDraw(I, f, stats);           // far models as cards (render_impostor.cpp)
   lightingMrt(f.motion, true);         // (foliage writes its wind sway's motion)
   worldDraw(I, f, stats);              // foliage, rocks, roads, rivers (render_world.cpp)
   glStencilMask(0xff);
   glDisable(GL_STENCIL_TEST);          // (the decal mask is written)
+  occlusionBuild(I, f);                // the opaque depth's farthest-per-tile map for the next frames' culling
   lightingMrt(false, false);           // (passes below write colour only)
   vfxAfterOpaque(I, f, stats);         // decals, wet ground / snow cover / cloud shadows, particle simulation
   aoRun(I, f, stats);                  // GTAO + contact shadows on the opaque image (render_ao.cpp)
@@ -689,6 +727,7 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   spaceDrawRings(I, f);                // planets' rings (render_space.cpp)
   vfxAfterPost(I, f, stats);           // clouds and weather haze, particles, rain and snow (into hdrTex)
   taaResolve(I, f, stats);             // temporal anti-aliasing of hdrTex (render_taa.cpp)
+  dofMotionBlurRun(I, f, stats);       // motion blur + depth of field (render_dof.cpp)
   postRun(I, f, stats);
   if (&vt != &vtOut) taaUpscale(I, f, vtOut);   // FSR1 EASU + RCAS into the real view (render_taa.cpp)
   for (auto& fn : viewPasses_) fn(ViewPass{&vtOut, &cam, &sc, &rs, VPview, aspect});   // 2D and other late passes

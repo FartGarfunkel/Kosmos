@@ -23,6 +23,9 @@ struct Camera {
   float nearZ = 0.05f;
   bool ortho = false;              // orthographic (2D): sees orthoHeight metres top to bottom, +-orthoDepth along the view
   float orthoHeight = 10.0f, orthoDepth = 1000.0f;
+  // (polishB) lens: depth of field when focusDistance != 0 (< 0: focus on the middle of the view; render_dof.cpp),
+  // f-stop (0: the render settings'), motion blur scale (0: none)
+  float focusDistance = 0, fStop = 0, motionBlur = 1;
   dvec3 forward() const { return rot * dvec3(0, 0, -1); }
   dvec3 right() const { return rot * dvec3(1, 0, 0); }
   dvec3 up() const { return rot * dvec3(0, 1, 0); }
@@ -95,6 +98,9 @@ struct ModelDraw {   // one MeshRenderer: draws of the same model are instanced 
   vec4 tint{1};
   bool castShadows = true;
   bool receiveDecals = true;      // false: decals skip it (characters, creatures; MeshRenderer.decals)
+  u32 texOverride = 0;            // a texture (GL) shown instead of the base colour texture (MeshRenderer.texture: images,
+  int texSlot = -1;               //   render targets "rt:<name>"), on material texSlot (-1: every material)
+  float texGlow = 0;              //   > 0: it glows (a screen) this bright instead of being lit
   vec2 metalRough{-1};            // per-instance material override (MeshRenderer): metallic, roughness (< 0: the model's)
   vec3 emissive{0};               // extra emission (linear HDR), added to the model's
   u32 material = 0;               // (polishC) a material asset with a surface shader (materials.h handle; 0: the model's)
@@ -148,6 +154,11 @@ struct RenderSettings {
   float shadowBias = 1.0f;       // scales the slope and normal-offset bias
   float shadowSoftness = 1.0f;   // PCF radius in texels
   int terrainShadowCascades = 4; // terrain chunks cast into the first N cascades (cost)
+  // point/spot lights with castShadows: tiles of one atlas (a point light six), sized by the light's size on screen and
+  // brightness; the most important lightShadowMax get one; tiles are kept while the light and what is near it stay
+  int lightShadowAtlas = 4096;   // pixels (0: no point/spot shadows)
+  int lightShadowMax = 16;
+  bool lightShadowCache = true;
   // post
   bool bloom = true;
   float bloomStrength = 0.05f;
@@ -183,6 +194,17 @@ struct RenderSettings {
   bool galaxyStars = true;       // real stars of the galaxy round the system (point sprites by magnitude)
   bool nebula = true;            // the system's baked nebula / galaxy backdrop
   bool globes = true;            // distant planets drawn as painted globes, cross-fading to their terrain
+  bool modelLods = true;         // models draw simplified levels by their size on screen (assets_lod.cpp), cross-faded
+  float lodBias = 1.0f;          // > 1: simpler levels sooner (cheaper), < 1: later
+  bool impostors = true;         // far models (a few pixels across) as octahedral impostor cards
+  bool motionBlur = true;        // along each pixel's motion (needs TAA); presets: High and Ultra
+  float motionBlurShutter = 0.5f;   // fraction of a frame the "shutter" is open
+  bool dof = true;               // depth of field for cameras with a focus distance; presets: High and Ultra
+  float dofFocus = 0;            // the focus for cameras without their own (0: none, < 0: the middle of the view)
+  float dofFStop = 2.8f;
+  bool reflectionProbes = true;  // ReflectionProbe boxes reflect their own surroundings (render_probes.cpp)
+  int probeRes = 128;            // their cubemaps' size
+  bool occlusionCulling = true;  // skip models and terrain chunks hidden behind what earlier frames drew (render_occlusion.cpp)
 };
 // Low / Medium / High / Ultra: every quality field above (and shadows, bloom). Keeps the look fields (exposure, colour,
 // fog). render_look.cpp; `render.quality <0-3|auto>`, and a GPU benchmark picks one on first run.
@@ -194,7 +216,8 @@ struct RenderStats {
   size_t triangles = 0;
   double gpuMs = 0;
   int models = 0, modelsDrawn = 0, modelsCulled = 0, modelBatches = 0;   // instances / instanced draw calls
-  int lights = 0, lightsVisible = 0, shadowDraws = 0, spotShadows = 0;
+  int lights = 0, lightsVisible = 0, shadowDraws = 0, spotShadows = 0;   // spotShadows: point/spot lights with shadows
+  int shadowTiles = 0, shadowTilesDrawn = 0;                             // their atlas tiles, those redrawn this frame
   double shadowMs = 0, opaqueMs = 0, postMs = 0;                         // GPU time per stage
   double cpuMs = 0, cpuPrepMs = 0, cpuShadowMs = 0;                      // CPU time to submit the view
   float exposure = 1;                                                    // what eye adaptation chose
@@ -229,7 +252,9 @@ class Renderer {
   void circle(dvec3 center, dvec3 normal, double radius, vec4 color, int seg = 48);
   void polyline(const std::vector<dvec3>& pts, vec4 color, bool closed);
   void endFrame();
+  bool ready() const { return impl_ != nullptr; }   // (a GL context: not a dedicated server)
   void reloadShaders();
+  void compileEverything();            // every program of every subsystem (addShaderSet), counted and logged
   void pollShaderChanges();
   json dumpShaderSources(const std::string& dir);   // (platform) every program's stages, for tools/shadercheck
   const std::string& shaderLog() const { return shaderLog_; }
@@ -245,5 +270,16 @@ class Renderer {
   u32 unitBox_ = 0, unitSphere_ = 0;
 };
 Renderer& renderer();
+
+// Render-to-texture (render_rtt.cpp): a Camera with a target name (scene_camera.cpp) draws into "rt:<name>", a texture
+// models (MeshRenderer.texture) and UI images can show. The texture is upright like loaded images; mirror swaps left
+// and right. Main thread.
+struct Texture;
+bool renderTargetDue(const std::string& name, double rateHz, double now);
+void renderTargetRender(const std::string& name, const Camera& cam, ivec2 size, bool mirror, const FrameScene& fs, const RenderSettings& rs);
+std::shared_ptr<Texture> renderTargetTexture(const std::string& name);   // null without a renderer
+json renderTargetStats();
+void reflectionProbesUpdate(const FrameScene& fs);   // render_probes.cpp: captures due this frame (before the views)
+void renderTargetsShutdown();
 
 }  // namespace kosmos

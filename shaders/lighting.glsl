@@ -25,7 +25,6 @@ layout(std140, binding = 1) uniform FrameData {
   ivec4 uMisc;            // x debug view, y shadow resolution, z light count, w 1 = orthographic camera (clusters)
   vec4 uScreen;           // w, h, 1/w, 1/h
   vec4 uShadowParams;     // x PCF radius (texels), y 1/res, z fade start, w filter (0 3x3 PCF, 1 Vogel disk)
-  mat4 uSpotVP[8];        // camera-relative world -> spot light shadow clip space
   mat4 uPrevViewProj;     // motion vectors (render_taa.cpp): previous camera-relative world -> previous clip
   mat4 uViewProjNoJitter; // this frame's, without the TAA jitter
   mat4 uFrameReproj;      // camera-relative now -> last frame's camera-relative, for things still on the ground
@@ -40,13 +39,21 @@ struct Light {
   vec4 posRange;          // camera-relative position, range
   vec4 colorType;         // rgb colour * intensity, w type: 0 directional, 1 point, 2 spot
   vec4 dirCos;            // direction the light shines, cos(outer cone)
-  vec4 extra;             // x cos(inner cone), y spot shadow map (-1 none), z shadow texel size per metre
+  vec4 extra;             // x cos(inner cone), y first shadow tile (-1 none; a point light has six), z texel size per metre
 };
 layout(std430, binding = 1) readonly buffer LightBuf { Light lights[]; };
 layout(std430, binding = 2) readonly buffer ClusterBuf { uvec2 clusters[]; };   // (first index, count)
 layout(std430, binding = 3) readonly buffer IndexBuf { uint lightIndex[]; };
 layout(binding = 8) uniform sampler2DArrayShadow uShadowMap;
-layout(binding = 9) uniform sampler2DArrayShadow uSpotShadowMap;
+// point/spot light shadows: tiles of one depth atlas (render_pbr.cpp); a point light's six follow each other (+x -x +y -y
+// +z -z), a spot light has one
+struct ShadowTile {
+  mat4 vp;                // camera-relative world -> the tile's clip space
+  vec4 rect;              // xy corner, z size (atlas uv), w one texel
+};
+layout(std140, binding = 9) uniform ShadowTiles { ShadowTile shadowTiles[192]; };   // (a uniform block: compute shaders
+                                                                                     // that light things are at their SSBO limit)
+layout(binding = 9) uniform sampler2DShadow uLightShadowAtlas;
 
 // ---- BRDF -----------------------------------------------------------------------------------------------------------
 float D_GGX(float NoH, float a) {
@@ -147,21 +154,28 @@ uvec2 clusterAt(vec2 fragCoord, vec3 posRel) {
   return clusters[(z * uClusterDims.y + t.y) * uClusterDims.x + t.x];
 }
 
-// a spot light's own shadow map (perspective): normal offset grows with distance, as its texels do
-float spotShadow(Light l, vec3 posRel, vec3 N, float d) {
+// a point/spot light's shadow (perspective tiles of the atlas): normal offset grows with distance, as texels do. A point
+// light picks the cube face its major axis points into; the 2x2 taps stay inside the tile.
+float localShadow(Light l, vec3 posRel, vec3 N, float d) {
   int k = int(l.extra.y);
   vec3 L = (l.posRange.xyz - posRel) / max(d, 1e-4);
   float slope = clamp(1.0 - dot(N, L), 0.0, 1.0);
   vec3 p = posRel + N * (l.extra.z * d * (0.8 + 2.0 * slope) * uClusterParams.z);
-  vec4 s = uSpotVP[k] * vec4(p, 1.0);
+  if (l.colorType.w < 1.5) {
+    vec3 v = p - l.posRange.xyz, a = abs(v);
+    k += a.x >= a.y && a.x >= a.z ? (v.x > 0.0 ? 0 : 1) : (a.y >= a.z ? (v.y > 0.0 ? 2 : 3) : (v.z > 0.0 ? 4 : 5));
+  }
+  ShadowTile t = shadowTiles[k];
+  vec4 s = t.vp * vec4(p, 1.0);
   if (s.w <= 0.0) return 1.0;
   s.xyz /= s.w;
   if (any(greaterThan(abs(s.xy), vec2(1.0)))) return 1.0;
-  vec2 uv = s.xy * 0.5 + 0.5;
-  float r = 1.0 / 1024.0;
+  vec2 uv = t.rect.xy + (s.xy * 0.5 + 0.5) * t.rect.z;
+  float r = t.rect.w;
+  vec2 lo = t.rect.xy + r, hi = t.rect.xy + t.rect.z - r;
   float sum = 0.0;
   for (int y = 0; y < 2; y++)
-    for (int x = 0; x < 2; x++) sum += texture(uSpotShadowMap, vec4(uv + (vec2(x, y) - 0.5) * r, float(k), s.z));
+    for (int x = 0; x < 2; x++) sum += texture(uLightShadowAtlas, vec3(clamp(uv + (vec2(x, y) - 0.5) * r, lo, hi), s.z));
   return sum * 0.25;
 }
 
@@ -189,7 +203,7 @@ vec3 localLights(vec2 fragCoord, vec3 posRel, vec3 N, vec3 V, vec3 albedo, vec3 
     float att = lightFalloff(d, l.posRange.w);
     if (l.colorType.w > 1.5) att *= smoothstep(l.dirCos.w, l.extra.x, dot(-L, l.dirCos.xyz));
     if (att <= 0.0) continue;
-    if (l.extra.y >= 0.0 && dot(N, L) > 0.0) att *= spotShadow(l, posRel, N, d);
+    if (l.extra.y >= 0.0 && dot(N, L) > 0.0) att *= localShadow(l, posRel, N, d);
     sum += brdf(N, V, L, albedo, f0, rough, metal) * l.colorType.rgb * att;
     count++;
   }

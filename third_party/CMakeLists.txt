@@ -69,11 +69,28 @@ if(NOT MSVC)
   target_compile_options(meshoptimizer PRIVATE -w)
 endif()
 
+# bc7enc + rgbcx (model textures block-compressed: BC7, BC5, BC4; engine/assets_texcomp.cpp)
+add_library(bc7enc STATIC bc7enc/bc7enc.c bc7enc/rgbcx.cpp)
+target_include_directories(bc7enc SYSTEM PUBLIC bc7enc)
+set_target_properties(bc7enc PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(NOT MSVC)
+  target_compile_options(bc7enc PRIVATE -w -O2)
+endif()
+
+# tinyexr v1.0.9 (.exr HDRI skies; engine/render_sky.cpp), on miniz below
+add_library(tinyexr STATIC tinyexr/tinyexr.cc)
+target_include_directories(tinyexr SYSTEM PUBLIC tinyexr)
+set_target_properties(tinyexr PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(NOT MSVC)
+  target_compile_options(tinyexr PRIVATE -w -O2)
+endif()
+
 # miniz (zlib-compatible compression for saves)
 add_library(miniz STATIC miniz/miniz.c miniz/miniz_tdef.c miniz/miniz_tinfl.c miniz/miniz_zip.c)
 target_include_directories(miniz PUBLIC miniz ${CMAKE_CURRENT_BINARY_DIR}/miniz_export)
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/miniz_export/miniz_export.h "#pragma once\n#define MINIZ_EXPORT\n")
 target_compile_definitions(miniz PUBLIC MINIZ_NO_ZLIB_COMPATIBLE_NAMES=1)
+target_link_libraries(tinyexr PRIVATE miniz)   # (tinyexr above)
 
 # Jolt Physics: double precision positions (planet/solar-system scale), AVX2
 set(PHYSICS_REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/jolt)

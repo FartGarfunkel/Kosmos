@@ -21,19 +21,28 @@ struct GpuLight {   // std430, shaders/lighting.glsl
   vec4 posRange;    // camera-relative position, range
   vec4 colorType;   // colour * intensity, type (0 directional, 1 point, 2 spot)
   vec4 dirCos;      // direction the light shines, cos(outer cone)
-  vec4 extra;       // x cos(inner cone), y spot shadow map (-1 none), z shadow texel size per metre of distance
+  vec4 extra;       // x cos(inner cone), y first shadow tile (-1 none), z shadow texel size per metre of distance
+};
+struct GpuShadowTile {   // std430, shaders/lighting.glsl ShadowTile
+  mat4 vp;
+  vec4 rect;        // xy corner, z size (atlas uv), w one texel
 };
 struct GpuInstance {   // std430, shaders/pbr.glsl
   mat4 model;       // camera-relative
   vec4 tint;
   u32 jointBase, flags, matOverride, emissive;   // flags: 1 selected, 2 metal/rough override, 4 extra emission
+  u32 lodFade = 0, pad0 = 0, pad1 = 0, pad2 = 0;  // (polishB) LOD cross-fade: presence | finer level's << 8 (0: none)
 };
-static_assert(sizeof(GpuInstance) == 96);
+static_assert(sizeof(GpuInstance) == 112);
 
 struct Renderer::Impl::Batch {
   const Model* model = nullptr;
   u32 material = 0;           // a material asset's surface shader (materials.h), 0: the standard one
   int node = 0;
+  int lod = 0;                // 0 full detail, 1..MODEL_LODS the simplified index lists (assets_lod.cpp)
+  u32 tex = 0;                // a texture shown instead of the base colour (ModelDraw::texOverride), its slot and glow
+  int texSlot = -1;
+  float texGlow = 0;
   bool noDecals = false;      // its instances take no decals (the decal mask in the stencil: render.cpp)
   u32 first = 0, count = 0;   // instance range in the instance buffer
   float dist = 0;             // nearest instance (transparent sorting)
@@ -45,7 +54,7 @@ struct Renderer::Impl::PbrState {
   std::vector<GpuLight> lights;
   std::vector<GpuInstance> inst;
   std::vector<mat4> joints;
-  std::vector<Batch> main, shadow[SHADOW_CASCADES], spot[MAX_SPOT_SHADOWS];
+  std::vector<Batch> main, shadow[SHADOW_CASCADES], ls[LS_MAX_LIGHTS];   // ls: point/spot shadow casters per light
   struct Item {   // one visible-or-shadowing MeshRenderer this frame
     const ModelDraw* d;
     mat4 M;                   // entity, camera-relative, scaled
@@ -53,6 +62,9 @@ struct Renderer::Impl::PbrState {
     float r;
     u32 jointBase;            // into joints (0xffffffff: none)
     bool visible;
+    int lod = 0;              // level of detail drawn (by size on screen)
+    u8 fadeA = 255, fadeB = 0;   // LOD cross-fade: drawn where the dither noise is under A and at or over B (/255)
+    bool primary = true;      // false: the level fading out (not drawn into shadow maps)
   };
   std::vector<Item> items;
   FrameUbo ubo{};
@@ -110,10 +122,11 @@ void pbrShutdown(Renderer::Impl& I) {
   GLuint bufs[] = {I.frameUbo, I.lightBuf, I.clusterBuf, I.indexBuf, I.counterBuf, I.instBuf, I.jointBuf, I.prevInstBuf, I.prevJointBuf};
   glDeleteBuffers(9, bufs);
   if (g_morphWBuf) glDeleteBuffers(1, &g_morphWBuf), g_morphWBuf = 0, g_morphWCap = 0;   // (polishA)
-  GLuint tex[] = {I.shadowTex, I.whiteTex, I.normalTex, I.spotShadowTex};
+  GLuint tex[] = {I.shadowTex, I.whiteTex, I.normalTex, I.lsAtlas};
   glDeleteTextures(4, tex);
   glDeleteFramebuffers(SHADOW_CASCADES, I.shadowFbo);
-  glDeleteFramebuffers(MAX_SPOT_SHADOWS, I.spotShadowFbo);
+  if (I.lsFbo) glDeleteFramebuffers(1, &I.lsFbo);
+  if (I.lsTileBuf) glDeleteBuffers(1, &I.lsTileBuf);
   glDeleteVertexArrays(1, &I.modelVao);
   delete I.pbrState;
   I.pbrState = nullptr;
@@ -146,23 +159,200 @@ static void upload(GLuint& buf, size_t& cap, const void* data, size_t bytes) {
   if (data) glNamedBufferSubData(buf, 0, bytes, data);
 }
 
-// a depth texture array (compare mode on) with one framebuffer per layer
-static void makeShadowArray(GLuint& tex, GLuint* fbos, int layers, int res) {
-  if (tex) glDeleteTextures(1, &tex);
-  glDeleteFramebuffers(layers, fbos);
-  glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &tex);
-  glTextureStorage3D(tex, 1, GL_DEPTH_COMPONENT32F, res, res, layers);
-  glTextureParameteri(tex, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-  glTextureParameteri(tex, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glTextureParameteri(tex, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTextureParameteri(tex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  glTextureParameteri(tex, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
-  glTextureParameteri(tex, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
-  glCreateFramebuffers(layers, fbos);
-  for (int c = 0; c < layers; c++) {
-    glNamedFramebufferTextureLayer(fbos[c], GL_DEPTH_ATTACHMENT, tex, 0, c);
-    glNamedFramebufferDrawBuffer(fbos[c], GL_NONE);
+// ---- levels of detail ------------------------------------------------------------------------------------------------
+// Each instance draws the level its size on screen asks for (projected radius in pixels, with hysteresis), and when it
+// changes the new level dithers in over the old one (lod_fade.glsl rule: the coming one where the noise is under its
+// presence, the going one where it is at or over it). State per entity, advanced once per renderer frame.
+namespace {
+struct LodState { u8 cur = 0, prev = 0; float p = 1; u64 frame = 0; };
+std::unordered_map<u64, LodState> gLod;
+double gLodTime = 0;
+u64 gLodFrame = 0, gLodPruned = 0;
+float gLodStep = 1;
+constexpr float kLodPx[MODEL_LODS] = {100.0f, 45.0f, 20.0f};   // projected radius (px) under which level 1, 2, 3 is drawn
+constexpr float kLodFadeSeconds = 0.35f;
+
+constexpr float kImpostorPx = 9.0f;   // under this projected radius (px), an impostor card (render_impostor.cpp)
+constexpr int LOD_IMPOSTOR = MODEL_LODS + 1;
+int lodFor(float px, int cur, float bias, bool impostor) {
+  int l = 0;
+  for (int i = 0; i < MODEL_LODS + 1; i++) {
+    float edge = i < MODEL_LODS ? kLodPx[i] : (impostor ? kImpostorPx : 0.0f);
+    float t = edge * bias * (i < cur ? 1.1f : 0.9f);   // (hysteresis: a level is left only clearly past its edge)
+    if (px < t) l = i + 1;
   }
+  return l;
+}
+// the index range of a primitive at a level (the nearest coarser-or-equal level that exists, else the full one)
+inline void primRange(const Primitive& pr, int lod, u32& first, u32& count) {
+  for (int l = std::min(lod, MODEL_LODS); l > 0; l--)
+    if (pr.lodCount[l - 1]) {
+      first = pr.lodFirst[l - 1], count = pr.lodCount[l - 1];
+      return;
+    }
+  first = pr.firstIndex, count = pr.indexCount;
+}
+}  // namespace
+json pbrLodStats();
+json pbrLodStats() {
+  int n[MODEL_LODS + 2] = {}, fading = 0;
+  for (auto& [k, s] : gLod)
+    if (s.frame + 2 >= gLodFrame) n[s.cur]++, fading += s.p < 1.0f;
+  return json{{"lod0", n[0]}, {"lod1", n[1]}, {"lod2", n[2]}, {"lod3", n[3]}, {"impostor", n[4]}, {"fading", fading},
+              {"impostors", impostorStats()}};
+}
+
+// ---- point/spot light shadows: one atlas ----------------------------------------------------------------------------
+// The lights with castShadows in view are ranked by importance (radius on screen x sqrt(brightness)); the first
+// lightShadowMax get tiles: a spot one (its cone), a point light six (cube faces, a little over 90 degrees so filter
+// taps at a face's edge stay on it). A tile is as big as the light looks (spot ~ its diameter on screen, a face ~ its
+// radius), a power of two from 128 to 1024 (faces 512), with hysteresis; when they don't fit the least important shrink
+// first, then drop. Tiles are placed biggest first along a Morton curve (always aligned, no gaps), ordered by light so
+// positions stay while the set does. A tile is redrawn only when its light moved, its place changed or a caster in
+// range changed (animated ones always); the oldest kept light is refreshed every couple of seconds (terrain, voxel
+// edits), one per frame.
+namespace {
+struct LsCache {
+  u64 paramHash = 0, casterHash = 0;
+  double drawn = 0;
+  u64 frame = 0;
+  int size = 0;          // last tile size (hysteresis)
+};
+std::unordered_map<u64, LsCache> gLs;
+u64 gLsRefreshFrame = 0;
+struct LsStats { int lights = 0, tiles = 0, drawn = 0, kept = 0; } gLsStats;
+inline u32 mortonPart(u32 v) {   // the even bits of v, packed
+  v &= 0x55555555u;
+  v = (v | (v >> 1)) & 0x33333333u;
+  v = (v | (v >> 2)) & 0x0f0f0f0fu;
+  v = (v | (v >> 4)) & 0x00ff00ffu;
+  v = (v | (v >> 8)) & 0x0000ffffu;
+  return v;
+}
+u64 qhash(u64 h, dvec3 p, double q) {
+  for (int i = 0; i < 3; i++) h = hashCombine(h, (u64)(i64)std::llround(p[i] * q));
+  return h;
+}
+}  // namespace
+
+struct LsCandidate {
+  float importance;
+  int light;        // index into S.lights
+  const LightDraw* l;
+  float px;         // radius on screen (pixels)
+};
+static void planLightShadows(Renderer::Impl& I, FrameCtx& f, std::vector<LsCandidate>& cand) {
+  auto& S = *I.pbrState;
+  const RenderSettings& rs = *f.rs;
+  f.lsLights.clear();
+  f.lsTiles.clear();
+  int A = std::clamp(rs.lightShadowAtlas, 0, 8192) & ~(LS_MIN_TILE - 1);
+  if (A < 512 || cand.empty()) return;
+  std::sort(cand.begin(), cand.end(), [](auto& a, auto& b) { return a.importance > b.importance; });
+  int n = std::min({(int)cand.size(), rs.lightShadowMax, LS_MAX_LIGHTS});
+  std::vector<int> size(n);
+  for (int i = 0; i < n; i++) {
+    bool point = cand[i].l->type == LightType::Point;
+    float want = cand[i].px * (point ? 1.0f : 2.0f);
+    int maxT = std::min(point ? 512 : 1024, A / 4);
+    int s = LS_MIN_TILE;
+    while (s < maxT && s < want) s *= 2;
+    u64 key = cand[i].l->entity;
+    if (key) {   // hysteresis: keep the last size unless clearly past it
+      auto it = gLs.find(key);
+      if (it != gLs.end() && it->second.size && it->second.size != s && want > it->second.size * 0.7f && want < it->second.size * 1.4f &&
+          it->second.size <= maxT)
+        s = it->second.size;
+    }
+    size[i] = s;
+  }
+  auto units = [&](int i) { int u = size[i] / LS_MIN_TILE; return u * u * (cand[i].l->type == LightType::Point ? 6 : 1); };
+  int cap = (A / LS_MIN_TILE) * (A / LS_MIN_TILE), total = 0;
+  for (int i = 0; i < n; i++) total += units(i);
+  while (total > cap && n > 0) {   // the least important shrink first, then drop out
+    int i = n - 1;
+    while (i >= 0 && size[i] <= LS_MIN_TILE) i--;
+    if (i < 0) {
+      total -= units(--n);
+      continue;
+    }
+    total -= units(i);
+    size[i] /= 2;
+    total += units(i);
+  }
+  // tiles: biggest first along a Morton curve; within a size by light key, then face (stable places)
+  struct T { int size, li, face; u64 key; };
+  std::vector<T> order;
+  for (int i = 0; i < n; i++) {
+    int faces = cand[i].l->type == LightType::Point ? 6 : 1;
+    for (int k = 0; k < faces; k++) order.push_back({size[i], i, k, cand[i].l->entity ? cand[i].l->entity : (u64)i});
+  }
+  std::sort(order.begin(), order.end(), [](const T& a, const T& b) {
+    if (a.size != b.size) return a.size > b.size;
+    if (a.key != b.key) return a.key < b.key;
+    return a.face < b.face;
+  });
+  f.lsLights.resize(n);
+  f.lsTiles.resize(order.size());
+  int next = 0;
+  for (int i = 0; i < n; i++) {
+    f.lsLights[i].firstTile = next;
+    next += cand[i].l->type == LightType::Point ? 6 : 1;
+  }
+  u32 off = 0;
+  std::vector<ivec4> rect(order.size());
+  for (auto& t : order) {
+    u32 x = mortonPart(off), y = mortonPart(off >> 1);
+    rect[f.lsLights[t.li].firstTile + t.face] = ivec4(x * LS_MIN_TILE, y * LS_MIN_TILE, t.size, t.size);
+    off += (u32)((t.size / LS_MIN_TILE) * (t.size / LS_MIN_TILE));
+  }
+  std::vector<GpuShadowTile> gpu(order.size());
+  static const vec3 kAxis[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+  static const vec3 kUp[6] = {{0, 1, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 1}, {0, 1, 0}, {0, 1, 0}};
+  for (int i = 0; i < n; i++) {
+    LightShadowLight& L = f.lsLights[i];
+    const LightDraw& ld = *cand[i].l;
+    GpuLight& g = S.lights[cand[i].light];
+    L.light = cand[i].light;
+    L.key = ld.entity;
+    L.dynamic = ld.entity == 0;
+    L.point = ld.type == LightType::Point;
+    L.tiles = L.point ? 6 : 1;
+    L.size = size[i];
+    L.sphere = g.posRange;
+    vec3 p = vec3(g.posRange), d = vec3(g.dirCos);
+    float range = g.posRange.w, nearZ = std::max(0.05f, range * 0.002f);
+    float fov = L.point ? 2.0f * std::atan(1.0f + 4.0f / size[i])
+                        : std::min(2.0f * std::acos(std::clamp(g.dirCos.w, -1.0f, 1.0f)) * 1.05f, glm::radians(170.0f));
+    u64 h = qhash(hashCombine(L.point, (u64)size[i]), ld.pos, 1000.0);
+    h = qhash(h, dvec3(d), 1e4);
+    h = hashCombine(h, (u64)std::llround(range * 1000.0f));
+    h = hashCombine(h, (u64)std::llround(fov * 1e4f));
+    for (int k = 0; k < L.tiles; k++) {
+      LightShadowTile& t = f.lsTiles[L.firstTile + k];
+      t.rect = rect[L.firstTile + k];
+      h = hashCombine(h, (u64)t.rect.x << 32 | (u64)t.rect.y);
+      vec3 ax = L.point ? kAxis[k] : d;
+      vec3 up = L.point ? kUp[k] : (std::abs(d.y) < 0.99f ? vec3(0, 1, 0) : vec3(1, 0, 0));
+      t.VP = glm::perspective(fov, 1.0f, nearZ, range) * glm::lookAt(p, p + ax, up);
+      if (L.point) t.axis = ax, t.u = glm::normalize(glm::cross(ax, up)), t.v = glm::cross(t.u, ax);
+      gpu[L.firstTile + k] = {t.VP, vec4(vec2(t.rect.x, t.rect.y) / float(A), float(t.rect.z) / A, 1.0f / A)};
+    }
+    L.paramHash = h;
+    g.extra.y = (float)L.firstTile;
+    g.extra.z = 2.0f * std::tan(fov * 0.5f) / size[i];
+  }
+  if (!I.lsTileBuf) {
+    glCreateBuffers(1, &I.lsTileBuf);
+    glNamedBufferStorage(I.lsTileBuf, LS_MAX_TILES * sizeof(GpuShadowTile), nullptr, GL_DYNAMIC_STORAGE_BIT);
+  }
+  if (!gpu.empty()) glNamedBufferSubData(I.lsTileBuf, 0, std::min<size_t>(gpu.size(), LS_MAX_TILES) * sizeof(GpuShadowTile), gpu.data());
+}
+
+json lightShadowStats();
+json lightShadowStats() {
+  return json{{"lights", gLsStats.lights}, {"tiles", gLsStats.tiles}, {"drawn", gLsStats.drawn}, {"kept", gLsStats.kept},
+              {"cached", (int)gLs.size()}};
 }
 
 // ---- prepare: sun, lights, clusters, visible instances --------------------------------------------------------------
@@ -212,35 +402,26 @@ void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     if (l.type == LightType::Directional && &l != dirSun && (int)S.lights.size() < MAX_DIR_LIGHTS)
       S.lights.push_back({vec4(0), vec4(l.color, 0), vec4(glm::normalize(l.dir), -1), vec4(1)});
   f.dirLights = (int)S.lights.size();
-  std::vector<std::pair<float, int>> shadowed;   // spot lights that want shadows: (distance, index in S.lights)
+  std::vector<LsCandidate> shadowed;   // point/spot lights that want shadows
+  float pxPerRadL = f.vt->size.y / (2.0f * std::tan(cam.fovY * 0.5f));
   for (auto& l : sc.lights) {
     if (l.type == LightType::Directional) continue;
     st.lights++;
     vec3 p = vec3(l.pos - cam.pos);
     if (glm::length(p) - l.range > CL_FAR || !f.fr.sphere(p, l.range)) continue;
     bool spot = l.type == LightType::Spot;
-    if (spot && l.castShadows && rs.shadows) shadowed.push_back({glm::length(p), (int)S.lights.size()});
+    if (l.castShadows && rs.shadows && !cam.ortho) {
+      float px = l.range / std::max(glm::length(p), 0.01f) * pxPerRadL;
+      shadowed.push_back({px * std::sqrt(std::max({l.color.x, l.color.y, l.color.z, 0.01f})), (int)S.lights.size(), &l, px});
+    }
     S.lights.push_back({vec4(p, l.range), vec4(l.color, spot ? 2 : 1), vec4(glm::normalize(l.dir), spot ? l.outerCos : -1.0f),
                         vec4(l.innerCos, -1, 0, 0)});
   }
   st.lights += f.dirLights;
-  // the nearest shadowed spots get a perspective shadow map each
-  std::sort(shadowed.begin(), shadowed.end());
-  f.spotShadows = 0;
-  for (auto& [dist, li] : shadowed) {
-    if (f.spotShadows >= MAX_SPOT_SHADOWS) break;
-    GpuLight& gl = S.lights[li];
-    vec3 p = vec3(gl.posRange), d = vec3(gl.dirCos);
-    float fov = std::min(2.0f * std::acos(std::clamp(gl.dirCos.w, -1.0f, 1.0f)) * 1.05f, glm::radians(170.0f));
-    mat4 V = glm::lookAt(p, p + d, std::abs(d.y) < 0.99f ? vec3(0, 1, 0) : vec3(1, 0, 0));
-    mat4 P = glm::perspective(fov, 1.0f, std::max(0.05f, gl.posRange.w * 0.002f), gl.posRange.w);
-    int k = f.spotShadows++;
-    f.spotVP[k] = P * V;
-    f.spotSphere[k] = gl.posRange;
-    gl.extra.y = (float)k;
-    gl.extra.z = 2.0f * std::tan(fov * 0.5f) / SPOT_SHADOW_RES;
-  }
-  st.spotShadows = f.spotShadows;
+  // the most important shadowed lights get atlas tiles
+  planLightShadows(I, f, shadowed);
+  st.spotShadows = (int)f.lsLights.size();
+  st.shadowTiles = (int)f.lsTiles.size();
   f.pointLights = (int)S.lights.size() - f.dirLights;
   st.lightsVisible = (int)S.lights.size();
   upload(I.lightBuf, I.lightCap, S.lights.data(), S.lights.size() * sizeof(GpuLight));
@@ -284,6 +465,29 @@ void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   S.joints.clear();
   S.prevJoints.clear();
   std::unordered_map<const Model*, u32> restBase;   // un-animated copies of a model share one rest-pose palette
+  bool lodFrame = gLodFrame != I.frameNo;   // (LOD states advance once per renderer frame, whatever the views)
+  if (lodFrame) {
+    double now = nowSeconds();
+    gLodStep = (float)(std::clamp(now - gLodTime, 0.0, 0.25) / kLodFadeSeconds);
+    gLodTime = now;
+    gLodFrame = I.frameNo;
+    if (gLodFrame > gLodPruned + 600) {
+      gLodPruned = gLodFrame;
+      for (auto it = gLod.begin(); it != gLod.end();) it = it->second.frame + 120 < gLodFrame ? gLod.erase(it) : std::next(it);
+    }
+  }
+  float pxPerRad = f.vt->size.y / (2.0f * std::tan(cam.fovY * 0.5f));
+  size_t fadeItems = 0;
+  impostorBegin();
+  // an item at the impostor level: a card in this view (render_impostor.cpp), and the coarsest mesh for shadow maps only
+  auto pushItem = [&](Renderer::Impl::PbrState::Item it, quat rot) {
+    if (it.lod == LOD_IMPOSTOR) {
+      if (it.visible) impostorAdd(it.d->model, it.c, it.r, rot, it.fadeA / 255.0f, it.fadeB / 255.0f);
+      if (!it.primary) return;
+      it.lod = MODEL_LODS, it.visible = false, it.fadeA = 255, it.fadeB = 0;
+    }
+    S.items.push_back(it);
+  };
   for (auto& d : sc.models) {
     const Model* m = d.model;
     if (!m || !m->ready() || !m->vbo) continue;
@@ -295,8 +499,8 @@ void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     vec3 lc = (m->bmin + m->bmax) * 0.5f;
     it.c = vec3(it.M * vec4(lc, 1));
     it.r = glm::length(m->bmax - m->bmin) * 0.5f * std::max({std::abs(d.scale.x), std::abs(d.scale.y), std::abs(d.scale.z)});
-    it.visible = f.fr.sphere(it.c, it.r);
-    if (!it.visible && !(d.castShadows && rs.shadows && f.hasSun)) {
+    it.visible = f.fr.sphere(it.c, it.r) && !occlusionHidden(f, it.c, it.r);
+    if (!it.visible && !(d.castShadows && rs.shadows && (f.hasSun || !f.lsLights.empty()))) {
       st.modelsCulled++;
       continue;
     }
@@ -313,6 +517,7 @@ void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
         if (!d.joints) restBase[m] = it.jointBase;
         // last frame's palette for motion vectors (animated and near enough for it to show; else the current one)
         const mat4* prev = src;
+        if (d.joints && it.visible) f.movingModels = true;   // (animated: motion blur runs)
         if (d.joints && d.entity && it.visible && glm::length(it.c) < 80.0f) {
           auto& pp = S.prevPal[d.entity];
           size_t n = (size_t)m->jointCount;
@@ -327,8 +532,36 @@ void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
         S.prevJoints.insert(S.prevJoints.end(), prev, prev + m->jointCount);
       }
     }
-    S.items.push_back(it);
+    // level of detail: by the radius on screen; the entity's level changes with a cross-fade
+    bool imp = rs.impostors && impostorAllowed(*m);
+    quat rot = quat(d.rot);
+    int target = rs.modelLods && !cam.ortho ? lodFor(it.r / std::max(glm::length(it.c), 1e-3f) * pxPerRad, 0, rs.lodBias, imp) : 0;
+    if (target > 0 && m->vertexCount < 64) target = 0;
+    it.lod = target;
+    if (d.entity && rs.modelLods) {
+      LodState& ls = gLod[hashCombine(d.entity, (u64)(uintptr_t)m)];
+      if (ls.frame == 0) ls.cur = ls.prev = (u8)target, ls.p = 1;   // (first seen: no fade)
+      else if (ls.frame != gLodFrame) {
+        int t = lodFor(it.r / std::max(glm::length(it.c), 1e-3f) * pxPerRad, ls.cur, rs.lodBias, imp);
+        if (t != ls.cur) ls.prev = ls.p >= 1.0f ? ls.cur : ls.prev, ls.cur = (u8)t, ls.p = 0;
+        ls.p = std::min(1.0f, ls.p + gLodStep);
+      }
+      ls.frame = gLodFrame;
+      it.lod = ls.cur;
+      if (ls.p < 1.0f && ls.prev != ls.cur && it.visible) {
+        u8 q = (u8)std::clamp((int)std::lround(ls.p * 255.0f), 1, 254);
+        it.fadeA = q;
+        pushItem(it, rot);   // the coming level
+        it.lod = ls.prev, it.fadeA = 255, it.fadeB = q, it.primary = false;
+        pushItem(it, rot);   // the going one
+        fadeItems++;
+        continue;
+      }
+    }
+    pushItem(it, rot);
   }
+  (void)fadeItems;
+  probesPrepareView(I, f);   // reflection probes round this camera (render_probes.cpp)
 }
 
 // instances of every (model, node) for the items that pass `keep`, appended to S.inst as batches
@@ -345,20 +578,29 @@ static void buildBatches(Renderer::Impl::PbrState& S, std::vector<Renderer::Impl
     if (a->d->model != b->d->model) return a->d->model < b->d->model;
     if (a->d->receiveDecals != b->d->receiveDecals) return a->d->receiveDecals > b->d->receiveDecals;
     if (a->d->material != b->d->material) return a->d->material < b->d->material;
-    return a->d->screenTex < b->d->screenTex;
+    if (a->d->screenTex != b->d->screenTex) return a->d->screenTex < b->d->screenTex;
+    if (a->d->texOverride != b->d->texOverride) return a->d->texOverride < b->d->texOverride;
+    return a->lod < b->lod;
   });
   for (size_t a = 0; a < v.size();) {
     size_t b = a;
     const Model* m = v[a]->d->model;
     bool rd = v[a]->d->receiveDecals;
-    u32 mtl = v[a]->d->material;
-    u32 scr = v[a]->d->screenTex;   // (polishA)
-    while (b < v.size() && v[b]->d->model == m && v[b]->d->receiveDecals == rd && v[b]->d->material == mtl && v[b]->d->screenTex == scr) b++;
+    int lod = std::min(v[a]->lod, MODEL_LODS);
+    const ModelDraw& d0 = *v[a]->d;
+    u32 mtl = d0.material;
+    u32 scr = d0.screenTex;   // (polishA)
+    while (b < v.size() && v[b]->d->model == m && v[b]->d->receiveDecals == rd && std::min(v[b]->lod, MODEL_LODS) == lod &&
+           v[b]->d->material == mtl && v[b]->d->screenTex == scr && v[b]->d->texOverride == d0.texOverride &&
+           v[b]->d->texSlot == d0.texSlot && v[b]->d->texGlow == d0.texGlow)
+      b++;
     for (int ni : m->drawNodes) {
       const ModelNode& n = m->nodes[ni];
       Renderer::Impl::Batch bt;
       bt.model = m, bt.material = mtl, bt.node = ni, bt.first = (u32)S.inst.size();
       bt.noDecals = !rd;
+      bt.lod = lod;
+      bt.tex = d0.texOverride, bt.texSlot = d0.texSlot, bt.texGlow = d0.texGlow;
       bt.dist = 1e30f;
       bt.screenTex = scr, bt.screenMat = v[a]->d->screenMat, bt.screenGlow = v[a]->d->screenGlow;
       bool skinned = n.skin >= 0 && n.skin < (int)m->skinOffset.size();
@@ -371,6 +613,7 @@ static void buildBatches(Renderer::Impl::PbrState& S, std::vector<Renderer::Impl
         gi.tint = it.d->tint;
         gi.jointBase = skinned && it.jointBase != 0xffffffffu ? it.jointBase + (u32)m->skinOffset[n.skin] : 0xffffffffu;
         gi.flags = (it.d->entity && it.d->entity == selected) ? 1u : 0u;
+        if (it.fadeA != 255 || it.fadeB != 0) gi.lodFade = u32(it.fadeA) | u32(it.fadeB) << 8;   // (LOD cross-fade dither: pbr.glsl)
         if (it.d->morphBase >= 0 && m->morphCount > 0) gi.flags |= 8u | ((u32)it.d->morphBase << 8);   // (polishA) blend shapes
         gi.matOverride = gi.emissive = 0;
         if (it.d->metalRough.x >= 0) {   // MeshRenderer material override: replaces the factors (textures still apply)
@@ -501,7 +744,9 @@ static void drawCasters(Renderer::Impl& I, FrameCtx& f, RenderStats& st, const m
         P.set("uEmissive", vec4(0, 0, 0, mat->alphaCutoff));
         glBindTextureUnit(0, mat->baseTex && mat->baseTex->id ? mat->baseTex->id : I.whiteTex);
       }
-      glDrawElementsInstancedBaseVertex(GL_TRIANGLES, pr.indexCount, GL_UNSIGNED_INT, (void*)(uintptr_t)(pr.firstIndex * 4), b.count, pr.baseVertex);
+      u32 first, count;
+      primRange(pr, b.lod, first, count);
+      glDrawElementsInstancedBaseVertex(GL_TRIANGLES, count, GL_UNSIGNED_INT, (void*)(uintptr_t)(first * 4), b.count, pr.baseVertex);
       st.shadowDraws++;
     }
   }
@@ -517,10 +762,51 @@ void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   // kept cascades: which to draw this frame, and their boxes (render_shadow_cache.cpp)
   int plan[SHADOW_CASCADES];
   ShadowTargets tg = shadowCacheBegin(I, f, plan);
-  if (!progs) f.spotShadows = 0;
-  auto inSpot = [&](int k) {   // casters inside a spot light's range
-    return [&f, k](vec3 c, float r) { return glm::distance(c, vec3(f.spotSphere[k])) < f.spotSphere[k].w + r; };
+  if (!progs) f.lsLights.clear(), f.lsTiles.clear();
+  auto inLight = [&](int k) {   // casters inside a light's range
+    return [&f, k](vec3 c, float r) { return glm::distance(c, vec3(f.lsLights[k].sphere)) < f.lsLights[k].sphere.w + r; };
   };
+  // which light tiles to redraw: the light, its place or a caster in its range changed (render the casters' instances
+  // only for those)
+  if (I.lsAtlasSize != rs.lightShadowAtlas) gLs.clear();
+  double now = nowSeconds();
+  int refresh = -1;
+  double oldest = now - 2.0;
+  for (int k = 0; k < (int)f.lsLights.size(); k++) {
+    LightShadowLight& L = f.lsLights[k];
+    u64 h = 0x1234;
+    vec3 lc = vec3(L.sphere);
+    for (auto& it : S.items) {
+      if (!it.primary || !it.d->castShadows || glm::distance(it.c, lc) >= L.sphere.w + it.r) continue;
+      const ModelDraw& d = *it.d;
+      if (d.joints || d.nodes) L.dynamic = true;
+      h = hashCombine(h, d.entity ? d.entity : (u64)(uintptr_t)&d);
+      h = hashCombine(h, (u64)(uintptr_t)d.model ^ ((u64)d.model->version << 40) ^ ((u64)std::min(it.lod, MODEL_LODS) << 56));
+      h = qhash(h, d.pos, 1000.0);
+      h = qhash(h, dvec3(d.rot.x, d.rot.y, d.rot.z) * (d.rot.w < 0 ? -1.0 : 1.0), 1e4);
+      h = qhash(h, dvec3(d.scale), 1e4);
+    }
+    for (auto& md : f.sc->meshes) {   // voxel chunks and meshes in range
+      if (!md.mesh || md.mesh >= I.meshes.size() || !I.meshes[md.mesh].live) continue;
+      if (glm::distance(vec3(md.pos - f.cam->pos), lc) > L.sphere.w + 64.0f) continue;
+      h = hashCombine(h, (u64)md.mesh << 32 | I.meshes[md.mesh].solid);
+      h = qhash(h, md.pos, 1000.0);
+    }
+    u64 key = L.key ? L.key : hashCombine(0x15, (u64)k);
+    LsCache& c = gLs[key];
+    L.draw = !rs.lightShadowCache || L.dynamic || c.paramHash != L.paramHash || c.casterHash != h || c.frame == 0;
+    if (!L.draw && c.drawn < oldest && gLsRefreshFrame != I.frameNo) oldest = c.drawn, refresh = k;
+    c.paramHash = L.paramHash, c.casterHash = h, c.size = L.size, c.frame = I.frameNo;
+  }
+  if (refresh >= 0) f.lsLights[refresh].draw = true, gLsRefreshFrame = I.frameNo;
+  gLsStats = {(int)f.lsLights.size(), (int)f.lsTiles.size(), 0, 0};
+  for (auto& L : f.lsLights) {
+    (L.draw ? gLsStats.drawn : gLsStats.kept) += L.tiles;
+    if (L.draw) gLs[L.key ? L.key : hashCombine(0x15, (u64)(&L - f.lsLights.data()))].drawn = now;
+  }
+  st.shadowTilesDrawn = gLsStats.drawn;
+  if (I.frameNo % 600 == 0)   // forget lights gone a while
+    for (auto it = gLs.begin(); it != gLs.end();) it = it->second.frame + 600 < I.frameNo ? gLs.erase(it) : std::next(it);
 
   // instances for the view, then for each shadow map; one upload
   S.inst.clear();
@@ -528,10 +814,10 @@ void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   buildBatches(S, S.main, [](auto& it) { return it.visible; }, f.sc->selected);
   for (int c = 0; c < SHADOW_CASCADES; c++) {
     if (!f.shadowsOn) { S.shadow[c].clear(); continue; }
-    buildBatches(S, S.shadow[c], [&](auto& it) { return it.d->castShadows && shadowCaster(f, c, it.c, it.r); }, 0);
+    buildBatches(S, S.shadow[c], [&](auto& it) { return it.primary && it.d->castShadows && shadowCaster(f, c, it.c, it.r); }, 0);
   }
-  for (int k = 0; k < f.spotShadows; k++)
-    buildBatches(S, S.spot[k], [&](auto& it) { return it.d->castShadows && inSpot(k)(it.c, it.r); }, 0);
+  for (int k = 0; k < (int)f.lsLights.size(); k++)
+    if (f.lsLights[k].draw) buildBatches(S, S.ls[k], [&](auto& it) { return it.primary && it.d->castShadows && inLight(k)(it.c, it.r); }, 0);
   st.modelBatches = 0;
   upload(I.instBuf, I.instCap, S.inst.data(), S.inst.size() * sizeof(GpuInstance));
   upload(I.jointBuf, I.jointCap, S.joints.data(), S.joints.size() * sizeof(mat4));
@@ -554,6 +840,7 @@ void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
           e.curRS = RS, e.curT = T, e.frame = I.frameNo;
         }
         RS = e.prevRS, T = e.prevT;
+        if (!f.movingModels && (glm::distance2(e.prevT, e.curT) > 1e-8 || e.prevRS != e.curRS)) f.movingModels = true;
       }
       mat4 P(RS);
       P[3] = vec4(vec3(T - f.prevCamPos), 1.0f);
@@ -576,13 +863,12 @@ void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     u.cascadeTexel = f.texel;
     u.shadowParams = vec4(rs.shadowSoftness, 1.0f / rs.shadowRes, rs.shadowDistance * 0.85f, (float)terrainGfx().shadowFilter);
   }
-  for (int k = 0; k < f.spotShadows; k++) u.spotVP[k] = f.spotVP[k];
   u.prevViewProj = f.prevVP;
   u.viewProjNoJitter = f.VPnoJitter;
   u.frameReproj = f.frameReproj;
   u.jitter = vec4(f.jitter, f.motion ? 1.0f : 0.0f, f.frameDt);
   glNamedBufferSubData(I.frameUbo, 0, sizeof(FrameUbo), &u);
-  if (!f.shadowsOn && !f.spotShadows) return;
+  if (!f.shadowsOn && !gLsStats.drawn) return;
 
   glEnable(GL_DEPTH_TEST);
   glDepthFunc(GL_LESS);
@@ -617,14 +903,47 @@ void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     }
     glDisable(GL_DEPTH_CLAMP);
   }
-  if (f.spotShadows) {
-    if (!I.spotShadowTex) makeShadowArray(I.spotShadowTex, I.spotShadowFbo, MAX_SPOT_SHADOWS, SPOT_SHADOW_RES);
-    glViewport(0, 0, SPOT_SHADOW_RES, SPOT_SHADOW_RES);
-    for (int k = 0; k < f.spotShadows; k++) {
-      glBindFramebuffer(GL_FRAMEBUFFER, I.spotShadowFbo[k]);
-      glClearNamedFramebufferfv(I.spotShadowFbo[k], GL_DEPTH, 0, &one);
-      drawCasters(I, f, st, f.spotVP[k], true, inSpot(k), S.spot[k]);
+  if (gLsStats.drawn) {   // point/spot light tiles that changed (scissored clears; the rest of the atlas stays)
+    if (I.lsAtlasSize != rs.lightShadowAtlas || !I.lsAtlas) {
+      if (I.lsAtlas) glDeleteTextures(1, &I.lsAtlas);
+      if (!I.lsFbo) glCreateFramebuffers(1, &I.lsFbo);
+      int A = std::clamp(rs.lightShadowAtlas, 512, 8192) & ~(LS_MIN_TILE - 1);
+      glCreateTextures(GL_TEXTURE_2D, 1, &I.lsAtlas);
+      glTextureStorage2D(I.lsAtlas, 1, GL_DEPTH_COMPONENT32F, A, A);
+      glTextureParameteri(I.lsAtlas, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+      glTextureParameteri(I.lsAtlas, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+      glTextureParameteri(I.lsAtlas, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+      glTextureParameteri(I.lsAtlas, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+      glTextureParameteri(I.lsAtlas, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+      glTextureParameteri(I.lsAtlas, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+      glNamedFramebufferTexture(I.lsFbo, GL_DEPTH_ATTACHMENT, I.lsAtlas, 0);
+      glNamedFramebufferDrawBuffer(I.lsFbo, GL_NONE);
+      glClearNamedFramebufferfv(I.lsFbo, GL_DEPTH, 0, &one);
+      I.lsAtlasSize = rs.lightShadowAtlas;
     }
+    glBindFramebuffer(GL_FRAMEBUFFER, I.lsFbo);
+    glEnable(GL_SCISSOR_TEST);
+    for (int k = 0; k < (int)f.lsLights.size(); k++) {
+      const LightShadowLight& L = f.lsLights[k];
+      if (!L.draw) continue;
+      for (int t = 0; t < L.tiles; t++) {
+        const LightShadowTile& T = f.lsTiles[L.firstTile + t];
+        glViewport(T.rect.x, T.rect.y, T.rect.z, T.rect.w);
+        glScissor(T.rect.x, T.rect.y, T.rect.z, T.rect.w);
+        glClearNamedFramebufferfv(I.lsFbo, GL_DEPTH, 0, &one);
+        vec3 lc = vec3(L.sphere);
+        float range = L.sphere.w;
+        auto keep = [&](vec3 c, float r) {   // in range, and (a cube face) inside its 90-degree pyramid
+          vec3 v = c - lc;
+          if (glm::length(v) >= range + r) return false;
+          if (!L.point) return true;
+          float z = glm::dot(v, T.axis) + r * 1.5f;
+          return z >= std::abs(glm::dot(v, T.u)) && z >= std::abs(glm::dot(v, T.v));
+        };
+        drawCasters(I, f, st, T.VP, true, keep, S.ls[k]);
+      }
+    }
+    glDisable(GL_SCISSOR_TEST);
   }
   glDisable(GL_POLYGON_OFFSET_FILL);
   glEnable(GL_CULL_FACE);
@@ -637,7 +956,9 @@ void pbrBindFrame(Renderer::Impl& I) {
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, I.clusterBuf);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, I.indexBuf);
   glBindTextureUnit(8, I.shadowTex);
-  glBindTextureUnit(9, I.spotShadowTex);
+  probesBind();   // reflection probes (render_probes.cpp)
+  glBindTextureUnit(9, I.lsAtlas);
+  if (I.lsTileBuf) glBindBufferBase(GL_UNIFORM_BUFFER, 9, I.lsTileBuf);
 }
 
 // ---- models ---------------------------------------------------------------------------------------------------------
@@ -713,6 +1034,17 @@ void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transpa
       int emTex = tex(4, mat.emissiveTex, I.whiteTex);
       vec4 baseColor = mat.baseColor;
       vec3 emissive = emTex || glm::length2(mat.emissive) > 0 ? mat.emissive : vec3(0);
+      if (b->tex && (b->texSlot < 0 || b->texSlot == pr.material)) {   // a texture shown instead (a picture, a render target)
+        glBindTextureUnit(0, b->tex);
+        flags.x = 1;
+        baseColor = vec4(1);
+        if (b->texGlow > 0) {   // a screen: its own light only (not lit as well)
+          baseColor = vec4(0, 0, 0, 1);
+          glBindTextureUnit(4, b->tex);
+          emTex = 1;
+          emissive = vec3(b->texGlow);
+        }
+      }
       if (b->screenTex && (b->screenMat < 0 || b->screenMat == pr.material)) {   // (polishA) a video screen (video.h)
         // (a glowing screen is mostly its own light: a dark base keeps the scene's light from washing it out)
         glBindTextureUnit(0, b->screenTex), flags.x = 1, baseColor = b->screenGlow > 0 ? vec4(vec3(0.08f), 1) : vec4(1);
@@ -728,9 +1060,11 @@ void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transpa
         if (culling) glEnable(GL_CULL_FACE);
         else glDisable(GL_CULL_FACE);
       }
-      glDrawElementsInstancedBaseVertex(GL_TRIANGLES, pr.indexCount, GL_UNSIGNED_INT, (void*)(uintptr_t)(pr.firstIndex * 4), b->count, pr.baseVertex);
+      u32 first, count;
+      primRange(pr, b->lod, first, count);
+      glDrawElementsInstancedBaseVertex(GL_TRIANGLES, count, GL_UNSIGNED_INT, (void*)(uintptr_t)(first * 4), b->count, pr.baseVertex);
       st.drawCalls++;
-      st.triangles += (size_t)pr.indexCount / 3 * b->count;
+      st.triangles += (size_t)count / 3 * b->count;
     }
   }
   glEnable(GL_CULL_FACE);

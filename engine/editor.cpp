@@ -777,6 +777,7 @@ void editorFrame() {
   }
   fs.selected = E.selected;
   KPROFILE("renderer");
+  sceneCamerasRenderTargets(fs);   // (render-to-texture cameras first: monitors, minimaps; scene_camera.cpp)
   if (en.playing() && !en.players.empty()) {
     renderer().render(en.players[0].view, en.players[0].cam, fs, en.rs);
     en.drawViewHooks(en.players[0].view, en.players[0].cam, &en.players[0]);   // world-space and player UI

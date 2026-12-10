@@ -19,6 +19,7 @@ struct Texture {
   u32 id = 0;                        // GL texture, 0 until uploaded
   ivec2 size{0};
   bool srgb = false;                 // colour data (base colour, emissive) vs linear data (normals, roughness...)
+  u8 kind = 0;                       // (polishB) TexKind (assets_texcomp.h): 0 plain RGBA8, else block-compressed for models
   std::atomic<AssetState> state{AssetState::Loading};
   size_t bytes = 0;
   ~Texture();
@@ -54,9 +55,11 @@ struct ModelVertex {
 };
 static_assert(sizeof(ModelVertex) == 48);
 
+constexpr int MODEL_LODS = 3;          // simplified levels per primitive (assets_lod.cpp), after the full one
 struct Primitive {
   u32 firstIndex = 0, indexCount = 0;
   i32 baseVertex = 0;
+  u32 lodFirst[MODEL_LODS] = {}, lodCount[MODEL_LODS] = {};   // simplified index lists (same vertices); count 0 = none
   int material = -1;                 // -1: default material
   bool skinned = false;
   vec3 bmin{0}, bmax{0};             // mesh space
@@ -160,6 +163,10 @@ void poseMatrices(const Model& m, const Pose& p, std::vector<mat4>& nodes, std::
 // file gives; `images` are RGBA8 pictures uploaded with the model, used as base colour by materials through
 // `materialImage` (per material: an image index, -1 = none). Bounds, rest matrices and joint bounds are worked out as
 // for files. Assets::reload(path) builds it again (after the provider's code changed).
+// automatic levels of detail for a model being built (assets_lod.cpp; any thread): simplified index lists appended to
+// `indices`, cached on disk
+void modelBuildLods(const std::string& path, const std::vector<std::string>& files, const std::vector<ModelVertex>& verts,
+                    std::vector<u32>& indices, std::vector<ModelMesh>& meshes);
 struct ModelImage {
   int w = 0, h = 0;
   std::vector<u8> rgba;
@@ -219,6 +226,7 @@ class Assets {
   void shutdown();                   // GL is going away: free everything now, later frees skip GL
   AssetStats stats() const;
   std::vector<ModelRef> models() const;
+  bool compressTextures = true;      // (polishB) model textures block-compressed (BC7/BC5/BC4, assets_texcomp.cpp)
   float anisotropy = 16.0f;
   struct Impl;
   Impl* impl_access();               // internal (assets.cpp)

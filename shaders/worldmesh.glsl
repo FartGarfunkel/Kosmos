@@ -272,14 +272,14 @@ void main() {
     vec3 f0 = m == M_WATER ? vec3(0.02) : albedo;
     sunLight = brdf(N, V, L, m == M_WATER ? albedo : albedo * 0.2, f0, rough, metal) * sunCol * sh;
     ambient = (m == M_WATER ? albedo : albedo * (1.0 - metal)) * skyIrradiance(N);
-    ambient += skySpecular(R, rough) * envBRDF(f0, rough, NoV) * specularHorizon(R, normalize(fi.normal));
+    ambient += skySpecularAt(fi.worldRel, R, rough) * envBRDF(f0, rough, NoV) * specularHorizon(R, normalize(fi.normal));
     col = sunLight + ambient;
   } else {
     sunLight = albedo * sunCol * ndl * sh * ao;
     if (foliage)   // light through blades and leaves
       sunLight += albedo * sunCol * sh * max(dot(-normalize(fi.normal), L), 0.0) * 0.35 * vec3(0.9, 1.0, 0.6);
     ambient = albedo * skyIrradiance(N) * ao;
-    if (!foliage) ambient += skySpecular(R, max(rough, 0.3)) * envBRDF(vec3(0.04), max(rough, 0.3), NoV) * specularHorizon(R, N) * ao;
+    if (!foliage) ambient += skySpecularAt(fi.worldRel, R, max(rough, 0.3)) * envBRDF(vec3(0.04), max(rough, 0.3), NoV) * specularHorizon(R, N) * ao;
     col = sunLight + ambient;
   }
   int nLights;

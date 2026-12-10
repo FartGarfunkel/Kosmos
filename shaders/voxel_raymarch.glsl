@@ -240,7 +240,7 @@ void main() {
   vec3 sunLight = albedo * sunCol * ndl * sh * aoK;
   vec3 ambient = albedo * skyIrradiance(N) * aoK;
   vec3 R = reflect(-V, N);
-  ambient += skySpecular(R, rr) * envBRDF(vec3(0.04), rr, max(dot(N, V), 1e-4)) * specularHorizon(R, N) * aoK;
+  ambient += skySpecularAt(worldRel, R, rr) * envBRDF(vec3(0.04), rr, max(dot(N, V), 1e-4)) * specularHorizon(R, N) * aoK;
   vec3 col = sunLight + ambient;
   col += albedo * emissive * 4.0;
   int nLights;

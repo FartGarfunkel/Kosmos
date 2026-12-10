@@ -29,6 +29,11 @@ struct Look : Component {
   float fogHeight = 0;         // metres over the ground's origin plane (flat world) or the sea (planet)
   float fogFalloff = 60;       // metres: the fog thins by e every this much higher
   float vignette = -1;         // < 0: the render settings'
+  // an HDRI sky (polishB, render_sky.cpp): an equirectangular .hdr / .exr as the sky light (and the background)
+  std::string hdri;
+  float hdriIntensity = 1;
+  float hdriRotation = 0;      // degrees round "up"
+  bool hdriBackground = true;  // false: it lights the world, the atmosphere stays the background
 };
 
 namespace {
@@ -134,6 +139,14 @@ vec4 agxParams(float contrast) {
 
 }  // namespace
 
+// the world's HDRI sky (render_sky.cpp): path, intensity, rotation (degrees), shown as the background
+bool lookHdri(const FrameCtx& f, std::string& path, float& intensity, float& rotation, bool& background) {
+  const Look* L = lookFor(f);
+  if (!L || L->hdri.empty()) return false;
+  path = L->hdri, intensity = L->hdriIntensity, rotation = L->hdriRotation, background = L->hdriBackground;
+  return true;
+}
+
 // fog for post.glsl (render_sky.cpp sets it): x density per metre at the base, y 1/falloff, z the camera's height over
 // the base, w 1 = on; up = "up" at the camera
 bool lookFog(const FrameCtx& f, vec4& fog, vec3& up) {
@@ -219,6 +232,8 @@ void applyQualityPreset(RenderSettings& rs, int level) {
   rs.contactShadows = level >= 2;
   rs.sunRays = level >= 1;
   rs.lensFlare = level >= 3;
+  rs.motionBlur = level >= 2;   // (polishB) motion blur and depth of field: off below High
+  rs.dof = level >= 2;
   rs.galaxyStars = true;
   rs.nebula = true;
   rs.globes = true;
@@ -354,7 +369,7 @@ void registerLighting() {
   registerRenderTests();
   ComponentType t{"Look", "Rendering",
                   "How this world looks: colour grade (white balance, contrast, saturation, lift/gamma/gain), exposure, "
-                  "tonemapper and height fog. Put it on the planet / terrain entity (or anywhere for every world).",
+                  "tonemapper, height fog and an HDRI sky. Put it on the planet / terrain entity (or anywhere for every world).",
                   {}, [] { return std::make_unique<Look>(); }};
   t.fields = {enumField(KFIELD(Look, tonemapper, FieldType::Enum, 0, 0, "Render settings: whatever the player chose"), {"Render settings", "ACES", "AgX"}),
               KFIELD(Look, exposureEV, FieldType::Float, -4, 4, "stops"),
@@ -367,7 +382,11 @@ void registerLighting() {
               inGroup(KFIELD(Look, fogDensity, FieldType::Float, 0, 20, "per km where it is thickest (0: none)"), "Height fog"),
               inGroup(KFIELD(Look, fogHeight, FieldType::Float, -500, 5000, "metres: where it is thickest (flat: over the ground's origin; planets: over the sea)"), "Height fog"),
               inGroup(KFIELD(Look, fogFalloff, FieldType::Float, 1, 2000, "metres: thinner by e every this much higher"), "Height fog"),
-              KFIELD(Look, vignette, FieldType::Float, -1, 1, "< 0: the render settings'")};
+              KFIELD(Look, vignette, FieldType::Float, -1, 1, "< 0: the render settings'"),
+              inGroup(assetField(KFIELD(Look, hdri, FieldType::String, 0, 0, "an equirectangular .hdr or .exr: the sky's light (and background)"), "hdri"), "HDRI sky"),
+              inGroup(KFIELD(Look, hdriIntensity, FieldType::Float, 0, 16), "HDRI sky"),
+              inGroup(KFIELD(Look, hdriRotation, FieldType::Float, -180, 180, "degrees round up"), "HDRI sky"),
+              inGroup(KFIELD(Look, hdriBackground, FieldType::Bool, 0, 0, "shown as the sky (off: it only lights the world)"), "HDRI sky")};
   registerComponentType(t);
 
   registerCommand("render.passes", "GPU milliseconds of every lighting pass (sky LUTs, sky light, GTAO, TAA, FSR...) and the renderer's stages", [](auto&) {
@@ -410,8 +429,16 @@ void lightingInit(Renderer::Impl& I) {
   aoInit(I);
   lookInit(I);
   spaceInit(I);
+  occlusionInit(I);
+  impostorInit(I);
+  probesInit(I);
+  dofInit(I);
 }
 void lightingShutdown(Renderer::Impl& I) {
+  dofShutdown(I);
+  probesShutdown(I);
+  impostorShutdown(I);
+  occlusionShutdown(I);
   spaceShutdown(I);
   lookShutdown(I);
   aoShutdown(I);

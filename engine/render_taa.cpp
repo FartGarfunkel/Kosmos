@@ -18,6 +18,7 @@ namespace {
 struct TaaView {
   ivec2 size{0};
   GLuint velocity = 0, indirect = 0;     // scene MRT attachments 1, 2
+  bool cut = true;                       // (polishB) this frame started the history again (no motion blur)
   GLuint attachedFbo = 0;
   ivec2 histSize{0};
   GLuint hist[2] = {}, motion[2] = {};
@@ -195,6 +196,7 @@ void taaBeginView(Renderer::Impl& I, FrameCtx& f) {
     if (v.prevFrameEnt != v.frameEnt || glm::length(moved) > 60.0 || std::abs(v.prevP[1][1] - v.P[1][1]) > 1e-3f * v.P[1][1])
       v.valid = false;
   }
+  v.cut = !v.valid || !v.have;
   f.motion = true;
   v.index = v.index % 16 + 1;
   vec2 j = vec2(halton(v.index, 2) - 0.5f, halton(v.index, 3) - 0.5f) * 2.0f / vec2(f.vt->size);
@@ -243,6 +245,11 @@ GLuint lightingIndirectTex(const FrameCtx& f) {
   if (!gT) return 0;
   auto it = gT->views.find(f.vt);
   return it == gT->views.end() ? 0 : it->second.indirect;
+}
+GLuint taaMotionTex(const FrameCtx& f) {   // (polishB: motion blur, render_dof.cpp) after taaResolve
+  if (!gT) return 0;
+  auto it = gT->views.find(f.vt);
+  return it == gT->views.end() || !it->second.on || it->second.cut ? 0 : it->second.motion[it->second.cur];
 }
 GLuint lightingVelocityTex(const FrameCtx& f) {
   if (!gT) return 0;

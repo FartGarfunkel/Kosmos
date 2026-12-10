@@ -26,6 +26,15 @@ struct ViewCamera : Component {
   bool orthographic = false;
   float orthoHeight = 10;      // metres seen top to bottom (orthographic)
   int lookAt = 0;              // an entity to keep in the middle of the view (0: none)
+  // render-to-texture (polish B, render_rtt.cpp): with a target name the camera is not a player's view; it draws into
+  // the texture "rt:<target>" (MeshRenderer.texture, UI <img src="rt:...">): monitors, minimaps, mirrors, portals
+  std::string target;
+  int width = 512, height = 288;
+  float rate = 30;             // pictures per second (0: every frame)
+  bool mirror = false;         // left and right swapped (a mirror's picture)
+  // lens (polishB, render_dof.cpp): depth of field when focusDistance != 0 (-1: the middle of the view), its f-stop,
+  // motion blur scale
+  float focusDistance = 0, fStop = 2.8f, motionBlur = 1;
 };
 
 static dquat viewRotation(const Scene& sc, const Entity& e, const WorldXf& w, const ViewCamera& c) {
@@ -48,7 +57,7 @@ static u32 cameraFor(const Scene& sc, int playerIndex) {
   int bestPri = 0;
   for (auto& [id, e] : sc.entities()) {
     const ViewCamera* c = e->get<ViewCamera>();
-    if (!c || !c->active || !e->enabled || (c->player >= 0 && c->player != playerIndex)) continue;
+    if (!c || !c->active || !e->enabled || !c->target.empty() || (c->player >= 0 && c->player != playerIndex)) continue;
     if (!best || c->priority > bestPri || (c->priority == bestPri && id < best)) best = id, bestPri = c->priority;
   }
   return best;
@@ -62,6 +71,7 @@ static void applyTo(const Scene& sc, const Entity& e, const ViewCamera& c, Camer
   cam.nearZ = std::max(0.001f, c.nearClip);
   cam.ortho = c.orthographic;
   cam.orthoHeight = std::max(0.01f, c.orthoHeight);
+  cam.focusDistance = c.focusDistance, cam.fStop = c.fStop, cam.motionBlur = c.motionBlur;
 }
 
 bool sceneCameraActive(int player) { return engine().playing() && cameraFor(engine().scene, player) != 0; }
@@ -131,6 +141,21 @@ void cameraPreviewDraw(ImVec2 vpMin, ImVec2 vpSize) {
   dl->AddImage((ImTextureID)(intptr_t)g_preview.outTex, a, b, ImVec2(0, 1), ImVec2(1, 0));
 }
 
+// every active Camera with a target draws into it when its rate says so (before the frame's views: Engine loop)
+void sceneCamerasRenderTargets(const FrameScene& fs) {
+  Engine& en = engine();
+  if (!renderer().ready()) return;
+  reflectionProbesUpdate(fs);   // (polishB: reflection probes' captures, render_probes.cpp)
+  double now = nowSeconds();
+  for (auto& [id, e] : en.scene.entities()) {
+    const ViewCamera* c = e->get<ViewCamera>();
+    if (!c || !c->active || !e->enabled || c->target.empty() || !renderTargetDue(c->target, c->rate, now)) continue;
+    Camera cam = en.editorCam;
+    applyTo(en.scene, *e, *c, cam);
+    renderTargetRender(c->target, cam, ivec2(c->width, c->height), c->mirror, fs, en.rs);
+  }
+}
+
 void registerSceneCamera() {
   ComponentType t{"Camera", "Rendering",
                   "A view placed in the scene. While playing, the active Camera with the highest priority is what players see "
@@ -143,7 +168,15 @@ void registerSceneCamera() {
               KFIELD(ViewCamera, nearClip, FieldType::Float, 0.001f, 10, "nearest distance drawn (m)"),
               KFIELD(ViewCamera, orthographic, FieldType::Bool, 0, 0, "parallel projection"),
               KFIELD(ViewCamera, orthoHeight, FieldType::Float, 0.1f, 10000, "orthographic: metres seen top to bottom"),
-              entityField(KFIELD(ViewCamera, lookAt, FieldType::Int, 0, 0, "keep this entity in the middle of the view (0: none)"))};
+              entityField(KFIELD(ViewCamera, lookAt, FieldType::Int, 0, 0, "keep this entity in the middle of the view (0: none)")),
+              inGroup(KFIELD(ViewCamera, target, FieldType::String, 0, 0, "draw into the texture rt:<target> instead of being a view (monitors, minimaps, mirrors)"), "Render to texture"),
+              inGroup(KFIELD(ViewCamera, width, FieldType::Int, 16, 4096, "pixels"), "Render to texture"),
+              inGroup(KFIELD(ViewCamera, height, FieldType::Int, 16, 4096, "pixels"), "Render to texture"),
+              inGroup(KFIELD(ViewCamera, rate, FieldType::Float, 0, 120, "pictures per second (0: every frame)"), "Render to texture"),
+              inGroup(KFIELD(ViewCamera, mirror, FieldType::Bool, 0, 0, "swap left and right (a mirror)"), "Render to texture"),
+              inGroup(KFIELD(ViewCamera, focusDistance, FieldType::Float, -1, 10000, "depth of field: metres in focus (0: none, -1: whatever is in the middle)"), "Lens"),
+              inGroup(KFIELD(ViewCamera, fStop, FieldType::Float, 0.5f, 32, "aperture: smaller = shallower focus"), "Lens"),
+              inGroup(KFIELD(ViewCamera, motionBlur, FieldType::Float, 0, 4, "motion blur (x the render settings' shutter; 0: none)"), "Lens")};
   registerComponentType(t);
 
   engine().addUpdateHook([](double) {   // after the players' rigs (lateUpdate) and before drawing

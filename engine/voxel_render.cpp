@@ -96,6 +96,9 @@ std::vector<std::unique_ptr<GridGpu>> gGpu;   // handle = index + 1
 std::vector<u32> gFreeHandles;
 GLuint gDummyUbo = 0;
 Shader gRm{"voxel_raymarch"}, gRmInside{"voxel_raymarch", "INSIDE"}, gRmShadow{"voxel_raymarch", "SHADOW"};
+const int kRmSetReg = (addShaderSet([](std::vector<Shader*>& out) {   // (polish B: start-up compile and count, render.cpp)
+  for (Shader* s : {&gRm, &gRmInside, &gRmShadow}) out.push_back(s);
+}), 0);
 bool gCompiled = false;
 double gNextPoll = 0;
 struct VoxelRenderStats {

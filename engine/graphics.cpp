@@ -138,6 +138,11 @@ void graphicsBuildFrame(const Scene& sc, FrameScene& fs) {
         d.tint = vec4(mr->tint, 1);
         d.castShadows = mr->castShadows;
         d.receiveDecals = mr->decals == 1 || (mr->decals == 0 && d.model->jointCount == 0);
+        if (!mr->texture.empty()) {   // a texture shown on its materials (images, render targets "rt:<name>")
+          if (mr->texture.rfind("rt:", 0) == 0) mr->texRef = renderTargetTexture(mr->texture.substr(3));
+          else if (!mr->texRef || mr->texRef->path != mr->texture) mr->texRef = assets().texture(mr->texture, true);
+          if (mr->texRef && mr->texRef->id) d.texOverride = mr->texRef->id, d.texSlot = mr->textureSlot, d.texGlow = mr->textureGlow;
+        } else mr->texRef.reset();
         if (mr->overrideMaterial) d.metalRough = vec2(mr->metallic, mr->roughness);
         if (mr->emissiveStrength > 0) d.emissive = mr->emissive * mr->emissiveStrength;
         d.material = matassets::handle(mr->material);
@@ -438,7 +443,7 @@ static void registerCommands() {
       dvec3 dir = l->type == LightType::Spot ? -up : glm::normalize(activeCamera().forward() - up * 0.8);
       dvec3 z = -dir, x = glm::normalize(glm::cross(std::abs(glm::dot(up, z)) < 0.99 ? up : dvec3(1, 0, 0), z)), y = glm::cross(z, x);
       e->rot = glm::normalize(glm::inverse(pxf.rot) * glm::quat_cast(dmat3(x, y, z)));
-      l->castShadows = true;   // a spot gets its own shadow map; a directional light becomes the sun when there is no star
+      l->castShadows = true;   // a spot gets a shadow map tile; a directional light becomes the sun when there is no star
     }
     editorSelection() = e->id;
     return json{{"id", e->id}};
@@ -539,7 +544,8 @@ static void registerCommands() {
     AssetStats as = assets().stats();
     return json{{"gpuMs", s.gpuMs}, {"shadowMs", s.shadowMs}, {"opaqueMs", s.opaqueMs}, {"postMs", s.postMs}, {"drawCalls", s.drawCalls},
                 {"triangles", s.triangles}, {"models", s.models}, {"modelsDrawn", s.modelsDrawn}, {"modelsCulled", s.modelsCulled},
-                {"modelBatches", s.modelBatches}, {"lights", s.lights}, {"lightsVisible", s.lightsVisible}, {"spotShadows", s.spotShadows}, {"shadowDraws", s.shadowDraws},
+                {"modelBatches", s.modelBatches}, {"lights", s.lights}, {"lightsVisible", s.lightsVisible}, {"spotShadows", s.spotShadows},
+                {"shadowTiles", s.shadowTiles}, {"shadowTilesDrawn", s.shadowTilesDrawn}, {"shadowDraws", s.shadowDraws},
                 {"exposure", s.exposure}, {"cpuMs", s.cpuMs}, {"cpuPrepMs", s.cpuPrepMs}, {"cpuShadowMs", s.cpuShadowMs}, {"fps", engine().fps}, {"frameMs", engine().frameMs},
                 {"assets", {{"models", as.models}, {"textures", as.textures}, {"loading", as.loading}, {"failed", as.failed}, {"gpuMB", as.gpuBytes / 1048576.0}}}};
   });
@@ -553,8 +559,8 @@ static void panelRendering() {
   ImGui::Text("GPU %.2f ms  (shadows %.2f, scene %.2f, post %.2f)", s.gpuMs, s.shadowMs, s.opaqueMs, s.postMs);
   ImGui::Text("CPU submit %.2f ms  (lights + instances %.2f, shadow maps %.2f)", s.cpuMs, s.cpuPrepMs, s.cpuShadowMs);
   ImGui::Text("models %d (drawn %d, culled %d) in %d instanced draws", s.models, s.modelsDrawn, s.modelsCulled, s.modelBatches);
-  ImGui::Text("lights %d (%d in view, %d spot shadows)  |  shadow draws %d  |  exposure %.2f", s.lights, s.lightsVisible, s.spotShadows,
-              s.shadowDraws, s.exposure);
+  ImGui::Text("lights %d (%d in view, %d with shadows: %d tiles, %d redrawn)  |  shadow draws %d  |  exposure %.2f", s.lights,
+              s.lightsVisible, s.spotShadows, s.shadowTiles, s.shadowTilesDrawn, s.shadowDraws, s.exposure);
   const char* views[] = {"Lit", "Normals", "LOD levels", "Ambient occlusion", "Materials", "Faces", "Albedo", "Metallic / roughness",
                          "Light count (clusters)", "Shadow cascades"};
   ImGui::Combo("Debug view", &rs.debugView, views, IM_ARRAYSIZE(views));
@@ -634,6 +640,9 @@ void registerGraphicsComponents() {
                 KFIELD(MeshRenderer, castShadows, FieldType::Bool),
                 enumField(KFIELD(MeshRenderer, decals, FieldType::Enum, 0, 0, "decals projected onto it: Auto = not on skinned models (characters, creatures)"),
                           {"Auto", "Receive", "None"}),
+                assetField(KFIELD(MeshRenderer, texture, FieldType::String, 0, 0, "shown instead of the base colour texture: an image, or rt:<name> (a Camera's render target)"), "texture"),
+                KFIELD(MeshRenderer, textureSlot, FieldType::Int, -1, 32, "the material it replaces (-1: all)"),
+                KFIELD(MeshRenderer, textureGlow, FieldType::Float, 0, 20, "> 0: it glows (a screen) this bright"),
                 inGroup(KFIELD(MeshRenderer, tint, FieldType::Color, 0, 0, "base colour: multiplies the model's"), "Material override"),
                 inGroup(KFIELD(MeshRenderer, overrideMaterial, FieldType::Bool, 0, 0, "use the metallic/roughness below for this instance"), "Material override"),
                 inGroup(KFIELD(MeshRenderer, metallic, FieldType::Float, 0, 1), "Material override"),
@@ -653,7 +662,7 @@ void registerGraphicsComponents() {
                 KFIELD(Light, range, FieldType::Float, 0.1f, 200, "metres"),
                 KFIELD(Light, innerCone, FieldType::Angle, 0, 89, "spot: full brightness inside"),
                 KFIELD(Light, outerCone, FieldType::Angle, 1, 89, "spot: dark outside"),
-                KFIELD(Light, castShadows, FieldType::Bool, 0, 0, "directional: the sun's cascades (scenes without a star); spot: its own shadow map (the 8 nearest); point: not yet")};
+                KFIELD(Light, castShadows, FieldType::Bool, 0, 0, "directional: the sun's cascades (scenes without a star); point/spot: shadow map tiles (the most important 16)")};
     registerComponentType(t);
   }
   {

@@ -3,6 +3,7 @@
 // are made, and Model/Texture fields written, on the main thread (jobs().runOnMain), so the renderer never sees a
 // half-loaded asset and never needs a lock.
 #include "assets.h"
+#include "assets_texcomp.h"
 
 #include <glad/gl.h>
 
@@ -92,6 +93,7 @@ std::string Assets::resolve(const std::string& p) const {
 struct Image {
   int w = 0, h = 0;
   std::vector<u8> px;   // RGBA8
+  std::shared_ptr<CompressedImage> comp;   // or block-compressed levels (assets_texcomp.cpp)
   int wrapS = GL_REPEAT, wrapT = GL_REPEAT;
   std::string error;
 };
@@ -125,10 +127,23 @@ static void uploadTexture(Texture& t, const Image& img, float aniso) {
   GLuint id;
   glCreateTextures(GL_TEXTURE_2D, 1, &id);
   int levels = 1 + (int)std::floor(std::log2((float)std::max(img.w, img.h)));
-  glTextureStorage2D(id, levels, t.srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, img.w, img.h);
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-  glTextureSubImage2D(id, 0, 0, 0, img.w, img.h, GL_RGBA, GL_UNSIGNED_BYTE, img.px.data());
-  glGenerateTextureMipmap(id);
+  size_t bytes = (size_t)img.w * img.h * 4 * 4 / 3;
+  if (img.comp) {   // block-compressed, its own levels
+    const CompressedImage& c = *img.comp;
+    levels = (int)c.levels.size();
+    glTextureStorage2D(id, levels, c.format, c.w, c.h);
+    bytes = 0;
+    for (int l = 0; l < levels; l++) {
+      int lw = std::max(1, c.w >> l), lh = std::max(1, c.h >> l);
+      glCompressedTextureSubImage2D(id, l, 0, 0, lw, lh, c.format, (GLsizei)c.levels[l].size(), c.levels[l].data());
+      bytes += c.levels[l].size();
+    }
+  } else {
+    glTextureStorage2D(id, levels, t.srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, img.w, img.h);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glTextureSubImage2D(id, 0, 0, 0, img.w, img.h, GL_RGBA, GL_UNSIGNED_BYTE, img.px.data());
+    glGenerateTextureMipmap(id);
+  }
   glTextureParameteri(id, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
   glTextureParameteri(id, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
   glTextureParameteri(id, GL_TEXTURE_WRAP_S, img.wrapS);
@@ -137,35 +152,66 @@ static void uploadTexture(Texture& t, const Image& img, float aniso) {
   if (t.id) glDeleteTextures(1, &t.id);   // hot reload: same handle, new pixels
   t.id = id;
   t.size = ivec2(img.w, img.h);
-  t.bytes = (size_t)img.w * img.h * 4 * 4 / 3;
+  t.bytes = bytes;
   t.state = AssetState::Ready;
 }
 
-// decode on a worker, upload on the main thread
+// decode on a worker, upload on the main thread. Model textures (Texture::kind) are block-compressed: from the cache
+// when it has them; else the picture shows as decoded at once and is swapped for its compressed version when that is
+// encoded (on the same worker; assets_texcomp.cpp)
 static void loadTextureAsync(TextureRef t, std::string file, std::shared_ptr<std::vector<u8>> bytes, int wrapS, int wrapT) {
   jobs().submit([t, file, bytes, wrapS, wrapT] {
+    std::string data;
+    const u8* src = nullptr;
+    size_t n = 0;
+    if (bytes) src = bytes->data(), n = bytes->size();
+    else if (readFile(file, data)) src = (const u8*)data.data(), n = data.size();
     std::shared_ptr<Image> img;
-    if (bytes) img = decodeImage(bytes->data(), bytes->size(), t->path);
-    else {
-      std::string data;
-      if (!readFile(file, data)) {
-        img = std::make_shared<Image>();
-        img->error = file + ": cannot read";
-      } else img = decodeImage((const u8*)data.data(), data.size(), file);
+    if (!src) {
+      img = std::make_shared<Image>();
+      img->error = file + ": cannot read";
+      jobs().runOnMain([t, img] { uploadTexture(*t, *img, assets().anisotropy); });
+      return;
     }
+    TexKind kind = (TexKind)t->kind;
+    bool compress = kind != TexKind::Plain && assets().compressTextures && haveGL();
+    u64 key = compress ? texCompressKey(src, n, kind, t->srgb) : 0;
+    if (compress) {
+      auto c = std::make_shared<CompressedImage>();
+      if (texCacheLoad(key, *c)) {
+        img = std::make_shared<Image>();
+        img->w = c->w, img->h = c->h, img->comp = c;
+        img->wrapS = wrapS, img->wrapT = wrapT;
+        jobs().runOnMain([t, img] { uploadTexture(*t, *img, assets().anisotropy); });
+        return;
+      }
+    }
+    img = decodeImage(src, n, bytes ? t->path : file);
     img->wrapS = wrapS, img->wrapT = wrapT;
     jobs().runOnMain([t, img] { uploadTexture(*t, *img, assets().anisotropy); });
+    if (!compress || !img->error.empty()) return;
+    auto c = std::make_shared<CompressedImage>();
+    double t0 = nowSeconds();
+    if (!texCompress(img->px.data(), img->w, img->h, kind, t->srgb, key, *c)) return;
+    static const char* kName[] = {"", "BC7", "BC5", "BC4"};
+    KLOG("texture %s: %s %dx%d encoded in %.2f s (cached)", t->path.c_str(), kName[(int)kind], img->w, img->h, nowSeconds() - t0);
+    auto ci = std::make_shared<Image>();
+    ci->w = c->w, ci->h = c->h, ci->comp = c;
+    ci->wrapS = wrapS, ci->wrapT = wrapT;
+    jobs().runOnMain([t, ci] { uploadTexture(*t, *ci, assets().anisotropy); });
   }, 1);
 }
 
-static TextureRef textureWrap(Assets& A, Assets::Impl& I, const std::string& path, bool srgb, int wrapS, int wrapT) {
-  std::string key = path + (srgb ? "|s" : "|l");
+static TextureRef textureWrap(Assets& A, Assets::Impl& I, const std::string& path, bool srgb, int wrapS, int wrapT,
+                              TexKind kind = TexKind::Plain) {
+  std::string key = path + (srgb ? "|s" : "|l") + (kind != TexKind::Plain ? "|k" + std::to_string((int)kind) : "");
   std::lock_guard lk(I.mu);
   auto it = I.textures.find(key);
   if (it != I.textures.end()) return it->second;
   auto t = std::make_shared<Texture>();
   t->path = path;
   t->srgb = srgb;
+  t->kind = (u8)kind;
   I.textures[key] = t;
   loadTextureAsync(t, A.resolve(path), nullptr, wrapS, wrapT);
   return t;
@@ -464,7 +510,7 @@ static void parseModel(const std::string& key, const std::string& file, ModelBui
 
   // images -> textures: external files go through the shared cache, embedded ones decode in their own jobs
   std::unordered_map<std::string, TextureRef> made;
-  auto texRef = [&](const cgltf_texture_view& tv, bool srgb) -> TextureRef {
+  auto texRef = [&](const cgltf_texture_view& tv, bool srgb, TexKind kind) -> TextureRef {
     if (!tv.texture || !tv.texture->image) return nullptr;
     const cgltf_image* im = tv.texture->image;
     int ws = GL_REPEAT, wt = GL_REPEAT;
@@ -475,9 +521,9 @@ static void parseModel(const std::string& key, const std::string& file, ModelBui
       cgltf_decode_uri(u.data());
       std::string abs = dir + u.c_str();
       std::string rel = abs.rfind(paths::root() + "/", 0) == 0 ? abs.substr(paths::root().size() + 1) : abs;
-      return textureWrap(assets(), *assets().impl_access(), rel, srgb, ws, wt);
+      return textureWrap(assets(), *assets().impl_access(), rel, srgb, ws, wt, kind);
     }
-    std::string mk = std::to_string(ii) + (srgb ? "s" : "l");
+    std::string mk = std::to_string(ii) + (srgb ? "s" : "l") + std::to_string((int)kind);
     if (auto it = made.find(mk); it != made.end()) return it->second;
     auto bytes = std::make_shared<std::vector<u8>>();
     if (im->buffer_view && im->buffer_view->buffer->data) {
@@ -490,6 +536,7 @@ static void parseModel(const std::string& key, const std::string& file, ModelBui
     auto t = std::make_shared<Texture>();
     t->path = key + "#image" + std::to_string(ii);
     t->srgb = srgb;
+    t->kind = (u8)kind;
     loadTextureAsync(t, "", bytes, ws, wt);
     made[mk] = t;
     return t;
@@ -504,14 +551,14 @@ static void parseModel(const std::string& key, const std::string& file, ModelBui
       m.baseColor = glm::make_vec4(pm.base_color_factor);
       m.metallic = pm.metallic_factor;
       m.roughness = pm.roughness_factor;
-      m.baseTex = texRef(pm.base_color_texture, true);
-      m.mrTex = texRef(pm.metallic_roughness_texture, false);
+      m.baseTex = texRef(pm.base_color_texture, true, TexKind::Color);   // (block-compressed: assets_texcomp.cpp)
+      m.mrTex = texRef(pm.metallic_roughness_texture, false, TexKind::Color);
     }
-    m.normalTex = texRef(cm.normal_texture, false);
+    m.normalTex = texRef(cm.normal_texture, false, TexKind::Normal);
     m.normalScale = cm.normal_texture.texture ? cm.normal_texture.scale : 1.0f;
-    m.occlusionTex = texRef(cm.occlusion_texture, false);
+    m.occlusionTex = texRef(cm.occlusion_texture, false, TexKind::Single);
     m.occlusionStrength = cm.occlusion_texture.texture ? cm.occlusion_texture.scale : 1.0f;
-    m.emissiveTex = texRef(cm.emissive_texture, true);
+    m.emissiveTex = texRef(cm.emissive_texture, true, TexKind::Color);
     m.emissive = glm::make_vec3(cm.emissive_factor) * (cm.has_emissive_strength ? cm.emissive_strength.emissive_strength : 1.0f);
     m.alpha = cm.alpha_mode == cgltf_alpha_mode_mask ? AlphaMode::Mask : cm.alpha_mode == cgltf_alpha_mode_blend ? AlphaMode::Blend : AlphaMode::Opaque;
     m.alphaCutoff = cm.alpha_cutoff;
@@ -689,6 +736,9 @@ static void finishModel(Model& m, ModelBuild& b) {
   m.vertexCount = (u32)b.verts.size();
   m.triangleCount = (u32)(b.indices.size() / 3);
   m.meshes = std::move(b.meshes);
+  m.triangleCount = 0;   // (the full level: the index buffer also holds the simplified ones, assets_lod.cpp)
+  for (auto& me : m.meshes)
+    for (auto& pr : me.prims) m.triangleCount += pr.indexCount / 3;
   m.materials = std::move(b.materials);
   for (size_t i = 0; i < b.images.size(); i++) {   // procedural pictures: uploaded now, given to their materials
     const ModelImage& mi = b.images[i];
@@ -906,6 +956,7 @@ static void loadModelAsync(ModelRef m, std::string file) {
     double t0 = nowSeconds();
     auto b = std::make_shared<ModelBuild>();
     buildModel(m->path, file, *b);
+    if (b->error.empty()) modelBuildLods(m->path, b->files, b->verts, b->indices, b->meshes);   // (polishB) LODs: assets_lod.cpp
     double ms = (nowSeconds() - t0) * 1000;
     jobs().runOnMain([m, b, ms] {
       finishModel(*m, *b);

@@ -97,8 +97,9 @@ endif()
 target_link_libraries(kosmos_engine PRIVATE behaviortree_cpp meshoptimizer)   # gameplay kits: AI brains (engine/kit_ai.cpp)
 target_include_directories(kosmos_engine SYSTEM PRIVATE third_party/httplib)   # cpp-httplib (MIT): engine/http.cpp (parity1)
 target_link_libraries(kosmos_engine PRIVATE ufbx pl_mpeg)   # (polishA) FBX/OBJ import, video
+target_link_libraries(kosmos_engine PRIVATE bc7enc tinyexr)   # (polishB) compressed model textures, .exr skies
 if(MINGW)   # (polishA) these stay inside the engine DLL too
-  target_link_options(kosmos_engine PRIVATE "-Wl,--exclude-libs,libufbx.a:libpl_mpeg.a:libmeshoptimizer.a")
+  target_link_options(kosmos_engine PRIVATE "-Wl,--exclude-libs,libufbx.a:libpl_mpeg.a:libmeshoptimizer.a:libbc7enc.a:libtinyexr.a")
 endif()
 
 # (parity2) Steam backend of the store (engine/store_steam.cpp): only with Valve's Steamworks SDK, which can't be

@@ -77,8 +77,24 @@ constexpr int CL_INDEX_CAP = CL_COUNT * 48;    // shared index list capacity
 constexpr float CL_NEAR = 0.1f, CL_FAR = 2000.0f;
 constexpr int MAX_DIR_LIGHTS = 4;
 constexpr int SHADOW_CASCADES = 4;
-constexpr int MAX_SPOT_SHADOWS = 8;            // spot lights with castShadows nearest the camera get a shadow map
-constexpr int SPOT_SHADOW_RES = 1024;
+// point/spot light shadows (render_pbr.cpp): tiles of one depth atlas, a spot light one, a point light six (cube faces);
+// tile sizes from the light's size on screen and brightness, within the atlas; kept while nothing in range changes
+constexpr int LS_MIN_TILE = 128;
+constexpr int LS_MAX_LIGHTS = 32;
+constexpr int LS_MAX_TILES = 192;               // (lighting.glsl ShadowTiles, uniform block 9)
+struct LightShadowTile {
+  mat4 VP;                         // camera-relative world -> this tile's clip space
+  ivec4 rect;                      // pixels in the atlas: x, y, size, size
+  vec3 axis{0}, u{0}, v{0};        // a cube face's direction and sides (caster culling); axis 0: a spot
+};
+struct LightShadowLight {
+  int light = 0;                   // index into the view's light list
+  u64 key = 0;                     // entity (cache key)
+  bool point = false, draw = true, dynamic = false;
+  int firstTile = 0, tiles = 1, size = 0;
+  vec4 sphere{0};                  // camera-relative position, range
+  u64 paramHash = 0;               // where it is, what it covers, its tiles
+};
 
 // std140 per-view data every lit shader reads (shaders/lighting.glsl: FrameData)
 struct FrameUbo {
@@ -93,7 +109,6 @@ struct FrameUbo {
   ivec4 misc;                      // x debug view, y shadow res, z light count, w 0
   vec4 screen;                     // w, h, 1/w, 1/h
   vec4 shadowParams;               // x PCF radius (texels), y 1/res, z fade start, w 0
-  mat4 spotVP[MAX_SPOT_SHADOWS];   // camera-relative world -> spot shadow clip space
   // motion vectors (render_taa.cpp): previous camera-relative world -> previous clip, and this frame's un-jittered one
   mat4 prevViewProj;
   mat4 viewProjNoJitter;
@@ -124,9 +139,8 @@ struct FrameCtx {
   vec4 cascadeCenter[SHADOW_CASCADES];   // camera-relative centre + radius (culling)
   vec3 lightX{1, 0, 0}, lightY{0, 1, 0}, lightZ{0, 0, 1};   // light-space basis (world)
   int dirLights = 0, pointLights = 0;
-  int spotShadows = 0;
-  mat4 spotVP[MAX_SPOT_SHADOWS];
-  vec4 spotSphere[MAX_SPOT_SHADOWS];     // camera-relative position, range (caster culling)
+  std::vector<LightShadowLight> lsLights;   // point/spot lights with shadows this view, and their atlas tiles
+  std::vector<LightShadowTile> lsTiles;
   // the frame the cascades are anchored in (planet / flat land under the camera) and each cascade's ideal box in it,
   // for the cascade cache (render_shadow_cache.cpp)
   dvec3 shadowO{0};
@@ -142,6 +156,7 @@ struct FrameCtx {
   mat4 frameReproj{1};             // camera-relative now -> previous camera-relative through the ground's frame
   float frameDt = 0;               // scene seconds since this view's previous frame (wind sway motion)
   bool motion = false;             // motion vectors are written this frame
+  bool movingModels = false;       // (polishB) a drawn model moved or animated since last frame (motion blur, render_dof.cpp)
   u64 frameNo = 0;                 // Renderer frames (endFrame), for per-entity previous transforms
 };
 
@@ -162,7 +177,8 @@ struct Renderer::Impl {
   size_t lightCap = 0, instCap = 0, jointCap = 0;
   GLuint shadowTex = 0, shadowFbo[SHADOW_CASCADES] = {};
   int shadowRes = 0;
-  GLuint spotShadowTex = 0, spotShadowFbo[MAX_SPOT_SHADOWS] = {};
+  GLuint lsAtlas = 0, lsFbo = 0, lsTileBuf = 0;   // point/spot light shadow atlas, its tiles (uniform block 9)
+  int lsAtlasSize = 0;
   GLuint whiteTex = 0, normalTex = 0;
   struct Batch;                    // render_pbr.cpp
   struct PbrState;
@@ -192,11 +208,17 @@ struct Renderer::Impl {
   // failure there never stops the renderer from starting (the pass falls back or switches itself off)
   std::vector<Shader*> extraShaders;
   u64 frameNo = 1;                 // ++ in Renderer::endFrame
+  bool everythingCompiled = false; // every subsystem's programs compiled once (Renderer::compileEverything)
   GLuint prevInstBuf = 0, prevJointBuf = 0;   // previous model / joint matrices, parallel to instBuf / jointBuf (velocity)
   size_t prevInstCap = 0, prevJointCap = 0;
 };
 
 bool compileShader(Shader& sh, std::string& log);
+// Subsystems whose programs compile on first use (VFX, water, world meshes, voxel bricks, 2D) list them here: the
+// renderer compiles every listed program on its first frame, counts them in the start-up log ("shaders (every
+// subsystem): N/M") and puts their errors in its shader log (Problems), so a broken one shows before it is ever drawn.
+// Safe to call from static initialisers.
+void addShaderSet(std::function<void(std::vector<Shader*>&)> fn);
 // Far from a flat world's origin (driving for thousands of km) floats near the terrain origin lose metres: the sky's
 // virtual planet, "up" and the noise that textures ground and sea are anchored here instead, on a FLAT_WRAP grid
 // under the camera (ground texture and wave noise jump once per grid line, 8 km apart). render.cpp
