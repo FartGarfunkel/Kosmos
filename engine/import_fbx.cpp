@@ -19,6 +19,7 @@
 #include <stb_image.h>
 
 #include "assets.h"
+#include "assets_texcomp.h"   // (TexKind)
 
 namespace fs = std::filesystem;
 
@@ -89,12 +90,12 @@ bool importUfbx(const std::string& file, ModelData& out, std::vector<std::string
     }
     return "";
   };
-  auto texRef = [&](const ufbx_texture* t, bool srgb) -> TextureRef {
+  auto texRef = [&](const ufbx_texture* t, bool srgb, TexKind kind = TexKind::Color) -> TextureRef {
     std::string f = texFile(t);
     if (f.empty()) return nullptr;
     files.push_back(f);
     std::string rel = f.rfind(paths::root() + "/", 0) == 0 ? f.substr(paths::root().size() + 1) : f;
-    return assets().texture(rel, srgb);
+    return assets().modelTexture(rel, srgb, (u8)kind);   // (block-compressed like glTF's, unless the import says not)
   };
   for (size_t i = 0; i < sc->materials.count; i++) {
     const ufbx_material* m = sc->materials.data[i];
@@ -121,7 +122,12 @@ bool importUfbx(const std::string& file, ModelData& out, std::vector<std::string
         out.images.push_back(std::move(im));
       }
     }
-    pm.normalTex = texRef(p.normal_map.texture, false);
+    if (!pm.baseTex && p.base_color.texture && !p.base_color.texture->content.size) {   // named but not found: a hint for import.pack
+      const ufbx_texture* t = p.base_color.texture;
+      for (ufbx_string s : {t->relative_filename, t->filename, t->absolute_filename})
+        if (s.length && pm.texHint.empty()) pm.texHint = str(s);
+    }
+    pm.normalTex = texRef(p.normal_map.texture, false, TexKind::Normal);
     pm.emissiveTex = texRef(p.emission_color.texture, true);
     if (pm.emissiveTex && glm::length2(pm.emissive) < 1e-6f) pm.emissive = vec3(1);
     pm.doubleSided = false;

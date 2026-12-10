@@ -140,6 +140,24 @@ static void morphUniforms(Shader& P, const Model& m, const Primitive& pr) {   //
   P.set("uMorph", on ? ivec4(pr.morphTargets, pr.morphBase, (int)pr.morphVerts, pr.baseVertex) : ivec4(0));
   P.set("uMorphOffset", on ? pr.morphOffset : 0);
 }
+// (polishA) pixel art (PbrMaterial::nearest, or every model under the retro look): a sampler on the material units 0-4
+// that takes the nearest texel up close (no bilinear smear) and still blends mipmap levels far away
+bool g_pixelSamplerAll = false;   // (polishA) render_retro.cpp: the PS1 look's crisp textures
+static void pixelSampler(bool on) {
+  static GLuint s = 0;
+  static bool bound = false;
+  on = on || g_pixelSamplerAll;
+  if (on == bound) return;
+  if (on && !s) {
+    glCreateSamplers(1, &s);
+    glSamplerParameteri(s, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_LINEAR);
+    glSamplerParameteri(s, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glSamplerParameteri(s, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glSamplerParameteri(s, GL_TEXTURE_WRAP_T, GL_REPEAT);
+  }
+  for (GLuint u = 0; u < 5; u++) glBindSampler(u, on ? s : 0);
+  bound = on;
+}
 static void uvTransform(Shader& P, const PbrMaterial* mat) {   // (polishA) KHR_texture_transform
   P.set("uUvXf", mat ? vec4(mat->uvOffset, mat->uvScale - vec2(1)) : vec4(0));
   P.set("uUvRot", mat ? mat->uvRotation : 0.0f);
@@ -1050,6 +1068,7 @@ void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transpa
         glBindTextureUnit(0, b->screenTex), flags.x = 1, baseColor = b->screenGlow > 0 ? vec4(vec3(0.08f), 1) : vec4(1);
         glBindTextureUnit(4, b->screenTex), emTex = 1, emissive = vec3(b->screenGlow);
       }
+      pixelSampler(mat.nearest);   // (polishA) pixel art
       Pp->set("uBaseColor", baseColor);
       Pp->set("uMaterial", vec4(mat.metallic, mat.roughness, mat.occlusionStrength, mat.normalScale));
       Pp->set("uEmissive", vec4(emissive, mat.alphaCutoff));
@@ -1067,6 +1086,7 @@ void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transpa
       st.triangles += (size_t)count / 3 * b->count;
     }
   }
+  { bool all = g_pixelSamplerAll; g_pixelSamplerAll = false; pixelSampler(false); g_pixelSamplerAll = all; }   // (polishA) unbound after
   glEnable(GL_CULL_FACE);
   if (transparent) {
     glDisable(GL_BLEND);

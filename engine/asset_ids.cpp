@@ -200,7 +200,13 @@ void importPanel() {
   combo("up axis", "up", {"auto", "Y", "Z", "X"}, "auto");
   combo("normals", "normals", {"file", "smooth"}, "file");
   combo("tangents", "tangents", {"file", "generate"}, "file");
-  combo("collision hint", "collision", {"none", "box", "convex", "mesh"}, "none");
+  combo("collision", "collision", {"auto", "none", "box", "convex", "mesh"}, "auto");
+  ImGui::SetItemTooltip("the collider import.pack puts on its prefab (auto: convex for props, mesh for architecture)");
+  combo("preset", "preset", {"standard", "ps1"}, "standard");
+  ImGui::SetItemTooltip("ps1: pixel art, textures sampled nearest (crisp texels) and kept uncompressed (exact colours)");
+  combo("texture filter", "filter", {"linear", "nearest"}, "linear");
+  bool comp = j.value("compress", true);
+  if (ImGui::Checkbox("compress textures", &comp)) j["compress"] = comp;
   std::string anims;
   for (auto& a : j.value("animations", json::array())) anims += (anims.empty() ? "" : ", ") + a.get<std::string>();
   if (ImGui::InputTextWithHint("animations", "all (or names, comma separated)", &anims)) {
@@ -271,7 +277,8 @@ void registerAssetIds() {
     return json{{"renamed", a[1]}, {"to", a[2]}};
   });
   registerCommand("import.settings", "import.settings <model> [key value ...]: a model's import settings (scale, up auto|Y|Z|X, normals file|smooth, tangents "
-                  "file|generate, animations a,b, collision none|box|convex|mesh); changing them reimports", [](auto& a) {
+                  "file|generate, animations a,b, collision auto|none|box|convex|mesh, preset standard|ps1, filter linear|nearest, compress true|false, "
+                  "materials {name: {filter, base, normal, emissive}}); changing them reimports", [](auto& a) {
     if (a.size() < 2) return json{{"error", "import.settings <model> [key value ...]"}};
     if (a.size() >= 4) {
       json s = json::object();

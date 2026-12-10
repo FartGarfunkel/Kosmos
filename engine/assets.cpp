@@ -8,6 +8,7 @@
 #include <glad/gl.h>
 
 #include <algorithm>
+#include <filesystem>   // (polishA)
 #include <glm/gtx/matrix_decompose.hpp>
 
 #define CGLTF_IMPLEMENTATION
@@ -19,6 +20,8 @@
 #include <stb_image.h>
 
 #include <meshoptimizer.h>
+
+namespace fs = std::filesystem;   // (polishA)
 
 namespace kosmos {
 
@@ -202,8 +205,10 @@ static void loadTextureAsync(TextureRef t, std::string file, std::shared_ptr<std
   }, 1);
 }
 
+static thread_local bool tl_plainTextures = false;   // (polishA) this model's import says "compress": false
 static TextureRef textureWrap(Assets& A, Assets::Impl& I, const std::string& path, bool srgb, int wrapS, int wrapT,
                               TexKind kind = TexKind::Plain) {
+  if (tl_plainTextures) kind = TexKind::Plain;
   std::string key = path + (srgb ? "|s" : "|l") + (kind != TexKind::Plain ? "|k" + std::to_string((int)kind) : "");
   std::lock_guard lk(I.mu);
   auto it = I.textures.find(key);
@@ -217,6 +222,9 @@ static TextureRef textureWrap(Assets& A, Assets::Impl& I, const std::string& pat
   return t;
 }
 TextureRef Assets::texture(const std::string& path, bool srgb) { return textureWrap(*this, *impl_access(), path, srgb, GL_REPEAT, GL_REPEAT); }
+TextureRef Assets::modelTexture(const std::string& path, bool srgb, u8 kind) {   // (polishA)
+  return textureWrap(*this, *impl_access(), path, srgb, GL_REPEAT, GL_REPEAT, (TexKind)kind);
+}
 
 // ---- model building (worker thread) ---------------------------------------------------------------------------------
 struct ModelBuild {
@@ -536,7 +544,7 @@ static void parseModel(const std::string& key, const std::string& file, ModelBui
     auto t = std::make_shared<Texture>();
     t->path = key + "#image" + std::to_string(ii);
     t->srgb = srgb;
-    t->kind = (u8)kind;
+    t->kind = tl_plainTextures ? (u8)TexKind::Plain : (u8)kind;
     loadTextureAsync(t, "", bytes, ws, wt);
     made[mk] = t;
     return t;
@@ -906,6 +914,32 @@ static void applyImportSettings(const std::string& path, ModelBuild& b, bool fro
   bool smooth = j.value("normals", std::string("file")) == "smooth";
   bool tangents = fromUfbx || j.value("tangents", std::string("file")) == "generate";
   if (smooth || tangents) regenerate(b, smooth, tangents);
+  // (polishA) pixel art: "preset": "ps1" or "filter": "nearest" for every material; "materials": {name: {...}} for one:
+  // "filter", and pictures for it ("base", "normal", "emissive": paths beside the model, set by import.pack's matching)
+  bool nearestAll = j.value("filter", std::string()) == "nearest" || j.value("preset", std::string()) == "ps1";
+  std::string dir = fs::path(assets().resolve(path)).parent_path().string();
+  auto rel = [&](const std::string& f) {
+    std::string a = f.empty() || f[0] == '/' ? f : dir + "/" + f;
+    return a.rfind(paths::root() + "/", 0) == 0 ? a.substr(paths::root().size() + 1) : a;
+  };
+  for (auto& m : b.materials) {
+    m.nearest = nearestAll;
+    if (!j.contains("materials") || !j["materials"].is_object() || !j["materials"].contains(m.name)) continue;
+    const json& mj = j["materials"][m.name];
+    if (!mj.is_object()) continue;
+    if (mj.contains("filter")) m.nearest = mj.value("filter", std::string()) == "nearest";
+    if (mj.contains("base") && mj["base"].is_string()) {
+      m.baseTex = assets().modelTexture(rel(mj["base"]), true, (u8)TexKind::Color);
+      if (glm::length2(vec3(m.baseColor)) < 1e-6f) m.baseColor = vec4(vec3(1), m.baseColor.a);
+      for (size_t k = 0; k < b.materialImage.size(); k++)   // (a matched file replaces an embedded picture)
+        if (&b.materials[k] == &m) b.materialImage[k] = -1;
+    }
+    if (mj.contains("normal") && mj["normal"].is_string()) m.normalTex = assets().modelTexture(rel(mj["normal"]), false, (u8)TexKind::Normal);
+    if (mj.contains("emissive") && mj["emissive"].is_string()) {
+      m.emissiveTex = assets().modelTexture(rel(mj["emissive"]), true, (u8)TexKind::Color);
+      if (glm::length2(m.emissive) < 1e-6f) m.emissive = vec3(1);
+    }
+  }
   if (j.contains("animations") && j["animations"].is_array() && !j["animations"].empty()) {   // only the clips asked for
     std::vector<std::string> keep;
     for (auto& a : j["animations"])
@@ -915,6 +949,11 @@ static void applyImportSettings(const std::string& path, ModelBuild& b, bool fro
 }
 // any model: a provider's, an FBX/OBJ through ufbx, else glTF; then its import settings
 static void buildModel(const std::string& key, const std::string& file, ModelBuild& b) {
+  {   // (polishA) pixel art keeps its exact colours: no block compression
+    json s = assetImportSettings(key);
+    tl_plainTextures = s.value("compress", true) == false || s.value("preset", std::string()) == "ps1";
+  }
+  struct Reset { ~Reset() { tl_plainTextures = false; } } reset;
   if (ModelProvider prov = providerFor(key)) {
     buildProcedural(prov, key, b);
     return;
