@@ -76,7 +76,16 @@ if [ "$QUICK" = 0 ]; then
   [ "$errs" = 0 ] && ok "shaders (no compile errors in the log)" || bad "shaders" "$errs compile errors in the log"
 fi
 stop
-pgrep -f -- "--live-port $PORT" > /dev/null && bad "quit" "an instance on port $PORT is still running"
+# the engine process itself (kosmos or kosmos.exe with this live port), not anything whose command line mentions the
+# port (the launcher script, the shell running this test); it gets 10 s to go
+engine_on_port() {
+  for p in $(pgrep -x kosmos; pgrep -x kosmos.exe); do
+    tr '\0' ' ' < /proc/$p/cmdline 2> /dev/null | grep -q -- "--live-port $PORT\b" && return 0
+  done
+  return 1
+}
+for i in $(seq 1 50); do engine_on_port || break; sleep 0.2; done
+engine_on_port && bad "quit" "the engine on port $PORT is still running 10 s after quit"
 
 if [ "$QUICK" = 0 ] && [ "$WINE" = 0 ]; then
   tools/ui_test.sh "$OUT/ui" "$PORT" > "$OUT/ui_test.txt" 2>&1
