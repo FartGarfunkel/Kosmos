@@ -440,6 +440,7 @@ class Physics {
   // ladders characters climb (physics_components sets it from Ladder components)
   std::function<bool(dvec3 framePos, LadderSample& out)> ladderQuery;
   struct Impl;
+  Impl* impl() const { return impl_; }   // (physics_softbody.cpp: soft bodies and vehicle damage work on Jolt through it)
  private:
   Impl* impl_ = nullptr;
   double accum_ = 0;
