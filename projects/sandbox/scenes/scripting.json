@@ -1,0 +1,781 @@
+{
+  "activeFrame": 2,
+  "entities": [
+    {
+      "components": {
+        "World": {
+          "gravity": [
+            0.0,
+            -9.8100004196167,
+            0.0
+          ]
+        }
+      },
+      "enabled": true,
+      "id": 1,
+      "name": "World",
+      "parent": 0,
+      "pos": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Atmosphere": {
+          "density": 1.0,
+          "height": 60000.0,
+          "mie": 0.5,
+          "rayleigh": [
+            0.18000000715255737,
+            0.41999998688697815,
+            1.0
+          ]
+        },
+        "Terrain": {
+          "caves": 0.5,
+          "continentFreq": 1.0,
+          "continentHeight": 25.0,
+          "detailHeight": 1.2000000476837158,
+          "edits": [
+            {
+              "a": 0,
+              "c": [
+                0.0,
+                -6.4,
+                -4.0
+              ],
+              "k": 2,
+              "m": 1,
+              "n": [
+                0.0,
+                1.0,
+                0.0
+              ],
+              "r": 7.0,
+              "s": 0,
+              "st": 1.0
+            }
+          ],
+          "grassColor": [
+            0.30000001192092896,
+            0.41999998688697815,
+            0.1599999964237213
+          ],
+          "hillHeight": 10.0,
+          "lodDistance": 4.0,
+          "maxDepth": 120.0,
+          "maxHeight": 220.0,
+          "mountainFreq": 0.800000011920929,
+          "mountainHeight": 120.0,
+          "ocean": true,
+          "ores": 0.5,
+          "radius": 2500.0,
+          "rockColor": [
+            0.41999998688697815,
+            0.4000000059604645,
+            0.3799999952316284
+          ],
+          "sandColor": [
+            0.7599999904632568,
+            0.6800000071525574,
+            0.47999998927116394
+          ],
+          "seaLevel": -8.0,
+          "seed": 2382771462659140283,
+          "shape": "Plane (endless flat world)",
+          "snowColor": [
+            0.9200000166893005,
+            0.9399999976158142,
+            0.9700000286102295
+          ],
+          "snowLine": 150.0,
+          "soilColor": [
+            0.36000001430511475,
+            0.25999999046325684,
+            0.1599999964237213
+          ],
+          "soilDepth": 1.600000023841858,
+          "style": "Smooth",
+          "voxel": 0.25,
+          "warp": 0.3499999940395355,
+          "waterColor": [
+            0.019999999552965164,
+            0.12999999523162842,
+            0.20999999344348907
+          ]
+        }
+      },
+      "enabled": true,
+      "id": 2,
+      "name": "Land",
+      "parent": 0,
+      "pos": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "DayCycle": {
+          "dayLength": 1200.0,
+          "distance": 150000000000.0,
+          "tilt": 0.45,
+          "timeOfDay": 0.32
+        },
+        "Star": {
+          "intensity": 20.0,
+          "temperature": 5800.0
+        }
+      },
+      "enabled": true,
+      "id": 3,
+      "name": "Sun",
+      "parent": 0,
+      "pos": [
+        129222811788.0852,
+        68584667872.76742,
+        33130171239.5709
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "SpawnPoint": {
+          "team": 0
+        }
+      },
+      "enabled": true,
+      "id": 4,
+      "name": "Spawn",
+      "parent": 2,
+      "pos": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Joint": {
+          "anchor": [
+            -0.5,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "breakForce": 0.0,
+          "breakTorque": 0.0,
+          "broken": false,
+          "friction": 0.0,
+          "limitMax": 110.0,
+          "limitMin": -110.0,
+          "limits": true,
+          "motor": "Off",
+          "motorMaxForce": 3000.0,
+          "motorTarget": 0.0,
+          "other": 0,
+          "otherAnchor": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "springDamping": 0.5,
+          "springFrequency": 0.0,
+          "type": "Hinge"
+        },
+        "RigidBody": {
+          "color": [
+            0.550000011920929,
+            0.3499999940395355,
+            0.20000000298023224
+          ],
+          "density": 300.0,
+          "friction": 0.6000000238418579,
+          "isSensor": false,
+          "layer": "Auto",
+          "motion": "Dynamic",
+          "restitution": 0.20000000298023224,
+          "shape": "Box",
+          "size": [
+            0.5,
+            1.0,
+            0.05000000074505806
+          ]
+        },
+        "Script": {
+          "behaviour": "lua:scripts/door.lua",
+          "props": {
+            "open": false,
+            "openAngle": 95,
+            "sounds": true,
+            "torque": 3000
+          }
+        }
+      },
+      "enabled": true,
+      "id": 5,
+      "name": "Door",
+      "parent": 2,
+      "pos": [
+        0.5,
+        -5.32,
+        -7.5
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "RigidBody": {
+          "color": [
+            0.30000001192092896,
+            0.30000001192092896,
+            0.3199999928474426
+          ],
+          "density": 600.0,
+          "friction": 0.6000000238418579,
+          "isSensor": false,
+          "layer": "Auto",
+          "motion": "Static",
+          "restitution": 0.20000000298023224,
+          "shape": "Box",
+          "size": [
+            0.05000000074505806,
+            1.2000000476837158,
+            0.07999999821186066
+          ]
+        }
+      },
+      "enabled": true,
+      "id": 6,
+      "name": "Door post L",
+      "parent": 2,
+      "pos": [
+        -0.1,
+        -5.300000000000001,
+        -7.5
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "RigidBody": {
+          "color": [
+            0.30000001192092896,
+            0.30000001192092896,
+            0.3199999928474426
+          ],
+          "density": 600.0,
+          "friction": 0.6000000238418579,
+          "isSensor": false,
+          "layer": "Auto",
+          "motion": "Static",
+          "restitution": 0.20000000298023224,
+          "shape": "Box",
+          "size": [
+            0.05000000074505806,
+            1.2000000476837158,
+            0.07999999821186066
+          ]
+        }
+      },
+      "enabled": true,
+      "id": 7,
+      "name": "Door post R",
+      "parent": 2,
+      "pos": [
+        1.1,
+        -5.300000000000001,
+        -7.5
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "RigidBody": {
+          "color": [
+            0.20000000298023224,
+            0.800000011920929,
+            0.30000001192092896
+          ],
+          "density": 600.0,
+          "friction": 0.6000000238418579,
+          "isSensor": true,
+          "layer": "Auto",
+          "motion": "Static",
+          "restitution": 0.20000000298023224,
+          "shape": "Box",
+          "size": [
+            1.2000000476837158,
+            0.800000011920929,
+            1.2000000476837158
+          ]
+        },
+        "Script": {
+          "behaviour": "lua:scripts/trigger_zone.lua",
+          "props": {
+            "onEnter": "open",
+            "onExit": "close",
+            "playersOnly": false,
+            "target": "Door"
+          }
+        }
+      },
+      "enabled": true,
+      "id": 8,
+      "name": "Door trigger",
+      "parent": 2,
+      "pos": [
+        0.5,
+        -5.6000000000000005,
+        -5.3
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Script": {
+          "behaviour": "lua:scripts/spawner.lua",
+          "props": {
+            "height": 2,
+            "interval": 1.5,
+            "max": 8,
+            "prefab": "",
+            "size": 0.25,
+            "spawned": 0
+          }
+        }
+      },
+      "enabled": true,
+      "id": 9,
+      "name": "Box spawner",
+      "parent": 2,
+      "pos": [
+        0.5,
+        -3.4000000000000004,
+        -5.3
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "RigidBody": {
+          "color": [
+            0.8999999761581421,
+            0.75,
+            0.20000000298023224
+          ],
+          "density": 600.0,
+          "friction": 0.6000000238418579,
+          "isSensor": false,
+          "layer": "Auto",
+          "motion": "Kinematic",
+          "restitution": 0.20000000298023224,
+          "shape": "Box",
+          "size": [
+            1.5,
+            0.07999999821186066,
+            0.11999999731779099
+          ]
+        },
+        "Script": {
+          "behaviour": "lua:scripts/spinner.lua",
+          "props": {
+            "axis": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "speed": 90
+          }
+        }
+      },
+      "enabled": true,
+      "id": 10,
+      "name": "Spinner",
+      "parent": 2,
+      "pos": [
+        -3.5,
+        -5.9,
+        -3.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "RigidBody": {
+          "color": [
+            0.30000001192092896,
+            0.5,
+            0.8999999761581421
+          ],
+          "density": 600.0,
+          "friction": 0.6000000238418579,
+          "isSensor": false,
+          "layer": "Auto",
+          "motion": "Kinematic",
+          "restitution": 0.20000000298023224,
+          "shape": "Box",
+          "size": [
+            0.800000011920929,
+            0.10000000149011612,
+            0.800000011920929
+          ]
+        },
+        "Script": {
+          "behaviour": "lua:scripts/patrol.lua",
+          "props": {
+            "dir": 1,
+            "home": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "homeSet": false,
+            "leg": 1,
+            "pause": 0.5,
+            "points": [
+              [
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                0,
+                -5
+              ],
+              [
+                -2,
+                0,
+                -6
+              ]
+            ],
+            "speed": 2
+          }
+        }
+      },
+      "enabled": true,
+      "id": 11,
+      "name": "Patrol platform",
+      "parent": 2,
+      "pos": [
+        3.5,
+        -6.15,
+        -1.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "MeshRenderer": {
+          "castShadows": true,
+          "model": "data/samples/Lantern/Lantern.glb",
+          "tint": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "RigidBody": {
+          "color": [
+            1.0,
+            0.8500000238418579,
+            0.10000000149011612
+          ],
+          "density": 600.0,
+          "friction": 0.6000000238418579,
+          "isSensor": true,
+          "layer": "Auto",
+          "motion": "Static",
+          "restitution": 0.20000000298023224,
+          "shape": "Sphere",
+          "size": [
+            0.3499999940395355,
+            0.3499999940395355,
+            0.3499999940395355
+          ]
+        },
+        "Script": {
+          "behaviour": "lua:scripts/pickup.lua",
+          "props": {
+            "anyBody": false,
+            "bob": 0.15,
+            "sound": "synth:pickup_chime",
+            "spin": 120,
+            "value": 1
+          }
+        }
+      },
+      "enabled": true,
+      "id": 12,
+      "name": "Pickup 1",
+      "parent": 2,
+      "pos": [
+        -1.3000000000000003,
+        -5.5,
+        -0.5
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.017999999225139618,
+        0.017999999225139618,
+        0.017999999225139618
+      ]
+    },
+    {
+      "components": {
+        "MeshRenderer": {
+          "castShadows": true,
+          "model": "data/samples/Lantern/Lantern.glb",
+          "tint": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "RigidBody": {
+          "color": [
+            1.0,
+            0.8500000238418579,
+            0.10000000149011612
+          ],
+          "density": 600.0,
+          "friction": 0.6000000238418579,
+          "isSensor": true,
+          "layer": "Auto",
+          "motion": "Static",
+          "restitution": 0.20000000298023224,
+          "shape": "Sphere",
+          "size": [
+            0.3499999940395355,
+            0.3499999940395355,
+            0.3499999940395355
+          ]
+        },
+        "Script": {
+          "behaviour": "lua:scripts/pickup.lua",
+          "props": {
+            "anyBody": false,
+            "bob": 0.15,
+            "sound": "synth:pickup_chime",
+            "spin": 120,
+            "value": 1
+          }
+        }
+      },
+      "enabled": true,
+      "id": 13,
+      "name": "Pickup 2",
+      "parent": 2,
+      "pos": [
+        -0.40000000000000013,
+        -5.5,
+        -0.5
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.017999999225139618,
+        0.017999999225139618,
+        0.017999999225139618
+      ]
+    },
+    {
+      "components": {
+        "MeshRenderer": {
+          "castShadows": true,
+          "model": "data/samples/Lantern/Lantern.glb",
+          "tint": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "RigidBody": {
+          "color": [
+            1.0,
+            0.8500000238418579,
+            0.10000000149011612
+          ],
+          "density": 600.0,
+          "friction": 0.6000000238418579,
+          "isSensor": true,
+          "layer": "Auto",
+          "motion": "Static",
+          "restitution": 0.20000000298023224,
+          "shape": "Sphere",
+          "size": [
+            0.3499999940395355,
+            0.3499999940395355,
+            0.3499999940395355
+          ]
+        },
+        "Script": {
+          "behaviour": "lua:scripts/pickup.lua",
+          "props": {
+            "anyBody": false,
+            "bob": 0.15,
+            "sound": "synth:pickup_chime",
+            "spin": 120,
+            "value": 1
+          }
+        }
+      },
+      "enabled": true,
+      "id": 14,
+      "name": "Pickup 3",
+      "parent": 2,
+      "pos": [
+        0.5,
+        -5.5,
+        -0.5
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.017999999225139618,
+        0.017999999225139618,
+        0.017999999225139618
+      ]
+    }
+  ],
+  "format": "kosmos.scene/1",
+  "name": "Sandbox",
+  "nextId": 15,
+  "starId": "0",
+  "time": 17.720746023996618,
+  "timeScale": 1.0
+}
