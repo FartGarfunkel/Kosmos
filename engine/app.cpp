@@ -1,6 +1,7 @@
 // app.cpp: the Engine: start-up, the main loop, game mode, play/stop, run-in-window, session restart, the game module,
 // engine commands.
 #include "app.h"
+#include "character.h"   // (polishA)
 #include "mods.h"
 #include "store.h"   // (parity2)
 #include "streaming.h"
@@ -191,6 +192,7 @@ bool Engine::init(int argc, char** argv) {
   registerAnimation();            // anim.h: anim graphs (state machines, blend spaces, events, root motion), IK, ragdolls, Animation panel
   registerVoxelTools();   // voxel_grid.h: voxel.* commands, the Voxels panel, destruction and debris each frame
   registerKits();                 // kits.h: interaction, health/damage, items/crafting, stats/effects/dice, water, AI (after scripting and UI)
+  registerCharacters();           // (polishA) character.h: modular characters, sockets, the customiser (after the animation system)
   registerSoftBodies();           // softbody.h: SoftBody component (cloth, ropes, jelly, volumes), softbody.* commands
   registerVehicleDamage();        // vehicle_damage.h: dents, node-beam bodies, parts and slots, repair; vehicle.damage/crash/parts/repair, Vehicle panel
   registerLife();                 // life.h: procedural flora and creatures, Fauna spawning, the Life panel (after kits and animation)
