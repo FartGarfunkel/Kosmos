@@ -44,22 +44,24 @@ vec3 procColor(uint m, vec3 lp, float slope) {
   float n2 = tnoise(lp * 3.1 / max(p.x, 0.05));
   vec3 c;
   if (p.z > 0.5) {
-    vec3 rock = uPalette[2] * (0.8 + 0.4 * n);
+    vec3 P[5];
+    uint gm = groundOf(m, P);
+    vec3 rock = P[2] * (0.8 + 0.4 * n);
     if (uBlocks != 0) {
-      if (m == 1u) c = slope > 0.7 ? uPalette[0] * (0.8 + 0.4 * n) : uPalette[1] * (0.85 + 0.3 * n2);
-      else if (m == 3u) c = uPalette[3] * (0.9 + 0.2 * n2);
-      else if (m == 4u) c = slope > 0.7 ? uPalette[4] : uPalette[1] * (0.85 + 0.3 * n2);
-      else if (m == 5u) c = rock * 0.6;
+      if (gm == 1u) c = slope > 0.7 ? P[0] * (0.8 + 0.4 * n) : P[1] * (0.85 + 0.3 * n2);
+      else if (gm == 3u) c = P[3] * (0.9 + 0.2 * n2);
+      else if (gm == 4u) c = slope > 0.7 ? P[4] : P[1] * (0.85 + 0.3 * n2);
+      else if (gm == 5u) c = rock * 0.6;
       else c = rock;
-    } else if (m == 1u) {
+    } else if (gm == 1u) {
       float g = smoothstep(0.78, 0.9, slope + (n - 0.5) * 0.12);
-      c = mix(uPalette[1] * (0.85 + 0.3 * n2), uPalette[0] * (0.8 + 0.4 * n), g);
+      c = mix(P[1] * (0.85 + 0.3 * n2), P[0] * (0.8 + 0.4 * n), g);
       c = mix(rock, c, smoothstep(0.5, 0.68, slope));
-    } else if (m == 3u) {
-      c = mix(rock, uPalette[3] * (0.9 + 0.2 * n2), smoothstep(0.45, 0.62, slope));
-    } else if (m == 4u) {
-      c = mix(rock, uPalette[4] * (0.94 + 0.06 * n), smoothstep(0.55, 0.75, slope));
-    } else if (m == 5u) {
+    } else if (gm == 3u) {
+      c = mix(rock, P[3] * (0.9 + 0.2 * n2), smoothstep(0.45, 0.62, slope));
+    } else if (gm == 4u) {
+      c = mix(rock, P[4] * (0.94 + 0.06 * n), smoothstep(0.55, 0.75, slope));
+    } else if (gm == 5u) {
       c = rock * 0.6;
     } else c = rock;
   } else {
@@ -157,34 +159,36 @@ vec4 texMaterial(uint m, Tri T, float slope, vec3 lp, out vec3 nl, out float rou
   int L0 = L_GENERIC, L1 = -1, L2 = -1;
   vec3 w = vec3(1.0, 0.0, 0.0);
   vec3 t0 = vec3(1.0), t1 = vec3(1.0), t2 = vec3(1.0);
-  if (p.z > 0.5) {   // planet palette
+  if (p.z > 0.5) {   // planet palette (or a biome ground)
+    vec3 P[5];
+    uint gm = groundOf(m, P);
     if (uBlocks != 0) {
-      if (m == 1u) { L0 = slope > 0.7 ? L_GRASS : L_SOIL; t0 = slope > 0.7 ? uPalette[0] : uPalette[1]; }
-      else if (m == 3u) { L0 = L_SAND; t0 = uPalette[3]; }
-      else if (m == 4u) { L0 = slope > 0.7 ? L_SNOW : L_SOIL; t0 = slope > 0.7 ? uPalette[4] : uPalette[1]; }
-      else if (m == 5u) { L0 = L_DEEPROCK; t0 = uPalette[2] * 0.6; }
-      else { L0 = L_ROCK; t0 = uPalette[2]; }
+      if (gm == 1u) { L0 = slope > 0.7 ? L_GRASS : L_SOIL; t0 = slope > 0.7 ? P[0] : P[1]; }
+      else if (gm == 3u) { L0 = L_SAND; t0 = P[3]; }
+      else if (gm == 4u) { L0 = slope > 0.7 ? L_SNOW : L_SOIL; t0 = slope > 0.7 ? P[4] : P[1]; }
+      else if (gm == 5u) { L0 = L_DEEPROCK; t0 = P[2] * 0.6; }
+      else { L0 = L_ROCK; t0 = P[2]; }
     } else {
       float n = tnoise(lp * 0.37);
       float soft = smoothstep(0.5, 0.68, slope);   // gentle enough for soil, sand, snow; rock below
-      L1 = L_ROCK; t1 = uPalette[2];
-      if (m == 1u) {   // soil: grass on the gentle slopes, earth on the steeper ones, rock on cliffs
+      L1 = L_ROCK; t1 = P[2];
+      if (gm == 1u) {   // soil: grass on the gentle slopes, earth on the steeper ones, rock on cliffs
         float g = smoothstep(0.78, 0.9, slope + (n - 0.5) * 0.16);
-        L0 = L_GRASS; t0 = uPalette[0];
-        L2 = L_SOIL; t2 = uPalette[1];
+        L0 = L_GRASS; t0 = P[0];
+        L2 = L_SOIL; t2 = P[1];
         w = vec3(soft * g, 1.0 - soft, soft * (1.0 - g));
-      } else if (m == 3u) {
-        L0 = L_SAND; t0 = uPalette[3];
+      } else if (gm == 3u) {
+        L0 = L_SAND; t0 = P[3];
         float s = smoothstep(0.45, 0.62, slope);
         w = vec3(s, 1.0 - s, 0.0);
-      } else if (m == 4u) {
-        L0 = L_SNOW; t0 = uPalette[4];
+      } else if (gm == 4u) {
+        L0 = L_SNOW; t0 = P[4];
         float s = smoothstep(0.55, 0.75, slope);
         w = vec3(s, 1.0 - s, 0.0);
-      } else if (m == 5u) {
-        L0 = L_DEEPROCK; t0 = uPalette[2] * 0.6; L1 = -1;
+      } else if (gm == 5u) {
+        L0 = L_DEEPROCK; t0 = P[2] * 0.6; L1 = -1;
       } else {
-        L0 = L_ROCK; t0 = uPalette[2]; L1 = -1;
+        L0 = L_ROCK; t0 = P[2]; L1 = -1;
       }
     }
   } else if (p.y > 0.5) {   // ore: its own colours over the vein texture

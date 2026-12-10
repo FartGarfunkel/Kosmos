@@ -17,17 +17,7 @@ void Materials::load() {
   std::vector<Material> l;
   if (loadJson(paths::data("materials.json"), j) && j.contains("materials")) {
     for (auto& e : j["materials"]) {
-      Material m;
-      m.name = e.value("name", "?");
-      m.color = jv3(e.value("color", json()), m.color);
-      m.color2 = jv3(e.value("color2", json()), m.color * 0.8f);
-      m.roughness = e.value("roughness", 0.9f);
-      m.hardness = e.value("hardness", 1.0f);
-      m.emissive = e.value("emissive", 0.0f);
-      m.noiseScale = e.value("noiseScale", 1.0f);
-      m.ore = e.value("ore", false);
-      m.planetTint = e.value("planetTint", false);
-      l.push_back(m);
+      l.push_back(fromJson(e));
       if ((int)l.size() >= MAX) break;
     }
   }
@@ -37,9 +27,47 @@ void Materials::load() {
     l.resize(std::max<size_t>(l.size(), 6));
     for (int i = 0; i < 6; i++) if (l[i].name.empty() || l[i].name == "?") l[i].name = names[i];
   }
+  for (auto& r : runtime_) {   // (worldgen) biome materials stay
+    bool known = false;
+    for (auto& m : l) if (m.name == r.name) { m = r; known = true; }
+    if (!known && (int)l.size() < MAX) l.push_back(r);
+  }
   list_ = std::move(l);
   version_++;
   KLOG("materials: %d loaded", (int)list_.size());
+}
+Material Materials::fromJson(const json& e) {
+  Material m;
+  m.name = e.value("name", "?");
+  m.color = jv3(e.value("color", json()), m.color);
+  m.color2 = jv3(e.value("color2", json()), m.color * 0.8f);
+  m.roughness = e.value("roughness", 0.9f);
+  m.hardness = e.value("hardness", 1.0f);
+  m.emissive = e.value("emissive", 0.0f);
+  m.noiseScale = e.value("noiseScale", 1.0f);
+  m.ore = e.value("ore", false);
+  m.planetTint = e.value("planetTint", false);
+  std::string g = e.value("ground", std::string());
+  m.ground = g == "grass" || g == "soil" ? 1 : g == "rock" ? 2 : g == "sand" ? 3 : g == "snow" ? 4 : g == "deeprock" ? 5 : 0;
+  return m;
+}
+int Materials::define(const Material& m) {
+  bool rtKnown = false;
+  for (auto& r : runtime_) if (r.name == m.name) r = m, rtKnown = true;
+  if (!rtKnown) runtime_.push_back(m);
+  for (int i = 0; i < (int)list_.size(); i++)
+    if (list_[i].name == m.name) {
+      list_[i] = m;
+      version_++;
+      return i;
+    }
+  if ((int)list_.size() >= MAX) {
+    KWARN("materials: table full (%d), '%s' not added", MAX, m.name.c_str());
+    return 0;
+  }
+  list_.push_back(m);
+  version_++;
+  return (int)list_.size() - 1;
 }
 int Materials::find(const std::string& name) const {
   for (int i = 0; i < (int)list_.size(); i++)

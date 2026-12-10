@@ -57,7 +57,8 @@
 //     .creature(entity, species[, kind[, size]]) .fx(bus, type[, {param=v}]) -> slot, .fxSet(bus, slot, param, v)
 //     .fxClear(bus) .env() -> {estimate zone enclosure sky walls underwater}
 //   terrain.dig/add/flatten/paint/smooth(pos, radius[, material[, {shape=, strength=, material=}]]) -> edit count,
-//     .ground(pos) -> point, up; .density(pos)
+//     .ground(pos) -> point, up; .density(pos) .materialAt(pos) -> name, isOre .biomeAt(pos) -> {name second blend
+//     temperature humidity} | nil   (world.biomeAt / world.materialAt: the same; worldgen.h)
 //   timer.after(s, fn) .every(s, fn) -> id, .cancel(id), .now(); spawn(fn, ...) runs a coroutine; wait(s) inside it
 //   tween.to(e, "Light.intensity", 5, 1.2, "outQuad"[, {delay loops pingPong relative from onComplete onLoop onUpdate}])
 //     -> id, .from .sequence({ {e, prop, value, secs[, ease], with=}, secs, fn, ... }[, opts]) .cancel(id | e[, prop])
