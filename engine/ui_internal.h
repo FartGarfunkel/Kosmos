@@ -62,6 +62,7 @@ struct Doc {
   bool want = false, compVisible = false;   // component docs: shown for this player / the component's `visible` last seen
   bool everyPlayer = false;             // opened for player -1
   bool capture = false, pause = false;  // <body capture="true" pause="true">
+  bool dead = false;                    // closed: freed at the start of the next frame (it may be mid-event now)
   std::string error;                    // load errors (RmlUi warnings while it loaded)
   u64 raised = 0;                       // stacking: when it was last shown
   Rml::ObserverPtr<Rml::Element> savedFocus;   // focus to give back when a menu above it closes

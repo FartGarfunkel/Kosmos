@@ -13,6 +13,7 @@
 #include <algorithm>
 
 #include "app.h"
+#include "ui.h"
 
 namespace kosmos {
 
@@ -1186,7 +1187,7 @@ static void panelViewport() {
     ImGui::EndDragDropTarget();
   }
   if (en.playing()) {
-    if (E.viewportHovered && ImGui::IsMouseClicked(0) && !en.input.relativeMouse()) en.input.setRelativeMouse(true);
+    if (E.viewportHovered && ImGui::IsMouseClicked(0) && !en.input.relativeMouse() && !ui::capturing(0)) en.input.setRelativeMouse(true);   // (not while a game menu has the cursor)
     if (en.input.relativeMouse() && en.input.pressed(SDL_SCANCODE_ESCAPE)) en.input.setRelativeMouse(false);
     en.gameInput = en.input.relativeMouse() && !en.paused;
     if (!en.players.empty()) en.drawHud(en.players[0], ivec4((int)E.vpMin.x, (int)E.vpMin.y, (int)avail.x, (int)avail.y));

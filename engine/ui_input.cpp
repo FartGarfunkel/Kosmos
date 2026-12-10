@@ -219,7 +219,7 @@ static bool handleToggles(int player, int pad, bool& backHandled) {
     if (!actions().pressed(c->toggleAction, en.input, pad)) continue;
     Doc* d = nullptr;
     for (auto& x : S().docs)
-      if (x->entity == id && x->surf == s) d = x.get();
+      if (x->entity == id && x->surf == s && !x->dead) d = x.get();
     if (!d || !d->el) continue;
     Doc* top = topCapturing(s);
     if (d->want) {
@@ -255,6 +255,7 @@ static void onPlayStopped() {
 void inputHook() {
   if (!S().ready) return;
   CpuTimer timer;
+  std::erase_if(S().docs, [](auto& d) { return d->dead; });   // documents closed last frame
   Engine& en = engine();
   Input& in = en.input;
   runPending();

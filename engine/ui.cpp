@@ -324,7 +324,7 @@ void setWanted(Doc* d, bool show) {
   d->want = show;
   showDoc(d, show);
   int copies = 0;   // one copy (one player): the component's own `visible` follows, so the inspector shows it
-  for (auto& x : S().docs) copies += x->entity == d->entity;
+  for (auto& x : S().docs) copies += x->entity == d->entity && !x->dead;
   if (UIDocument* c = componentOf(d); c && copies <= 1) c->visible = d->compVisible = show;
 }
 
@@ -340,7 +340,7 @@ static void dispatch(const ui::Event& e, Doc* d) {
   int pl = std::max(0, e.player);
   if (a == "close") {
     if (e.args.empty()) dismiss(d);
-    else for (auto& x : S().docs) if (x->path == e.args[0] && x->surf && x->surf->kind == SurfaceKind::Player && x->surf->player == pl) { dismiss(x.get()); break; }
+    else for (auto& x : S().docs) if (!x->dead && x->path == e.args[0] && x->surf && x->surf->kind == SurfaceKind::Player && x->surf->player == pl) { dismiss(x.get()); break; }
   } else if (a == "open" && !e.args.empty()) ui::open(e.args[0], pl);
   else if (a == "toggle" && !e.args.empty()) ui::toggle(e.args[0], pl);
   else if (a == "back") back(d);
@@ -622,11 +622,11 @@ void showDoc(Doc* d, bool show) {
 }
 
 void closeDoc(Doc* d) {
-  if (!d) return;
+  if (!d || d->dead) return;
   showDoc(d, false);
   if (d->el) d->el->Close();
   d->el = nullptr;
-  std::erase_if(S().docs, [d](auto& x) { return x.get() == d; });
+  d->dead = true;   // the Doc itself goes next frame (inputHook): an event handler may still hold it
 }
 
 // ---- UIDocument components -> documents and world panels --------------------------------------------------------------
@@ -659,7 +659,7 @@ void syncComponents() {
       s->interactDistance = c->interactDistance;
       Doc* d = nullptr;
       for (auto& x : S().docs)
-        if (x->surf == s) d = x.get();
+        if (x->surf == s && !x->dead) d = x.get();
       if (d && d->path != c->path) closeDoc(d), d = nullptr;
       if (!d) d = loadDoc(s, c->path, id);
       if (d) {
@@ -676,7 +676,7 @@ void syncComponents() {
       if (!s) continue;
       Doc* d = nullptr;
       for (auto& x : S().docs)
-        if (x->entity == id && x->surf == s) d = x.get();
+        if (x->entity == id && x->surf == s && !x->dead) d = x.get();
       if (d && d->path != c->path) closeDoc(d), d = nullptr;
       if (!d) {
         if (!playing) continue;
@@ -693,7 +693,7 @@ void syncComponents() {
   }
   std::vector<Doc*> gone;
   for (auto& d : S().docs)
-    if (d->entity && d->surf && d->surf->kind == SurfaceKind::Player && !keep.count(d.get())) gone.push_back(d.get());
+    if (d->entity && !d->dead && d->surf && d->surf->kind == SurfaceKind::Player && !keep.count(d.get())) gone.push_back(d.get());
   for (Doc* d : gone) closeDoc(d);
   for (auto& s : S().surfaces)
     if (s->alive && s->kind == SurfaceKind::World && !worlds.count(s->entity)) destroySurface(s.get());
@@ -880,7 +880,7 @@ int open(const std::string& doc, int player) {
       else showDoc(d.get(), true);
       return d->id;
     }
-  std::erase_if(S().docs, [&](auto& d) { return d->surf == s && d->path == doc && !d->entity && !d->el; });   // an old failed load
+  std::erase_if(S().docs, [&](auto& d) { return d->surf == s && d->path == doc && !d->entity && !d->el && !d->dead; });   // an old failed load
   Doc* d = loadDoc(s, doc, 0);
   if (!d || !d->el) return 0;
   showDoc(d, true);
@@ -893,7 +893,7 @@ void close(const std::string& doc, int player) {
   if (player < 0 && all) S().everyPlayerDocs.clear();
   std::vector<Doc*> hit;
   for (auto& d : S().docs)
-    if (d->surf && d->surf->kind == SurfaceKind::Player && (all ? !d->entity : d->path == doc) && (player < 0 || d->surf->player == player)) hit.push_back(d.get());
+    if (!d->dead && d->surf && d->surf->kind == SurfaceKind::Player && (all ? !d->entity : d->path == doc) && (player < 0 || d->surf->player == player)) hit.push_back(d.get());
   for (Doc* d : hit) dismiss(d);
 }
 
@@ -913,7 +913,8 @@ void reload() {
   Rml::Factory::ClearStyleSheetCache();
   Rml::Factory::ClearTemplateCache();
   std::vector<Doc*> list;
-  for (auto& d : S().docs) list.push_back(d.get());
+  for (auto& d : S().docs)
+    if (!d->dead) list.push_back(d.get());
   for (Doc* d : list) {
     if (!d->surf || !d->surf->ctx) continue;
     bool vis = d->visible;
@@ -1011,7 +1012,7 @@ void onEvent(const std::string& action, EventFn fn) {
 void emit(const Event& e) {
   Doc* d = nullptr;
   for (auto& x : S().docs)
-    if (x->path == e.doc && x->surf && ((x->surf->kind == SurfaceKind::Player && x->surf->player == e.player) || e.player < 0)) d = x.get();
+    if (!x->dead && x->path == e.doc && x->surf && ((x->surf->kind == SurfaceKind::Player && x->surf->player == e.player) || e.player < 0)) d = x.get();
   dispatch(e, d);
 }
 

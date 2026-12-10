@@ -37,7 +37,7 @@ static json listJson() {
     if (!s->alive) continue;
     json docs = json::array();
     for (auto& d : S().docs)
-      if (d->surf == s.get())
+      if (d->surf == s.get() && !d->dead)
         docs.push_back({{"id", d->id}, {"path", d->path}, {"visible", d->visible}, {"loaded", d->el != nullptr}, {"capture", d->capture},
                         {"pause", d->pause}, {"entity", d->entity}, {"error", d->error}});
     surfaces.push_back({{"name", s->name}, {"kind", s->kind == SurfaceKind::Player ? "player" : s->kind == SurfaceKind::World ? "world" : "preview"},
@@ -115,8 +115,9 @@ static void registerCommands() {
     std::sort(docs.begin(), docs.end(), [](Doc* x, Doc* y) { return x->raised > y->raised; });
     for (Doc* d : docs)
       if (Rml::Element* e = d->el->GetElementById(a[1])) {
+        std::string path = d->path;   // the click may close the document
         e->Click();
-        return json{{"clicked", a[1]}, {"doc", d->path}, {"_deferFrames", 2}};
+        return json{{"clicked", a[1]}, {"doc", path}, {"_deferFrames", 2}};
       }
     return fail("no element '" + a[1] + "' in a visible document");
   });
@@ -230,7 +231,7 @@ static void previewPanel(float width) {
   if (!g_preview) return;
   Doc* d = nullptr;
   for (auto& x : S().docs)
-    if (x->surf == g_preview) d = x.get();
+    if (x->surf == g_preview && !x->dead) d = x.get();
   if (d && d->path != S().previewPath) closeDoc(d), d = nullptr;
   if (!d) {
     d = loadDoc(g_preview, S().previewPath, 0);
@@ -310,7 +311,7 @@ static void panelUi() {
     if (open) {
       Doc* closeMe = nullptr;
       for (auto& d : S().docs) {
-        if (d->surf != s.get()) continue;
+        if (d->surf != s.get() || d->dead) continue;
         ImGui::PushID(d->id);
         bool vis = d->visible;
         if (ImGui::Checkbox("##vis", &vis) && d->el) {
