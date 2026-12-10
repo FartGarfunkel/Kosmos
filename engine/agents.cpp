@@ -130,9 +130,9 @@ std::vector<dvec3> parsePatrol(std::string s) {
 
 void emit(NavAgent* a, NavEventKind k) {
   events().pending.push_back({a->entity->id, k, a->entity->pos});
-  // arrivals are events, not news: dozens of creatures arrive every second (nav.debug on logs them); a target that
+  // arrivals are events, not news: dozens of creatures arrive every second (with nav.debug on they are logged); a target that
   // can't be reached is logged once per agent and target (unreachableSent)
-  if (k == NavEventKind::Unreachable || (k == NavEventKind::Arrived && (showAgents() || showPaths())))
+  if (k == NavEventKind::Unreachable || (k == NavEventKind::Arrived && showMesh()))
     KLOG("nav: %s %s at %.1f %.1f %.1f", a->entity->name.c_str(), k == NavEventKind::Arrived ? "arrived" : "can't reach its target, stopped",
          a->entity->pos.x, a->entity->pos.y, a->entity->pos.z);
 }
