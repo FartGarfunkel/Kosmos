@@ -7,6 +7,7 @@
 #include "graphics.h"
 #include "nav.h"
 #include "savegame.h"
+#include "script.h"
 
 #include <SDL.h>
 #include <glad/gl.h>
@@ -138,6 +139,7 @@ bool Engine::init(int argc, char** argv) {
   registerPhysicsComponents();
   registerGraphicsComponents();   // MeshRenderer, Light, Animator, model./light./anim. commands, Rendering panel
   registerNavComponents();
+  registerScripting();            // script.h: Luau scripts ("lua:<path>" behaviours), lua/script.* commands, Scripts panel
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));
@@ -496,8 +498,10 @@ void Engine::play() {
 
 void Engine::resetPlayWorld() {
   for (auto& [id, e] : scene.entities())
-    if (auto* s = e->get<Script>(); s && s->started)
+    if (auto* s = e->get<Script>(); s && s->started) {
       if (auto* b = findBehaviour(s->behaviour); b && b->stop) b->stop(scene, *e, *s);
+      s->started = false;   // (the restore below keeps component objects: the next play must start them again)
+    }
   for (auto& [id, e] : scene.entities()) {
     if (auto* t = e->get<Terrain>()) t->rt->dropColliders();
     if (auto* g = e->get<Grid>(); g && g->body != NO_BODY) { physics().remove(g->body); g->body = NO_BODY; }

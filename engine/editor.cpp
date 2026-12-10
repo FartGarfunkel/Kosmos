@@ -975,6 +975,7 @@ static const char* assetKind(const std::string& f) {
   if (f.ends_with(".json")) return "DATA";
   if (f.ends_with(".glsl")) return "SHADER";
   if (f.ends_with(".cpp") || f.ends_with(".h")) return "CODE";
+  if (f.ends_with(".lua") || f.ends_with(".luau")) return "SCRIPT";   // double-click: the code editor; saving hot-reloads it
   return "FILE";
 }
 
@@ -984,7 +985,7 @@ static void panelAssets() {
     if (E.assetDir.empty() || !fileExists(E.assetDir)) E.assetDir = paths::project();
     // breadcrumbs: project, its folders, the engine's sample content
     if (ImGui::SmallButton(paths::projectName().c_str())) E.assetDir = paths::project();
-    for (auto d : {"assets", "prefabs", "scenes", "data"}) {
+    for (auto d : {"assets", "prefabs", "scenes", "scripts", "data"}) {
       ImGui::SameLine();
       if (fileExists(paths::projectFile(d)) && ImGui::SmallButton(d)) E.assetDir = paths::projectFile(d);
     }

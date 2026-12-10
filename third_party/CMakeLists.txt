@@ -119,3 +119,14 @@ endif()
 add_library(kosmos_headers INTERFACE)
 target_include_directories(kosmos_headers SYSTEM INTERFACE glm json stb miniaudio fastnoise cgltf)
 target_compile_definitions(kosmos_headers INTERFACE GLM_ENABLE_EXPERIMENTAL GLM_FORCE_DEPTH_ZERO_TO_ONE)
+
+# Luau 0.749 (MIT; scripting, engine/script*.cpp): parser + compiler + VM, no type checker, no native codegen.
+# Vectors are double precision (LUA_VECTOR_DOUBLE) like every transform in Kosmos. C++ exceptions carry script errors.
+file(GLOB LUAU_SRC luau/Common/src/*.cpp luau/Ast/src/*.cpp luau/Bytecode/src/*.cpp luau/Compiler/src/*.cpp luau/VM/src/*.cpp)
+add_library(luau STATIC ${LUAU_SRC})
+target_compile_features(luau PUBLIC cxx_std_17)
+target_include_directories(luau PUBLIC luau/Common/include luau/Ast/include luau/Bytecode/include luau/Compiler/include luau/VM/include)
+target_compile_definitions(luau PUBLIC LUA_VECTOR_DOUBLE=1)
+if(NOT MSVC)
+  target_compile_options(luau PRIVATE -w -fno-math-errno)
+endif()
