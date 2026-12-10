@@ -80,6 +80,7 @@ class Actions {
   float axis(const std::string& neg, const std::string& pos, const Input& in, int pad = -1) const { return value(pos, in, pad) - value(neg, in, pad); }
   json& bindings() { return map_; }   // {"action": ["key:W", "axis:LY-"], ...}
   bool save();                        // into the project's data/input.json
+  std::string projectFile = "data/input.json";   // the project's bindings, relative to it (Project Settings)
  private:
   json map_ = json::object();
   float one(const std::string& b, const Input& in, int pad, bool prev) const;

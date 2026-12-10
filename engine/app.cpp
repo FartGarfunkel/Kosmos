@@ -112,7 +112,10 @@ bool Engine::init(int argc, char** argv) {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
-    impl->imguiIni = paths::userFile("imgui.ini");
+    // the editor layout is per project (layouts/<project>.ini; the first time, a copy of the old shared imgui.ini)
+    impl->imguiIni = paths::userFile("layouts/" + (paths::project().empty() ? std::string("default") : paths::projectName()) + ".ini");
+    if (std::string old; !fileExists(impl->imguiIni) && readFile(paths::userFile("imgui.ini"), old)) writeFile(impl->imguiIni, old);
+    else if (!fileExists(impl->imguiIni)) writeFile(impl->imguiIni, "");
     io.IniFilename = impl->imguiIni.c_str();
     loadFonts(*this);
     applyTheme();
@@ -337,6 +340,7 @@ int Engine::run(int argc, char** argv) {
     last = t;
     time += dt;
     frameOnce();
+    profiler::frameMark();
     frameMs = (nowSeconds() - t) * 1000.0;
     fps = fps * 0.95 + (dt > 0 ? 1.0 / dt : 0) * 0.05;
     frame++;
@@ -508,7 +512,9 @@ void Engine::updatePlay(double dtp) {
   double step = paused ? 0.0 : dtp;
   Entity* frameE = scene.get(scene.activeFrame);
   Body* fb = frameE ? frameE->get<Body>() : nullptr;
-  dvec3 g(0);
+  dvec3 g(0);   // where no planet pulls: the World component's gravity, else the project's default (Project Settings)
+  if (auto pg = project.find("gravity"); pg != project.end() && pg->is_array() && pg->size() == 3)
+    g = dvec3((*pg)[0].get<double>(), (*pg)[1].get<double>(), (*pg)[2].get<double>());
   for (auto& [id, e] : scene.entities())
     if (World* w = e->get<World>()) g = dvec3(w->gravity);
   physics().gravityAt = [fb, g](dvec3 p) { return fb ? fb->gravityAt(p) : g; };   // planets pull to their centre
@@ -535,6 +541,7 @@ void Engine::updatePlay(double dtp) {
     if (e->get<Script>()) ids.push_back(id);
   std::sort(ids.begin(), ids.end());
   for (u32 id : ids) {
+    KPROFILE("behaviours");
     Entity* e = scene.get(id);
     if (!e || !e->enabled || (simulates && !simulates(*e))) continue;
     Script* s = e->get<Script>();
@@ -546,7 +553,10 @@ void Engine::updatePlay(double dtp) {
     }
     if (b->update) b->update(scene, *e, *s, step);
   }
-  if (step > 0) physics().step((float)step);
+  if (step > 0) {
+    KPROFILE("physics step");
+    physics().step((float)step);
+  }
   // bodies back to entities; physics viewers (terrain colliders follow them)
   scene.physicsViewers.clear();
   Terrain* frameT = frameE ? frameE->get<Terrain>() : nullptr;
@@ -575,6 +585,7 @@ void Engine::updatePlay(double dtp) {
     physics().transform(b, e->pos, e->rot);
     if (physics().isActive(b)) scene.physicsViewers.push_back({scene.activeFrame, e->pos});
   }
+  KPROFILE("physics after step");
   physicsAfterStep(scene, step);   // vehicles, joints, contact events, lateUpdate, water, debug draw
 }
 
@@ -767,10 +778,11 @@ bool Engine::pickRay(const Camera& cam, vec2 ndc, dvec3& origin, dvec3& dir) con
   return true;
 }
 
-bool Engine::raycastWorld(dvec3 o, dvec3 dir, double maxDist, dvec3& hit, dvec3& normal, u32& entity) const {
+bool Engine::raycastWorld(dvec3 o, dvec3 dir, double maxDist, dvec3& hit, dvec3& normal, u32& entity, const std::function<bool(u32)>& skip) const {
   double best = maxDist;
   bool any = false;
   for (auto& [id, e] : scene.entities()) {
+    if (skip && skip(id)) continue;
     WorldXf xf = scene.world(e.get());
     if (Terrain* t = e->get<Terrain>()) {
       double r = t->p.radius + t->p.maxHeight;
@@ -808,48 +820,60 @@ bool Engine::raycastWorld(dvec3 o, dvec3 dir, double maxDist, dvec3& hit, dvec3&
 
 // ---- the frame ------------------------------------------------------------------------------------------------------
 void Engine::frameOnce() {
-  input.beginFrame();
-  SDL_Event ev;
-  while (SDL_PollEvent(&ev)) {
-    ImGui_ImplSDL2_ProcessEvent(&ev);
-    input.handle(ev);
+  {
+    KPROFILE("input");
+    input.beginFrame();
+    SDL_Event ev;
+    while (SDL_PollEvent(&ev)) {
+      ImGui_ImplSDL2_ProcessEvent(&ev);
+      input.handle(ev);
+    }
+    if (input.quit) {   // the window's close button: the editor asks about unsaved scenes first
+      input.quit = false;
+      if (mode != Mode::Editor || editorConfirmQuit()) quit = true;
+    }
+    for (auto& in : impl->inject) {   // injected input holds for its frames, then lets go
+      bool on = in.frames > 0;
+      if (in.kind == 0) input.key[in.code] = on;
+      else if (in.kind == 1) input.mouse[in.code] = on;
+      else if (on) input.mouseDelta += in.delta;
+      in.frames--;
+    }
+    std::erase_if(impl->inject, [](auto& in) { return in.frames < -1; });
+    ImGui_ImplOpenGL3_NewFrame();
+    ImGui_ImplSDL2_NewFrame();
+    ImGui::NewFrame();
+    input.uiWantsKeyboard = ImGui::GetIO().WantCaptureKeyboard;
+    input.uiWantsMouse = ImGui::GetIO().WantCaptureMouse;
   }
-  if (input.quit) quit = true;
-  for (auto& in : impl->inject) {   // injected input holds for its frames, then lets go
-    bool on = in.frames > 0;
-    if (in.kind == 0) input.key[in.code] = on;
-    else if (in.kind == 1) input.mouse[in.code] = on;
-    else if (on) input.mouseDelta += in.delta;
-    in.frames--;
-  }
-  std::erase_if(impl->inject, [](auto& in) { return in.frames < -1; });
-  ImGui_ImplOpenGL3_NewFrame();
-  ImGui_ImplSDL2_NewFrame();
-  ImGui::NewFrame();
-  input.uiWantsKeyboard = ImGui::GetIO().WantCaptureKeyboard;
-  input.uiWantsMouse = ImGui::GetIO().WantCaptureMouse;
 
-  impl->watcher.poll();
-  renderer().pollShaderChanges();
-  if (time - impl->lastModuleCheck > 0.5) {   // the game module was rebuilt: swap it in, live
-    impl->lastModuleCheck = time;
-    if (impl->game.loaded() && impl->game.changedOnDisk() && !building) reloadGameModule();
-    else if (!impl->game.loaded() && !building && fileExists(moduleFile())) loadGameModule();   // first build of a new project
-    // the engine itself was rebuilt: restart into this session once the build has settled (all outputs quiet 1.5 s)
-    if (mode == Mode::Editor && autoRestart) {
-      i64 e = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine")), x = fileMTime(paths::exeDir() + "/kosmos");
-      if ((e && e != impl->engineMTime) || (x && x != impl->exeMTime)) {
-        if (impl->engineChangedAt == 0) KLOG("engine rebuilt: restarting when the build settles");
-        static i64 lastE = 0, lastX = 0, lastG = 0;
-        i64 g = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_game"));
-        if (e != lastE || x != lastX || g != lastG) impl->engineChangedAt = time;
-        lastE = e, lastX = x, lastG = g;
-        if (time - impl->engineChangedAt > 1.5) requestRestart("engine rebuilt");
+  {
+    KPROFILE("hot reload checks");
+    impl->watcher.poll();
+    renderer().pollShaderChanges();
+    if (time - impl->lastModuleCheck > 0.5) {   // the game module was rebuilt: swap it in, live
+      impl->lastModuleCheck = time;
+      if (impl->game.loaded() && impl->game.changedOnDisk() && !building) reloadGameModule();
+      else if (!impl->game.loaded() && !building && fileExists(moduleFile())) loadGameModule();   // first build of a new project
+      // the engine itself was rebuilt: restart into this session once the build has settled (all outputs quiet 1.5 s)
+      if (mode == Mode::Editor && autoRestart) {
+        i64 e = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine")), x = fileMTime(paths::exeDir() + "/kosmos");
+        if ((e && e != impl->engineMTime) || (x && x != impl->exeMTime)) {
+          if (impl->engineChangedAt == 0) KLOG("engine rebuilt: restarting when the build settles");
+          static i64 lastE = 0, lastX = 0, lastG = 0;
+          i64 g = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_game"));
+          if (e != lastE || x != lastX || g != lastG) impl->engineChangedAt = time;
+          lastE = e, lastX = x, lastG = g;
+          if (time - impl->engineChangedAt > 1.5) requestRestart("engine rebuilt");
+        }
       }
     }
   }
   jobs().pumpMain();
-  livePump();
+  {
+    KPROFILE("live API");
+    livePump();
+  }
   if (input.pressed(SDL_SCANCODE_F11)) window.setFullscreen(!window.fullscreen());
 
   ivec2 ws = window.size();
@@ -874,9 +898,19 @@ void Engine::frameOnce() {
     gameInput = !impl->gameMenu && !input.uiWantsKeyboard;
     scene.lodViewers.clear();
     for (auto& p : players) scene.lodViewers.push_back(p.cam.pos);
-    scene.update(paused ? 0 : dt);
-    updatePlay(dt);
-    runUpdateHooks(dt);   // after the world moved, before it is drawn (debug lines from hooks show this frame)
+    {
+      KPROFILE("scene update");
+      scene.update(paused ? 0 : dt);
+    }
+    {
+      KPROFILE("play");
+      updatePlay(dt);
+    }
+    {
+      KPROFILE("update hooks");
+      runUpdateHooks(dt);   // after the world moved, before it is drawn (debug lines from hooks show this frame)
+    }
+    KPROFILE("render");
     layoutPlayers(ws);
     FrameScene fs;
     scene.buildFrame(fs);
@@ -893,14 +927,17 @@ void Engine::frameOnce() {
   }
 
   // UI on top
-  ImGui::Render();
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  glViewport(0, 0, ws.x, ws.y);
-  if (mode == Mode::Editor) {
-    glClearColor(0.06f, 0.07f, 0.09f, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
+  {
+    KPROFILE("UI draw");
+    ImGui::Render();
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, ws.x, ws.y);
+    if (mode == Mode::Editor) {
+      glClearColor(0.06f, 0.07f, 0.09f, 1);
+      glClear(GL_COLOR_BUFFER_BIT);
+    }
+    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
   }
-  ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
   // screenshots asked for this frame
   for (auto& s : impl->shots) {
@@ -924,8 +961,15 @@ void Engine::frameOnce() {
     lastScreenshot = s.path;
   }
   impl->shots.clear();
-  window.swap();
+  {
+    KPROFILE("present (vsync)");
+    window.swap();
+  }
   renderer().endFrame();
+  const RenderStats& rst = renderer().stats;   // GPU stage times (timer queries, a few frames old)
+  profiler::gpu("shadows + light culling", rst.shadowMs);
+  profiler::gpu("scene", rst.opaqueMs);
+  profiler::gpu("post", rst.postMs);
 
   if (smokeFrames > 0 && (int)frame == smokeFrames) {
     if (!smokeShot.empty()) requestScreenshot(smokeShot, -2);

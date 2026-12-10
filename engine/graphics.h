@@ -17,7 +17,12 @@ struct MeshRenderer : Component {
   const char* typeName() const override { return TYPE; }
   std::string model;           // glTF path, relative to the project root
   bool castShadows = true;
-  vec3 tint{1};
+  vec3 tint{1};                // multiplies the base colour
+  // material override for this instance (the model's materials stay as they are for every other one)
+  bool overrideMaterial = false;   // use metallic/roughness below instead of the model's factors (textures still apply)
+  float metallic = 0, roughness = 0.5f;
+  vec3 emissive{1, 0.6f, 0.2f};    // glow colour, times emissiveStrength (0: the model's own emission only)
+  float emissiveStrength = 0;
   ModelRef ref;                // the loaded model (resolved from `model`)
   void resolve();
   void onAdd(Scene&) override { resolve(); }

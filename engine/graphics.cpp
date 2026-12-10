@@ -96,6 +96,8 @@ void graphicsBuildFrame(const Scene& sc, FrameScene& fs) {
         d.scale = e->scale;
         d.tint = vec4(mr->tint, 1);
         d.castShadows = mr->castShadows;
+        if (mr->overrideMaterial) d.metalRough = vec2(mr->metallic, mr->roughness);
+        if (mr->emissiveStrength > 0) d.emissive = mr->emissive * mr->emissiveStrength;
         d.entity = id;
         if (Animator* an = e->get<Animator>(); an && an->valid && an->model == d.model && an->modelVersion == d.model->version) {
           d.nodes = an->nodes.data();
@@ -532,7 +534,13 @@ void registerGraphicsComponents() {
     ComponentType t{"MeshRenderer", "Rendering", "Draws a glTF model (.gltf/.glb). Copies of one model are drawn instanced.", {},
                     [] { return std::make_unique<MeshRenderer>(); }};
     t.fields = {KFIELD(MeshRenderer, model, FieldType::String, 0, 0, "path relative to the project root, e.g. data/samples/Fox/Fox.gltf"),
-                KFIELD(MeshRenderer, castShadows, FieldType::Bool), KFIELD(MeshRenderer, tint, FieldType::Color)};
+                KFIELD(MeshRenderer, castShadows, FieldType::Bool),
+                inGroup(KFIELD(MeshRenderer, tint, FieldType::Color, 0, 0, "base colour: multiplies the model's"), "Material override"),
+                inGroup(KFIELD(MeshRenderer, overrideMaterial, FieldType::Bool, 0, 0, "use the metallic/roughness below for this instance"), "Material override"),
+                inGroup(KFIELD(MeshRenderer, metallic, FieldType::Float, 0, 1), "Material override"),
+                inGroup(KFIELD(MeshRenderer, roughness, FieldType::Float, 0, 1), "Material override"),
+                inGroup(KFIELD(MeshRenderer, emissive, FieldType::Color, 0, 0, "glow colour (added to the model's emission)"), "Material override"),
+                inGroup(KFIELD(MeshRenderer, emissiveStrength, FieldType::Float, 0, 50, "0: no extra glow"), "Material override")};
     registerComponentType(t);
   }
   {

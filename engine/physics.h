@@ -195,7 +195,8 @@ class Physics {
   bool ready() const { return impl_ != nullptr; }
   void clear();                              // remove every body, joint, vehicle and character
   u32 generation() const { return gen_; }    // bumps on clear(): ids kept from before are stale
-  void step(float dt);                       // fixed 60 Hz substeps
+  void step(float dt);                       // fixed substeps at stepRate (Hz)
+  float stepRate = 60;                       // project setting (Project Settings > physics rate)
   float stepRemainder() const { return (float)accum_; }   // simulated time owed (s): extrapolate drawn poses by it
   u64 stepCount() const { return steps_; }
   BodyId add(const BodyDesc& d);

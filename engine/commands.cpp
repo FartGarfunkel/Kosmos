@@ -210,7 +210,7 @@ void Engine::registerCommands() {
     if (!j["components"][comp].contains(f)) return fail("no field " + f);
     return j["components"][comp][f];
   });
-  registerCommand("ent.set", "ent.set <entity> <Component.field|name|pos|rot> <json value>", [](auto& a) {
+  registerCommand("ent.set", "ent.set <entity> <Component.field|name|pos|rot|scale> <json value>", [](auto& a) {
     if (a.size() < 4) return fail("ent.set <entity> <Component.field> <value>");
     Entity* e = entArg(a[1]);
     if (!e) return fail("no such entity");
@@ -220,6 +220,7 @@ void Engine::registerCommands() {
     if (a[2] == "name") { e->name = v.get<std::string>(); return json("ok"); }
     if (a[2] == "pos") { e->pos = dvec3(v[0].get<double>(), v[1].get<double>(), v[2].get<double>()); return json("ok"); }
     if (a[2] == "rot") { e->rot = glm::normalize(dquat(v[0].get<double>(), v[1].get<double>(), v[2].get<double>(), v[3].get<double>())); return json("ok"); }
+    if (a[2] == "scale") { e->scale = v.is_number() ? vec3(v.get<float>()) : vec3(v[0].get<float>(), v[1].get<float>(), v[2].get<float>()); return json("ok"); }
     auto dot = a[2].find('.');
     if (dot == std::string::npos) return fail("use Component.field");
     Component* c = e->get(a[2].substr(0, dot));
