@@ -662,18 +662,8 @@ void Engine::updatePlay(double dtp) {
   for (auto& [id, e] : scene.entities()) {
     RigidBody* rb = e->get<RigidBody>();
     if (!rb || rb->body != NO_BODY || e->parent != scene.activeFrame) continue;
-    BodyDesc d;
-    d.shape = rb->shape == PropShape::Box ? makeBoxShape(rb->size) : rb->shape == PropShape::Sphere ? makeSphereShape(rb->size.x) : makeCapsuleShape(rb->size.y, rb->size.x);
-    d.pos = e->pos;
-    d.rot = e->rot;
-    d.motion = rb->motion;
-    d.density = rb->density;
-    d.friction = rb->friction;
-    d.restitution = rb->restitution;
-    d.layer = rb->layer;
-    d.sensor = rb->isSensor;
-    d.user = id;
-    rb->body = physics().add(d);
+    BodyDesc d = rigidBodyDesc(*e, *rb);   // (parity1) shapes from models, continuous collision
+    if (d.shape) rb->body = physics().add(d);   // (no shape yet: its model is still loading)
   }
   // behaviours (game module)
   std::vector<u32> ids;

@@ -407,9 +407,11 @@ void registerBuiltinComponents() {
     registerComponentType(t);
   }
   {
-    ComponentType t{"RigidBody", "Physics", "A physical prop (box, sphere, capsule).", {}, [] { return std::make_unique<RigidBody>(); }};
-    t.fields = {enumField(KFIELD(RigidBody, shape, FieldType::Enum), {"Box", "Sphere", "Capsule"}),
-                KFIELD(RigidBody, size, FieldType::Vec3, 0.01f, 50),
+    ComponentType t{"RigidBody", "Physics", "A physical prop (box, sphere, capsule, cylinder, or the model's mesh / convex hulls).", {}, [] { return std::make_unique<RigidBody>(); }};
+    t.fields = {enumField(KFIELD(RigidBody, shape, FieldType::Enum, 0, 0, "Mesh/Convex: from this entity's MeshRenderer model"), {"Box", "Sphere", "Capsule", "Cylinder", "Mesh", "Convex"}),
+                KFIELD(RigidBody, size, FieldType::Vec3, 0.01f, 50, "box half extents; x radius; capsule/cylinder (radius, half height)"),
+                KFIELD(RigidBody, hulls, FieldType::Int, 1, 32, "Convex: split the model into up to this many hulls"),
+                KFIELD(RigidBody, continuous, FieldType::Bool, 0, 0, "continuous collision: fast things do not tunnel through thin walls"),
                 enumField(KFIELD(RigidBody, motion, FieldType::Enum), kMotion),
                 KFIELD(RigidBody, density, FieldType::Float, 1, 20000, "kg/m3"),
                 KFIELD(RigidBody, friction, FieldType::Float, 0, 2), KFIELD(RigidBody, restitution, FieldType::Float, 0, 1),
@@ -670,12 +672,13 @@ void Scene::buildFrame(FrameScene& fs) const {
       }
       fs.planets.push_back(pd);
     }
-    if (RigidBody* rb = e->get<RigidBody>(); rb && !(rb->isSensor && playing)) {
+    // (Mesh/Convex bodies are drawn by their MeshRenderer)
+    if (RigidBody* rb = e->get<RigidBody>(); rb && !(rb->isSensor && playing) && rb->shape != PropShape::Mesh && rb->shape != PropShape::Convex) {
       MeshDraw md;
       md.mesh = rb->shape == PropShape::Box ? renderer().unitBox() : renderer().unitSphere();
       md.pos = xf.pos;
       md.rot = xf.rot;
-      md.scale = rb->shape == PropShape::Box ? rb->size : vec3(rb->size.x);
+      md.scale = rb->shape == PropShape::Box ? rb->size : rb->shape == PropShape::Cylinder ? vec3(rb->size.x, rb->size.y, rb->size.x) : vec3(rb->size.x);
       md.tint = vec4(rb->color, 1);
       md.entity = id;
       fs.meshes.push_back(md);

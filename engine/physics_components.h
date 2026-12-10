@@ -162,6 +162,13 @@ void applyDrawOffset(Entity& e, double dt);     // after the body -> entity sync
 void registerPhysicsComponents();               // Engine::init: component types, commands, the Physics panel
 void physicsAfterStep(Scene& s, double dt);     // Engine::updatePlay, after the step: vehicles, joints, events, water, debug
 BodyId entityBody(const Entity* e);             // its RigidBody, Grid or Vehicle body (NO_BODY if none)
+// (parity1) colliders from models (physics_shapes.cpp): the shape a RigidBody asks for (Mesh/Convex read the entity's
+// MeshRenderer model from its glTF file, at the entity's scale; cached per model, scale and hull count). Null while
+// the model has no geometry yet (or none at all: err says why). A Mesh on a dynamic body becomes Convex.
+ShapePtr rigidBodyShape(const Entity& e, const RigidBody& rb, std::string* err = nullptr);
+BodyDesc rigidBodyDesc(const Entity& e, const RigidBody& rb);   // shape (may be null), pose, motion, material, layer
+// a model's triangles in model space (node transforms applied, rest pose): glTF file, else the loaded model's GPU copy
+bool modelTriangles(const std::string& model, std::vector<vec3>& verts, std::vector<u32>& idx, std::string* err = nullptr);
 struct PhysicsDebugState {
   bool on = false;
   PhysicsDebug opts;

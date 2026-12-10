@@ -15,6 +15,7 @@
 #include "app.h"
 #include "audio.h"
 #include "camera_rig.h"
+#include "graphics.h"
 #include "net.h"
 
 namespace kosmos {
@@ -423,7 +424,14 @@ void RigidBody::draw(const Scene& s, const WorldXf& xf, FrameScene&) const {
     renderer().box(xf.pos, xf.rot, size, c);
     return;
   }
-  double r = size.x, hh = shape == PropShape::Capsule ? size.y : 0.0;
+  if (shape == PropShape::Mesh || shape == PropShape::Convex) {   // the model's bounds
+    MeshRenderer* mr = entity ? entity->get<MeshRenderer>() : nullptr;
+    if (!mr || !mr->ref || !mr->ref->ready()) return;
+    vec3 sc = entity->scale, mn = mr->ref->bmin * sc, mx = mr->ref->bmax * sc;
+    renderer().box(xf.toWorld(dvec3((mn + mx) * 0.5f)), xf.rot, glm::abs(mx - mn) * 0.5f, c);
+    return;
+  }
+  double r = size.x, hh = shape == PropShape::Capsule || shape == PropShape::Cylinder ? size.y : 0.0;
   dvec3 X = xf.rot * dvec3(1, 0, 0), Y = xf.rot * dvec3(0, 1, 0), Z = xf.rot * dvec3(0, 0, 1);
   for (double h : {-hh, hh}) {
     renderer().circle(xf.pos + Y * h, Y, r, c, 32);

@@ -184,12 +184,17 @@ struct Grid : Component {   // methods in voxel_runtime.cpp
   void load(Scene&, const json& j) override;
   void draw(const Scene&, const WorldXf&, FrameScene&) const override;
 };
-enum class PropShape : u8 { Box, Sphere, Capsule };
+// Mesh: the entity's MeshRenderer model as a triangle mesh (static/kinematic; a dynamic body uses Convex instead).
+// Convex: convex hull(s) of that model, split into up to `hulls` pieces (physics_shapes.cpp). Both follow the
+// entity's scale; `size` is unused for them.
+enum class PropShape : u8 { Box, Sphere, Capsule, Cylinder, Mesh, Convex };
 struct RigidBody : Component {
   static constexpr const char* TYPE = "RigidBody";
   const char* typeName() const override { return TYPE; }
   PropShape shape = PropShape::Box;
-  vec3 size{0.5f};             // box half extents / radius in x / capsule (radius, half height)
+  vec3 size{0.5f};             // box half extents / radius in x / capsule and cylinder (radius, half height)
+  int hulls = 1;               // Convex: most convex pieces the model is split into (1 = one hull round everything)
+  bool continuous = false;     // continuous collision (fast small things do not pass through thin walls)
   Motion motion = Motion::Dynamic;
   float density = 600, friction = 0.6f, restitution = 0.2f;
   vec3 color{0.8f, 0.5f, 0.2f};
