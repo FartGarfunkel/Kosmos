@@ -1,0 +1,164 @@
+{
+ "name": "RPG village",
+ "order": 40,
+ "base": "flat",
+ "seed": 3,
+ "description": "A small village on a flat world: villagers (animals for now) wander, one follows you, there are lanterns to pick up, a door, a sign and village music. A place to start an RPG: add quests and dialogue with scripts.",
+ "items": [
+  {
+   "item": "platform",
+   "at": [
+    6,
+    0,
+    6
+   ],
+   "name": "House floor",
+   "set": {
+    "RigidBody.size": [
+     3,
+     0.2,
+     3
+    ]
+   }
+  },
+  {
+   "item": "door",
+   "at": [
+    6,
+    0,
+    3
+   ]
+  },
+  {
+   "item": "ui_sign",
+   "at": [
+    3,
+    0,
+    0
+   ],
+   "name": "Village sign"
+  },
+  {
+   "item": "npc",
+   "at": [
+    -6,
+    0,
+    4
+   ],
+   "name": "Villager 1"
+  },
+  {
+   "item": "npc",
+   "at": [
+    -4,
+    0,
+    -6
+   ],
+   "name": "Villager 2"
+  },
+  {
+   "item": "npc",
+   "at": [
+    8,
+    0,
+    -5
+   ],
+   "name": "Villager 3"
+  },
+  {
+   "item": "npc_follower",
+   "at": [
+    2,
+    0,
+    -3
+   ],
+   "name": "Companion"
+  },
+  {
+   "item": "pickup",
+   "at": [
+    -2,
+    0,
+    6
+   ]
+  },
+  {
+   "item": "pickup",
+   "at": [
+    5,
+    0,
+    -8
+   ]
+  },
+  {
+   "item": "pickup",
+   "at": [
+    -9,
+    0,
+    -2
+   ]
+  },
+  {
+   "item": "point_light",
+   "at": [
+    6,
+    0,
+    7
+   ]
+  },
+  {
+   "item": "music_zone",
+   "set": {
+    "MusicZone.mood": "surface:village"
+   }
+  },
+  {
+   "item": "scatter_broadleaf"
+  },
+  {
+   "item": "scatter_grass"
+  }
+ ],
+ "checklist": [
+  {
+   "text": "Press Play (F5). Walk round the village; the villagers wander and the companion follows you.",
+   "done": "playing"
+  },
+  {
+   "text": "Pick up the lanterns (walk into them)."
+  },
+  {
+   "text": "Stop. Select a villager: its NavAgent sets how it moves (Wander, Patrol, Follow).",
+   "done": "selected"
+  },
+  {
+   "text": "Give something a script: select it, Add component > Script, then pick a Luau script (Behaviour).",
+   "done": "script"
+  },
+  {
+   "text": "Change the sign: open data/create/ui/sign.rml (or your own .rml) and save."
+  },
+  {
+   "text": "Save the scene (Ctrl+S).",
+   "done": "saved"
+  },
+  {
+   "text": "Read Help > Manual > Making each game type: RPG.",
+   "done": "help"
+  }
+ ],
+ "key": "rpg_village",
+ "project": {
+  "startCamera": {
+   "from": [
+    -14,
+    9,
+    -14
+   ],
+   "at": [
+    2,
+    0
+   ]
+  }
+ }
+}

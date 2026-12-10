@@ -1,0 +1,75 @@
+{
+ "name": "Truck",
+ "category": "Vehicles",
+ "order": 302,
+ "description": "A three-axle truck: heavy, slow, carries things.",
+ "lift": 1.47,
+ "entities": [
+  {
+   "components": {
+    "Script": {
+     "behaviour": "Car",
+     "props": {
+      "driver": 0
+     }
+    },
+    "Vehicle": {
+     "antiRoll": 8000.0,
+     "autoGear": true,
+     "axles": 3,
+     "brakeTorque": 5000.0,
+     "clutchStrength": 10.0,
+     "color": [
+      0.18000000715255737,
+      0.3799999952316284,
+      0.6600000262260437
+     ],
+     "comOffset": [
+      0.0,
+      -0.44999998807907104,
+      0.0
+     ],
+     "drive": "AllWheel",
+     "finalDrive": 4.099999904632568,
+     "friction": 0.5,
+     "frontAxle": 2.4000000953674316,
+     "gears": "5.0 3.2 2.1 1.4 1.0 0.8",
+     "grip": 1.0,
+     "halfSize": [
+      1.25,
+      0.550000011920929,
+      3.4000000953674316
+     ],
+     "handbrakeTorque": 9000.0,
+     "limitedSlip": 1.399999976158142,
+     "mass": 4200.0,
+     "maxPitchRollDeg": 180.0,
+     "maxRpm": 3200.0,
+     "maxSteerDeg": 30.0,
+     "maxTorque": 1500.0,
+     "minRpm": 700.0,
+     "rearAxle": 2.299999952316284,
+     "reverseGear": -2.9000000953674316,
+     "shiftDownRpm": 1200.0,
+     "shiftUpRpm": 2600.0,
+     "suspDamping": 0.5,
+     "suspFrequency": 1.2999999523162842,
+     "suspMax": 0.5,
+     "suspMin": 0.15000000596046448,
+     "trackWidth": 1.0499999523162842,
+     "type": "Wheeled",
+     "wheelRadius": 0.5199999809265137,
+     "wheelWidth": 0.36000001430511475,
+     "wheelY": -0.20000000298023224
+    }
+   },
+   "enabled": true,
+   "name": "Truck",
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ ]
+}

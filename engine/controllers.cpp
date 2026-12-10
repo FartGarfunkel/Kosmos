@@ -101,6 +101,7 @@ void registerBuiltinBehaviours() {
               propSpec("camDistance", 4.0, "third person: camera distance (m)", 1, 20),
               propSpec("local", 0, "which local player drives it (0 = player 1; split-screen 1..3)", 0, 3)};
   registerBehaviour(ch);
+  registerToolBehaviours();   // tool_behaviours.cpp: TerrainTool, BuildTool (sandbox tools any project can use)
 }
 
 }  // namespace kosmos

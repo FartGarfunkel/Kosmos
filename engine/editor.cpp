@@ -108,7 +108,7 @@ const char* panelCategory(const std::string& name) {
       {"Audio", "Audio"},           {"Network", "Online"},       {"Input", "Game"},           {"Saves", "Game"},
       {"UI", "Game"},               {"Console", "Diagnostics"},  {"Stats", "Diagnostics"},    {"Profiler", "Diagnostics"},
       {"Tile Palette", "2D"},        {"Tileset", "2D"},           {"Project Settings", "Project"}, {"Problems", "Diagnostics"},
-      {"History", "Scene"}};
+      {"History", "Scene"},         {"Getting Started", "Help"},  {"Help", "Help"}};
   for (auto& p : extPanels())
     if (p.name == name && !p.category.empty()) return p.category.c_str();
   for (auto& [n, c] : known)
@@ -137,7 +137,7 @@ static const std::pair<const char*, bool EditorState::*> kPanels[] = {
     {"Universe", &EditorState::showUniverse},   {"Console", &EditorState::showConsole},     {"Stats", &EditorState::showStats},
     {"Render", &EditorState::showRender},       {"Files", &EditorState::showFiles},         {"Assets", &EditorState::showAssets},
     {"Code", &EditorState::showCode},           {"Profiler", &EditorState::showProfiler},   {"Project Settings", &EditorState::showProjectSettings},
-    {"Problems", &EditorState::showProblems}, {"History", &EditorState::showHistory}};
+    {"Problems", &EditorState::showProblems}, {"History", &EditorState::showHistory}, {"Getting Started", &EditorState::showGettingStarted}};
 bool* panelFlag(const std::string& name) {
   for (auto& [n, m] : kPanels)
     if (name == n) return &(E.*m);
@@ -274,12 +274,17 @@ void editorInit() {
   projectSettingsApply();   // physics rate, input file, render defaults (the game alone uses them too)
   registerEditorCommands();
   registerProfilerCommands();
+  registerCreateCommands();
   auto& args = engine().args;
   if (engine().server || std::find(args.begin(), args.end(), "--game") != args.end()) return;   // the game alone: no editor
   g_editorActive = true;
   loadState();
   scenesInit();
   problemsInit();
+  // first time on this machine, or a project made from a template: the checklist opens
+  E.showGettingStarted = engine().project.value("showGettingStarted", false) || !settings().value("welcomeShown", false);
+  settings()["welcomeShown"] = true;
+  applyStartCamera();   // (once per project and machine)
   E.toastLogId = logLastId();
 }
 void editorShutdown() {
@@ -324,6 +329,7 @@ static void defaultLayout(ImGuiID dock) {
   ImGui::DockBuilderDockWindow("Inspector", right);
   ImGui::DockBuilderDockWindow("Project Settings", right);
   ImGui::DockBuilderDockWindow("History", rightBottom);
+  ImGui::DockBuilderDockWindow("Getting Started", right);
   ImGui::DockBuilderDockWindow("Render", rightBottom);
   ImGui::DockBuilderDockWindow("Stats", rightBottom);
   ImGui::DockBuilderDockWindow("Console", bottom);
@@ -426,17 +432,36 @@ static void menuBar() {
     ImGui::EndMenu();
   }
   if (openNew) ImGui::OpenPopup("New project");
-  if (ImGui::BeginPopupModal("New project", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+  ImGui::SetNextWindowSize(ImVec2(720, 430), ImGuiCond_Appearing);
+  if (ImGui::BeginPopupModal("New project", nullptr)) {
     ImGui::InputText("Name", newName, sizeof newName);
-    const char* tmpls[] = {"Flat world (driving, RPG, survival, open world)", "Space (star system, planets, orbits)", "Empty (a ground and a box)",
-                           "2D (sprites, tilemaps, 2D physics, a platformer level)"};
-    ImGui::Combo("Template", &newTmpl, tmpls, 4);
-    ImGui::TextDisabled("Makes projects/<name>/ with game code, a scene and an assets folder.");
+    // the gallery: genre templates (data/templates: ready to play, with a checklist), then the plain base worlds
+    struct T { std::string key, name, desc; };
+    std::vector<T> list;
+    for (auto& t : projectTemplates()) list.push_back({t.value("key", ""), t.value("name", ""), t.value("description", "")});
+    list.push_back({"flat", "Plain flat world", "An endless smooth voxel world with sea, sky and a day cycle. Nothing else yet."});
+    list.push_back({"space", "Plain star system", "A generated star system with smooth voxel planets you can land on."});
+    list.push_back({"empty", "Empty stage", "A ground plane and a box: build from scratch."});
+    list.push_back({"2d", "2D level", "Sprites, tilemaps, 2D lights and physics, a small platformer level."});
+    newTmpl = std::clamp(newTmpl, 0, (int)list.size() - 1);
+    ImGui::BeginChild("tmpls", ImVec2(260, -40), ImGuiChildFlags_Borders);
+    for (int i = 0; i < (int)list.size(); i++) {
+      if (i == (int)list.size() - 4) ImGui::SeparatorText("Plain worlds");
+      if (ImGui::Selectable(list[i].name.c_str(), newTmpl == i)) newTmpl = i;
+    }
+    ImGui::EndChild();
+    ImGui::SameLine();
+    ImGui::BeginChild("tdesc", ImVec2(0, -40), ImGuiChildFlags_Borders);
+    ImGui::TextUnformatted(list[newTmpl].name.c_str());
+    ImGui::Separator();
+    ImGui::TextWrapped("%s", list[newTmpl].desc.c_str());
+    ImGui::Spacing();
+    ImGui::TextDisabled("Makes projects/<name>/ with a scene, an assets folder and game code. It opens ready to Play.");
+    ImGui::EndChild();
     if (ImGui::Button("Create and open", ImVec2(200, 0))) {
-      static const char* keys[] = {"flat", "space", "empty", "2d"};
       std::string dir;
       for (char c : std::string(newName)) dir += std::isalnum((unsigned char)c) ? (char)std::tolower((unsigned char)c) : '_';
-      if (createProject(newName, keys[newTmpl])) en.openProject(dir);
+      if (createProject(newName, list[newTmpl].key)) en.openProject(dir);
       ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine();
@@ -486,8 +511,19 @@ static void menuBar() {
     if (ImGui::MenuItem("Command palette", "Ctrl+P")) openPalette();
     ImGui::EndMenu();
   }
+  if (ImGui::BeginMenu("Create")) {   // ready-made objects (data/create): where the camera looks
+    createMenuItems(nullptr, 0, 0);
+    ImGui::Separator();
+    if (ImGui::MenuItem("Empty entity")) {
+      editorPushUndo("create");
+      selectOnly(en.scene.create("Entity")->id);
+      startRename(E.selected);
+    }
+    ImGui::TextDisabled("Tip: right-click the ground in the view to add things there");
+    ImGui::EndMenu();
+  }
   if (ImGui::BeginMenu("View")) {
-    static const char* groups[] = {"Scene", "Content", "Rendering", "Simulation", "2D", "Audio", "Online", "Game", "Diagnostics", "Project", "Other"};
+    static const char* groups[] = {"Scene", "Content", "Rendering", "Simulation", "2D", "Audio", "Online", "Game", "Diagnostics", "Project", "Help", "Other"};
     std::vector<std::string> names = panelNames();
     for (const char* g : groups) {   // panels by group; a group with one panel is a plain item
       std::vector<std::string> in;
@@ -667,6 +703,7 @@ void editorFrame() {
     panelProjectSettings();
     panelProblems();
     panelHistory();
+    panelGettingStarted();
     for (auto& p : extPanels())
       if (p.open) {
         if (ImGuiID d = extDockFor(p.name)) ImGui::SetNextWindowDockID(d, ImGuiCond_FirstUseEver);   // never floating on the view

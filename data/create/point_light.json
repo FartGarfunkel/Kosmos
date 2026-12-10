@@ -1,0 +1,24 @@
+{
+ "name": "Point light",
+ "category": "Lights",
+ "order": 20,
+ "description": "Light in every direction from a point (a lamp, a fire).",
+ "lift": 2,
+ "entities": [
+  {
+   "name": "Point Light",
+   "components": {
+    "Light": {
+     "type": "Point",
+     "color": [
+      1,
+      0.85,
+      0.65
+     ],
+     "intensity": 40,
+     "range": 12
+    }
+   }
+  }
+ ]
+}

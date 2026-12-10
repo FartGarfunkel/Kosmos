@@ -143,12 +143,15 @@ Engine& engine();
 // projects (project.cpp)
 std::vector<std::string> listProjects();
 std::string resolveProject(const std::string& nameOrDir);
-bool createProject(const std::string& name, const std::string& tmpl);   // tmpl: "flat", "space", "empty", "2d"
+bool createProject(const std::string& name, const std::string& tmpl);   // tmpl: "flat", "space", "empty", "2d", or data/templates/<key>.json
+json projectTemplate(const std::string& key);                           // editor_create.cpp: data/templates/<key>.json (null: none)
+void applyProjectTemplate(const json& tmpl, Scene& sc, json& projectJson);   // its items, settings and checklist
 void buildFlatWorld(Scene& sc, u64 seed);
 void buildEmptyWorld(Scene& sc);
 bool exportProject(const std::string& outDir, std::string& err);   // a standalone folder with play.sh
 // built-in behaviours (controllers.cpp): "Character" (walk/run/jump, first or third person, keyboard or pad)
 void registerBuiltinBehaviours();
+void registerToolBehaviours();   // tool_behaviours.cpp: "TerrainTool" (dig/add/flatten/smooth/paint), "BuildTool" (voxel grids)
 class Engine;
 void registerVehicleBehaviours(Engine* en);   // vehicles.cpp: "Car" (drive any Vehicle), "Checkpoint" (trigger example)
 

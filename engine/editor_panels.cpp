@@ -82,6 +82,10 @@ static void entityContextMenu(Entity* e) {
     editorPushUndo("create");
     selectOnly(sc.create("Entity", id)->id);
   }
+  if (ImGui::BeginMenu("Create child")) {
+    createMenuItems(nullptr, 0, id);
+    ImGui::EndMenu();
+  }
   ImGui::Separator();
   if (ImGui::MenuItem("Copy", "Ctrl+C")) clipboardCopy(false);
   if (ImGui::MenuItem("Cut", "Ctrl+X")) clipboardCopy(true);
@@ -167,14 +171,11 @@ void panelHierarchy() {
       startRename(E.selected);
     }
     ImGui::SameLine();
-    if (ImGui::Button("+ Crate")) {
-      editorPushUndo("crate");
-      u32 planet = engine().focusPlanet();
-      Entity* e = sc.create("Crate", planet);
-      WorldXf xf = sc.world(planet);
-      e->pos = xf.toLocal(engine().editorCam.pos + engine().editorCam.forward() * 4.0);
-      sc.add<RigidBody>(e);
-      selectOnly(e->id);
+    if (ImGui::Button("+ Create")) ImGui::OpenPopup("hcreate");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Add a ready-made object where the camera looks (also the Create menu, or right-click the view)");
+    if (ImGui::BeginPopup("hcreate")) {
+      createMenuItems(nullptr, 0, 0);
+      ImGui::EndPopup();
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(-1);
@@ -202,6 +203,16 @@ void panelHierarchy() {
       for (u32 r : sc.roots()) hierarchyNode(r);
     ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, std::max(40.0f, ImGui::GetContentRegionAvail().y)));
     if (ImGui::IsItemClicked() && !ImGui::GetIO().KeyCtrl) selectOnly(0);   // empty space: clear the selection
+    if (ImGui::BeginPopupContextItem("hempty")) {   // right-click on empty space: add something
+      createMenuItems(nullptr, 0, 0);
+      ImGui::Separator();
+      if (ImGui::MenuItem("Empty entity")) {
+        editorPushUndo("create");
+        selectOnly(sc.create("Entity")->id);
+      }
+      if (ImGui::MenuItem("Paste", "Ctrl+V")) clipboardPaste("");
+      ImGui::EndPopup();
+    }
     if (ImGui::BeginDragDropTarget()) {
       if (auto* pl = ImGui::AcceptDragDropPayload("ENTS")) {
         editorPushUndo("reparent");

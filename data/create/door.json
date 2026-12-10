@@ -1,0 +1,114 @@
+{
+ "name": "Door",
+ "category": "Gameplay",
+ "order": 33,
+ "description": "A door on a hinge between two posts. Open it from a script (other:send(\"open\")) or the console: script.send Door open.",
+ "lift": 1,
+ "entities": [
+  {
+   "id": 1,
+   "name": "Doorway",
+   "components": {}
+  },
+  {
+   "id": 2,
+   "parent": 1,
+   "name": "Door",
+   "pos": [
+    0.5,
+    0,
+    0
+   ],
+   "components": {
+    "RigidBody": {
+     "shape": "Box",
+     "size": [
+      0.5,
+      1,
+      0.05
+     ],
+     "motion": "Dynamic",
+     "color": [
+      0.55,
+      0.35,
+      0.2
+     ],
+     "density": 300
+    },
+    "Joint": {
+     "type": "Hinge",
+     "anchor": [
+      -0.5,
+      0,
+      0
+     ],
+     "axis": [
+      0,
+      1,
+      0
+     ],
+     "limits": true,
+     "limitMin": -110,
+     "limitMax": 110,
+     "motorMaxForce": 3000
+    },
+    "Script": {
+     "behaviour": "lua:data/scripts/door.lua",
+     "props": {}
+    }
+   }
+  },
+  {
+   "id": 3,
+   "parent": 1,
+   "name": "Door post L",
+   "pos": [
+    -0.06,
+    0.2,
+    0
+   ],
+   "components": {
+    "RigidBody": {
+     "shape": "Box",
+     "size": [
+      0.05,
+      1.2,
+      0.08
+     ],
+     "motion": "Static",
+     "color": [
+      0.3,
+      0.3,
+      0.32
+     ]
+    }
+   }
+  },
+  {
+   "id": 4,
+   "parent": 1,
+   "name": "Door post R",
+   "pos": [
+    1.06,
+    0.2,
+    0
+   ],
+   "components": {
+    "RigidBody": {
+     "shape": "Box",
+     "size": [
+      0.05,
+      1.2,
+      0.08
+     ],
+     "motion": "Static",
+     "color": [
+      0.3,
+      0.3,
+      0.32
+     ]
+    }
+   }
+  }
+ ]
+}

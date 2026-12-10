@@ -1,0 +1,57 @@
+{
+ "name": "Bushes",
+ "category": "World",
+ "order": 433,
+ "description": "Bushes scattered over the land.",
+ "entities": [
+  {
+   "components": {
+    "Scatter": {
+     "aboveWater": true,
+     "alignToNormal": 0.30000001192092896,
+     "altitudeFalloff": 10.0,
+     "castShadows": true,
+     "collider": "None",
+     "colliderHeight": 5.0,
+     "colliderRadius": 0.30000001192092896,
+     "colliderRange": 40.0,
+     "color": [
+      1.0,
+      1.0,
+      1.0
+     ],
+     "colorVariation": 0.15000000596046448,
+     "density": 0.029999999329447746,
+     "fadeStart": 0.800000011920929,
+     "kind": "Bush",
+     "lodDistance": 45.0,
+     "materials": "soil",
+     "maxAltitude": 10000.0,
+     "maxDistance": 160.0,
+     "maxSlope": 32.0,
+     "minAltitude": -10000.0,
+     "minSlope": 0.0,
+     "model": "",
+     "noiseFalloff": 0.30000001192092896,
+     "noiseScale": 0.0,
+     "noiseThreshold": 0.0,
+     "randomYaw": true,
+     "scaleMax": 1.5,
+     "scaleMin": 0.6000000238418579,
+     "seed": 844,
+     "sink": 0.15000000596046448,
+     "slopeFalloff": 6.0,
+     "wind": 0.5
+    }
+   },
+   "enabled": true,
+   "name": "Bushes",
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ ],
+ "place": "terrain"
+}

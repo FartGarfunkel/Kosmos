@@ -1,0 +1,28 @@
+{
+ "name": "Static platform",
+ "category": "Basic",
+ "order": 3,
+ "description": "A solid block that does not move: floors, walls, ramps (rotate it).",
+ "lift": 0.25,
+ "entities": [
+  {
+   "name": "Platform",
+   "components": {
+    "RigidBody": {
+     "shape": "Box",
+     "size": [
+      2,
+      0.25,
+      2
+     ],
+     "motion": "Static",
+     "color": [
+      0.45,
+      0.47,
+      0.5
+     ]
+    }
+   }
+  }
+ ]
+}

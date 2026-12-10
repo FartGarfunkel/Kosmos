@@ -105,7 +105,7 @@ struct EditorState {
   // panels
   bool showHierarchy = true, showInspector = true, showConsole = true, showStats = true, showTools = true, showUniverse = true,
        showRender = true, showDemo = false, showOrbits = true, showFiles = true, showCode = true, showAssets = true,
-       showProfiler = false, showProjectSettings = false, showProblems = true, showHistory = false;
+       showProfiler = false, showProjectSettings = false, showProblems = true, showHistory = false, showGettingStarted = false;
   std::string consoleInput;
   std::vector<std::string> history;
   int histPos = -1;
@@ -264,6 +264,17 @@ void scriptSection(Entity* e, Script* s, bool multi, const std::string& filter);
 bool assetKindMatch(const std::string& file, const std::string& kinds);   // "model,prefab"...
 std::string assetRefPath(const std::string& abs);  // as fields store files: engine-root-relative when inside it
 std::vector<std::string> assetFilesOf(const std::string& kinds);
+
+// editor_create.cpp (Create menu, templates, Getting Started)
+u32 createItem(const std::string& key);                                 // where the camera looks
+u32 createItemAt(const std::string& key, dvec3 world, u32 hitEntity, u32 parent);   // parent: as its child
+void createMenuItems(const dvec3* at, u32 hit, u32 parent);            // the items by category, as menus
+void createViewportMenu();                  // a quick right-click in the viewport: "Add here"
+void registerCreateCommands();
+void panelGettingStarted();
+void noteHelpOpened();
+void applyStartCamera();                    // a template project's first open: its start camera
+std::vector<json> projectTemplates();
 
 // editor_undo.cpp
 void undoFinalize();                        // close the open step now (before tab switches, undo, agent commands)

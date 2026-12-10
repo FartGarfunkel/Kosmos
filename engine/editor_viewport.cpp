@@ -820,6 +820,7 @@ void panelViewport() {
       bool used = false;
       for (auto& [m, t] : editorViewportTools()) used |= t(vi);   // subsystem tools (spline points...)
       if (!used) viewportTools();
+      createViewportMenu();   // a quick right-click: "Add here"
     }
   }
   ImGui::End();

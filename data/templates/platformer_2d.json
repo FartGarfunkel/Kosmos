@@ -1,0 +1,29 @@
+{
+ "name": "2D platformer",
+ "order": 60,
+ "base": "2d",
+ "description": "A 2D level: a tilemap you can paint and dig, a player that runs and jumps, a camera that follows, 2D lights. Paint tiles in the 2D mode (the 2D button on the viewport bar).",
+ "items": [],
+ "checklist": [
+  {
+   "text": "Press Play (F5): run with A/D or the stick, jump with Space or A.",
+   "done": "playing"
+  },
+  {
+   "text": "Stop, press the 2D button on the viewport bar and paint tiles with the Tile Palette."
+  },
+  {
+   "text": "Select the player and change how high it jumps and how fast it runs (Platformer2D).",
+   "done": "selected"
+  },
+  {
+   "text": "Save the scene (Ctrl+S).",
+   "done": "saved"
+  },
+  {
+   "text": "Read Help > Manual > Making each game type: 2D.",
+   "done": "help"
+  }
+ ],
+ "key": "platformer_2d"
+}

@@ -224,6 +224,29 @@ void Engine::shutdown() {
 }
 
 // ---- sessions: restart into the same state ---------------------------------------------------------------------------
+// a shared library or program the linker has finished: its section table (the end of an ELF file) is all there
+static bool elfComplete(const std::string& path) {
+#ifndef _WIN32
+  FILE* f = fopen(path.c_str(), "rb");
+  if (!f) return false;
+  unsigned char h[64] = {};
+  size_t n = fread(h, 1, sizeof h, f);
+  fseek(f, 0, SEEK_END);
+  long size = ftell(f);
+  fclose(f);
+  if (n < 64 || memcmp(h, "\x7f" "ELF", 4) != 0 || h[4] != 2) return false;   // 64-bit ELF
+  u64 shoff;
+  u16 shentsize, shnum;
+  memcpy(&shoff, h + 0x28, 8);
+  memcpy(&shentsize, h + 0x3A, 2);
+  memcpy(&shnum, h + 0x3C, 2);
+  return shoff > 0 && (u64)size >= shoff + (u64)shentsize * shnum;
+#else
+  (void)path;
+  return true;
+#endif
+}
+
 json Engine::sessionJson() {
   json j;
   j["scene"] = playing() ? impl->playSnapshot : scene.save();
@@ -516,7 +539,7 @@ void Engine::play() {
   if (!pl) pl = spawnPlayer(0);
   else if (u32 f = physicsFrameOf(scene, pl)) scene.activeFrame = f;
   players[0].entity = pl;
-  if (!findBehaviour("Player")) KWARN("play: no 'Player' behaviour (is the game module loaded? see Console)");
+  if (!findBehaviour("Player")) KLOG("play: the built-in Character is the player (a 'Player' behaviour in the game code replaces it)");
   KLOG("play");
 }
 
@@ -938,7 +961,9 @@ void Engine::frameOnce() {
         i64 g = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_game"));
         if (e != lastE || x != lastX || g != lastG) impl->engineChangedAt = time;
         lastE = e, lastX = x, lastG = g;
-        if (time - impl->engineChangedAt > 1.5) requestRestart("engine rebuilt");
+        if (time - impl->engineChangedAt > 1.5 && elfComplete(paths::exeDir() + "/" + sharedLibName("kosmos_engine")) &&
+            elfComplete(paths::exeDir() + "/kosmos"))   // (a slow link can pause longer than 1.5 s)
+          requestRestart("engine rebuilt");
       }
     }
   }

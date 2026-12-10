@@ -1,0 +1,31 @@
+{
+ "name": "Spot light",
+ "category": "Lights",
+ "order": 21,
+ "description": "A cone of light (a torch, a stage light). Rotate it to aim.",
+ "lift": 3,
+ "entities": [
+  {
+   "name": "Spot Light",
+   "rot": [
+    0.7071,
+    -0.7071,
+    0,
+    0
+   ],
+   "components": {
+    "Light": {
+     "type": "Spot",
+     "color": [
+      1,
+      0.95,
+      0.85
+     ],
+     "intensity": 80,
+     "range": 20,
+     "castShadows": true
+    }
+   }
+  }
+ ]
+}
