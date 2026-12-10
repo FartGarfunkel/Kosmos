@@ -228,6 +228,13 @@ struct SpawnPoint : Component {
   const char* typeName() const override { return TYPE; }
   int team = 0;
 };
+// A space frame (flight.h): an inertial frame centred on its parent body that does not turn with it. Ships in space and
+// floating players live in one (a planet's near it, the star's between the planets). Scene::world places it like an
+// orbit (parent's position, its own rotation).
+struct SpaceFrame : Component {
+  static constexpr const char* TYPE = "SpaceFrame";
+  const char* typeName() const override { return TYPE; }
+};
 
 // A behaviour's settings (its Script::props keys), shown in the inspector as real widgets with a reset to the default.
 // type: bool int float string vec3 color enum (options) asset:<kinds> entity list curve json; empty = from the default.

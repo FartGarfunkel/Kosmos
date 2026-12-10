@@ -514,6 +514,7 @@ BodyId Physics::add(const BodyDesc& d) {
   s.mIsSensor = d.sensor;
   if (d.sensor) s.mCollideKinematicVsNonDynamic = true;   // triggers also notice kinematic bodies (moving platforms, doors)
   s.mGravityFactor = d.gravityScale;
+  s.mMaxLinearVelocity = std::max(1.0f, d.maxSpeed);
   if (mt == EMotionType::Dynamic) {
     MassProperties mp = d.shape->s->GetMassProperties();
     if (mp.mMass > 0) {
@@ -557,6 +558,20 @@ void Physics::setTransform(BodyId id, dvec3 pos, dquat rot, bool wake) {
 }
 vec3 Physics::velocity(BodyId id) const { return impl_ && id != NO_BODY ? toF(impl_->sys.GetBodyInterface().GetLinearVelocity(BodyID(id))) : vec3(0); }
 vec3 Physics::angularVelocity(BodyId id) const { return impl_ && id != NO_BODY ? toF(impl_->sys.GetBodyInterface().GetAngularVelocity(BodyID(id))) : vec3(0); }
+void Physics::setMaxSpeed(BodyId id, float v) {
+  if (!impl_ || id == NO_BODY) return;
+  BodyLockWrite lock(impl_->sys.GetBodyLockInterface(), BodyID(id));
+  if (lock.Succeeded() && lock.GetBody().GetMotionPropertiesUnchecked()) lock.GetBody().GetMotionPropertiesUnchecked()->SetMaxLinearVelocity(std::max(1.0f, v));
+}
+float Physics::maxSpeed(BodyId id) const {
+  if (!impl_ || id == NO_BODY) return 0;
+  BodyLockRead lock(impl_->sys.GetBodyLockInterface(), BodyID(id));
+  return lock.Succeeded() && lock.GetBody().GetMotionPropertiesUnchecked() ? lock.GetBody().GetMotionPropertiesUnchecked()->GetMaxLinearVelocity() : 0.0f;
+}
+dvec3 Physics::centerOfMass(BodyId id) const {
+  if (!impl_ || id == NO_BODY) return dvec3(0);
+  return impl_->toD(impl_->sys.GetBodyInterface().GetCenterOfMassPosition(BodyID(id)));
+}
 void Physics::setVelocity(BodyId id, vec3 v) {
   if (impl_ && id != NO_BODY) impl_->bi().SetLinearVelocity(BodyID(id), toJ(v));
 }

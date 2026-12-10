@@ -55,6 +55,7 @@ struct BodyDesc {
   bool sensor = false;      // a trigger volume: reports overlaps (TriggerEnter/Exit), no collision response.
                             // Static sensors are made kinematic so they also see sleeping bodies and characters.
   float gravityScale = 1;   // multiplies gravityAt for this body (0 = floats)
+  float maxSpeed = 500;     // m/s Jolt holds it under (ships and things in space need far more: setMaxSpeed)
 };
 struct RayHit {             // also the result of shape casts and overlaps
   BodyId body = NO_BODY;
@@ -400,8 +401,11 @@ class Physics {
   void setShape(BodyId id, ShapePtr s);
   bool transform(BodyId id, dvec3& pos, dquat& rot) const;
   void setTransform(BodyId id, dvec3 pos, dquat rot, bool wake = true);
-  vec3 velocity(BodyId id) const;
+  vec3 velocity(BodyId id) const;            // of its centre of mass
   vec3 angularVelocity(BodyId id) const;
+  dvec3 centerOfMass(BodyId id) const;       // frame space
+  void setMaxSpeed(BodyId id, float metresPerSecond);   // the fastest Jolt lets it go (default 500 m/s)
+  float maxSpeed(BodyId id) const;
   void setVelocity(BodyId id, vec3 v);
   void setAngularVelocity(BodyId id, vec3 w);
   void addTorque(BodyId id, vec3 torque);    // for this step
