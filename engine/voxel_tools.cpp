@@ -488,6 +488,7 @@ static json cmdBench(const std::vector<std::string>& a) {
   std::vector<u8> block(SN * SN * SN);
   MeshData md;
   auto samples = std::make_unique<VoxelSamples>();
+  std::vector<ivec3> all;
   for (int i = 0; i < n * 20 && done < n; i++) {
     ivec3 p(rng.irange(mn.x, mx.x), rng.irange(mn.y, mx.y), rng.irange(mn.z, mx.z));
     if (!g->grid.get(p)) continue;
@@ -504,9 +505,10 @@ static json cmdBench(const std::vector<std::string>& a) {
       meshGridCubes(block.data(), vx, vec3(mc * VoxelGrid::MC) * vx, md);
     }
     remesh += nowSeconds() - t1;
-    for (ivec3 mc : dirty) g->grid.touch(mc * VoxelGrid::MC, mc * VoxelGrid::MC + VoxelGrid::MC - 1);   // the runtime re-meshes for real
+    all.insert(all.end(), dirty.begin(), dirty.end());
     done++;
   }
+  for (ivec3 mc : all) g->grid.touchMeshChunk(mc);   // the runtime re-meshes them for real
   return {{"edits", done},
           {"radius", r},
           {"editMsAvg", done ? edit * 1000 / done : 0},

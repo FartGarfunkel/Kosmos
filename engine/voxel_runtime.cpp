@@ -208,7 +208,6 @@ void Grid::update(Scene& s, double dt) {
     if (c.want > c.built && !c.queued) todo.push_back(k);
   if (!todo.empty()) {
     std::sort(todo.begin(), todo.end());
-    if (R.pending == 0) R.lastBatchStart = nowSeconds(), R.lastBatch = (int)todo.size();
     bool inline_ = todo.size() <= 2;
     double t0 = nowSeconds();
     for (u64 k : todo) {
@@ -263,7 +262,14 @@ void Grid::update(Scene& s, double dt) {
       std::lock_guard lk(R.shared->mu);
       for (; i < res.size(); i++) R.shared->results.push_back(std::move(res[i]));
     }
-    if (R.pending == 0 && R.lastBatchStart > 0) R.lastBatchMs = (nowSeconds() - R.lastBatchStart) * 1000, R.lastBatchStart = 0;
+  }
+  // batch timing: from the first chunk that needed work until every chunk is built again (what an edit costs to see)
+  {
+    int busy = 0;
+    for (auto& [k, c] : R.chunks) busy += c.want > c.built;
+    if (busy && R.lastBatchStart == 0) R.lastBatchStart = nowSeconds(), R.lastBatch = busy;
+    if (busy) R.lastBatch = std::max(R.lastBatch, busy);
+    if (!busy && R.lastBatchStart > 0) R.lastBatchMs = (nowSeconds() - R.lastBatchStart) * 1000, R.lastBatchStart = 0;
   }
   // chunks left with nothing
   for (auto it = R.chunks.begin(); it != R.chunks.end();) {

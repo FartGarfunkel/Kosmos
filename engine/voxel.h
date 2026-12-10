@@ -161,7 +161,7 @@ class VoxelGrid {
   const u8* chunkData(ivec3 c, u8& uniform) const; // null when uniform (all `uniform`; 0 = no chunk)
   void extract(ivec3 origin, ivec3 size, u8* out) const;   // dense copy, x fastest
   void compact();                                  // all-one-material chunks drop their arrays
-  void touch(ivec3 lo, ivec3 hi) { markMeshDirtyBox(lo, hi), rev_++, dirty_ = true; }   // re-mesh a box (inclusive)
+  void touchMeshChunk(ivec3 mc) { dirtyMesh_.insert(key(mc)), lastDirtyKey_ = ~0ull, rev_++, dirty_ = true; }   // re-mesh it
   // voxels cleared since the last call (destruction seeds), when trackRemovals is on
   bool trackRemovals = false;
   std::vector<ivec3> takeRemoved() { return std::move(removed_); }
@@ -178,6 +178,11 @@ class VoxelGrid {
   u64 rev_ = 1, lastDirtyKey_ = ~0ull;
   std::unordered_set<u64> dirtyMesh_;
   std::vector<ivec3> removed_;
+  mutable ivec3 bmin_{0}, bmax_{0};   // cached chunk bounds (bounds() is hot: ray casts)
+  mutable bool boundsValid_ = false;
+  void chunkAdded(ivec3 c) {
+    if (boundsValid_) bmin_ = glm::min(bmin_, c * GC), bmax_ = glm::max(bmax_, c * GC + GC - 1);
+  }
   void markMeshDirty(ivec3 p);                 // one voxel changed
   void markMeshDirtyBox(ivec3 lo, ivec3 hi);   // a box of voxels changed (inclusive)
   friend class VoxelAccess;
@@ -198,6 +203,7 @@ class VoxelAccess {
     ivec3 l = p & 15;
     return ch_->v[(l.z * 16 + l.y) * 16 + l.x];
   }
+  bool lastChunkEmpty() const { return ch_ == nullptr; }   // after get(): its 16^3 chunk holds nothing
  private:
   const VoxelGrid& g_;
   u64 key_ = ~0ull;

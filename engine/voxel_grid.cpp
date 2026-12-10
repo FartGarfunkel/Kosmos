@@ -65,6 +65,7 @@ void VoxelGrid::set(ivec3 p, u8 m) {
     if (!m) return;
     it = chunks_.emplace(k, Chunk{}).first;
     it->second.v.reset(new u8[GC3]());
+    chunkAdded(p >> 4);
   }
   Chunk& ch = it->second;
   int i = cidx(p & 15);
@@ -86,7 +87,7 @@ void VoxelGrid::set(ivec3 p, u8 m) {
     else removedOverflow_ = true;
   }
   if (journal && journal->size() < 65536) journal->push_back({p, m});
-  if (ch.n == 0) chunks_.erase(it);
+  if (ch.n == 0) chunks_.erase(it), boundsValid_ = false;
 }
 
 void VoxelGrid::fillBox(ivec3 a, ivec3 b, u8 m) {
@@ -110,6 +111,7 @@ void VoxelGrid::fillBox(ivec3 a, ivec3 b, u8 m) {
           if (!m) continue;
           it = chunks_.emplace(k, Chunk{}).first;
           it->second.v.reset(new u8[GC3]());
+          chunkAdded(c);
         }
         Chunk& ch = it->second;
         bool full = l0 == ivec3(0) && l1 == ivec3(GC - 1);
@@ -120,6 +122,7 @@ void VoxelGrid::fillBox(ivec3 a, ivec3 b, u8 m) {
           count_ += (m ? GC3 : 0) - ch.n;
           if (!m) {
             chunks_.erase(it);
+            boundsValid_ = false;
             continue;
           }
           ch.v.reset();
@@ -148,7 +151,7 @@ void VoxelGrid::fillBox(ivec3 a, ivec3 b, u8 m) {
               }
               v = m;
             }
-        if (ch.n == 0) chunks_.erase(it);
+        if (ch.n == 0) chunks_.erase(it), boundsValid_ = false;
       }
   if (!slow) markMeshDirtyBox(lo, hi);
   dirty_ = true;
@@ -183,6 +186,7 @@ void VoxelGrid::fillSphere(vec3 c, float r, u8 m) {
           if (!any) continue;
           it = chunks_.emplace(k, Chunk{}).first;
           it->second.v.reset(new u8[GC3]());
+          chunkAdded(cc);
         }
         Chunk& ch = it->second;
         bool full = true;
@@ -192,6 +196,7 @@ void VoxelGrid::fillSphere(vec3 c, float r, u8 m) {
           count_ += (m ? GC3 : 0) - ch.n;
           if (!m) {
             chunks_.erase(it);
+            boundsValid_ = false;
             continue;
           }
           ch.v.reset();
@@ -223,7 +228,7 @@ void VoxelGrid::fillSphere(vec3 c, float r, u8 m) {
               }
               v = m;
             }
-        if (ch.n == 0) chunks_.erase(it);
+        if (ch.n == 0) chunks_.erase(it), boundsValid_ = false;
       }
   markMeshDirtyBox(lo, hi);
   dirty_ = true;
@@ -231,13 +236,17 @@ void VoxelGrid::fillSphere(vec3 c, float r, u8 m) {
 }
 
 void VoxelGrid::bounds(ivec3& mn, ivec3& mx) const {
-  mn = ivec3(INT32_MAX);
-  mx = ivec3(INT32_MIN);
-  for (auto& [k, ch] : chunks_) {
-    ivec3 c = unkey(k);
-    mn = glm::min(mn, c * GC);
-    mx = glm::max(mx, c * GC + GC - 1);
+  if (!boundsValid_) {
+    bmin_ = ivec3(INT32_MAX);
+    bmax_ = ivec3(INT32_MIN);
+    for (auto& [k, ch] : chunks_) {
+      ivec3 c = unkey(k);
+      bmin_ = glm::min(bmin_, c * GC);
+      bmax_ = glm::max(bmax_, c * GC + GC - 1);
+    }
+    boundsValid_ = true;
   }
+  mn = bmin_, mx = bmax_;
 }
 void VoxelGrid::tightBounds(ivec3& mn, ivec3& mx) const {
   mn = ivec3(INT32_MAX);
@@ -257,6 +266,7 @@ void VoxelGrid::tightBounds(ivec3& mn, ivec3& mx) const {
 
 void VoxelGrid::clear() {
   chunks_.clear();
+  boundsValid_ = false;
   count_ = 0;
   removed_.clear();
   markDirty();
@@ -419,8 +429,7 @@ bool VoxelGrid::raycast(vec3 o, vec3 dir, float maxDist, ivec3& hit, ivec3& befo
         return true;
       }
       ivec3 ch = cell >> 4;
-      u8 dummy;
-      if (!chunkData(ch, dummy) && !dummy) {   // empty chunk: go to where the ray leaves it
+      if (acc.lastChunkEmpty()) {   // empty chunk: go to where the ray leaves it
         vec3 lo = vec3(ch * GC), hi = lo + float(GC);
         vec3 a = (lo - p) * inv, b = (hi - p) * inv;
         vec3 far = glm::max(a, b);
@@ -590,6 +599,7 @@ json VoxelGrid::toJson() const {
 }
 void VoxelGrid::fromJson(const json& j) {
   chunks_.clear();
+  boundsValid_ = false;
   count_ = 0;
   voxel = j.value("voxel", 0.25f);
   style = (GridStyle)std::min(j.value("style", 0), 2);
@@ -786,6 +796,7 @@ bool VoxelGrid::fromBinary(const u8* data, size_t size) {
       if (!chunks_.count(k)) markMeshDirtyBox(unkey(k) * GC, unkey(k) * GC + GC - 1);
   }
   chunks_ = std::move(cs);
+  boundsValid_ = false;
   count_ = total;
   voxel = vx;
   style = (GridStyle)std::min<int>(st, 2);

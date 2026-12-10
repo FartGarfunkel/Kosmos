@@ -338,23 +338,33 @@ void rayUniforms(Shader& S, const GridGpu& G, const GridDraw& gd, const mat4& M,
 // every chunk of a grid's mesh buffer that passes `keep` (grid-local bounds), in one call. Returns the chunk count.
 template <class Keep>
 int multiDraw(Renderer::Impl& I, GridGpu& G, Keep keep, size_t& tris) {
+  static std::vector<std::pair<u32, u32>> vis;   // index offset, count
   static std::vector<GLsizei> counts;
   static std::vector<const void*> offs;
-  static std::vector<GLint> bases;
-  counts.clear(), offs.clear(), bases.clear();
+  vis.clear(), counts.clear(), offs.clear();
   for (auto& [k, c] : G.chunks) {
     if (!keep(c.bmin, c.bmax)) continue;
-    counts.push_back((GLsizei)c.solid);
-    offs.push_back((const void*)(uintptr_t)((size_t)c.i * 4));
-    bases.push_back((GLint)c.v);
+    vis.push_back({c.i, c.solid});
     tris += c.solid / 3;
   }
-  if (counts.empty()) return 0;
+  if (vis.empty()) return 0;
+  // neighbours in the index buffer merge into one range (chunks have no skirts: solid == all their indices)
+  std::sort(vis.begin(), vis.end());
+  u32 start = vis[0].first, end = vis[0].first + vis[0].second;
+  auto flush = [&] {
+    counts.push_back((GLsizei)(end - start));
+    offs.push_back((const void*)(uintptr_t)((size_t)start * 4));
+  };
+  for (size_t k = 1; k < vis.size(); k++) {
+    if (vis[k].first == end) end += vis[k].second;
+    else flush(), start = vis[k].first, end = vis[k].first + vis[k].second;
+  }
+  flush();
   glBindVertexArray(I.vao);
   glVertexArrayVertexBuffer(I.vao, 0, G.vbo, 0, sizeof(VoxelVertex));
   glVertexArrayElementBuffer(I.vao, G.ibo);
-  glMultiDrawElementsBaseVertex(GL_TRIANGLES, counts.data(), GL_UNSIGNED_INT, offs.data(), (GLsizei)counts.size(), bases.data());
-  return (int)counts.size();
+  glMultiDrawElements(GL_TRIANGLES, counts.data(), GL_UNSIGNED_INT, offs.data(), (GLsizei)counts.size());
+  return (int)vis.size();
 }
 }  // namespace
 
@@ -402,7 +412,11 @@ void voxelGpuSetChunk(u32 h, u64 key, const MeshData* m) {
   a.i = allocIn(G->ia, G->ibo, a.ni, 4);
   a.bmin = m->bmin, a.bmax = m->bmax;
   glNamedBufferSubData(G->vbo, (GLintptr)a.v * sizeof(VoxelVertex), (GLsizeiptr)a.nv * sizeof(VoxelVertex), m->verts.data());
-  glNamedBufferSubData(G->ibo, (GLintptr)a.i * 4, (GLsizeiptr)a.ni * 4, m->indices.data());
+  // absolute indices: chunks next to each other in the index buffer draw as one range
+  static std::vector<u32> idx;
+  idx.resize(a.ni);
+  for (u32 k = 0; k < a.ni; k++) idx[k] = m->indices[k] + a.v;
+  glNamedBufferSubData(G->ibo, (GLintptr)a.i * 4, (GLsizeiptr)a.ni * 4, idx.data());
   G->chunks[key] = a;
 }
 void voxelGpuClearChunks(u32 h) {
@@ -594,7 +608,7 @@ void voxelDrawGridShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st, const
     R.set("uOrtho", ortho ? 1 : 0);
     R.set("uOrthoTexel", ortho ? 2.0f / (glm::length(row0) * float(std::max(vp[2], 1))) : 0.0f);
     R.set("uPixelAngle", ortho ? 0.0f : 2.0f / float(std::max(vp[2], 1)));
-    R.set("uLodBias", 1.0f);
+    R.set("uLodBias", 2.0f);   // shadows take one level less detail than the view
     R.set("uDepthBias", ortho ? glm::length(row2) * gd.voxel * 1.0f : 2e-5f);
     glDrawElements(GL_TRIANGLES, bm.solid, GL_UNSIGNED_INT, nullptr);
     st.shadowDraws++;
