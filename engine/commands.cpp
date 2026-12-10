@@ -277,8 +277,7 @@ void Engine::registerCommands() {
     editorSelection() = e ? e->id : 0;
     return json(editorSelection());
   });
-  registerCommand("undo", "undo the last editor change", [](auto&) { return json(editorUndo()); });
-  registerCommand("redo", "redo", [](auto&) { return json(editorRedo()); });
+  // (undo, redo, history, events: editor_undo.cpp)
   // camera
   registerCommand("cam.get", "the editor camera (world position, forward)", [](auto&) {
     Camera& c = engine().editorCam;

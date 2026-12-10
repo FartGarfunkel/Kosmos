@@ -1,6 +1,7 @@
 // scene.cpp: reflection helpers, the built-in components, behaviours and the Scene. See scene.h.
 #include "scene.h"
 
+#include "crash.h"
 #include "graphics.h"
 
 #include <algorithm>
@@ -102,6 +103,7 @@ static std::vector<Behaviour>& behList() {
   return v;
 }
 void registerBehaviour(Behaviour b) {
+  b = crash::guardBehaviour(std::move(b));   // a throw switches it off for that entity instead of ending the editor
   b.module = currentModule();
   auto& v = behList();
   v.erase(std::remove_if(v.begin(), v.end(), [&](auto& x) { return x.name == b.name; }), v.end());

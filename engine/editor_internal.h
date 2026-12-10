@@ -8,6 +8,7 @@
 //   editor_scenes.cpp    scene tabs, recent scenes/projects, unsaved marker, autosave backups, Project Settings
 //   editor_extras.cpp    command palette, toasts, clipboard (copy/paste/duplicate), editor commands for agents
 //   editor_profiler.cpp  the Profiler panel and profile.* commands
+//   editor_problems.cpp  the Problems panel (build, shader, Luau, JSON, missing files...), the Restore prompt after a crash
 #pragma once
 #include <imgui.h>
 
@@ -21,11 +22,21 @@ enum class Tool : int { Select, Move, Rotate, Scale, Terrain, Build };
 inline const char* kToolNames[] = {"Select", "Move", "Rotate", "Scale", "Terrain", "Build"};
 constexpr int kToolCount = 6;
 
+// an undo step (editor_undo.cpp): only the entities it touched, before and after, and who made it
+struct UndoEntity {
+  u32 id = 0;
+  json before, after;         // null before: the step made it; null after: the step deleted it
+};
 struct UndoStep {
   std::string what;
-  json scene;
-  std::vector<u32> selection;
-  u64 version = 0;            // the scene version this snapshot is (unsaved-changes tracking)
+  int author = 0;             // 0 the person at the editor, 1 an AI agent (live API)
+  std::string who;            // the agent's name if it gave one
+  double time = 0;            // engine time when it was made
+  u64 seq = 0;                // its number (history, `undo <n>`)
+  std::vector<UndoEntity> ents;
+  json headBefore, headAfter; // scene-level settings when they changed (name, star, active frame)
+  std::vector<u32> selection; // before the change
+  u64 versionBefore = 0, versionAfter = 0;   // unsaved-changes tracking
 };
 
 struct Bookmark {
@@ -94,7 +105,7 @@ struct EditorState {
   // panels
   bool showHierarchy = true, showInspector = true, showConsole = true, showStats = true, showTools = true, showUniverse = true,
        showRender = true, showDemo = false, showOrbits = true, showFiles = true, showCode = true, showAssets = true,
-       showProfiler = false, showProjectSettings = false;
+       showProfiler = false, showProjectSettings = false, showProblems = true, showHistory = false;
   std::string consoleInput;
   std::vector<std::string> history;
   int histPos = -1;
@@ -105,9 +116,7 @@ struct EditorState {
   // undo and unsaved changes
   std::vector<UndoStep> undo, redo;
   u64 version = 0, savedVersion = 0, nextVersion = 1;
-  int batchDepth = 0;
-  bool batchPushed = false;
-  std::string batchName;
+  u64 undoSeq = 0;
   bool layoutDone = false;
   // rename (F2)
   u32 renaming = 0;
@@ -193,6 +202,7 @@ void panelAssets();
 void panelFiles();
 void panelCode();
 void openDoc(const std::string& path);
+void openDocAt(const std::string& path, int line, int col = 0);   // the cursor on that line (Problems panel)
 void openAsset(const std::string& path);    // scenes open a tab, prefabs/models are placed, the rest opens as text
 const char* assetKind(const std::string& file);
 void thumbnailsUpdate();                    // render queued thumbnails (start of the editor frame)
@@ -220,6 +230,8 @@ bool projectSettingsSave();                 // engine().project -> project.json,
 json renderSettingsToJson(const RenderSettings& rs);
 void renderSettingsFromJson(RenderSettings& rs, const json& j);
 void noteRecentScene(const std::string& path);
+json scenesSessionJson();                   // the open tabs (unsaved ones with their scene): restarts, crash sessions
+void editorRestoreSession(const json& j);    // Engine::sessionJson + "tabs" -> the live scene and the tabs
 
 // editor_extras.cpp
 void toast(const std::string& text, int kind = 0);
@@ -234,6 +246,30 @@ int deleteSelection();
 void registerEditorCommands();
 void uiInjectPump();                        // ui.* commands: their SDL events, on their frames
 int fuzzyScore(const std::string& pattern, const std::string& text);   // -1: no match
+
+// editor_undo.cpp
+void undoFinalize();                        // close the open step now (before tab switches, undo, agent commands)
+void undoFrameEnd();                        // end of the editor frame: the person's step closes when nothing is held
+void undoWatchFrame();                      // selection, scene, play changes -> the change feed
+bool editorUndoBy(int author);              // -1 anyone's last step, 0 the person's, 1 the agents'
+bool editorRedoBy(int author);
+bool canUndo();
+bool canRedo();
+std::string undoLabel(bool redo);           // what Ctrl+Z / Ctrl+Y would do ("AI: set Box...")
+void panelHistory();
+void registerUndoCommands();                // undo, redo, history, events
+void editorSetAuthor(int author, const std::string& who = "");   // live.cpp: 1 while an agent's command runs
+int editorAuthor();
+void editorEvent(const json& ev);           // add to the change feed
+json eventsSince(u64 since, size_t max = 500);
+u64 eventsLast();
+
+// editor_problems.cpp
+void problemsInit();                        // commands, the crash session writer, a pending Restore prompt
+void problemsFrame();                       // read the log, scan the scene, the Restore prompt
+void panelProblems();
+void problemsBadge();                       // "2 errors" in the Viewport's menu bar
+int problemCount(int severity);             // 2 errors, 1 warnings, 0 notes
 
 // editor_profiler.cpp
 void panelProfiler();

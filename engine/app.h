@@ -109,6 +109,7 @@ class Engine {
   bool restartRequested = false;
   bool autoRestart = true;
   void requestRestart(const std::string& why);
+  json sessionJson();               // the edit-mode scene, camera, selection (restarts, crash reports)
   // run the game in its own window (a child process on the current scene)
   bool runGameWindow();
   bool gameWindowRunning();

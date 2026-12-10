@@ -725,6 +725,7 @@ static void registerSceneCommands() {
 
 void registerEditorCommands() {
   registerSceneCommands();
+  registerUndoCommands();
   registerUiCommands();
   registerCommand("selection", "selection [get|set|add|remove|toggle|clear|all|roots] [entity...]: the editor's multi-selection (the last is active)", [](auto& a) {
     syncSelection();
@@ -834,8 +835,8 @@ void registerEditorCommands() {
     Camera& c = en.editorCam;
     dvec3 f = c.forward();
     json undo = json::array(), redo = json::array();
-    for (size_t i = E.undo.size() > 10 ? E.undo.size() - 10 : 0; i < E.undo.size(); i++) undo.push_back(E.undo[i].what);
-    for (auto& r : E.redo) redo.push_back(r.what);
+    for (size_t i = E.undo.size() > 10 ? E.undo.size() - 10 : 0; i < E.undo.size(); i++) undo.push_back((E.undo[i].author ? "AI: " : "") + E.undo[i].what);
+    for (auto& r : E.redo) redo.push_back((r.author ? "AI: " : "") + r.what);
     json bm = json::array();
     for (int i = 0; i < 9; i++)
       if (E.bookmarks[i].set) bm.push_back(i + 1);

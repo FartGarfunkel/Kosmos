@@ -107,7 +107,8 @@ const char* panelCategory(const std::string& name) {
       {"Physics", "Simulation"},    {"Navigation", "Simulation"}, {"Animation", "Simulation"}, {"Voxels", "Simulation"},
       {"Audio", "Audio"},           {"Network", "Online"},       {"Input", "Game"},           {"Saves", "Game"},
       {"UI", "Game"},               {"Console", "Diagnostics"},  {"Stats", "Diagnostics"},    {"Profiler", "Diagnostics"},
-      {"Tile Palette", "2D"},        {"Tileset", "2D"},           {"Project Settings", "Project"}};
+      {"Tile Palette", "2D"},        {"Tileset", "2D"},           {"Project Settings", "Project"}, {"Problems", "Diagnostics"},
+      {"History", "Scene"}};
   for (auto& p : extPanels())
     if (p.name == name && !p.category.empty()) return p.category.c_str();
   for (auto& [n, c] : known)
@@ -135,7 +136,8 @@ static const std::pair<const char*, bool EditorState::*> kPanels[] = {
     {"Hierarchy", &EditorState::showHierarchy}, {"Inspector", &EditorState::showInspector}, {"Tools", &EditorState::showTools},
     {"Universe", &EditorState::showUniverse},   {"Console", &EditorState::showConsole},     {"Stats", &EditorState::showStats},
     {"Render", &EditorState::showRender},       {"Files", &EditorState::showFiles},         {"Assets", &EditorState::showAssets},
-    {"Code", &EditorState::showCode},           {"Profiler", &EditorState::showProfiler},   {"Project Settings", &EditorState::showProjectSettings}};
+    {"Code", &EditorState::showCode},           {"Profiler", &EditorState::showProfiler},   {"Project Settings", &EditorState::showProjectSettings},
+    {"Problems", &EditorState::showProblems}, {"History", &EditorState::showHistory}};
 bool* panelFlag(const std::string& name) {
   for (auto& [n, m] : kPanels)
     if (name == n) return &(E.*m);
@@ -148,51 +150,6 @@ std::vector<std::string> panelNames() {
   for (auto& [n, m] : kPanels) r.push_back(n);
   for (auto& p : extPanels()) r.push_back(p.name);
   return r;
-}
-
-// ---- undo: whole-scene snapshots (in-place load makes them cheap); grouped steps; versions for the unsaved marker -----
-void markChanged() { E.version = E.nextVersion++; }
-void editorPushUndo(const char* what) {
-  if (engine().playing()) return;   // play mode has its own restore
-  std::string name = what;
-  if (E.batchDepth > 0) {           // a group: one snapshot before its first change
-    if (E.batchPushed) return;
-    E.batchPushed = true;
-    name = E.batchName;
-  }
-  E.undo.push_back({name, engine().scene.save(), E.selection, E.version});
-  if (E.undo.size() > 60) E.undo.erase(E.undo.begin());
-  E.redo.clear();
-  markChanged();
-}
-void editorBeginUndoGroup(const std::string& what) {
-  if (E.batchDepth++ == 0) {
-    E.batchPushed = false;
-    E.batchName = what;
-  }
-}
-void editorEndUndoGroup() { E.batchDepth = std::max(0, E.batchDepth - 1); }
-bool editorUndo() {
-  if (E.undo.empty() || engine().playing()) return false;
-  UndoStep& s = E.undo.back();
-  E.redo.push_back({s.what, engine().scene.save(), E.selection, E.version});
-  engine().scene.load(s.scene);
-  E.version = s.version;
-  selectSet(s.selection);
-  KLOG("undo: %s", s.what.c_str());
-  E.undo.pop_back();
-  return true;
-}
-bool editorRedo() {
-  if (E.redo.empty() || engine().playing()) return false;
-  UndoStep& s = E.redo.back();
-  E.undo.push_back({s.what, engine().scene.save(), E.selection, E.version});
-  engine().scene.load(s.scene);
-  E.version = s.version;
-  selectSet(s.selection);
-  KLOG("redo: %s", s.what.c_str());
-  E.redo.pop_back();
-  return true;
 }
 
 void applyTheme() {
@@ -322,6 +279,7 @@ void editorInit() {
   g_editorActive = true;
   loadState();
   scenesInit();
+  problemsInit();
   E.toastLogId = logLastId();
 }
 void editorShutdown() {
@@ -365,11 +323,13 @@ static void defaultLayout(ImGuiID dock) {
   ImGui::DockBuilderDockWindow("Universe", leftBottom);
   ImGui::DockBuilderDockWindow("Inspector", right);
   ImGui::DockBuilderDockWindow("Project Settings", right);
+  ImGui::DockBuilderDockWindow("History", rightBottom);
   ImGui::DockBuilderDockWindow("Render", rightBottom);
   ImGui::DockBuilderDockWindow("Stats", rightBottom);
   ImGui::DockBuilderDockWindow("Console", bottom);
   ImGui::DockBuilderDockWindow("Assets", bottom);
   ImGui::DockBuilderDockWindow("Profiler", bottom);
+  ImGui::DockBuilderDockWindow("Problems", bottom);
   g_dockSide = rightBottom;
   g_dockBottom = bottom;
   for (auto& p : extPanels()) ImGui::DockBuilderDockWindow(p.name.c_str(), extDockFor(p.name));   // subsystems' panels: tabs
@@ -505,9 +465,10 @@ static void menuBar() {
     ImGui::EndPopup();
   }
   if (ImGui::BeginMenu("Edit")) {
-    if (ImGui::MenuItem("Undo", "Ctrl+Z", false, !E.undo.empty())) editorUndo();
-    if (ImGui::IsItemHovered() && !E.undo.empty()) ImGui::SetTooltip("%s", E.undo.back().what.c_str());
-    if (ImGui::MenuItem("Redo", "Ctrl+Y", false, !E.redo.empty())) editorRedo();
+    std::string ul = undoLabel(false), rl = undoLabel(true);
+    if (ImGui::MenuItem(ul.empty() ? "Undo" : ("Undo: " + ul).c_str(), "Ctrl+Z", false, canUndo())) editorUndo();
+    if (ImGui::MenuItem(rl.empty() ? "Redo" : ("Redo: " + rl).c_str(), "Ctrl+Y", false, canRedo())) editorRedo();
+    if (ImGui::MenuItem("History...", nullptr, &E.showHistory) && E.showHistory) ImGui::SetWindowFocus("History");
     ImGui::Separator();
     bool any = !E.selection.empty() && !en.playing();
     if (ImGui::MenuItem("Cut", "Ctrl+X", false, any)) clipboardCopy(true);
@@ -704,6 +665,8 @@ void editorFrame() {
     panelAssets();
     panelProfiler();
     panelProjectSettings();
+    panelProblems();
+    panelHistory();
     for (auto& p : extPanels())
       if (p.open) {
         if (ImGuiID d = extDockFor(p.name)) ImGui::SetNextWindowDockID(d, ImGuiCond_FirstUseEver);   // never floating on the view
@@ -717,7 +680,10 @@ void editorFrame() {
     quitPrompt();
     toastsPollLog();
     toastsDraw();
+    problemsFrame();
   }
+  undoFrameEnd();     // the person's step closes once nothing is held
+  undoWatchFrame();   // selection / scene / play changes -> the change feed
 
   // simulate and render the viewport
   Scene& sc = en.scene;

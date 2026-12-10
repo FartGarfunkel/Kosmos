@@ -749,6 +749,7 @@ static void viewportToolbar() {
     ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.85f, pulse), "  AI: %s", en.agentLast.substr(0, 48).c_str());
   }
   if (en.building) ImGui::TextColored(ImVec4(1, 0.8f, 0.35f, 1), "  building game...");
+  problemsBadge();
   if (en.playing()) ImGui::TextColored(ImVec4(0.4f, 1, 0.5f, 1), en.input.relativeMouse() ? "  PLAYING (Esc frees the mouse)" : "  PLAYING (click the view to control)");
 }
 
