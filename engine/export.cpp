@@ -144,7 +144,7 @@ bool exportProject(const ExportOptions& o, std::string& err) {
   for (auto f : {"NOTICES.md", "VERSIONS.md"}) fs::copy_file(paths::root() + "/third_party/" + f, lic + "/" + f, fs::copy_options::overwrite_existing, ec);
   int licFiles = 0;
   for (auto& lib : fs::directory_iterator(paths::root() + "/third_party", ec)) {
-    if (!lib.is_directory()) continue;
+    if (!lib.is_directory() || lib.path().filename() == "glslang") continue;   // (a build tool: not in the game)
     for (std::string sub : {"", "/docs"})
       for (auto& f : fs::directory_iterator(lib.path().string() + sub, ec)) {
         std::string n = f.path().filename().string(), low = n;

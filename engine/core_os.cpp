@@ -354,4 +354,20 @@ FILE* fopenUtf8(const std::string& path, const char* mode) {
 #endif
 }
 
+bool readStdin(std::string& chunk) {
+  char buf[4096];
+#ifdef _WIN32
+  DWORD n = 0;
+  HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
+  if (!h || h == INVALID_HANDLE_VALUE || !ReadFile(h, buf, sizeof buf, &n, nullptr) || n == 0) return false;
+#else
+  ssize_t n;
+  do n = ::read(0, buf, sizeof buf);
+  while (n < 0 && errno == EINTR);
+  if (n <= 0) return false;
+#endif
+  chunk.assign(buf, (size_t)n);
+  return true;
+}
+
 }  // namespace kosmos::os

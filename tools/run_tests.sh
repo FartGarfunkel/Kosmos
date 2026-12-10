@@ -48,8 +48,13 @@ start() {   # the sandbox project in the editor, headless
   sleep 3
   timeout 400 $K wait-ready 360 > /dev/null 2>&1
 }
-stop() {
-  $K quit > /dev/null 2>&1; sleep 3
+stop() {   # quit, and time it: a normal quit ends the process in under 2 s (the shutdown watchdog is not an exit path)
+  local t0 t1 n=0
+  t0=$(date +%s.%N)
+  $K quit > /dev/null 2>&1
+  while pgrep -f -- "--live-port $PORT" > /dev/null && [ $n -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
+  t1=$(date +%s.%N)
+  QUIT_S=$(python3 -c "print(round($t1 - $t0, 2))")
   # (Wine: the test prefix's wineserver goes too; tools/wine.sh's default prefix, never ~/.wine)
   if [ "$WINE" = 1 ]; then WINEPREFIX="${WINEPREFIX:-$HOME/.cache/kosmos-wine}" wineserver -k 2> /dev/null; sleep 1; fi
 }
@@ -68,6 +73,7 @@ $K play > /dev/null; $K wait 60 > /dev/null
 jcheck feel.test '[k + " is " + str(not v) for k, v in json.load(open("tests/feel_expected.json"))["expect"].items() if eval("d" + "".join("[%r]" % p if not p.isdigit() else "[%s]" % p for p in k.replace("[", ".").replace("]", "").split(".")), {"d": d}) != v]' feel.test all
 $K stop > /dev/null
 jcheck audio.test '[t for t in d["car"]["track"] if abs(t["measured_hz"] - t["expected_hz"]) > 0.05 * t["expected_hz"]] + ([] if abs(d["music"]["off_the_bar_ms"]) < 5 else ["music off the bar"]) + ([] if d["bench64"]["percent_of_realtime"] < 100 else ["mixer slower than real time"])' audio.test all "$OUT/audio"
+$K render.shaderdump "$OUT/shaders" > /dev/null 2>&1   # every shader variant (checked after the run: tools/shadercheck.cpp)
 if [ "$QUICK" = 0 ]; then
   jcheck env.gpucheck 'd["meanCosine"] > 0.95 or d' env.gpucheck
   jcheck water.check 'd["maxDiff"] < 0.1 or d' water.check
@@ -76,7 +82,48 @@ if [ "$QUICK" = 0 ]; then
   [ "$errs" = 0 ] && ok "shaders (no compile errors in the log)" || bad "shaders" "$errs compile errors in the log"
 fi
 stop
-pgrep -f -- "--live-port $PORT" > /dev/null && bad "quit" "an instance on port $PORT is still running"
+if pgrep -f -- "--live-port $PORT" > /dev/null; then bad "quit" "an instance on port $PORT is still running"
+elif python3 -c "import sys; sys.exit(0 if $QUIT_S < 2.0 else 1)" && ! grep -q "shutdown took over" "$OUT/userdir/engine.log"; then
+  ok "quit in ${QUIT_S} s ($(grep -o "shutdown: [0-9]* ms" "$OUT/userdir/engine.log" | tail -1))"
+else bad "quit" "took ${QUIT_S} s (log: $(grep -o "shutdown: [0-9]* ms\|shutdown took over 15 s" "$OUT/userdir/engine.log" | tail -1))"; fi
+
+# the dedicated server: a quit typed on its console, and (Linux) SIGTERM, each with stdin still open (a reader blocked
+# on stdin once made exit() wait for the 15 s watchdog)
+server_quit() {   # <how: console|term>
+  local d="$OUT/server-$1" t0 t1 pid n=0 q
+  rm -rf "$d"; mkdir -p "$d"; mkfifo "$d/stdin"
+  exec 3<> "$d/stdin"   # (our end stays open: the server's stdin never reaches end-of-file)
+  local exe=(build/bin/kosmos) ud="$d"
+  if [ "$WINE" = 1 ]; then exe=(wine build-win/bin/kosmos.exe); ud="Z:$(echo "$d" | sed 's|/|\\\\|g')"; fi
+  KOSMOS_NO_UPNP=1 "${exe[@]}" --server --project sandbox --port 27473 --no-live --noupnp --nolan --userdir "$ud" < "$d/stdin" > "$d/server.log" 2>&1 &
+  while ! grep -q "server: '" "$d/server.log" 2> /dev/null && [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done
+  pid=$(pgrep -f -- "--port 27473 --no-live" | head -1)
+  if [ -z "$pid" ]; then exec 3>&-; bad "server quit ($1)" "did not start ($d/server.log)"; return; fi
+  sleep 1
+  t0=$(date +%s.%N)
+  if [ "$1" = term ]; then kill -TERM "$pid"; else echo quit >&3; fi
+  n=0; while pgrep -f -- "--port 27473 --no-live" > /dev/null && [ $n -lt 250 ]; do sleep 0.1; n=$((n + 1)); done
+  t1=$(date +%s.%N)
+  exec 3>&-
+  q=$(python3 -c "print(round($t1 - $t0, 2))")
+  if pgrep -f -- "--port 27473 --no-live" > /dev/null; then bad "server quit ($1)" "still running after 25 s"; pkill -f -- "--port 27473 --no-live"
+  elif grep -q "shutdown took over" "$d/server.log" || ! python3 -c "import sys; sys.exit(0 if $q < 3.0 else 1)"; then bad "server quit ($1)" "took $q s ($d/server.log)"
+  else ok "server quit ($1) in $q s"; fi
+}
+server_quit console
+[ "$WINE" = 0 ] && server_quit term
+[ "$WINE" = 1 ] && { WINEPREFIX="${WINEPREFIX:-$HOME/.cache/kosmos-wine}" wineserver -k 2> /dev/null; sleep 1; }
+
+# shader portability: every variant this run compiled, to SPIR-V with glslang (tools/shadercheck.cpp)
+if [ -s "$OUT/shaders/manifest.json" ]; then
+  if [ -f build/build.ninja ] && ninja -C build kosmos_shadercheck > "$OUT/shadercheck_build.log" 2>&1 && [ -x build/bin/kosmos_shadercheck ]; then
+    build/bin/kosmos_shadercheck "$OUT/shaders" --json "$OUT/shadercheck.json" --quiet > "$OUT/shadercheck.txt" 2>&1
+    rc=$?
+    sum=$(grep "^shadercheck:" "$OUT/shadercheck.txt" | sed 's/^shadercheck: //')
+    [ $rc = 0 ] && ok "shader portability: $sum" || bad "shader portability" "$sum ($OUT/shadercheck.txt)"
+    grep "^over the" "$OUT/shadercheck.txt" | sed 's/^/NOTE  /'
+  else bad "shader portability" "kosmos_shadercheck did not build ($OUT/shadercheck_build.log)"; fi
+fi
 
 if [ "$QUICK" = 0 ] && [ "$WINE" = 0 ]; then
   tools/ui_test.sh "$OUT/ui" "$PORT" > "$OUT/ui_test.txt" 2>&1

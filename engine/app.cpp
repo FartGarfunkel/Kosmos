@@ -245,6 +245,7 @@ void Engine::shutdown() {
     KERR("shutdown took over 15 s: exiting anyway");
     std::_Exit(3);
   }).detach();
+  double t0 = nowSeconds();
   if (playing()) stop();
   for (auto& [m, fn] : impl->shutdowns) fn();
   liveStop();
@@ -265,6 +266,7 @@ void Engine::shutdown() {
     window.close();
   }
   saveSettings();
+  KLOG("shutdown: %.0f ms", (nowSeconds() - t0) * 1000.0);   // (platform: tools/run_tests.sh checks a quit is quick)
 }
 
 // ---- sessions: restart into the same state ---------------------------------------------------------------------------

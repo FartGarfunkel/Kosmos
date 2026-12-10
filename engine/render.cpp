@@ -2,6 +2,10 @@
 #include "render.h"
 
 #include <algorithm>
+#include <array>
+#include <map>
+#include <regex>
+#include <set>
 
 #include "assets.h"
 #include "planet.h"
@@ -135,10 +139,10 @@ static std::string mapShaderLog(const std::string& log, const std::vector<std::s
   return out;
 }
 
-// one file, every stage (#ifdef VERTEX/GEOMETRY/FRAGMENT, or COMPUTE alone); sh.defs picks a variant
-bool compileShader(Shader& sh, std::string& log) {
+// one file, every stage (#ifdef VERTEX/GEOMETRY/FRAGMENT, or COMPUTE alone); sh.defs picks a variant. The stages'
+// full sources ("VERTEX", text), as the driver gets them: compileShader, and render.shaderdump for tools/shadercheck
+static bool shaderSources(Shader& sh, std::vector<std::pair<const char*, std::string>>& out, std::vector<std::string>& deps, std::string& log) {
   std::string src;
-  std::vector<std::string> deps;
   g_surface = &sh.surface;
   bool read = loadSource(paths::shader(sh.name + ".glsl"), src, deps, 0);
   g_surface = nullptr;
@@ -146,16 +150,32 @@ bool compileShader(Shader& sh, std::string& log) {
     log += "shader " + sh.name + ": cannot read" + (sh.surface.empty() ? "" : " (or " + sh.surface + ")") + "\n";
     return false;
   }
-  // (a variant can do without the file's geometry stage: defs "NO_GEOMETRY", e.g. terrain from the arena)
+  // (a variant can do without the file's geometry stage: defs "NO_GEOMETRY")
   bool geom = src.find("#ifdef GEOMETRY") != std::string::npos && sh.defs.find("NO_GEOMETRY") == std::string::npos;
   bool compute = src.find("#ifdef COMPUTE") != std::string::npos;
-  std::string label = sh.name + (sh.defs.empty() ? "" : ":" + sh.defs);
   std::string defs;
   for (auto& w : splitWords(sh.defs)) defs += "#define " + w + "\n";
+  auto stage = [&](const char* def) { out.push_back({def, std::string("#version 450 core\n#define ") + def + "\n" + defs + src}); };
+  if (compute) stage("COMPUTE");
+  else {
+    stage("VERTEX");
+    if (geom) stage("GEOMETRY");
+    stage("FRAGMENT");
+  }
+  return true;
+}
+
+static std::map<std::string, std::array<std::string, 3>> g_variants;   // every variant compiled (render.shaderdump)
+bool compileShader(Shader& sh, std::string& log) {
+  g_variants[sh.name + "|" + sh.defs + "|" + sh.surface] = {sh.name, sh.defs, sh.surface};
+  std::vector<std::pair<const char*, std::string>> srcs;
+  std::vector<std::string> deps;
+  if (!shaderSources(sh, srcs, deps, log)) return false;
+  std::string label = sh.name + (sh.defs.empty() ? "" : ":" + sh.defs);
   std::vector<GLuint> stages;
   bool ok = true;
-  auto stage = [&](GLenum type, const char* def) {
-    std::string full = std::string("#version 450 core\n#define ") + def + "\n" + defs + src;
+  for (auto& [def, full] : srcs) {
+    GLenum type = !strcmp(def, "COMPUTE") ? GL_COMPUTE_SHADER : !strcmp(def, "VERTEX") ? GL_VERTEX_SHADER : !strcmp(def, "GEOMETRY") ? GL_GEOMETRY_SHADER : GL_FRAGMENT_SHADER;
     GLuint s = glCreateShader(type);
     const char* p = full.c_str();
     glShaderSource(s, 1, &p, nullptr);
@@ -169,12 +189,6 @@ bool compileShader(Shader& sh, std::string& log) {
       ok = false;
     }
     stages.push_back(s);
-  };
-  if (compute) stage(GL_COMPUTE_SHADER, "COMPUTE");
-  else {
-    stage(GL_VERTEX_SHADER, "VERTEX");
-    if (geom) stage(GL_GEOMETRY_SHADER, "GEOMETRY");
-    stage(GL_FRAGMENT_SHADER, "FRAGMENT");
   }
   GLuint prog = 0;
   if (ok) {
@@ -201,6 +215,66 @@ bool compileShader(Shader& sh, std::string& log) {
   sh.prog = prog;
   sh.locs.clear();
   return true;
+}
+
+// (platform) every program variant compiled in this session (any subsystem's), each stage's full source to
+// <dir>/<name>[.<defs>].<stage>.glsl, and <dir>/manifest.json: what tools/shadercheck compiles to SPIR-V (Vulkan rules)
+json Renderer::dumpShaderSources(const std::string& dir) {
+  json list = json::array();
+  // + every program file this session did not compile, in its default variant (a file with stages that no other
+  // shader #includes: lazily used ones such as clouds, particles, weather, decals, trails, ray-marched grids)
+  auto all = g_variants;
+  std::set<std::string> names, included;
+  for (auto& [k, v] : all) names.insert(v[0]);
+  std::vector<std::string> files = listDir(paths::root() + "/shaders");
+  for (auto& f : files) {
+    std::string t;
+    if (!f.ends_with(".glsl") || !readFile(paths::shader(f), t)) continue;
+    for (size_t p = t.find("#include \""); p != std::string::npos; p = t.find("#include \"", p + 1)) {
+      size_t a = p + 10, e = t.find('"', a);
+      if (e != std::string::npos) included.insert(t.substr(a, e - a));
+    }
+  }
+  // the variants the engine's code names ("program", "DEFINES": every Shader / vfxShader declaration has that form;
+  // dev builds have the source next to the data). CUSTOM_SURFACE ones need a material: only those compiled count
+  std::map<std::string, std::vector<std::string>> named;
+  for (auto& f : listDir(paths::root() + "/engine")) {
+    std::string t;
+    if (!(f.ends_with(".cpp") || f.ends_with(".h")) || !readFile(paths::root() + "/engine/" + f, t)) continue;
+    static const std::regex pair("\"([a-z0-9_]+)\"\\s*,\\s*\"([A-Z0-9_ ]*)\"");
+    for (std::sregex_iterator it(t.begin(), t.end(), pair), end; it != end; ++it)
+      if ((*it)[2].str().find("CUSTOM_SURFACE") == std::string::npos) named[(*it)[1].str()].push_back((*it)[2].str());
+  }
+  for (auto& f : files) {
+    std::string t, n = f.substr(0, f.size() - 5);
+    if (!f.ends_with(".glsl") || included.count(f) || !readFile(paths::shader(f), t)) continue;
+    if (t.find("#ifdef VERTEX") == std::string::npos && t.find("#ifdef COMPUTE") == std::string::npos) continue;
+    std::vector<std::string> defs = named.count(n) ? named[n] : std::vector<std::string>{""};
+    if (!named.count(n) && names.count(n)) continue;   // (compiled, and nothing else named)
+    for (auto& d : defs) all.emplace(n + "|" + d + "|", std::array<std::string, 3>{n, d, ""});
+  }
+  for (auto& [key, v] : all) {
+    Shader tmp(v[0].c_str(), v[1].c_str());
+    tmp.surface = v[2];
+    Shader* sh = &tmp;
+    std::vector<std::pair<const char*, std::string>> srcs;
+    std::vector<std::string> deps;
+    std::string log;
+    json e = {{"name", sh->name}, {"defs", sh->defs}, {"surface", sh->surface}, {"stages", json::object()}};
+    std::string base = sh->name;
+    for (auto& w : splitWords(sh->defs + (sh->surface.empty() ? "" : " " + std::to_string(hashString(sh->surface) % 100000)))) base += "." + w;
+    if (shaderSources(*sh, srcs, deps, log))
+      for (auto& [def, full] : srcs) {
+        std::string f = base + "." + def + ".glsl";
+        writeFile(dir + "/" + f, full);
+        e["stages"][def] = f;
+      }
+    else e["error"] = log;
+    for (auto& d : deps) e["files"].push_back(d.rfind(paths::root() + "/", 0) == 0 ? d.substr(paths::root().size() + 1) : d);
+    list.push_back(e);
+  }
+  saveJson(dir + "/manifest.json", list);
+  return list;
 }
 
 // ---- meshes ---------------------------------------------------------------------------------------------------------
@@ -501,14 +575,16 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   auto drawMesh = [&](u32 h, bool skirts) {
     if (!h || h >= I.meshes.size()) return;
     GpuMesh& g = I.meshes[h];
-    glVertexArrayVertexBuffer(I.vao, 0, g.vbo, 0, sizeof(VoxelVertex));
-    glVertexArrayElementBuffer(I.vao, g.ibo);
-    glDrawElements(GL_TRIANGLES, g.solid, GL_UNSIGNED_INT, nullptr);   // the surface, back faces culled
+    // voxel.glsl pulls its vertices: the mesh's buffers as SSBOs, drawn over the index range without indices
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, g.vbo);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 9, g.ibo);
+    glBindVertexArray(I.emptyVao);
+    glDrawArrays(GL_TRIANGLES, 0, g.solid);   // the surface, back faces culled
     stats.drawCalls++;
     stats.triangles += g.solid / 3;
     if (skirts && g.count > g.solid) {   // the skirts, both sides
       glDisable(GL_CULL_FACE);
-      glDrawElements(GL_TRIANGLES, g.count - g.solid, GL_UNSIGNED_INT, (void*)(uintptr_t)(g.solid * 4));
+      glDrawArrays(GL_TRIANGLES, g.solid, g.count - g.solid);
       glEnable(GL_CULL_FACE);
       stats.drawCalls++;
     }
@@ -548,6 +624,7 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
     S.set("uSelected", md.entity && md.entity == sc.selected ? 1.0f : 0.0f);
     drawMesh(md.mesh, false);
   }
+  glBindVertexArray(I.vao);
   voxelDrawGrids(I, f, stats);         // building grids (voxel_render.cpp)
   lightingMrt(f.motion, true);         // models also write their motion (TAA)
   pbrDrawModels(I, f, stats, false);   // glTF models, opaque and alpha-tested

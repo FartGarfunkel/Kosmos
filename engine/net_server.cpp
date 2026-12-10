@@ -7,7 +7,6 @@
 #include <signal.h>
 
 #include <deque>
-#include <iostream>
 
 #include "net_internal.h"
 #include "worldstore.h"
@@ -80,11 +79,18 @@ int runServer() {
     std::deque<std::string> lines;
   };
   auto con = std::make_shared<Console>();
-  std::thread([con] {
-    std::string l;
-    while (std::getline(std::cin, l)) {
+  std::thread([con] {   // (raw reads: std::cin held stdin's stdio lock, and exit()'s stream flush waited on it forever)
+    std::string buf, chunk;
+    while (os::readStdin(chunk)) {
+      buf += chunk;
+      for (size_t e; (e = buf.find('\n')) != std::string::npos; buf.erase(0, e + 1)) {
+        std::lock_guard lk(con->mu);
+        con->lines.push_back(buf.substr(0, e));
+      }
+    }
+    if (!buf.empty()) {
       std::lock_guard lk(con->mu);
-      con->lines.push_back(l);
+      con->lines.push_back(buf);
     }
   }).detach();
 

@@ -1,9 +1,9 @@
 // voxel.glsl: terrain chunks, building grids and props (one vertex format: VoxelVertex).
-// The geometry stage hands every pixel its triangle's three materials and its barycentric weights, so soil, rock and
-// sand blend smoothly while ores keep a hard edge (an ore vein never bleeds colour into the ground round it).
+// Every pixel gets its triangle's three materials and its barycentric weights (grids and props pull their triangle's
+// vertices in the vertex stage), so soil, rock and sand blend smoothly while ores keep a hard edge.
 // Lit by the sun (with its cascaded shadows) and by the clustered point/spot lights (lighting.glsl).
 // TERRAIN (+ LODFADE): planet and flat-world chunks from the arena (render_terrain.cpp): packed vertices, per-draw
-// data in an SSBO, no geometry stage (palette-slot weights instead, terrain_material.glsl); LODFADE dithers chunks
+// data in an SSBO (palette-slot weights instead, terrain_material.glsl); LODFADE dithers chunks
 // in and out while the octree splits or merges (lod_fade.glsl).
 #include "common.glsl"
 #include "lighting.glsl"
@@ -82,40 +82,12 @@ void main() {
   vo.prevClip = uPrevViewProj * (uPrevXf * vec4(w, 1.0));
 }
 #elif defined(VERTEX)
-layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec4 aNormal;
-layout(location = 2) in uvec4 aMat;   // material, ao, flags, pad
-out VS {
-  vec3 worldRel;
-  vec3 localPos;
-  vec3 normal;
-  float ao;
-  flat uint mat;
-  flat uint flags;
-} vo;
-void main() {
-  vec4 w = uModel * vec4(aPos, 1.0);
-  vo.worldRel = w.xyz;
-  vo.localPos = uLocalOrigin + aPos;
-  vo.normal = normalize(mat3(uModel) * aNormal.xyz);
-  vo.ao = float(aMat.y) / 255.0;
-  vo.mat = aMat.x;
-  vo.flags = aMat.z;
-  gl_Position = uViewProj * w;
-}
-#endif
-
-#ifdef GEOMETRY
-layout(triangles) in;
-layout(triangle_strip, max_vertices = 3) out;
-in VS {
-  vec3 worldRel;
-  vec3 localPos;
-  vec3 normal;
-  float ao;
-  flat uint mat;
-  flat uint flags;
-} gi[];
+// grids and props: vertex pulling. Drawn without indices (glDrawArrays / glMultiDrawArrays over the index range), so
+// gl_VertexID is the position in the index buffer; each vertex reads its whole triangle (VoxelVertex: 5 words) and
+// hands the pixel the three materials with barycentric weights, the skirt flag and the crease normal (what a geometry
+// stage used to do: none is left, for portability to Vulkan/Metal/WebGPU-class APIs).
+layout(std430, binding = 8) readonly buffer VoxVerts { uint vvert[]; };   // VoxelVertex: x y z, normal 2_10_10_10, mat/ao/flags/pad
+layout(std430, binding = 9) readonly buffer VoxIdx { uint vidx[]; };
 out GS {
   vec3 worldRel;
   vec3 localPos;
@@ -124,36 +96,46 @@ out GS {
   vec3 bary;
   flat uvec3 mats;
   flat uint skirt;
-} go;
+} vo;
+vec3 snorm10(uint p) {   // GL_INT_2_10_10_10_REV normalized: max(c / 511, -1)
+  ivec3 c = ivec3(int(p << 22u), int(p << 12u), int(p << 2u)) >> 22;
+  return max(vec3(c) / 511.0, vec3(-1.0));
+}
 void main() {
-  uvec3 m = uvec3(gi[0].mat, gi[1].mat, gi[2].mat);
-  uint sk = (gi[0].flags | gi[1].flags | gi[2].flags) & 1u;
+  int corner = gl_VertexID % 3, base = gl_VertexID - corner;
+  vec3 wr[3], nr[3];
+  uint mat[3], flags[3];
+  for (int k = 0; k < 3; k++) {
+    uint o = vidx[base + k] * 5u;
+    vec3 pos = vec3(uintBitsToFloat(vvert[o]), uintBitsToFloat(vvert[o + 1u]), uintBitsToFloat(vvert[o + 2u]));
+    uint m = vvert[o + 4u];
+    wr[k] = (uModel * vec4(pos, 1.0)).xyz;
+    nr[k] = normalize(mat3(uModel) * snorm10(vvert[o + 3u]));
+    mat[k] = m & 255u;
+    flags[k] = (m >> 16) & 255u;
+    if (k == corner) {
+      vo.localPos = uLocalOrigin + pos;
+      vo.ao = float((m >> 8) & 255u) / 255.0;
+    }
+  }
   // sharp (dual-contoured) triangles touching a crease vertex (an edge or corner the QEF found) are shaded flat, so the
   // edge looks as crisp as it is; on a flat face the flat normal is the face's own, so no seam shows
-  bool crease = false;
-  vec3 fn = vec3(0.0);
-  if (((gi[0].flags & gi[1].flags & gi[2].flags) & 2u) != 0u && ((gi[0].flags | gi[1].flags | gi[2].flags) & 4u) != 0u) {
-    fn = cross(gi[1].worldRel - gi[0].worldRel, gi[2].worldRel - gi[0].worldRel);
+  vec3 n = nr[corner];
+  if (((flags[0] & flags[1] & flags[2]) & 2u) != 0u && ((flags[0] | flags[1] | flags[2]) & 4u) != 0u) {
+    vec3 fn = cross(wr[1] - wr[0], wr[2] - wr[0]);
     float fl = length(fn);
     if (fl > 1e-12) {
       fn /= fl;
-      vec3 avg = gi[0].normal + gi[1].normal + gi[2].normal;
-      if (dot(fn, avg) < 0.0) fn = -fn;
-      crease = true;
+      if (dot(fn, nr[0] + nr[1] + nr[2]) < 0.0) fn = -fn;
+      n = fn;
     }
   }
-  for (int i = 0; i < 3; i++) {
-    go.worldRel = gi[i].worldRel;
-    go.localPos = gi[i].localPos;
-    go.normal = crease ? fn : gi[i].normal;
-    go.ao = gi[i].ao;
-    go.bary = vec3(i == 0, i == 1, i == 2);
-    go.mats = m;
-    go.skirt = sk;
-    gl_Position = gl_in[i].gl_Position;
-    EmitVertex();
-  }
-  EndPrimitive();
+  vo.worldRel = wr[corner];
+  vo.normal = n;
+  vo.bary = vec3(corner == 0, corner == 1, corner == 2);
+  vo.mats = uvec3(mat[0], mat[1], mat[2]);
+  vo.skirt = (flags[0] | flags[1] | flags[2]) & 1u;
+  gl_Position = uViewProj * vec4(wr[corner], 1.0);
 }
 #endif
 
