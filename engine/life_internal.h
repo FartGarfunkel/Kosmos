@@ -122,6 +122,10 @@ struct CreatureRt {
   float bank = 0;                    // radians (flyers roll into turns)
   lifeimpl::PoseState pose;
   double nextThink = 0;
+  double nextWater = 0;              // walkers check for deep water a few times a second
+  // anim parameters as last set (only changes are sent)
+  float sentPace = -1, sentGait = -1;
+  int sentFlags = -1;
 };
 CreatureRt& lifeCreatureRt(Creature& c);   // made on first use (life_fauna.cpp)
 double lifeTakePoseMs();                   // pose layer time since the last call, all threads (life_anim.cpp)

@@ -110,6 +110,7 @@ static bool inWater(Scene& sc, const Frame& f, dvec3 local, double minDepth, Wat
 }
 
 // ---- the creature -------------------------------------------------------------------------------------------------------
+Creature::~Creature() { creatures().erase(this); }
 void Creature::onRemove(Scene&) {
   creatures().erase(this);
   rt.reset();
@@ -209,7 +210,14 @@ static void steer(Scene& sc, Creature& c, CreatureRt& rt, const Frame& f, double
   if (!flyer) rt.bank = 0;
 }
 
+static double g_creatureUpdateMs = 0;   // this frame's Creature updates (life.stats)
+struct UpdateTimer {
+  double t0 = nowSeconds();
+  ~UpdateTimer() { g_creatureUpdateMs += (nowSeconds() - t0) * 1000; }
+};
+
 void Creature::update(Scene& sc, double dt) {
+  UpdateTimer timer;
   creatures().insert(this);
   if (!entity) return;
   CreatureRt& rt = lifeCreatureRt(*this);
@@ -269,7 +277,8 @@ void Creature::update(Scene& sc, double dt) {
   }
   // flyers and swimmers steer themselves; walkers in deep water swim
   if (sc.playing && sim && !dead && f.ok() && !walker(plan) && dt > 0) steer(sc, *this, rt, f, dt);
-  if (walker(plan) && f.ok() && sim) {
+  if (walker(plan) && f.ok() && sim && nowSeconds() > rt.nextWater) {
+    rt.nextWater = nowSeconds() + 0.25 + (e.id % 7) * 0.01;
     double hip = std::max(0.2, (double)rt.sp.hipHeight * s);
     medium = inWater(sc, f, pos + f.up(pos) * hip, hip * 0.2) ? CreatureMedium::Water : CreatureMedium::Ground;
   }
@@ -288,12 +297,17 @@ void Creature::update(Scene& sc, double dt) {
   float gait = std::clamp((rt.speed - ws) / std::max(0.1f, rs - ws), 0.0f, 1.0f);
   bool flying = medium == CreatureMedium::Air;
   if (flying) gait = std::clamp((rt.speed - rt.sp.walkSpeed * 4 * s) / std::max(1.0f, rs), 0.0f, 0.8f) * (glm::dot(rt.vel, vec3(f.ok() ? f.up(pos) : dvec3(0, 1, 0))) < -0.5f ? 1.0f : 0.6f);
-  animSetFloat(e.id, "pace", std::max(0.05f, pace));
-  animSetFloat(e.id, "gait", gait);
-  animSetBool(e.id, "flying", flying);
-  animSetBool(e.id, "swimming", medium == CreatureMedium::Water);
-  animSetBool(e.id, "eating", rt.eating && !dead);
-  animSetBool(e.id, "dead", dead);
+  pace = std::max(0.05f, pace);
+  if (std::abs(pace - rt.sentPace) > 0.02f && animSetFloat(e.id, "pace", pace)) rt.sentPace = pace;   // (false until the graph is bound)
+  if (std::abs(gait - rt.sentGait) > 0.02f && animSetFloat(e.id, "gait", gait)) rt.sentGait = gait;
+  int flags = (flying ? 1 : 0) | (medium == CreatureMedium::Water ? 2 : 0) | (rt.eating && !dead ? 4 : 0) | (dead ? 8 : 0);
+  if (flags != rt.sentFlags) {
+    bool ok = animSetBool(e.id, "flying", flags & 1);
+    ok &= animSetBool(e.id, "swimming", flags & 2);
+    ok &= animSetBool(e.id, "eating", flags & 4);
+    ok &= animSetBool(e.id, "dead", flags & 8);
+    if (ok) rt.sentFlags = flags;
+  }
   if (dead) state = "dead";
   else if (tamed) state = "tamed";
   else if (Brain* b = e.get<Brain>()) state = b->node.empty() ? b->status : b->node;
@@ -726,10 +740,11 @@ std::vector<u64> lifeFaunaRoster(const Climate& c, u64 seed, int count) {
     int plan;          // -1 any walker
     int temper;        // -1 any
   };
+  const int GENTLE = -2;   // anything but a predator
   std::vector<Want> slots = {{(int)BodyPlan::Quadruped, (int)Temperament::Herd}, {-1, (int)Temperament::Predator}, {-1, (int)Temperament::Skittish},
-                             {(int)BodyPlan::Flyer, -1}, {(int)BodyPlan::Swimmer, -1}, {(int)BodyPlan::Hexapod, -1}, {(int)BodyPlan::Biped, -1},
-                             {(int)BodyPlan::Serpent, -1}, {(int)BodyPlan::Quadruped, (int)Temperament::Territorial}, {(int)BodyPlan::Flyer, (int)Temperament::Predator},
-                             {(int)BodyPlan::Swimmer, (int)Temperament::Herd}, {-1, (int)Temperament::Passive}};
+                             {(int)BodyPlan::Flyer, GENTLE}, {(int)BodyPlan::Swimmer, GENTLE}, {(int)BodyPlan::Hexapod, GENTLE}, {(int)BodyPlan::Biped, GENTLE},
+                             {(int)BodyPlan::Quadruped, (int)Temperament::Territorial}, {(int)BodyPlan::Serpent, -1}, {(int)BodyPlan::Flyer, (int)Temperament::Predator},
+                             {(int)BodyPlan::Swimmer, (int)Temperament::Herd}, {-1, (int)Temperament::Passive}, {(int)BodyPlan::Hexapod, (int)Temperament::Predator}};
   std::vector<u64> out;
   u64 base = hashCombine(c.seed, seed ^ 0xFA7AULL);
   for (size_t i = 0; i < slots.size() && (int)out.size() < count; i++) {
@@ -741,7 +756,8 @@ std::vector<u64> lifeFaunaRoster(const Climate& c, u64 seed, int count) {
       u64 s = hash64(hashCombine(base, i * 1000 + k)) % 100000000ULL + 1;
       BodyPlan p = lifeCreaturePlanOf(s);
       if (w.plan >= 0 ? (int)p != w.plan : !walker(p)) continue;
-      if (w.temper >= 0 && (int)lifeCreatureSpecies(s, p).temperament != w.temper) continue;
+      Temperament t = lifeCreatureSpecies(s, p).temperament;
+      if (w.temper >= 0 ? (int)t != w.temper : w.temper == GENTLE && t == Temperament::Predator) continue;
       found = s;
     }
     if (!found) found = hash64(hashCombine(base, i)) % 100000000ULL + 1;
@@ -882,6 +898,7 @@ struct FaunaRt {
   Climate climate;
 };
 
+Fauna::~Fauna() { faunas().erase(this); }
 void Fauna::onRemove(Scene& sc) {
   faunas().erase(this);
   if (rt)
@@ -897,8 +914,11 @@ void Fauna::load(Scene&, const json& j) {
     for (auto& k : j["killed"]) killed.push_back(k.get<u64>());
 }
 
-void Fauna::update(Scene& sc, double) {
-  faunas().insert(this);
+void Fauna::update(Scene&, double) { faunas().insert(this); }
+
+// spawning and despawning: after the scene update (entities may be made and removed here), every half second
+void Fauna::step(Scene& sc) {
+  if (!entity) return;
   Entity* te = entity;
   Terrain* ter = te ? te->get<Terrain>() : nullptr;
   if (!ter) {   // under a terrain: work for it
@@ -986,7 +1006,7 @@ void Fauna::update(Scene& sc, double) {
     dvec3 groundP = (G.plane ? dvec3(q.x, 0, q.z) : glm::normalize(q) * G.R) + qu * h;
     bool water = ter->p.ocean && h < ter->p.seaLevel - 1.5;
     BiomeSample bio = lifeBiomeAt(ter->rt->gen(), c, groundP);
-    float chance = std::clamp(0.28f * density * c.life * (water ? 0.6f : 1.0f), 0.0f, 0.95f);
+    float chance = std::clamp(0.42f * density * c.life * (water ? 0.5f : 1.0f), 0.0f, 0.95f);
     float roll = (float)r.uniform();
     // the species: the roster weighted by the biome, among those that live in this medium
     float tot = 0;
@@ -1096,14 +1116,16 @@ static void lifeFrame(double) {
     if (c->herd) H[c->herd].push_back(c);
   }
   std::erase_if(H, [](auto& kv) { return kv.second.empty(); });
+  for (Fauna* f : std::vector<Fauna*>(faunas().begin(), faunas().end()))   // (spawning may remove components: a copy)
+    if (faunas().count(f)) f->step(sc);
   LifeStats& st = lifeStatsMut();
   st.creatures = n;
   st.faunaComponents = (int)faunas().size();
   st.springMs = lifeTakePoseMs();
   st.faunaMs = 0;
   for (Fauna* f : faunas()) st.faunaMs += f->spawnMs;
-  (void)sc;
-  st.creatureMs = (nowSeconds() - t0) * 1000;
+  st.creatureMs = g_creatureUpdateMs + (nowSeconds() - t0) * 1000;   // updates + herds + spawning
+  g_creatureUpdateMs = 0;
 }
 
 void lifeRegisterFauna() {

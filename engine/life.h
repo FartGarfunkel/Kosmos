@@ -91,6 +91,7 @@ struct Plant : Component {
   bool collide = true;               // trunks and cacti block players while playing
   float wind = 1;
   std::shared_ptr<PlantRt> rt;
+  ~Plant() override;
   void onEdited(Scene&, const Field&) override { rt.reset(); }
   void onRemove(Scene&) override;
   void update(Scene&, double dt) override;
@@ -149,6 +150,7 @@ struct Creature : Component {
   u64 spawnKey = 0;                  // the Fauna cell slot it came from (0: placed by hand)
   std::string state;                 // read-only: what it is doing
   std::shared_ptr<CreatureRt> rt;
+  ~Creature() override;
   void update(Scene&, double dt) override;
   void onRemove(Scene&) override;
 };
@@ -161,9 +163,9 @@ struct Fauna : Component {           // on a terrain (or under one): creatures r
   u64 seed = 0;                      // mixed with the terrain's seed (0 = the terrain's alone)
   int species = 8;                   // roster size: how many species live on this world
   float density = 1;                 // groups per spawn cell, scaled by the biome (0..4)
-  float cellSize = 64;               // metres: one spawn cell (a group or a herd at most)
-  float spawnRadius = 90;            // metres round players where creatures exist
-  float despawnRadius = 130;         // metres: removed beyond (with hysteresis)
+  float cellSize = 48;               // metres: one spawn cell (a group or a herd at most)
+  float spawnRadius = 100;           // metres round players where creatures exist
+  float despawnRadius = 140;         // metres: removed beyond (with hysteresis)
   int maxCreatures = 80;             // per world, nearest cells first
   bool flyers = true, swimmers = true;
   bool dayNight = true;              // nocturnal species come out at night, the others by day
@@ -173,7 +175,9 @@ struct Fauna : Component {           // on a terrain (or under one): creatures r
   double spawnMs = 0;
   std::vector<u64> killed;           // saved: cells' creatures that died (they don't come back)
   std::shared_ptr<FaunaRt> rt;
-  void update(Scene&, double dt) override;
+  ~Fauna() override;
+  void update(Scene&, double dt) override;   // registers it
+  void step(Scene& sc);                      // spawning and despawning, after the scene update (entities change)
   void onRemove(Scene&) override;
   void save(json& j) const override;
   void load(Scene&, const json& j) override;

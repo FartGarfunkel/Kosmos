@@ -68,7 +68,7 @@ Climate lifeClimate(const PlanetParams& p) {
   // wetness: a sea, and how green the living colour is
   float m = p.ocean ? 0.55f : 0.22f;
   float green = p.grassColor.g - std::max(p.grassColor.r, p.grassColor.b);
-  m += std::clamp(green * 2.0f, -0.25f, 0.2f);
+  m += std::clamp(green * 1.2f, -0.25f, 0.12f);
   if (t > 0.8f) m -= 0.12f;
   c.moisture = std::clamp(m, 0.05f, 0.95f);
   // alien: a saturated living colour outside the yellow-brown-green band
@@ -152,6 +152,11 @@ static std::string madeUpName(u64 seed, int syllables) {
 }
 
 // ---- species --------------------------------------------------------------------------------------------------------
+// where each form grows best on its own (temperature centre, half-width, moisture centre, half-width)
+static const vec4 kFormNiche[] = {
+    {0.5f, 0.26f, 0.62f, 0.3f},  {0.3f, 0.22f, 0.5f, 0.35f},  {0.8f, 0.18f, 0.68f, 0.3f}, {0.5f, 0.36f, 0.45f, 0.36f},
+    {0.82f, 0.2f, 0.12f, 0.18f}, {0.72f, 0.24f, 0.25f, 0.24f}, {0.5f, 0.45f, 0.5f, 0.45f}, {0.5f, 0.35f, 0.5f, 0.42f},
+    {0.55f, 0.26f, 0.6f, 0.3f},  {0.6f, 0.25f, 0.8f, 0.25f},   {0.45f, 0.3f, 0.75f, 0.3f}, {0.5f, 0.5f, 0.2f, 0.4f}};
 static const char* kForms[] = {"tree", "conifer", "palm", "bush", "cactus", "succulent", "alien", "grass", "flower", "fern", "mushroom", "crystal"};
 const char* floraFormName(FloraForm f) { return (int)f < (int)FloraForm::Count ? kForms[(int)f] : "?"; }
 
@@ -188,9 +193,11 @@ FloraSpecies lifeFloraSpecies(const std::string& id, const Climate& c) {
   float ah = (float)r.uniform();
   s.accent = hsv2rgb(ah, (float)r.range(0.55, 0.9), (float)r.range(0.75, 1.0));
   // niche, size and scattering by form (centres moved a little per species)
+  // a world's species have adapted to it: their niches sit between their form's and the world's mean climate, spread
+  // by the seed, so the forms a palette picks grow somewhere on that world and split its biomes between them
   auto niche = [&](float t, float tw, float m, float mw) {
-    s.temp = vec2(std::clamp(t + (float)r.range(-0.08, 0.08), 0.0f, 1.0f), tw);
-    s.moist = vec2(std::clamp(m + (float)r.range(-0.08, 0.08), 0.0f, 1.0f), mw);
+    s.temp = vec2(std::clamp(glm::mix(t, c.temperature, 0.55f) + (float)r.range(-0.12, 0.12), 0.0f, 1.0f), tw);
+    s.moist = vec2(std::clamp(glm::mix(m, c.moisture, 0.55f) + (float)r.range(-0.14, 0.14), 0.0f, 1.0f), mw);
   };
   auto scatter = [&](float dens, float maxD, float lod, float clump, float thr) {
     s.density = dens * (float)r.range(0.7, 1.3), s.maxDistance = maxD, s.lodDistance = lod, s.clump = clump * (float)r.range(0.7, 1.4);
@@ -222,7 +229,7 @@ FloraSpecies lifeFloraSpecies(const std::string& id, const Climate& c) {
       niche(0.82f, 0.2f, 0.12f, 0.18f), s.height = (float)r.range(1.2, 6);
       scatter(0.006f, 350, 60, 120, -0.1f);
       s.collider = ScatterCollider::Trunk, s.colliderHeight = s.height * 0.8f, s.wind = 0, s.sink = 0.1f;
-      s.leaf = glm::mix(s.leaf, vec3(0.22f, 0.42f, 0.28f), 0.6f);
+      s.leaf = saturate(glm::mix(s.leaf, vec3(0.2f, 0.5f, 0.26f), 0.78f), 1.2f) * 1.1f;   // cactus green whatever the land
       break;
     case FloraForm::Succulent:
       niche(0.72f, 0.24f, 0.25f, 0.24f), s.height = (float)r.range(0.35, 1.2);
@@ -1216,18 +1223,26 @@ std::vector<std::string> lifeFloraPalette(const Climate& c, int richness) {
   mid.temperature = c.temperature, mid.moisture = c.moisture;
   for (int i = 0; i < (int)FloraForm::Count; i++) {
     FloraForm f = (FloraForm)i;
-    FloraSpecies probe = lifeFloraSpecies(lifeFloraId(f, 1), c);
-    float fit = lifeNicheFit(mid, vec2(probe.temp.x, probe.temp.y * 1.8f), vec2(probe.moist.x, probe.moist.y * 1.8f));
+    vec4 n = kFormNiche[i];
+    float fit = lifeNicheFit(mid, vec2(n.x, n.y * 1.6f), vec2(n.z, n.w * 1.6f));
     if (f == FloraForm::Alien) fit = 0.15f + c.alien * 1.2f;
     if (f == FloraForm::Crystal) fit = 0.08f + (1 - c.life) * 1.5f;
     if (f == FloraForm::Mushroom) fit *= 0.6f + c.alien;
-    if (c.life < 0.5f && f != FloraForm::Crystal && f != FloraForm::Alien && f != FloraForm::Succulent) fit *= c.life;
+    if (c.life < 0.5f && f != FloraForm::Crystal && f != FloraForm::Alien && f != FloraForm::Succulent && f != FloraForm::Mushroom) fit *= c.life * c.life;   // airless: hardy forms
     ws.push_back({f, fit});
   }
   Rng r(hashCombine(c.seed, 0xF10Aull));
   std::vector<std::string> out;
   std::vector<int> count((int)FloraForm::Count, 0);
-  auto pick = [&](std::initializer_list<FloraForm> among) -> FloraForm {
+  auto pick = [&](std::initializer_list<FloraForm> among, bool firstOfGroup) -> FloraForm {
+    if (firstOfGroup) {   // the best-fitting form of a size class comes first, then weighted draws
+      FloraForm best = *among.begin();
+      float bw = -1;
+      for (auto& w : ws)
+        for (FloraForm f : among)
+          if (w.f == f && w.w > bw) bw = w.w, best = f;
+      return best;
+    }
     float tot = 0;
     for (auto& w : ws)
       for (FloraForm f : among)
@@ -1249,10 +1264,10 @@ std::vector<std::string> lifeFloraPalette(const Climate& c, int richness) {
   using F = FloraForm;
   // big plants, mid plants, small plants (the NMS recursion: trees, then bushes, then grass and flowers)
   int big = std::max(1, n * 3 / 10), midN = std::max(1, n * 3 / 10), small = n - big - midN;
-  for (int i = 0; i < big; i++) add(pick({F::Tree, F::Conifer, F::Palm, F::Alien, F::Cactus, F::Mushroom}));
-  for (int i = 0; i < midN; i++) add(pick({F::Bush, F::Succulent, F::Fern, F::Alien, F::Crystal, F::Cactus}));
+  for (int i = 0; i < big; i++) add(pick({F::Tree, F::Conifer, F::Palm, F::Alien, F::Cactus, F::Mushroom, F::Crystal}, i == 0));
+  for (int i = 0; i < midN; i++) add(pick({F::Bush, F::Succulent, F::Fern, F::Alien, F::Crystal, F::Cactus}, i == 0));
   if (c.life > 0.5f) add(F::Grass), small--;
-  for (int i = 0; i < small; i++) add(pick({F::Grass, F::Flower, F::Fern, F::Mushroom, F::Succulent, F::Crystal}));
+  for (int i = 0; i < small; i++) add(pick({F::Grass, F::Flower, F::Fern, F::Mushroom, F::Succulent, F::Crystal}, false));
   return out;
 }
 
@@ -1313,6 +1328,7 @@ static u32 terrainAbove(const Scene& sc, const Entity* e) {
     if (p->get<Terrain>()) return p->id;
   return 0;
 }
+Plant::~Plant() { plants().erase(this); }
 void Plant::onRemove(Scene&) {
   plants().erase(this);
   rt.reset();

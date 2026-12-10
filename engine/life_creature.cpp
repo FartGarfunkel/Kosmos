@@ -816,7 +816,7 @@ CreatureBuild rollCreature(u64 seed, BodyPlan plan) {
   CreatureSpecies& s = B.sp;
   // behaviour from size, plan and the seed
   float m = std::max(0.05f, s.mass);
-  s.herbivore = !r.chance(plan == BodyPlan::Serpent ? 0.7 : plan == BodyPlan::Hexapod ? 0.35 : 0.25);
+  s.herbivore = !r.chance(plan == BodyPlan::Serpent ? 0.45 : plan == BodyPlan::Hexapod ? 0.25 : plan == BodyPlan::Flyer || plan == BodyPlan::Swimmer ? 0.15 : 0.18);
   s.nocturnal = r.chance(0.22);
   if (!s.herbivore) s.temperament = Temperament::Predator;
   else if (plan == BodyPlan::Quadruped && m > 15 && r.chance(0.55)) s.temperament = Temperament::Herd;
