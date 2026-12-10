@@ -291,6 +291,15 @@ declare ai: {
 declare water: {
 	at: (pos: vec3) -> { inWater: boolean, depth: number, surface: number, up: vec3, flow: vec3, density: number, volume: Entity? },
 }
+-- timelines (engine/timeline.h): a Director entity's cutscene; events.on("timeline", function(director, name, data, time))
+declare timeline: {
+	play: (director: Entity | number, from: number?) -> boolean,
+	stop: (director: Entity | number) -> boolean,
+	skip: (director: Entity | number) -> boolean,
+	seek: (director: Entity | number, t: number) -> boolean,
+	time: (director: Entity | number) -> number,
+	playing: (director: Entity | number) -> boolean,
+}
 declare interact: {
 	target: (player: number?) -> Entity?,
 	use: (user: Entity, target: Entity) -> (boolean, string?),

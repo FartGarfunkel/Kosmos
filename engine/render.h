@@ -100,6 +100,7 @@ struct ModelDraw {   // one MeshRenderer: draws of the same model are instanced 
   u64 entity = 0;
   const mat4* nodes = nullptr;    // animated pose: model-space matrix per node (null: rest pose)
   const mat4* joints = nullptr;   // animated pose: joint matrices, Model::jointCount (null: rest pose)
+  int morphBase = -1;             // (polishA) blend shapes: its weights in FrameScene::morphWeights (-1: none)
 };
 enum class LightType : u8 { Directional, Point, Spot };
 struct LightDraw {
@@ -119,6 +120,7 @@ struct FrameScene {
   std::vector<GridDraw> grids;
   std::vector<ModelDraw> models;
   std::vector<LightDraw> lights;
+  std::vector<float> morphWeights;  // (polishA) blend-shape weights of the models that have some (ModelDraw::morphBase)
   double time = 0;
   u64 selected = 0;              // entity to outline in the editor
 };
