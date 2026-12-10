@@ -118,6 +118,8 @@ struct AnimEvent {
   float late = 0;              // how far (s of clip time) playback had passed the marker when it fired (< one frame)
 };
 // Every event of every entity (main thread). Lives as long as the module that registered it.
+// Luau scripts get them as the script event "anim": events.on("anim", function(entity, name, data, clip, state, clipTime)),
+// and drive graphs with run("anim.set <id> <param> <value>"), run("anim.trigger <id> <param>"), run("anim.ragdoll <id> on").
 void animOnEvent(std::function<void(const AnimEvent&)> fn);
 
 // ---- API for game code and scripts (entity ids; false / empty when the entity has no Animator with a graph) --------

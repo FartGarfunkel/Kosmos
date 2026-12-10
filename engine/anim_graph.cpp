@@ -2,6 +2,7 @@
 // events, root motion, motion-driven parameters, the parameter API and the once-per-frame animation pass.
 // See anim.h.
 #include "anim_internal.h"
+#include "script.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1137,6 +1138,9 @@ void animDispatchEvents(AnimInstance& in, Entity& e) {
   for (auto& ev : in.events)
     for (auto& w : ls)
       if (auto f = w.lock()) (*f)(ev);
+  // Luau scripts: events.on("anim", function(entity, name, data, clip, state, clipTime) ... end)
+  if (!engine().server || sc.playing)
+    for (auto& ev : in.events) script::emit("anim", json::array({ev.entity, ev.name, ev.data, ev.clip, ev.state, ev.time}));
 }
 
 // ---- the per-frame pass ---------------------------------------------------------------------------------------------

@@ -12,6 +12,8 @@ namespace kosmos {
 
 static json fail(const std::string& m) { return json{{"error", m}}; }
 static bool g_panelFront = false;   // anim.panel: bring the Animation panel forward on its next draw
+static std::string g_panelState;    // anim.panel <state>: select it (timeline, transitions)
+static int g_scrollTimeline = 0;    // frames until the panel scrolls to the timeline
 static Entity* entityArg(const std::string& s) {
   Scene& sc = engine().scene;
   if (s == "selected") return sc.get(editorSelection());
@@ -260,8 +262,9 @@ static void registerAnimCommands() {
     if (a.size() > 1) g_animParallel = a[1] != "off";
     return json(g_animParallel);
   });
-  registerCommand("anim.panel", "anim.panel: bring the Animation panel to the front (select an entity with a model first)", [](auto&) {
+  registerCommand("anim.panel", "anim.panel [state]: bring the Animation panel to the front (select an entity with a model first), optionally selecting a state", [](auto& a) {
     g_panelFront = true;
+    g_panelState = a.size() > 1 ? a[1] : "";
     return json{{"_deferFrames", 2}};
   });
   registerCommand("anim.stats", "animation cost: animated characters, graphs, IK, ragdolls, ms per frame, CPU microseconds per character", [](auto&) {
@@ -302,7 +305,7 @@ static struct {
   int layer = 0, state = -1, trans = -1, link = -2;   // link: making a transition from this state (-1 = any state)
   bool dirty = false, preview = false;
   float scrub = 0;
-  int clip = 0;
+  int clip = -1;                                      // timeline clip of a blend state (-1: the one weighing most now)
   ImVec2 scroll{20, 20};
   std::string newPath;
 } P;
@@ -577,10 +580,10 @@ static void stateUi(AnimGraphDef& g, int li, const Model* m) {
     int rm = -1;
     if (ImGui::BeginTable("##pts", s.motion == AnimMotion::Blend2D ? 6 : 5, ImGuiTableFlags_SizingStretchProp)) {
       ImGui::TableSetupColumn("clip", 0, 1.5f);
-      ImGui::TableSetupColumn("x");
-      if (s.motion == AnimMotion::Blend2D) ImGui::TableSetupColumn("y");
-      ImGui::TableSetupColumn("speed");
-      ImGui::TableSetupColumn("phase");
+      ImGui::TableSetupColumn("x", 0, 0.8f);
+      if (s.motion == AnimMotion::Blend2D) ImGui::TableSetupColumn("y", 0, 0.8f);
+      ImGui::TableSetupColumn("speed", 0, 0.8f);
+      ImGui::TableSetupColumn("phase", 0, 0.8f);
       ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 22);
       ImGui::TableHeadersRow();
       for (size_t i = 0; i < s.points.size(); i++) {
@@ -700,23 +703,32 @@ static void timelineUi(AnimGraphDef& g, AnimInstance& in, const Model& m, int li
   else
     for (auto& p : s.points) clips.push_back(p.clip);
   if (clips.empty()) return;
-  P.clip = std::clamp(P.clip, 0, (int)clips.size() - 1);
+  int cl = P.clip;
+  if (cl < 0 && in.bound && li < (int)in.bg.layers.size() && P.state < (int)in.bg.layers[li].states.size()) {   // the dominant clip
+    std::vector<float> w;
+    animComputeWeights(in, in.bg.layers[li].states[P.state], w);
+    cl = 0;
+    for (size_t i = 1; i < w.size() && i < clips.size(); i++)
+      if (w[i] > w[cl]) cl = (int)i;
+  }
+  cl = std::clamp(cl, 0, (int)clips.size() - 1);
   if (clips.size() > 1) {
     ImGui::SetNextItemWidth(160);
-    if (ImGui::BeginCombo("Clip##tl", clips[P.clip].c_str())) {
+    if (ImGui::BeginCombo("Clip##tl", P.clip < 0 ? ("(now) " + clips[cl]).c_str() : clips[cl].c_str())) {
+      if (ImGui::Selectable("(the one playing most)", P.clip < 0)) P.clip = -1;
       for (size_t i = 0; i < clips.size(); i++)
-        if (ImGui::Selectable(clips[i].c_str(), (int)i == P.clip)) P.clip = (int)i;
+        if (ImGui::Selectable(clips[i].c_str(), P.clip == (int)i)) P.clip = (int)i;
       ImGui::EndCombo();
     }
     ImGui::SameLine();
   }
-  int ci = m.clipIndex(clips[P.clip]);
+  int ci = m.clipIndex(clips[cl]);
   if (ci < 0) {
-    ImGui::TextDisabled("clip '%s' is not in the model", clips[P.clip].c_str());
+    ImGui::TextDisabled("clip '%s' is not in the model", clips[cl].c_str());
     return;
   }
   float dur = std::max(m.clips[ci].duration, 1e-3f);
-  float phase = s.motion == AnimMotion::Clip ? 0.0f : s.points[P.clip].phase;
+  float phase = s.motion == AnimMotion::Clip ? 0.0f : s.points[cl].phase;
   if (ImGui::Checkbox("Preview (hold this state at the scrub time)", &P.preview)) {
     in.preview = P.preview;
     in.previewLayer = li;
@@ -733,7 +745,7 @@ static void timelineUi(AnimGraphDef& g, AnimInstance& in, const Model& m, int li
     bool major = std::abs(std::round(t) - t) < 1e-3f;
     dl->AddLine(ImVec2(x, c0.y + h - (major ? 14 : 7)), ImVec2(x, c0.y + h), IM_COL32(150, 155, 165, major ? 200 : 110));
   }
-  dl->AddText(ImVec2(c0.x + 4, c0.y + 2), IM_COL32(170, 175, 185, 255), strf("%s  %.2f s", clips[P.clip].c_str(), dur).c_str());
+  dl->AddText(ImVec2(c0.x + 4, c0.y + 2), IM_COL32(170, 175, 185, 255), strf("%s  %.2f s", clips[cl].c_str(), dur).c_str());
   const LayerRt* lr = li < (int)in.layers.size() ? &in.layers[li] : nullptr;
   if (lr && lr->cur.state == P.state && !P.preview) {   // live playhead
     float u = s.loop ? (lr->cur.u + phase) - std::floor(lr->cur.u + phase) : std::clamp(lr->cur.u + phase, 0.0f, 1.0f);
@@ -750,7 +762,7 @@ static void timelineUi(AnimGraphDef& g, AnimInstance& in, const Model& m, int li
   int hovered = -1;
   for (size_t i = 0; i < g.events.size(); i++) {
     auto& ev = g.events[i];
-    if (ev.clip != clips[P.clip]) continue;
+    if (ev.clip != clips[cl]) continue;
     float x = c0.x + ev.time / dur * w;
     bool hov = std::abs(mouse.x - x) < 6 && mouse.y >= c0.y && mouse.y <= c0.y + h;
     if (hov) hovered = (int)i;
@@ -773,13 +785,13 @@ static void timelineUi(AnimGraphDef& g, AnimInstance& in, const Model& m, int li
   ImGui::Text("scrub %.3f s", P.scrub);
   ImGui::SameLine();
   if (ImGui::SmallButton("+ event at scrub")) {
-    g.events.push_back({clips[P.clip], P.scrub, "event", ""});
+    g.events.push_back({clips[cl], P.scrub, "event", ""});
     edited(g);
   }
   int rm = -1;
   for (size_t i = 0; i < g.events.size(); i++) {
     auto& ev = g.events[i];
-    if (ev.clip != clips[P.clip]) continue;
+    if (ev.clip != clips[cl]) continue;
     ImGui::PushID((int)i);
     ImGui::SetNextItemWidth(120);
     if (ImGui::InputText("##n", &ev.name, ImGuiInputTextFlags_EnterReturnsTrue)) edited(g);
@@ -881,6 +893,12 @@ static void panelAnimation() {
     }
     ImGui::EndTabBar();
   }
+  if (!g_panelState.empty()) {   // (anim.panel <state>)
+    for (size_t l = 0; l < g.layers.size(); l++)
+      if (int s = g.findState((int)l, g_panelState); s >= 0) P.layer = (int)l, P.state = s, P.trans = -1;
+    g_panelState.clear();
+    g_scrollTimeline = 2;
+  }
   AnimLayerDef& L = g.layers[P.layer];
   if (ImGui::TreeNode("Layer settings")) {
     if (ImGui::InputText("Name##layer", &L.name, ImGuiInputTextFlags_EnterReturnsTrue)) edited(g);
@@ -912,7 +930,9 @@ static void panelAnimation() {
   if (P.layer >= (int)g.layers.size()) return;
   if (P.state >= 0) {
     if (ImGui::CollapsingHeader("State", ImGuiTreeNodeFlags_DefaultOpen)) stateUi(g, P.layer, m);
-    if (m && ImGui::CollapsingHeader("Timeline and events", ImGuiTreeNodeFlags_DefaultOpen)) timelineUi(g, in, *m, P.layer);
+    bool tl = m && ImGui::CollapsingHeader("Timeline and events", ImGuiTreeNodeFlags_DefaultOpen);
+    if (g_scrollTimeline > 0 && --g_scrollTimeline == 0) ImGui::SetScrollHereY(0.0f);
+    if (tl) timelineUi(g, in, *m, P.layer);
     // its transitions
     auto& Ls = g.layers[P.layer];
     if (P.state < (int)Ls.states.size() && ImGui::CollapsingHeader("Transitions from this state")) {
