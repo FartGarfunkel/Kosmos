@@ -85,6 +85,12 @@ class Entity {
   dquat rot{1, 0, 0, 0};
   vec3 scale{1};
   bool enabled = true;
+  // (parity1) tags/groups ("enemy", "door", "pickup"): saved with scenes and prefabs, edited in the Inspector, found with
+  // Scene::findTagged, the Hierarchy filter "#enemy", Luau scene.tagged / e.tags / e:hasTag
+  std::vector<std::string> tags;
+  bool hasTag(std::string_view t) const { return std::find(tags.begin(), tags.end(), t) != tags.end(); }
+  bool addTag(const std::string& t);      // false if it had it (or t is empty)
+  bool removeTag(std::string_view t);     // false if it did not have it
   std::vector<std::unique_ptr<Component>> comps;
   Component* get(const std::string& type) const;
   template <class T> T* get() const {
@@ -184,17 +190,23 @@ struct Grid : Component {   // methods in voxel_runtime.cpp
   void load(Scene&, const json& j) override;
   void draw(const Scene&, const WorldXf&, FrameScene&) const override;
 };
-enum class PropShape : u8 { Box, Sphere, Capsule };
+// Mesh: the entity's MeshRenderer model as a triangle mesh (static/kinematic; a dynamic body uses Convex instead).
+// Convex: convex hull(s) of that model, split into up to `hulls` pieces (physics_shapes.cpp). Both follow the
+// entity's scale; `size` is unused for them.
+enum class PropShape : u8 { Box, Sphere, Capsule, Cylinder, Mesh, Convex };
 struct RigidBody : Component {
   static constexpr const char* TYPE = "RigidBody";
   const char* typeName() const override { return TYPE; }
   PropShape shape = PropShape::Box;
-  vec3 size{0.5f};             // box half extents / radius in x / capsule (radius, half height)
+  vec3 size{0.5f};             // box half extents / radius in x / capsule and cylinder (radius, half height)
+  int hulls = 1;               // Convex: most convex pieces the model is split into (1 = one hull round everything)
+  bool continuous = false;     // continuous collision (fast small things do not pass through thin walls)
   Motion motion = Motion::Dynamic;
   float density = 600, friction = 0.6f, restitution = 0.2f;
   vec3 color{0.8f, 0.5f, 0.2f};
   PhysLayer layer = PhysLayer::Auto;   // collision layer (physics.h)
   bool isSensor = false;               // trigger volume: overlap events, no collision (hidden while playing)
+  std::string triggerTags;             // (parity1) sensor: only entities with one of these tags (space-separated) trigger it
   BodyId body = NO_BODY;
   void onRemove(Scene&) override;
   void onEdited(Scene& s, const Field&) override { onRemove(s); }   // playing: re-made with the new settings
@@ -323,6 +335,7 @@ class Scene {
   Entity* get(u32 id) const;
   Entity* findGuid(u64 guid) const;
   Entity* find(const std::string& name) const;
+  std::vector<u32> findTagged(std::string_view tag) const;   // (parity1) every entity with the tag, by id
   std::vector<u32> roots() const;
   void setParent(u32 id, u32 parent, bool keepWorld = true);
   WorldXf world(u32 id) const;

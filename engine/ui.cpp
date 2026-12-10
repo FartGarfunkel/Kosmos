@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <filesystem>
 
+#include "cursor.h"   // (parity1)
 #include "options.h"
 #include "ui_internal.h"
 
@@ -121,6 +122,7 @@ class SystemIf : public Rml::SystemInterface {
     else KLOG("ui: %s", m.c_str());
     return true;
   }
+  void SetMouseCursor(const Rml::String& name) override { cursor::fromUi(name); }   // (parity1) RCSS `cursor:` (cursor.h)
   void SetClipboardText(const Rml::String& text) override { SDL_SetClipboardText(text.c_str()); }
   void GetClipboardText(Rml::String& text) override {
     char* c = SDL_GetClipboardText();

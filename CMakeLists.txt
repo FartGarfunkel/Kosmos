@@ -95,6 +95,7 @@ if(MINGW)
     "-Wl,--exclude-libs,libgcc.a:libgcc_eh.a:libstdc++.a:libsupc++.a")   # (each module has its own C++ runtime)
 endif()
 target_link_libraries(kosmos_engine PRIVATE behaviortree_cpp)   # gameplay kits: AI brains (engine/kit_ai.cpp)
+target_include_directories(kosmos_engine SYSTEM PRIVATE third_party/httplib)   # cpp-httplib (MIT): engine/http.cpp (parity1)
 
 # ---- game projects: projects/<name>/game/*.cpp -> libgame_<name>.so, hot-swapped by the editor while it runs -------
 file(GLOB KOSMOS_PROJECT_DIRS LIST_DIRECTORIES true CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/projects/*")

@@ -523,6 +523,7 @@ BodyId Physics::add(const BodyDesc& d) {
   if (d.sensor) s.mCollideKinematicVsNonDynamic = true;   // triggers also notice kinematic bodies (moving platforms, doors)
   s.mGravityFactor = d.gravityScale;
   s.mMaxLinearVelocity = std::max(1.0f, d.maxSpeed);
+  if (d.continuous) s.mMotionQuality = EMotionQuality::LinearCast;
   if (mt == EMotionType::Dynamic) {
     MassProperties mp = d.shape->s->GetMassProperties();
     if (mp.mMass > 0) {
