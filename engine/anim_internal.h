@@ -183,6 +183,7 @@ dvec3 animUpAt(const Scene& sc, const Entity& e, const WorldXf& xf);    // gravi
 // two-bone IK on the chain grandparent(c) -> parent(c) -> c, toward `target` (model space); updates p and g
 bool twoBoneIK(const AnimSkeleton& sk, Pose& p, std::vector<mat4>& g, int c, vec3 target, float w, const vec3* pole, const quat* endRot);
 void animApplyIK(AnimInstance& in, Animator& an, const Model& m, Entity& e, const WorldXf& xf, double dt);
+bool animHasPoseLayer(const Entity& e);   // a procedural pose layer (anim.h) wants this entity
 bool animGroundRay(const Scene& sc, u32 frame, dvec3 originW, dvec3 dirW, double maxDist, dvec3& hitW, dvec3& normalW, bool usePhysics = true,
                    bool* fromPhysics = nullptr);
 extern bool g_animParallel;   // anim.parallel
