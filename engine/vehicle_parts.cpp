@@ -570,6 +570,10 @@ Plan planFor(Scene& sc, Entity& vehicle, VehiclePart& p, u32 user) {
 // one of an item used up: from the hand if it is held there, else from the backpack
 void useUp(Scene& sc, u32 user, const std::string& want) {
   Entity* u = sc.get(user);
+  if (NetObject* no = u ? u->get<NetObject>() : nullptr; no && no->owner != net::localPeer() && net::role() == NetRole::Host) {
+    net::rpc(no->owner, "vehicle.useup", json{{"user", user}, {"want", want}});   // (a client's player: its machine owns its hands)
+    return;
+  }
   Equipment* eq = u ? u->get<Equipment>() : nullptr;
   if (eq) {
     auto it = eq->worn.find("mainhand");
@@ -1021,6 +1025,7 @@ void registerVehicleParts() {
   };
   registerComponentType(t);
   kit::on("interact", onInteract);
+  net::rpcRegister("vehicle.useup", [](const NetCall& c) { useUp(engine().scene, c.args.value("user", 0u), c.args.value("want", std::string())); });
   engine().addHud(hud);
   registerCommand("vehicle.parts", "vehicle.parts [entity]: every slot: part, condition, fluids, engine temperature", [](auto& a) {
     Scene& sc = engine().scene;
