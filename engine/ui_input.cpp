@@ -11,6 +11,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include "text.h"   // (parity1)
 #include "ui_internal.h"
 
 namespace kosmos::uii {
@@ -399,6 +400,7 @@ void inputHook() {
         ks->ctx->ProcessKeyUp(ki, mods);
       }
     }
+    for (auto& ed : in.imeEdits) kosmos::text::imeEdit(ed.text, ed.start, ed.length);   // (parity1) IME compositions, before the typed text
     if (!in.text.empty()) ks->ctx->ProcessTextInput(in.text);
     keyUsed[kp] = true;
   }

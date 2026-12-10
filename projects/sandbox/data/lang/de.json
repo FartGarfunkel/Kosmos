@@ -57,5 +57,14 @@
   },
   "set": {
     "name": "Spielername"
+  },
+  "lang_demo": {
+    "title": "Sprachtest",
+    "start": "Spiel starten",
+    "options": "Optionen",
+    "quit": "Beenden",
+    "items": "{count, plural, =0 {keine Gegenstände} one {# Gegenstand} other {# Gegenstände}}",
+    "mixed": "Version {v} von Kosmos ist bereit",
+    "name": "Dein Name"
   }
 }

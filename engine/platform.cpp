@@ -279,6 +279,7 @@ void Input::beginFrame() {
   mouseDelta = vec2(0);
   wheel = 0;
   text.clear();
+  imeEdits.clear();   // (parity1)
   frame++;
   double now = nowSeconds();
   dt = lastBegin_ > 0 ? std::min(0.25, now - lastBegin_) : 0.016;
@@ -354,6 +355,9 @@ void Input::handle(const SDL_Event& e) {
     case SDL_KEYUP:
       if (e.key.keysym.scancode < 512) key[e.key.keysym.scancode] = e.type == SDL_KEYDOWN;
       if (e.type == SDL_KEYDOWN) lastWasPad = false;
+      break;
+    case SDL_TEXTEDITING:   // (parity1) an IME composition (ui_text.cpp shows it in the focused RmlUi field)
+      imeEdits.push_back({e.edit.text, e.edit.start, e.edit.length});
       break;
     case SDL_MOUSEBUTTONDOWN:
     case SDL_MOUSEBUTTONUP:

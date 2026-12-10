@@ -5,7 +5,7 @@
   Down -> ui/pause.rml#quit | capturing True
   Up -> ui/pause.rml#settings | capturing True
 3 settings (Return), language, text entry, back
-  Return -> ui/settings.rml#lang_de | capturing True
+  Return -> ui/settings.rml#lang_ar | capturing True
   Down -> ui/settings.rml#name | capturing True
   profile.name = Traveller of the Coast
   Right -> ui/settings.rml#lang_en | capturing True
@@ -25,7 +25,7 @@
   terminal.clicks = 2
 7 virtual gamepad: navigation and split-screen
   pad Down -> ui/pause.rml#settings | capturing True
-  pad A -> ui/settings.rml#lang_de | capturing True
+  pad A -> ui/settings.rml#lang_ar | capturing True
   pad B -> ui/pause.rml#settings | capturing True
   pad B -> ui/pause.rml#settings | capturing False
   player 1 -> ui/pause.rml#settings | capturing False

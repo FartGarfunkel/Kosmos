@@ -1,6 +1,12 @@
 // http.cpp (parity1): the HTTP client (see http.h) on cpp-httplib (MIT, (c) 2017 yhirose; third_party/httplib).
 #include "http.h"
 
+// HTTPS through Mbed TLS (third_party/mbedtls, Apache-2.0): server certificates are checked against the system's CA
+// store (Linux CA bundle files, the Windows certificate store) or http::setCaFile's bundle.
+#define CPPHTTPLIB_MBEDTLS_SUPPORT
+#ifdef _WIN32
+#define CPPHTTPLIB_MBEDTLS_SINGLE_THREADED   // no Mbed TLS threading layer on Windows: TLS requests take turns (g_tlsTurn)
+#endif
 #include <httplib.h>
 
 #include <atomic>
@@ -81,7 +87,16 @@ std::string Response::header(const std::string& name) const {
     if (lowerEq(k, name)) return v;
   return "";
 }
-bool httpsAvailable() { return false; }
+bool httpsAvailable() { return true; }
+static std::mutex g_caMutex;
+static std::string g_caFile;
+void setCaFile(const std::string& pemFile) {
+  std::lock_guard lk(g_caMutex);
+  g_caFile = pemFile;
+}
+#ifdef _WIN32
+static std::mutex g_tlsTurn;
+#endif
 
 Response fetch(const Request& r) {
   Response out;
@@ -90,13 +105,26 @@ Response fetch(const Request& r) {
   std::string scheme = sep == std::string::npos ? "http" : r.url.substr(0, sep);
   std::string rest = sep == std::string::npos ? r.url : r.url.substr(sep + 3);
   for (auto& c : scheme) c = (char)tolower(c);
-  if (scheme == "https") return out.error = "https is not available in this build (no TLS library); use http", out;
-  if (scheme != "http") return out.error = "not an http URL: " + r.url, out;
+  if (scheme != "http" && scheme != "https") return out.error = "not an http(s) URL: " + r.url, out;
+  const bool tls = scheme == "https";
   size_t slash = rest.find('/');
   std::string host = rest.substr(0, slash), path = slash == std::string::npos ? "/" : rest.substr(slash);
   if (host.empty()) return out.error = "no host in " + r.url, out;
   try {
-    httplib::Client cli("http://" + host);
+#ifdef _WIN32
+    std::unique_lock turn(g_tlsTurn, std::defer_lock);
+    if (tls) turn.lock();
+#endif
+    httplib::Client cli(scheme + "://" + host);
+    if (tls) {
+      cli.enable_server_certificate_verification(true);   // (the default; never switched off)
+      std::string ca;
+      {
+        std::lock_guard lk(g_caMutex);
+        ca = r.caFile.empty() ? g_caFile : r.caFile;
+      }
+      if (!ca.empty()) cli.set_ca_cert_path(ca);
+    }
     time_t sec = (time_t)std::max(1.0f, r.timeout);
     cli.set_connection_timeout(sec);
     cli.set_read_timeout(sec);
@@ -111,7 +139,11 @@ Response fetch(const Request& r) {
     if (q.headers.find("User-Agent") == q.headers.end()) q.headers.emplace("User-Agent", "Kosmos");
     q.body = r.body;
     auto res = cli.send(q);
-    if (!res) out.error = httplib::to_string(res.error());
+    if (!res) {
+      out.error = httplib::to_string(res.error());
+      if (res.error() == httplib::Error::SSLServerVerification) out.error += " (the server's certificate is not trusted)";
+      else if (res.error() == httplib::Error::SSLServerHostnameVerification) out.error += " (the certificate is for another host)";
+    }
     else {
       out.status = res->status;
       out.body = std::move(res->body);
