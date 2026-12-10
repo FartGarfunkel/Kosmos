@@ -781,6 +781,12 @@ static void splineSource(const Camera& cam, std::vector<WBatch>& out) {
       b.radius = c.radius;
       b.shadows = s->castShadows;
       b.depthPull = s->profile == SplineProfile::River ? 0.0008f : 0.0015f;
+      if (s->profile == SplineProfile::River) {   // the water ribbon goes to the water pass (render_water.cpp)
+        b.water = true;
+        b.waterFlow = s->flowSpeed;
+        b.waterWidth = s->width;
+        b.waterTiling = std::max(0.01f, s->uvTiling);
+      }
       b.entity = s->entity->id;
       dvec3 po = c.origin;
       for (int i = 0; i < 3; i++) po[i] -= std::floor(po[i] / 4096.0) * 4096.0;
@@ -794,6 +800,7 @@ static void splineSource(const Camera& cam, std::vector<WBatch>& out) {
         m.mesh = 0;
         m.model = R.model.get();
         m.instances = c.inst;
+        m.water = false;
         m.count = c.count;
         m.depthPull = 0;
         out.push_back(m);
@@ -1035,6 +1042,7 @@ void registerSplines() {
       inGroup(enumField(KFIELD(Spline, conform, FieldType::Enum), {"None", "Shape the terrain (live)"}), C),
       inGroup(KFIELD(Spline, falloff, FieldType::Float, 0, 60, "metres of blend back into the terrain"), C),
       inGroup(KFIELD(Spline, depth, FieldType::Float, 0, 20, "river channel depth"), C),
+      inGroup(KFIELD(Spline, flowSpeed, FieldType::Float, 0, 10, "river: how fast the water runs (m/s)"), C),
       inGroup(enumField(KFIELD(Spline, repeat, FieldType::Enum), {"None", "Posts", "Fence", "Power poles", "Guard rail", "Model"}), Rp),
       inGroup(KFIELD(Spline, repeatModel, FieldType::String, 0, 0, "glTF path"), Rp),
       inGroup(KFIELD(Spline, repeatSpacing, FieldType::Float, 0.5f, 200), Rp),

@@ -98,14 +98,20 @@ void Physics::Impl::OnStep(const PhysicsStepListenerContext& ctx) {
     if (!w.on) continue;
     dvec3 rel = toD(com) - w.center;
     double r = w.flat ? glm::dot(toD(com), w.up) : glm::length(rel);   // height (flat) or distance from the centre
-    if ((!w.flat && r < 1e-3) || r - b.GetWorldSpaceBounds().GetExtent().Length() > w.radius) continue;
+    if ((!w.flat && r < 1e-3) || r - b.GetWorldSpaceBounds().GetExtent().Length() > w.radius + (w.waves ? 6.0 : 0.0)) continue;   // (+ crests)
     float vol = b.GetShape()->GetVolume();
     if (vol <= 0) continue;
     dvec3 n = w.flat ? w.up : rel / r;
     float buoy = w.density * vol * mp->GetInverseMass();   // = water density / body density
     float gs = vehicleBodies.count(id.GetIndexAndSequenceNumber()) ? 1.0f : gf;
     dvec3 surf = w.flat ? toD(com) - w.up * (r - w.radius) : w.center + n * w.radius;
-    b.ApplyBuoyancyImpulse(toR(surf), toJ(n), buoy, w.linearDrag, w.angularDrag, Vec3::sZero(), toJ(g) * gs, ctx.mDeltaTime);
+    vec3 flow(0);
+    if (w.waves) {   // ride the waves that are drawn (water_sim.cpp): their surface, slope and motion under the body
+      dvec3 ws;
+      vec3 wn;
+      if (w.waves(toD(com), ws, wn, flow)) surf = ws, n = dvec3(wn);
+    }
+    b.ApplyBuoyancyImpulse(toR(surf), toJ(n), buoy, w.linearDrag, w.angularDrag, toJ(flow), toJ(g) * gs, ctx.mDeltaTime);
   }
 }
 

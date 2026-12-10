@@ -3,11 +3,16 @@
 // ACES tonemapping. Positions are camera-relative.
 // The planet round the camera (uLutPlanet) uses the LUT atmosphere (atmosphere.glsl: multiple scattering, aerial
 // perspective, render_sky.cpp); the others keep the analytic single-scattering model below (same density model).
+// The sea with FFT waves (uWaterPlanet, render_water.cpp) is the near-field mesh close by (already in the scene); past it
+// this pass draws the analytic sea with the same normal maps and material (water_common.glsl), and under its surface
+// (per pixel: the wavy waterline) or in a WaterVolume the water's fog, absorption and caustics replace the air's.
 // Variant CAPTURE: the sky light's cubemap faces (render_sky.cpp): no geometry and no sun disc; the planets' sunlit
 // ground below the horizon (palette albedo) so the sky light has a bounce from the ground.
 #include "common.glsl"
 #include "atmosphere.glsl"
 #include "skylight.glsl"
+#include "lighting.glsl"
+#include "water_common.glsl"
 
 #ifdef VERTEX
 out vec2 vUV;
@@ -40,6 +45,7 @@ uniform vec3 uSunColor;  // colour * intensity
 #define MAXP 8
 uniform int uPlanetCount;
 uniform int uLutPlanet;          // index of the planet with the LUT atmosphere (-1: none)
+uniform int uWaterPlanet;        // index of the planet / flat world whose sea has the FFT waves (-1: none)
 uniform vec4 uPlanet[MAXP];      // xyz centre (camera-relative), w surface radius; flat worlds: xyz = the terrain's origin, w = 0
 uniform vec4 uPlanetB[MAXP];     // x atmosphere radius (flat: height; 0 = none), y sea radius (flat: sea level), z 0 rocky / 1 gas giant / 2 flat, w density
 uniform vec4 uRayleigh[MAXP];    // rgb scattering colour, a mie
@@ -147,7 +153,13 @@ bool skyLightHere(int i) { return i == uPlanetCount - 1 && uSkyParams.z > 0.5; }
 
 void shadeWater(int i, vec3 p, vec3 up, vec3 lp, vec3 rd, float tHit, vec3 sunDir, inout float sceneT, inout vec3 col);
 
+void oceanWaves(int i, vec3 rd, inout float sceneT, inout vec3 col);
+
 void ocean(int i, vec3 ro, vec3 rd, inout float sceneT, inout vec3 col) {
+  if (i == uWaterPlanet && wSea.x > 0.5) {
+    oceanWaves(i, rd, sceneT, col);
+    return;
+  }
   vec3 wc = uWater[i].rgb;
   if (uPlanetB[i].z > 1.5) {   // flat world: the sea is a plane at sea level
     if (uWater[i].a < 0.5) return;
@@ -219,6 +231,63 @@ void shadeWater(int i, vec3 p, vec3 up, vec3 lp, vec3 rd, float tHit, vec3 sunDi
   sceneT = tHit;
 }
 
+// the sea with FFT waves, past the near-field mesh: the still plane / sphere with the waves' normals and foam (fading
+// with distance), the same light as the mesh (water_common.glsl)
+void oceanWaves(int i, vec3 rd, inout float sceneT, inout vec3 col) {
+  if (wNear.w < 0.0) return;   // (under the still level: the mesh round the camera and the underwater fog do it)
+  vec3 up, P;
+  float t;
+  if (wSea.x < 1.5) {
+    up = wRot1.xyz;
+    float dn = dot(rd, up);
+    if (dn > -1e-6) return;
+    t = wNear.w / -dn;
+  } else {
+    vec2 h = raySphere(vec3(0.0), rd, wCenter.xyz, wSea.y);
+    if (h.x > h.y || h.x < 0.0) return;
+    t = h.x;
+    up = normalize(rd * t - wCenter.xyz);
+  }
+  if (t > sceneT) return;
+  P = rd * t;
+  if (waterInNearField(P)) return;   // the mesh is there
+  float strength = mix(0.35, 1.0, exp(-t * 0.004));
+  vec3 N = up;
+  float foam = 0.0;
+  vec2 q = vec2(0.0);
+  if (wTile.w > 0.5) {
+    if (wSea.x < 1.5) {
+      waterLattice(P, q);
+      vec3 g = waterGradFlat(q, strength);
+      N = normalize(up - wTanU.xyz * g.x - wTanV.xyz * g.y);
+      foam = g.z * wAbsorb.w * exp(-t * 0.004);
+    } else {
+      mat3 R = waterPlanetRot();
+      vec3 lp = transpose(R) * (P - wCenter.xyz);
+      vec4 ns = waterNormalSphere(lp, normalize(lp), strength);
+      N = R * ns.xyz;
+      foam = ns.w * wAbsorb.w * exp(-t * 0.004);
+    }
+  }
+  vec3 sunDir = normalize(uSunPos - P);
+  vec3 sun = sunAt(i, P, up, sunDir);
+  float rough = 0.045 + min(t * 0.0002, 0.08);
+  WaterSurf s;
+  s.P = P;
+  s.N = N;
+  s.up = up;
+  s.foam = foam;
+  s.crest = 0.0;
+  s.rough = rough;
+  vec3 depths = waterDepthsColor(wColor.rgb, sun, sunDir, up);
+  float thick = sceneT > 1e29 ? 1e4 : sceneT - t;
+  if (!waterFlag(1)) thick = 1e4;
+  vec3 under = waterAbsorb(col, thick, thick * max(-dot(rd, up), 0.0), wAbsorb.rgb, depths);
+  vec3 refl = waterSkyReflection(reflect(rd, N), up, rough);
+  col = waterShadeAbove(s, rd, under, refl, sun, sunDir, wColor.rgb);
+  sceneT = t;
+}
+
 void gasGiant(int i, vec3 ro, vec3 rd, inout float sceneT, inout vec3 col) {
   vec3 C = uPlanet[i].xyz;
   vec2 t = raySphere(ro, rd, C, uPlanet[i].w);
@@ -287,6 +356,87 @@ void main() {
     col += uSunColor * (pow(sd, 2000.0) * 2.0 + pow(sd, 60.0) * 0.02);
 #endif
   }
+#ifndef CAPTURE
+  // under water (the FFT sea's waves, or the WaterVolume the camera is in): decided per pixel at the near plane, so the
+  // waterline across the view follows the waves; the water's fog replaces the air's
+  if (waterFlag(8) && (wWind.w > -4.0 || wBoxC.w > 0.5)) {
+    vec3 Pn = rd * (wCam.z / max(-rdv.z, 1e-3));
+    bool under = false, box = false;
+    float surfH = 0.0, pixH = 0.0;
+    vec3 up = vec3(0.0, 1.0, 0.0);
+    if (uWaterPlanet >= 0 && wSea.x > 0.5 && wWind.w > -4.0) {
+      if (wSea.x < 1.5) {
+        up = wRot1.xyz;
+        pixH = dot(Pn - wCenter.xyz, up);
+      } else {
+        up = normalize(Pn - wCenter.xyz);
+        pixH = length(Pn - wCenter.xyz) - wSea.y;
+      }
+      surfH = waterHeightAt(Pn);
+      under = pixH < surfH;
+    }
+    if (!under && wBoxC.w > 0.5) {
+      mat3 BR = mat3(wBoxRot0.xyz, wBoxRot1.xyz, wBoxRot2.xyz);
+      vec3 halfExt = vec3(wBoxRot0.w, wBoxRot1.w, wBoxRot2.w);
+      vec3 l = transpose(BR) * (Pn - wBoxC.xyz);
+      if (all(lessThan(abs(l), halfExt))) {
+        under = box = true;
+        up = BR[1];
+        pixH = l.y;
+        surfH = halfExt.y;
+      }
+    }
+    if (under) {
+      // the view wavers (DokuQuest's warp), then the scene through that much water
+      vec2 uv2 = vUV + vec2(sin(vUV.y * 23.0 + uTime * 2.3) + 0.5 * sin(vUV.y * 41.0 - uTime * 3.1),
+                            cos(vUV.x * 19.0 + uTime * 1.9) + 0.5 * cos(vUV.x * 37.0 + uTime * 2.7)) * 0.0018;
+      uv2 = clamp(uv2, vec2(0.001), vec2(0.999));
+      float d2 = texture(uDepth, uv2).r;
+      vec3 c2 = texture(uColor, uv2).rgb;
+      float t2 = d2 > 0.0 ? (uNear / d2) / (-rdv.z) : 1e30;
+      float dist = min(t2, 3000.0);
+      vec3 wcol = box ? wBoxColor.rgb : wColor.rgb;
+      float clar = box ? wBoxColor.w : wColor.w;
+      vec3 absorb = box ? waterAbsorbOf(wcol, clar) : wAbsorb.rgb;
+      if (box) {   // a box's water ends at its sides
+        mat3 BR = mat3(wBoxRot0.xyz, wBoxRot1.xyz, wBoxRot2.xyz);
+        vec3 halfExt = vec3(wBoxRot0.w, wBoxRot1.w, wBoxRot2.w);
+        vec3 lo = transpose(BR) * (-wBoxC.xyz), ld = transpose(BR) * rd;
+        vec3 tA = (-halfExt - lo) / ld, tB = (halfExt - lo) / ld;
+        vec3 tFar = max(tA, tB);
+        dist = min(dist, min(min(tFar.x, tFar.y), tFar.z));
+      }
+      vec3 sunDir = normalize(uSunPos);
+      float camDepth = max(surfH - pixH, 0.0);
+      vec3 sunTop = uSunColor * 0.05 * smoothstep(-0.12, 0.08, dot(up, sunDir));
+      if (atmoActive()) sunTop = uSunColor * 0.05 * atmoTransmittanceTo(atmoCameraTrue(), sunDir);
+      // the light down here: sun and sky through the water above
+      vec3 down = exp(-absorb * camDepth);
+      vec3 depths = waterDepthsColor(wcol, sunTop * down, sunDir, up) * mix(vec3(1.0), down, 0.5);
+      // sunlight netted on what lies under the waves
+      if (t2 < 1e29) {
+        vec3 Pg = rd * t2;
+        float gd = camDepth + dot(-Pg, up);   // its depth under the surface
+        vec3 Tx = normalize(cross(up, abs(up.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0))), Bx = cross(up, Tx);
+        float cz = waterCaustics(vec2(dot(Pg, Tx), dot(Pg, Bx)) + wCam.xy, gd, uTime);
+        c2 *= 1.0 + cz * 2.5 * max(dot(up, sunDir), 0.0);
+      }
+      float gDown = t2 < 1e29 ? max(camDepth + dot(-rd * t2, up), 0.0) : 0.0;
+      col = waterAbsorb(c2, dist, gDown, absorb, depths);
+      // a light glow toward the sun, scattered by the water
+      col += depths * 0.6 * pow(max(dot(rd, sunDir), 0.0), 6.0);
+      // the meniscus: a dark, blurred line where the waterline crosses the lens
+      col *= 1.0 - 0.45 * (1.0 - smoothstep(0.0, 0.025, abs(surfH - pixH)));
+#ifndef CAPTURE
+      if (uHdrOut != 0) { outColor = vec4(col, 1.0); return; }
+#endif
+      col *= uExposure;
+      col = acesTonemap(col);
+      outColor = vec4(pow(col, vec3(1.0 / 2.2)), 1.0);
+      return;
+    }
+  }
+#endif
   // planets were sorted far to near on the CPU
   for (int i = 0; i < uPlanetCount; i++) {
     bool isFlat = uPlanetB[i].z > 1.5;   // ("flat" is a GLSL keyword)
