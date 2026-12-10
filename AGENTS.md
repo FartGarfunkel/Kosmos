@@ -190,6 +190,10 @@ build/bin/kosmos --game                 # the game alone (what "Run in window" /
   (a project's file only lists what it changes). The space template and projects/kosmos wear it.
 - Kits are server-owned on client players: client scripts can't give, heal or apply effects unless the game allows it
   (`kit::allowClientOps`). Network protocol is version 4.
+- Bought asset packs (heyheythere PSX packs in `../Project-Kosmos/assets/`, later the Stylized kits) are licensed for
+  use in games but NOT redistributable: never copy their files (models, textures, scripts) into this repo, engine
+  templates, sample projects or example mods. They belong to the game, Project-Kosmos (`../Project-Kosmos/`). Test
+  engine features with your own stand-ins.
 - Owner's rule (2026-12-10): work in order. The MUST items of docs/ROADMAP.md Known gaps group I go in, in rank
   order, before less important gaps (SHOULD items, polish). A bug that breaks an existing feature is fixed at once.
 - Owner's rule (2026-12-10): "things that are rough will have to be fixed". A known gap is a bug: fix it before
