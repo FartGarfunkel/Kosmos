@@ -177,6 +177,58 @@ Update this file when a design decision changes.
 - Limits: long trips across a planet can fail (no paths across regions); one agent size per world; no jump/ladder
   links; agents don't push or get pushed by physics bodies.
 
+## 9g. Save games (2026-12-09)
+- A save is the running game: `Scene::save()` of the play scene (terrain edit logs, grids, every component, script
+  props), plus runtime state the scene file doesn't hold: dynamic body and vehicle velocities, which entity each local
+  player drives, play time, and `saves::addHook` sections from game code and engine systems.
+- File: `save.ksav` = "KSAV", version, size, deflated msgpack. Written on a job: temp file, then rename, keeping the
+  previous file as `.bak` (the loader falls back to it). `meta.json` for fast listing; `thumb.png` is player 1's view
+  shrunk to 320 px.
+- Loading (`Engine::loadPlayState`) starts Play if needed, so Stop still returns to the edited scene. It resets the
+  physics world (`resetPlayWorld`, shared with Stop), replaces the scene, reassigns local players
+  (`assignPlayers`) and restores velocities once the bodies exist. Not while other players are connected.
+- project.json `"saves"`: `autosaveMinutes` (5), `autosaveSlots` (3, rotating `autosave-N`), `autosaveInEditor`,
+  `quickKeys` (actions `quick_save` F5 / `quick_load` F9).
+
+## 9h. Scripting (merged 2026-12-09)
+- Luau 0.749 (MIT, Common/Ast/Bytecode/Compiler/VM), built with double-precision vectors. Chosen over Lua 5.4 + sol2
+  for its sandbox, interrupt-based budgets, speed and types. Bindings are generic through reflection, so new
+  components are reachable from scripts with no new code.
+- Each script returns a table of callbacks (start, update, lateUpdate, contact, stop, reload, custom messages).
+  `self.props` lives in `Script::props`, so it is saved, survives hot reload and Stop/Play, and is replicated.
+- Safety:
+  - read-only globals, per-script environments, no io, a limited os;
+  - files only inside the project;
+  - a budget per call (2M steps or 250 ms; a runaway script is switched off until it is edited);
+  - a 1 GB memory cap.
+- Cost: about 0.4-0.7 µs per scripted entity per frame (1000 entities: 0.4-0.6 ms).
+
+## 9i. Game UI (merged 2026-12-09)
+- RmlUi 6.3 (HTML/CSS-like documents, flexbox, data models, spatial navigation) with FreeType. One RmlUi context per
+  surface: each local player's view, and each world-space panel (rendered to a texture on a quad, clickable with the
+  crosshair or mouse).
+- Engine hooks it added:
+  - `addInputHook`: the UI takes input before the editor, the game or behaviours;
+  - `addViewHook`: draws into a view after rendering.
+- Two marked patches to RmlUi: the GL3 renderer draws into the bound framebuffer, and the box-shadow cache is kept per
+  renderer.
+- Localisation from `data/lang/<code>.json` and the project's own, switched live. Screen UI scales with view height.
+
+## 9j. 2D (merged 2026-12-09)
+- Sprites and tilemaps are drawn in a 2D pass after post-processing, depth-tested against the 3D image, so 2D and 3D
+  layer both ways. Sprites are sorted and batched; each 32x32 tilemap chunk is one draw.
+- 2D lights with normal maps (maths from Godot canvas.glsl, MIT). Glowing tiles are lights.
+- Box2D v3.2 at 60 Hz, interpolated. Solid tiles become merged boxes per chunk, rebuilt when edited. Contact events
+  reach `Behaviour::contact` like the 3D ones.
+- 100k tiles + 10k animated sprites: 2D CPU 2-3 ms, 2D GPU ~0.05 ms.
+
+## 9k. Input and players (2026-12-09)
+- Player 1 has the keyboard, the mouse and the first unclaimed gamepad touched. Split-screen players 2-4 claim their
+  pads by pressing Start.
+- `Actions::value/pressed(action, in, pad, kbm)`: gameplay passes `kbm = gameInput`, so typing in the editor doesn't
+  move the player, but a gamepad still plays (in editor Play too, without capturing the mouse).
+- Stick and trigger bindings have last-frame values, so they count as "pressed" once.
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular

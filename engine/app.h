@@ -53,6 +53,9 @@ class Engine {
   void setMode(Mode m);
   void play();                     // start play mode (scripts + physics), spawning a player if the scene has none
   void stop();                     // back to the scene as it was when play started
+  void resetPlayWorld();           // in play: stop behaviours, drop physics bodies and characters (before a reload)
+  bool loadPlayState(const json& sceneJson);   // play this saved state (save games): Stop still restores the edit
+  void assignPlayers();            // each local player takes its Player/Character entity ("local" prop), or spawns
   bool playing() const { return scene.playing; }
   bool paused = false;
   bool gameInput = false;          // the game may read keyboard/mouse this frame (not typing in UI, not paused)
@@ -85,6 +88,12 @@ class Engine {
   void addUpdateHook(std::function<void(double dt)> fn);
   void addShutdownHook(std::function<void()> fn);
   void runUpdateHooks(double dt);  // called once per frame after the scene updated and before it is drawn
+  // input hooks run right after the frame's input is read, before the editor, the game or behaviours look at it: a
+  // subsystem that takes input (the game UI) consumes it there so gameplay does not react too. View hooks draw into a
+  // view after the renderer and before it is shown (world-space UI, the game UI); player is null for the editor camera.
+  void addInputHook(std::function<void()> fn);
+  void addViewHook(std::function<void(ViewTarget& view, const Camera& cam, LocalPlayer* player)> fn);
+  void drawViewHooks(ViewTarget& view, const Camera& cam, LocalPlayer* player);
 
   // focus helpers
   u32 focusPlanet() const;         // the planet the editor camera is nearest
@@ -131,7 +140,7 @@ Engine& engine();
 // projects (project.cpp)
 std::vector<std::string> listProjects();
 std::string resolveProject(const std::string& nameOrDir);
-bool createProject(const std::string& name, const std::string& tmpl);   // tmpl: "flat", "space", "empty"
+bool createProject(const std::string& name, const std::string& tmpl);   // tmpl: "flat", "space", "empty", "2d"
 void buildFlatWorld(Scene& sc, u64 seed);
 void buildEmptyWorld(Scene& sc);
 bool exportProject(const std::string& outDir, std::string& err);   // a standalone folder with play.sh

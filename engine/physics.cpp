@@ -334,7 +334,14 @@ struct CharacterImpl : public Character {
       float k = std::min(1.0f, dt * 2.5f);   // some air control
       nv = vertical + horiz + (want - horiz) * k;
     }
-    nv += toJ(g) * dt;
+    // gravity: standing on the ground, only the part into the ground (the part along a slope slid characters
+    // downhill ~0.16*sin(slope) m/s: the "sinking" while standing still); falling or jumping, all of it
+    Vec3 gJ = toJ(g);
+    if (ground && !jumpQueued) {
+      Vec3 n = cv->GetGroundNormal();
+      if (n.LengthSq() > 0.5f) gJ = n * gJ.Dot(n);
+    }
+    nv += gJ * dt;
     if (jet > 0) nv += up * jet * dt;
     cv->SetLinearVelocity(nv);
     CharacterVirtual::ExtendedUpdateSettings s;
@@ -498,6 +505,7 @@ BodyId Physics::add(const BodyDesc& d) {
   s.mRestitution = d.restitution;
   s.mUserData = d.user;
   s.mIsSensor = d.sensor;
+  if (d.sensor) s.mCollideKinematicVsNonDynamic = true;   // triggers also notice kinematic bodies (moving platforms, doors)
   s.mGravityFactor = d.gravityScale;
   if (mt == EMotionType::Dynamic) {
     MassProperties mp = d.shape->s->GetMassProperties();

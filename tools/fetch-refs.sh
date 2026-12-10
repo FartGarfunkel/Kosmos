@@ -22,7 +22,13 @@ REPOS=(
   "road_generator|https://github.com/TheDuckCow/godot-road-generator|addons LICENSE"
   "scatter|https://github.com/HungryProton/scatter|"
   "ocean_waves|https://github.com/2Retr0/GodotOceanWaves|"
-  "xegtao|https://github.com/GameTechDev/XeGTAO|"
+  "xegtao|https://github.com/GameTechDev/XeGTAO|Source/Rendering/Shaders LICENSE README.md"
+  # voxel techniques (owner's links, 2026-12-09)
+  "cubiquity|https://github.com/DavidWilliams81/cubiquity|src docs README.md"
+  "binarymeshfitting|https://github.com/Lin20/BinaryMeshFitting|"
+  "pushingvoxelsforward|https://github.com/Lin20/PushingVoxelsForward|"
+  "voxelhex|https://github.com/Ministry-of-Voxel-Affairs/VoxelHex|"
+  "lepton|https://github.com/MountainLabz/Lepton|"
 )
 
 fetch() {

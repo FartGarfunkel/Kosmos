@@ -10,8 +10,11 @@
 #include "planet.h"
 #include "platform.h"
 #include "render.h"
+#include "savegame.h"
 #include "scene.h"
+#include "script.h"
 #include "space.h"
+#include "ui.h"
 #include "voxel.h"
 
 #include <imgui.h>

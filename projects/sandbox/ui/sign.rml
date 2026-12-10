@@ -1,0 +1,16 @@
+<rml>
+<head>
+  <title>Sign</title>
+  <link type="text/rcss" href="theme.rcss"/>
+  <style>
+    body { background-color: #1b2a3add; border: 16dp #c9a86a; border-radius: 48dp; box-sizing: border-box; padding: 30dp;
+           display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; }
+    .big { font-size: 150dp; font-weight: bold; color: #ffffff; font-effect: shadow(3dp 3dp #000a); }
+    .sub { font-size: 64dp; color: #e6dcc2; margin-top: 30dp; }
+  </style>
+</head>
+<body data-model="game">
+  <div class="big">[[sign.welcome]]</div>
+  <div class="sub">[[sign.sub]]</div>
+</body>
+</rml>

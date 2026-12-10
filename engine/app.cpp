@@ -6,6 +6,10 @@
 #include "physics_components.h"
 #include "graphics.h"
 #include "nav.h"
+#include "savegame.h"
+#include "script.h"
+#include "twod.h"
+#include "ui.h"
 
 #include <SDL.h>
 #include <glad/gl.h>
@@ -31,6 +35,8 @@ struct Engine::Impl {
   std::vector<std::pair<int, HudFn>> huds;
   std::vector<std::pair<int, std::function<void(double)>>> updates;
   std::vector<std::pair<int, std::function<void()>>> shutdowns;
+  std::vector<std::pair<int, std::function<void()>>> inputHooks;
+  std::vector<std::pair<int, std::function<void(ViewTarget&, const Camera&, LocalPlayer*)>>> viewHooks;
   std::unordered_map<u32, Character*> chars;
   json playSnapshot;
   Mode playReturn = Mode::Editor;
@@ -130,12 +136,16 @@ bool Engine::init(int argc, char** argv) {
   registerBuiltinComponents();
   registerBuiltinBehaviours();
   registerVehicleBehaviours(this);   // vehicles.cpp: "Car" and "Checkpoint" behaviours, vehicle.* commands, the car HUD
+  registerSaveGames();               // savegame.h: save slots, autosave, quick save/load, save.* commands, Saves panel
   if (server) setenv("KOSMOS_AUDIO", "off", 1);   // a dedicated server plays no sound
   registerAudioComponents();   // audio.h: the device and mixer, audio components, audio.* commands, the Audio panel
   registerNetComponents();     // net.h: sessions, replication, the Network panel
   registerPhysicsComponents();
   registerGraphicsComponents();   // MeshRenderer, Light, Animator, model./light./anim. commands, Rendering panel
   registerNavComponents();
+  registerScripting();            // script.h: Luau scripts ("lua:<path>" behaviours), lua/script.* commands, Scripts panel
+  registerTwoD();                 // twod.h: sprites, tilemaps, 2D camera/lights/physics (Box2D), platformer, 2D editor
+  registerUi();                   // ui.h: game UI (RmlUi documents: HUD, menus, world-space panels), UIDocument, ui.*, UI panel
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));
@@ -467,6 +477,13 @@ u32 Engine::spawnPlayer(int local) {
   return p->id;
 }
 
+// the frame physics runs in for an entity: its planet, or the flat land it stands on (flat worlds have no Body)
+static u32 physicsFrameOf(const Scene& sc, u32 id) {
+  for (const Entity* e = sc.get(id); e; e = sc.get(e->parent))
+    if (e->get<Body>() || e->get<Terrain>()) return e->id;
+  return 0;
+}
+
 void Engine::play() {
   if (playing()) return;
   impl->playSnapshot = scene.save();
@@ -479,17 +496,18 @@ void Engine::play() {
   for (auto& [id, e] : scene.entities())
     if (auto* s = e->get<Script>(); s && (s->behaviour == "Player" || s->behaviour == "Character") && s->props.value("local", 0) == 0) pl = id;
   if (!pl) pl = spawnPlayer(0);
-  else scene.activeFrame = scene.bodyOf(pl);
+  else if (u32 f = physicsFrameOf(scene, pl)) scene.activeFrame = f;
   players[0].entity = pl;
   if (!findBehaviour("Player")) KWARN("play: no 'Player' behaviour (is the game module loaded? see Console)");
   KLOG("play");
 }
 
-void Engine::stop() {
-  if (!playing()) return;
+void Engine::resetPlayWorld() {
   for (auto& [id, e] : scene.entities())
-    if (auto* s = e->get<Script>(); s && s->started)
+    if (auto* s = e->get<Script>(); s && s->started) {
       if (auto* b = findBehaviour(s->behaviour); b && b->stop) b->stop(scene, *e, *s);
+      s->started = false;   // (the restore below keeps component objects: the next play must start them again)
+    }
   for (auto& [id, e] : scene.entities()) {
     if (auto* t = e->get<Terrain>()) t->rt->dropColliders();
     if (auto* g = e->get<Grid>(); g && g->body != NO_BODY) { physics().remove(g->body); g->body = NO_BODY; }
@@ -497,6 +515,34 @@ void Engine::stop() {
   }
   impl->chars.clear();
   physics().clear();
+}
+
+void Engine::assignPlayers() {
+  for (auto& p : players) {
+    p.entity = 0;
+    for (auto& [id, e] : scene.entities())
+      if (auto* s = e->get<Script>(); s && (s->behaviour == "Player" || s->behaviour == "Character") && s->props.value("local", 0) == p.index) p.entity = id;
+    if (!p.entity) p.entity = spawnPlayer(p.index);
+  }
+  if (!players.empty() && players[0].entity)
+    if (u32 f = physicsFrameOf(scene, players[0].entity)) scene.activeFrame = f;
+}
+
+bool Engine::loadPlayState(const json& sj) {
+  if (!sj.is_object() || !sj.contains("entities")) return false;
+  if (!playing()) play();   // keeps the edited scene for Stop
+  resetPlayWorld();
+  scene.clear();
+  scene.load(sj);
+  scene.playing = true;
+  if (players.empty()) addLocalPlayer(-1);
+  assignPlayers();
+  return true;
+}
+
+void Engine::stop() {
+  if (!playing()) return;
+  resetPlayWorld();
   scene.playing = false;
   scene.load(impl->playSnapshot);
   for (auto& p : players) p.entity = 0;
@@ -724,6 +770,9 @@ void Engine::reloadGameModule() {
   std::erase_if(impl->huds, [](auto& h) { return h.first == GAME_MODULE; });
   std::erase_if(impl->updates, [](auto& h) { return h.first == GAME_MODULE; });
   std::erase_if(impl->shutdowns, [](auto& h) { return h.first == GAME_MODULE; });
+  saves::dropModuleHooks(GAME_MODULE);
+  std::erase_if(impl->inputHooks, [](auto& h) { return h.first == GAME_MODULE; });
+  std::erase_if(impl->viewHooks, [](auto& h) { return h.first == GAME_MODULE; });
   editorDropModulePanels(GAME_MODULE);
   impl->game.unload();
   impl->unload = nullptr;
@@ -744,6 +793,11 @@ void Engine::addShutdownHook(std::function<void()> fn) { impl->shutdowns.push_ba
 void Engine::runUpdateHooks(double dtFrame) {
   for (auto& [m, fn] : impl->updates) fn(dtFrame);
 }
+void Engine::addInputHook(std::function<void()> fn) { impl->inputHooks.push_back({currentModule(), std::move(fn)}); }
+void Engine::addViewHook(std::function<void(ViewTarget&, const Camera&, LocalPlayer*)> fn) { impl->viewHooks.push_back({currentModule(), std::move(fn)}); }
+void Engine::drawViewHooks(ViewTarget& v, const Camera& cam, LocalPlayer* p) {
+  for (auto& [m, fn] : impl->viewHooks) fn(v, cam, p);
+}
 void Engine::drawHud(LocalPlayer& p, ivec4 r) {
   for (auto& [m, fn] : impl->huds) fn(p, r);
 }
@@ -762,6 +816,11 @@ bool Engine::pickRay(const Camera& cam, vec2 ndc, dvec3& origin, dvec3& dir) con
   if (mode == Mode::Editor && editorView.size.y > 0) aspect = editorView.size.x / float(editorView.size.y);
   else if (!players.empty() && players[0].view.size.y > 0) aspect = players[0].view.size.x / float(players[0].view.size.y);
   dvec3 d(ndc.x * th * aspect, ndc.y * th, -1.0);
+  if (cam.ortho) {   // parallel rays from the point under the mouse
+    origin = cam.pos + cam.rot * dvec3(ndc.x * cam.orthoHeight * 0.5 * aspect, ndc.y * cam.orthoHeight * 0.5, 0);
+    dir = cam.forward();
+    return true;
+  }
   origin = cam.pos;
   dir = glm::normalize(cam.rot * glm::normalize(d));
   return true;
@@ -828,6 +887,7 @@ void Engine::frameOnce() {
   ImGui::NewFrame();
   input.uiWantsKeyboard = ImGui::GetIO().WantCaptureKeyboard;
   input.uiWantsMouse = ImGui::GetIO().WantCaptureMouse;
+  for (auto& [m, fn] : impl->inputHooks) fn();   // the game UI takes its input first (ui.cpp)
 
   impl->watcher.poll();
   renderer().pollShaderChanges();
@@ -853,23 +913,29 @@ void Engine::frameOnce() {
   if (input.pressed(SDL_SCANCODE_F11)) window.setFullscreen(!window.fullscreen());
 
   ivec2 ws = window.size();
+  input.claimedPads = 0;   // pads of split-screen players 2+ (player 1 shares keyboard, mouse and its own pad)
+  for (auto& p : players)
+    if (p.pad >= 0 && p.pad < 32) input.claimedPads |= 1u << p.pad;
   if (mode == Mode::Editor) {
     editorFrame();
   } else {
-    if (input.pressed(SDL_SCANCODE_ESCAPE) || (!players.empty() && players[0].pad >= 0 && players[0].pad < (int)input.pads.size() && input.pads[players[0].pad].pressed(PAD_START))) {
+    // Start: on player 1's pad (or any claimed pad) the menu; on another, unclaimed pad a new split-screen player
+    bool menu = input.pressed(SDL_SCANCODE_ESCAPE);
+    for (int i = 0; i < (int)input.pads.size(); i++) {
+      if (!input.pads[i].pressed(PAD_START)) continue;
+      bool claimed = input.claimedPads >> i & 1;
+      if (claimed || input.sharedPad < 0 || input.sharedPad == i || players.size() >= 4 || impl->gameMenu) menu = true;
+      else {
+        LocalPlayer& lp = addLocalPlayer(i);
+        lp.entity = spawnPlayer(lp.index);
+        input.claimedPads |= 1u << i;
+        KLOG("player %d joined (pad %d)", lp.index + 1, i);
+      }
+    }
+    if (menu) {
       impl->gameMenu = !impl->gameMenu;
       paused = impl->gameMenu;
       input.setRelativeMouse(!impl->gameMenu);
-    }
-    // join: Start on an unused pad adds a split-screen player
-    for (int i = 0; i < (int)input.pads.size(); i++) {
-      bool used = false;
-      for (auto& p : players) used |= p.pad == i;
-      if (!used && input.pads[i].pressed(PAD_START) && players.size() < 4) {
-        LocalPlayer& lp = addLocalPlayer(i);
-        lp.entity = spawnPlayer(lp.index);
-        KLOG("player %d joined (pad %d)", lp.index + 1, i);
-      }
     }
     gameInput = !impl->gameMenu && !input.uiWantsKeyboard;
     scene.lodViewers.clear();
@@ -887,6 +953,7 @@ void Engine::frameOnce() {
     for (auto& p : players) {
       p.view.resize(ivec2(p.rect.z, p.rect.w));
       renderer().render(p.view, p.cam, fs, rs);
+      drawViewHooks(p.view, p.cam, &p);   // world-space and player UI (ui.cpp)
       renderer().blitToScreen(p.view, ws, p.rect);
     }
     drawGameUi();

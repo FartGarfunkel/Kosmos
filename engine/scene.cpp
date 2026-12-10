@@ -107,10 +107,12 @@ void registerBehaviour(Behaviour b) {
   v.erase(std::remove_if(v.begin(), v.end(), [&](auto& x) { return x.name == b.name; }), v.end());
   v.push_back(std::move(b));
 }
+static std::function<const Behaviour*(const std::string&)> g_behResolver;
+void setBehaviourResolver(std::function<const Behaviour*(const std::string&)> fn) { g_behResolver = std::move(fn); }
 const Behaviour* findBehaviour(const std::string& name) {
   for (auto& b : behList())
     if (b.name == name) return &b;
-  return nullptr;
+  return g_behResolver ? g_behResolver(name) : nullptr;
 }
 const std::vector<Behaviour>& behaviours() { return behList(); }
 void dropModuleBehaviours(int m) {

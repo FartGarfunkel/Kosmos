@@ -13,6 +13,8 @@
 #include <algorithm>
 
 #include "app.h"
+#include "twod.h"
+#include "ui.h"
 
 namespace kosmos {
 
@@ -237,6 +239,7 @@ static void flyCamera(double dt) {
   Engine& en = engine();
   Input& in = en.input;
   Camera& c = en.editorCam;
+  if (editor2DMode()) return editor2DCamera(c, dt, E.viewportHovered);   // 2D: pan and zoom (twod_editor.cpp)
   if (!E.viewportHovered && !E.looking) return;
   bool rmb = in.mouseDown(SDL_BUTTON_RIGHT);
   if (rmb && !E.looking && E.viewportHovered) {
@@ -923,6 +926,7 @@ static u32 frameFor(u32 hitEntity, dvec3 world, dvec3& local) {
 }
 
 u32 spawnAsset(const std::string& path, dvec3 world, u32 hitEntity) {
+  if (u32 id = spawnAsset2D(path, world)) return id;   // images, sprite atlases, tilesets (twod.cpp)
   Scene& sc = engine().scene;
   dvec3 local;
   u32 frame = frameFor(hitEntity, world, local);
@@ -975,6 +979,7 @@ static const char* assetKind(const std::string& f) {
   if (f.ends_with(".json")) return "DATA";
   if (f.ends_with(".glsl")) return "SHADER";
   if (f.ends_with(".cpp") || f.ends_with(".h")) return "CODE";
+  if (f.ends_with(".lua") || f.ends_with(".luau")) return "SCRIPT";   // double-click: the code editor; saving hot-reloads it
   return "FILE";
 }
 
@@ -984,7 +989,7 @@ static void panelAssets() {
     if (E.assetDir.empty() || !fileExists(E.assetDir)) E.assetDir = paths::project();
     // breadcrumbs: project, its folders, the engine's sample content
     if (ImGui::SmallButton(paths::projectName().c_str())) E.assetDir = paths::project();
-    for (auto d : {"assets", "prefabs", "scenes", "data"}) {
+    for (auto d : {"assets", "prefabs", "scenes", "scripts", "data"}) {
       ImGui::SameLine();
       if (fileExists(paths::projectFile(d)) && ImGui::SmallButton(d)) E.assetDir = paths::projectFile(d);
     }
@@ -1147,6 +1152,7 @@ static void panelViewport() {
       bool on = (int)E.tool == i;
       if (ImGui::MenuItem(tools[i], nullptr, on)) E.tool = (Tool)i;
     }
+    editor2DMenu();   // the 2D toggle and 2D tools
     ImGui::Separator();
     ImGui::SetNextItemWidth(110);
     const char* views[] = {"Lit", "Normals", "LOD", "AO", "Materials"};
@@ -1186,14 +1192,17 @@ static void panelViewport() {
     ImGui::EndDragDropTarget();
   }
   if (en.playing()) {
-    if (E.viewportHovered && ImGui::IsMouseClicked(0) && !en.input.relativeMouse()) en.input.setRelativeMouse(true);
+    if (E.viewportHovered && ImGui::IsMouseClicked(0) && !en.input.relativeMouse() && !ui::capturing(0)) en.input.setRelativeMouse(true);   // (not while a game menu has the cursor)
     if (en.input.relativeMouse() && en.input.pressed(SDL_SCANCODE_ESCAPE)) en.input.setRelativeMouse(false);
     en.gameInput = en.input.relativeMouse() && !en.paused;
     if (!en.players.empty()) en.drawHud(en.players[0], ivec4((int)E.vpMin.x, (int)E.vpMin.y, (int)avail.x, (int)avail.y));
   } else {
     en.gameInput = false;
-    gizmo();
-    viewportTools();
+    if (editor2DMode()) editor2DTools(vec2(E.vpMin.x, E.vpMin.y), vec2(avail.x, avail.y), E.viewportHovered);
+    else {
+      gizmo();
+      viewportTools();
+    }
   }
   ImGui::End();
 }
@@ -1262,11 +1271,12 @@ static void menuBar() {
   if (openNew) ImGui::OpenPopup("New project");
   if (ImGui::BeginPopupModal("New project", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
     ImGui::InputText("Name", newName, sizeof newName);
-    const char* tmpls[] = {"Flat world (driving, RPG, survival, open world)", "Space (star system, planets, orbits)", "Empty (a ground and a box)"};
-    ImGui::Combo("Template", &newTmpl, tmpls, 3);
+    const char* tmpls[] = {"Flat world (driving, RPG, survival, open world)", "Space (star system, planets, orbits)", "Empty (a ground and a box)",
+                           "2D (sprites, tilemaps, 2D physics, a platformer level)"};
+    ImGui::Combo("Template", &newTmpl, tmpls, 4);
     ImGui::TextDisabled("Makes projects/<name>/ with game code, a scene and an assets folder.");
     if (ImGui::Button("Create and open", ImVec2(200, 0))) {
-      static const char* keys[] = {"flat", "space", "empty"};
+      static const char* keys[] = {"flat", "space", "empty", "2d"};
       std::string dir;
       for (char c : std::string(newName)) dir += std::isalnum((unsigned char)c) ? (char)std::tolower((unsigned char)c) : '_';
       if (createProject(newName, keys[newTmpl])) en.openProject(dir);
@@ -1398,8 +1408,13 @@ void editorFrame() {
   FrameScene fs;
   sc.buildFrame(fs);
   fs.selected = E.selected;
-  if (en.playing() && !en.players.empty()) renderer().render(en.players[0].view, en.players[0].cam, fs, en.rs);
-  else renderer().render(en.editorView, en.editorCam, fs, en.rs);
+  if (en.playing() && !en.players.empty()) {
+    renderer().render(en.players[0].view, en.players[0].cam, fs, en.rs);
+    en.drawViewHooks(en.players[0].view, en.players[0].cam, &en.players[0]);   // world-space and player UI
+  } else {
+    renderer().render(en.editorView, en.editorCam, fs, en.rs);
+    en.drawViewHooks(en.editorView, en.editorCam, nullptr);
+  }
 }
 
 }  // namespace kosmos

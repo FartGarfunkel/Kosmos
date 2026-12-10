@@ -1,0 +1,2974 @@
+{
+  "activeFrame": 0,
+  "entities": [
+    {
+      "components": {
+        "World": {
+          "gravity": [
+            0.0,
+            -30.0,
+            0.0
+          ]
+        }
+      },
+      "enabled": true,
+      "id": 1,
+      "name": "World",
+      "parent": 0,
+      "pos": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Light2D": {
+          "angle": -1.2,
+          "color": [
+            0.6200000047683716,
+            0.6600000262260437,
+            0.800000011920929
+          ],
+          "falloff": 1.5,
+          "flicker": false,
+          "height": 1.0,
+          "intensity": 1.0,
+          "radius": 6.0,
+          "type": "Ambient"
+        }
+      },
+      "enabled": true,
+      "id": 2,
+      "name": "Ambient Light",
+      "parent": 0,
+      "pos": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Light2D": {
+          "angle": -1.0471975511965976,
+          "color": [
+            1.0,
+            0.8600000143051147,
+            0.6200000047683716
+          ],
+          "falloff": 1.5,
+          "flicker": false,
+          "height": 0.800000011920929,
+          "intensity": 0.44999998807907104,
+          "radius": 6.0,
+          "type": "Directional"
+        }
+      },
+      "enabled": true,
+      "id": 3,
+      "name": "Sun Light",
+      "parent": 0,
+      "pos": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {},
+      "enabled": true,
+      "id": 4,
+      "name": "Backgrounds",
+      "parent": 0,
+      "pos": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Sprite": {
+          "alpha": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Linear",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": -100,
+          "lit": false,
+          "normalMap": "",
+          "order": 0,
+          "parallax": 0.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 1.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/sky.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 5,
+      "name": "Sky",
+      "parent": 4,
+      "pos": [
+        0.0,
+        0.0,
+        -50.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        30.0,
+        1.100000023841858,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Sprite": {
+          "alpha": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": -90,
+          "lit": false,
+          "normalMap": "",
+          "order": 0,
+          "parallax": 0.11999999731779099,
+          "pivotX": 0.5,
+          "pivotY": 0.0,
+          "pixelsPerUnit": 8.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 8.0,
+          "repeatY": 1.0,
+          "texture": "assets/mountains.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 6,
+      "name": "Mountains",
+      "parent": 4,
+      "pos": [
+        0.0,
+        -5.0,
+        -40.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Sprite": {
+          "alpha": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": -80,
+          "lit": false,
+          "normalMap": "",
+          "order": 0,
+          "parallax": 0.30000001192092896,
+          "pivotX": 0.5,
+          "pivotY": 0.0,
+          "pixelsPerUnit": 10.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 10.0,
+          "repeatY": 1.0,
+          "texture": "assets/hills.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 7,
+      "name": "Hills",
+      "parent": 4,
+      "pos": [
+        0.0,
+        -4.0,
+        -30.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Sprite": {
+          "alpha": 0.8999999761581421,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": -95,
+          "lit": false,
+          "normalMap": "",
+          "order": 0,
+          "parallax": 0.05999999865889549,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 8.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/cloud.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 8,
+      "name": "Cloud",
+      "parent": 4,
+      "pos": [
+        -40.0,
+        9.0,
+        -45.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Sprite": {
+          "alpha": 0.8999999761581421,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": -95,
+          "lit": false,
+          "normalMap": "",
+          "order": 0,
+          "parallax": 0.07999999821186066,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 8.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/cloud.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 9,
+      "name": "Cloud",
+      "parent": 4,
+      "pos": [
+        -21.0,
+        11.5,
+        -45.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Sprite": {
+          "alpha": 0.8999999761581421,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": -95,
+          "lit": false,
+          "normalMap": "",
+          "order": 0,
+          "parallax": 0.09999999403953552,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 8.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/cloud.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 10,
+      "name": "Cloud",
+      "parent": 4,
+      "pos": [
+        -2.0,
+        14.0,
+        -45.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Sprite": {
+          "alpha": 0.8999999761581421,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": -95,
+          "lit": false,
+          "normalMap": "",
+          "order": 0,
+          "parallax": 0.05999999865889549,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 8.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/cloud.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 11,
+      "name": "Cloud",
+      "parent": 4,
+      "pos": [
+        17.0,
+        9.0,
+        -45.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Sprite": {
+          "alpha": 0.8999999761581421,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": -95,
+          "lit": false,
+          "normalMap": "",
+          "order": 0,
+          "parallax": 0.07999999821186066,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 8.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/cloud.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 12,
+      "name": "Cloud",
+      "parent": 4,
+      "pos": [
+        36.0,
+        11.5,
+        -45.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Sprite": {
+          "alpha": 0.8999999761581421,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": -95,
+          "lit": false,
+          "normalMap": "",
+          "order": 0,
+          "parallax": 0.09999999403953552,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 8.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/cloud.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 13,
+      "name": "Cloud",
+      "parent": 4,
+      "pos": [
+        55.0,
+        14.0,
+        -45.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Tilemap": {
+          "alpha": 1.0,
+          "cellSize": 1.0,
+          "chunks": [
+            {
+              "c": [
+                0,
+                0
+              ],
+              "d": "CwAAAAkAFAAXAAAABwAUABkAAAAEABQAsQMAAA=="
+            },
+            {
+              "c": [
+                0,
+                -1
+              ],
+              "d": "QAAAABoDFQAGABQAFwAVABQAFAAJABUAFwAUAAcAFQAZABQABAAVAAsAFAAGAAAAFwAUAAkAAAA="
+            },
+            {
+              "c": [
+                1,
+                0
+              ],
+              "d": "DgAAAAUAFADtAwAA"
+            },
+            {
+              "c": [
+                1,
+                -1
+              ],
+              "d": "QAAAAN8CFQABABQAHQAVAAgAFAAVABUADwAUAA4AFQAXABQABQAVAAwAFAABAAAAHQAUAAgAAAAVABQADwAAAA4AFAAJAAAA"
+            },
+            {
+              "c": [
+                2,
+                0
+              ],
+              "d": "BwAAAAUAFgAKAAAACAAUAAkAAAAFABYAGwAAAAUAFgAbAAAABQAWABsAAAAFABYAdAMAAA=="
+            },
+            {
+              "c": [
+                2,
+                -1
+              ],
+              "d": "QAAAAMACFQALABQAFQAVAA4AFAASABUAEAAUABAAFQATABQADQAVAAsAAAALABQACAAVAAIAFAAHAAAABQAWAAIAAAASABQABwAAAAUAFgAEAAAAEAAUAAcAAAAFABYABwAAAA0AFAA="
+            },
+            {
+              "c": [
+                3,
+                -1
+              ],
+              "d": "QAAAAAEAFQAfAAAAAQAVAB8AAAABABUAHwAAAAEAFQAfAAAAAQAVAB8AAAABABUAHwAAAAEAFQAfAAAAAQAVAB8AAAABABUAHwAAAAEAFQAfAAAAAQAVAB8AAAABABUAHwAAAAEAFQAfAAAAAQAVAB8AAAABABUAHwAAAAEAFQAfAAAAAQAVAB8AAAABABUAHwAAAAEAFQAfAAAAAQAVAB8AAAABABUAHwAAAAEAFQAfAAAAAQAVAB8AAAABABUAHwAAAAEAFQAfAAAAAQAVAB8AAAABABQAHwAAAAEAFAAfAAAAAQAUAB8AAAABABQAHwAAAA=="
+            },
+            {
+              "c": [
+                -2,
+                0
+              ],
+              "d": "HwAAAAEAFADgAwAA"
+            },
+            {
+              "c": [
+                -2,
+                -1
+              ],
+              "d": "XgAAAAIAFQAeAAAAAgAVAB4AAAACABUAHgAAAAIAFQAeAAAAAgAVAB4AAAACABUAHgAAAAIAFQAeAAAAAgAVAB4AAAACABUAHgAAAAIAFQAeAAAAAgAVAB4AAAACABUAHgAAAAIAFQAeAAAAAgAVAB4AAAACABUAHgAAAAIAFQAeAAAAAgAVAB4AAAACABUAHgAAAAIAFQAeAAAAAgAVAB4AAAACABUAHgAAAAIAFQAeAAAAAgAVAB4AAAACABUAHgAAAAIAFQAeAAAAAgAVAB4AAAABABQAAQAVAB4AAAACABQAHgAAAAIAFAAeAAAAAgAUAA=="
+            },
+            {
+              "c": [
+                -1,
+                0
+              ],
+              "d": "CgAUAPYDAAA="
+            },
+            {
+              "c": [
+                -1,
+                -1
+              ],
+              "d": "QAAAABMDFQAFABQAFgAVAA4AFAAOABUASQAUAAUAAAAWABQADgAAAAQAFAA="
+            }
+          ],
+          "collision": false,
+          "color": [
+            0.6200000047683716,
+            0.6200000047683716,
+            0.6200000047683716
+          ],
+          "layer": -10,
+          "lit": true,
+          "order": 0,
+          "parallax": 1.0,
+          "tileset": "assets/tiles.tileset.json"
+        }
+      },
+      "enabled": true,
+      "id": 14,
+      "name": "Walls",
+      "parent": 0,
+      "pos": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Tilemap": {
+          "alpha": 1.0,
+          "cellSize": 1.0,
+          "chunks": [
+            {
+              "c": [
+                0,
+                0
+              ],
+              "d": "CwABAAUAAgACAAAAAgACAAMAAQAUAAAABQACAAIAAAACAAEAFwAAAAQAAgABAAEAGwAAAAQAAQCRAwAA"
+            },
+            {
+              "c": [
+                0,
+                -1
+              ],
+              "d": "QAAAACIAAwABAAUAAgADAAEABQA5AAMAAQAFAAUAAwABAAUAIAADAAEABQAeAAMAAQAFAGsAAwABAAUADAADAAEABQAFAAMAAQAFAAkAAwABAAUAMwADAAEABQAMAAMAAQAFABIAAwABAAUAOgADAAEABQAVAAMAAQAFAEEAAwABAAAAAgADAAEACAAFAAAAAQAIAAEAAAATAAMAAQAIAAwAAAARAAMADwAAABEAAwAPAAAAEAADABAAAAAPAAMAEQAAAA8AAwARAAAABgADAAEABQAIAAMAEQAAABAAAwAQAAAAEAADAAIAAAABAAMADQAAABAAAwACAAAABAADAAgAAAABAAIAAQAAAAsAAgAFAAMAAgAAAAIAAwAXAAIABQADAAIAAAAIAAIABgABAAsAAgAEAAMAAQACAAIAAAAFAAIAAwABAAYAAAA="
+            },
+            {
+              "c": [
+                1,
+                0
+              ],
+              "d": "CQAAAAUAAQAFAAIAAwABABgAAAAFAAEAWQAAAAUABwBvAwAA"
+            },
+            {
+              "c": [
+                1,
+                -1
+              ],
+              "d": "QAAAACYAAwABAAUAFwADAAEABQAFAAMAAQAFAAEAAwABAAUAJAADAAEABQA7AAMAAQAFAC4AAwABAAUAEAADAAEABQAQAAMAAQAFAAgAAwABAAUABAADAAEABQBDAAMAAQAFAAoAAwABAAUALAADAAEABQABAAMAAQAFAD4AAwABAAUACgADAAEABQAWAAMAAQAFAAgAAwABAAUAMQADAAMAAAABAAgADgADAAEABQANAAMABgAAAAEABgAPAAMAEQAAAAgAAwABAAUABAADAAEABQABAAMAEQAAAAIAAwABAAUADAADABIAAAABAAYADQADABIAAAAOAAMAEAAAAAEAAwABAAAADgADAA8AAAABAAYAEAADAA4AAAABAAIAEQADAAwAAAAHAAIACgADAAEABQACAAMACgAAAA4AAgAFAAMAAwACAAoAAAAFAAEAEQACAA8AAAAEAAEADQACAAoAAAA="
+            },
+            {
+              "c": [
+                2,
+                0
+              ],
+              "d": "AQADAAUAAAABAAQABQAAAAEABAAGAAAAAwABAAgAAgACAAEABgAAAAEABAAFAAAAAQAEAAkAAAAIAAEACAAAAAEABAAFAAAAAQAEABkAAAABAAQABQAAAAEABAAFAAAABQAHAA8AAAABAAQABQAAAAEABAAZAAAABwAHAFMDAAA="
+            },
+            {
+              "c": [
+                2,
+                -1
+              ],
+              "d": "QAAAAAQAAwABAAUABQADAAEABQA+AAMAAQAFAAMAAwABAAUAIgADAAEABQA5AAMAAQAFAA0AAwABAAUAMQADAAEABQAOAAMAAQAFADMAAwABAAUACQADAAEABQAZAAMAAQAFABMAAwABAAUACwADAAEABQAQAAMAAQAFAA0AAwABAAUAMwADAAIABQAWAAMAAQAFACEAAwABAAUALQADAAEABQATAAMAAQAFAAQAAwABAAUAWQADAAEABQAaAAMAAQAFAA8AAwABAAUAFQADAAsAAgACAAMAAQAFABIAAwAOAAIAAwADAAEABQAOAAMAEAACAAEAAwABAAUABgADAAEABQAHAAMACwABAAgAAgAJAAMAAQAFAAQAAwAKAAAAAQABAAEABAABAAEACAACAAgAAwACAAIAAQADAAsAAAABAAQAAQAAAAIAAQAQAAIAAQADAAUAAAABAAQAAgAAAAEACAACAAAAAQAEAAMAAAADAAEADQACAA=="
+            },
+            {
+              "c": [
+                3,
+                0
+              ],
+              "d": "AQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAP8AAAA="
+            },
+            {
+              "c": [
+                3,
+                -1
+              ],
+              "d": "QAAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAA=="
+            },
+            {
+              "c": [
+                -2,
+                0
+              ],
+              "d": "HgAAAAEADAABAAIAHgAAAAEADAABAAEAHgAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAB8AAAABAAwAHwAAAAEADAAfAAAAAQAMAOEAAAA="
+            },
+            {
+              "c": [
+                -2,
+                -1
+              ],
+              "d": "XgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAMAHgAAAAEADAABAAIAHgAAAAEADAABAAIA"
+            },
+            {
+              "c": [
+                -1,
+                0
+              ],
+              "d": "CgACAAQAAQAOAAAADgABAAIAAAABAAoAHwAAAAEACgAEAAAABQAHABYAAAABAAoAHwAAAAEACgAcAAAABwALAAcAAAAEAAcADgAAAAcACwAaAAAABQALABwAAAADAAsA8gIAAA=="
+            },
+            {
+              "c": [
+                -1,
+                -1
+              ],
+              "d": "QAAAAB4AAwABAAUAYwADAAEABQBkAAMAAQAFAA4AAwABAAUAWwADAAEABQAnAAMAAQAFAAkAAwABAAUAOwADAAEABQAFAAMAAQAFAAcAAwABAAUABAADAAEABQATAAMAAQAFAAsAAwACAAUAJgADAAEABQAGAAMAAQAFACkAAwABAAUAWAADAAEABQAhAAMAAQAFAC8AAwABAAUADAADAAIABQAtAAMABQACABQAAwABAAUAAQADAA4AAgAOAAMAKQACAAUAAQAWAAIABQABAAUAAAAEAAEABAACAA=="
+            }
+          ],
+          "collision": true,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "layer": 0,
+          "lit": true,
+          "order": 0,
+          "parallax": 1.0,
+          "tileset": "assets/tiles.tileset.json"
+        }
+      },
+      "enabled": true,
+      "id": 15,
+      "name": "Ground",
+      "parent": 0,
+      "pos": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Body2D": {
+          "angularDamping": 0.05000000074505806,
+          "bullet": false,
+          "canSleep": false,
+          "fixedRotation": true,
+          "gravityScale": 1.0,
+          "linearDamping": 0.0,
+          "type": "Dynamic",
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Collider2D": {
+          "category": 1,
+          "density": 1.0,
+          "friction": 0.0,
+          "mask": -1,
+          "offset": [
+            0.0,
+            0.7200000286102295,
+            0.0
+          ],
+          "radius": 0.0,
+          "restitution": 0.0,
+          "sensor": false,
+          "shape": "Capsule",
+          "size": [
+            0.30000001192092896,
+            0.41999998688697815,
+            0.0
+          ]
+        },
+        "Script": {
+          "behaviour": "Platformer2D",
+          "props": {
+            "jumpSpeed": 14.0,
+            "local": 0,
+            "speed": 7.0
+          }
+        },
+        "Sprite": {
+          "alpha": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": 10,
+          "lit": true,
+          "normalMap": "",
+          "order": 0,
+          "parallax": 1.0,
+          "pivotX": 0.5,
+          "pivotY": 0.0,
+          "pixelsPerUnit": 16.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/hero.json",
+          "ySort": false
+        },
+        "SpriteAnimator": {
+          "clip": "idle",
+          "fps": 0.0,
+          "loop": true,
+          "playing": true,
+          "speed": 1.0
+        }
+      },
+      "enabled": true,
+      "id": 16,
+      "name": "Player",
+      "parent": 0,
+      "pos": [
+        0.0,
+        1.05,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Light2D": {
+          "angle": -1.2,
+          "color": [
+            1.0,
+            0.8999999761581421,
+            0.699999988079071
+          ],
+          "falloff": 1.5,
+          "flicker": false,
+          "height": 1.0,
+          "intensity": 0.800000011920929,
+          "radius": 5.0,
+          "type": "Point"
+        }
+      },
+      "enabled": true,
+      "id": 17,
+      "name": "Lamp",
+      "parent": 16,
+      "pos": [
+        0.1,
+        1.0,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Script": {
+          "behaviour": "TileDigger2D",
+          "props": {
+            "local": 0,
+            "reach": 5.0,
+            "tile": 2,
+            "tilemap": 15
+          }
+        }
+      },
+      "enabled": true,
+      "id": 18,
+      "name": "Digger",
+      "parent": 16,
+      "pos": [
+        0.0,
+        0.9,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Body2D": {
+          "angularDamping": 0.05000000074505806,
+          "bullet": false,
+          "canSleep": true,
+          "fixedRotation": false,
+          "gravityScale": 1.0,
+          "linearDamping": 0.0,
+          "type": "Dynamic",
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Collider2D": {
+          "category": 1,
+          "density": 0.6000000238418579,
+          "friction": 0.6000000238418579,
+          "mask": -1,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "radius": 0.0,
+          "restitution": 0.0,
+          "sensor": false,
+          "shape": "Box",
+          "size": [
+            0.5,
+            0.5,
+            0.0
+          ]
+        },
+        "Sprite": {
+          "alpha": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": 5,
+          "lit": true,
+          "normalMap": "assets/crate_n.png",
+          "order": 0,
+          "parallax": 1.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 16.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/crate.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 19,
+      "name": "Crate",
+      "parent": 0,
+      "pos": [
+        6.0,
+        1.5,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Body2D": {
+          "angularDamping": 0.05000000074505806,
+          "bullet": false,
+          "canSleep": true,
+          "fixedRotation": false,
+          "gravityScale": 1.0,
+          "linearDamping": 0.0,
+          "type": "Dynamic",
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Collider2D": {
+          "category": 1,
+          "density": 0.6000000238418579,
+          "friction": 0.6000000238418579,
+          "mask": -1,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "radius": 0.0,
+          "restitution": 0.0,
+          "sensor": false,
+          "shape": "Box",
+          "size": [
+            0.5,
+            0.5,
+            0.0
+          ]
+        },
+        "Sprite": {
+          "alpha": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": 5,
+          "lit": true,
+          "normalMap": "assets/crate_n.png",
+          "order": 0,
+          "parallax": 1.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 16.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/crate.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 20,
+      "name": "Crate",
+      "parent": 0,
+      "pos": [
+        7.02,
+        1.5,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Body2D": {
+          "angularDamping": 0.05000000074505806,
+          "bullet": false,
+          "canSleep": true,
+          "fixedRotation": false,
+          "gravityScale": 1.0,
+          "linearDamping": 0.0,
+          "type": "Dynamic",
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Collider2D": {
+          "category": 1,
+          "density": 0.6000000238418579,
+          "friction": 0.6000000238418579,
+          "mask": -1,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "radius": 0.0,
+          "restitution": 0.0,
+          "sensor": false,
+          "shape": "Box",
+          "size": [
+            0.5,
+            0.5,
+            0.0
+          ]
+        },
+        "Sprite": {
+          "alpha": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": 5,
+          "lit": true,
+          "normalMap": "assets/crate_n.png",
+          "order": 0,
+          "parallax": 1.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 16.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/crate.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 21,
+      "name": "Crate",
+      "parent": 0,
+      "pos": [
+        8.04,
+        1.5,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Body2D": {
+          "angularDamping": 0.05000000074505806,
+          "bullet": false,
+          "canSleep": true,
+          "fixedRotation": false,
+          "gravityScale": 1.0,
+          "linearDamping": 0.0,
+          "type": "Dynamic",
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Collider2D": {
+          "category": 1,
+          "density": 0.6000000238418579,
+          "friction": 0.6000000238418579,
+          "mask": -1,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "radius": 0.0,
+          "restitution": 0.0,
+          "sensor": false,
+          "shape": "Box",
+          "size": [
+            0.5,
+            0.5,
+            0.0
+          ]
+        },
+        "Sprite": {
+          "alpha": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": 5,
+          "lit": true,
+          "normalMap": "assets/crate_n.png",
+          "order": 0,
+          "parallax": 1.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 16.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/crate.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 22,
+      "name": "Crate",
+      "parent": 0,
+      "pos": [
+        6.5,
+        2.52,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Body2D": {
+          "angularDamping": 0.05000000074505806,
+          "bullet": false,
+          "canSleep": true,
+          "fixedRotation": false,
+          "gravityScale": 1.0,
+          "linearDamping": 0.0,
+          "type": "Dynamic",
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Collider2D": {
+          "category": 1,
+          "density": 0.6000000238418579,
+          "friction": 0.6000000238418579,
+          "mask": -1,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "radius": 0.0,
+          "restitution": 0.0,
+          "sensor": false,
+          "shape": "Box",
+          "size": [
+            0.5,
+            0.5,
+            0.0
+          ]
+        },
+        "Sprite": {
+          "alpha": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": 5,
+          "lit": true,
+          "normalMap": "assets/crate_n.png",
+          "order": 0,
+          "parallax": 1.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 16.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/crate.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 23,
+      "name": "Crate",
+      "parent": 0,
+      "pos": [
+        7.52,
+        2.52,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Body2D": {
+          "angularDamping": 0.05000000074505806,
+          "bullet": false,
+          "canSleep": true,
+          "fixedRotation": false,
+          "gravityScale": 1.0,
+          "linearDamping": 0.0,
+          "type": "Dynamic",
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Collider2D": {
+          "category": 1,
+          "density": 0.6000000238418579,
+          "friction": 0.6000000238418579,
+          "mask": -1,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "radius": 0.0,
+          "restitution": 0.0,
+          "sensor": false,
+          "shape": "Box",
+          "size": [
+            0.5,
+            0.5,
+            0.0
+          ]
+        },
+        "Sprite": {
+          "alpha": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": 5,
+          "lit": true,
+          "normalMap": "assets/crate_n.png",
+          "order": 0,
+          "parallax": 1.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 16.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/crate.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 24,
+      "name": "Crate",
+      "parent": 0,
+      "pos": [
+        7.0,
+        3.54,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Body2D": {
+          "angularDamping": 0.05000000074505806,
+          "bullet": false,
+          "canSleep": true,
+          "fixedRotation": false,
+          "gravityScale": 1.0,
+          "linearDamping": 0.20000000298023224,
+          "type": "Dynamic",
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Collider2D": {
+          "category": 1,
+          "density": 2.0,
+          "friction": 0.6000000238418579,
+          "mask": -1,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "radius": 0.0,
+          "restitution": 0.0,
+          "sensor": false,
+          "shape": "Box",
+          "size": [
+            0.47999998927116394,
+            0.11999999731779099,
+            0.0
+          ]
+        },
+        "Joint2D": {
+          "anchor": [
+            -0.5,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "breakForce": 0.0,
+          "collideConnected": false,
+          "damping": 0.699999988079071,
+          "length": 0.0,
+          "limits": false,
+          "lower": 0.0,
+          "maxMotorForce": 100.0,
+          "motor": false,
+          "motorSpeed": 0.0,
+          "other": 0,
+          "otherAnchor": [
+            54.0,
+            0.8799999952316284,
+            0.0
+          ],
+          "stiffness": 0.0,
+          "type": "Revolute",
+          "upper": 0.0
+        },
+        "Sprite": {
+          "alpha": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": 4,
+          "lit": true,
+          "normalMap": "",
+          "order": 0,
+          "parallax": 1.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 16.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/plank.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 25,
+      "name": "Plank",
+      "parent": 0,
+      "pos": [
+        54.5,
+        0.88,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Body2D": {
+          "angularDamping": 0.05000000074505806,
+          "bullet": false,
+          "canSleep": true,
+          "fixedRotation": false,
+          "gravityScale": 1.0,
+          "linearDamping": 0.20000000298023224,
+          "type": "Dynamic",
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Collider2D": {
+          "category": 1,
+          "density": 2.0,
+          "friction": 0.6000000238418579,
+          "mask": -1,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "radius": 0.0,
+          "restitution": 0.0,
+          "sensor": false,
+          "shape": "Box",
+          "size": [
+            0.47999998927116394,
+            0.11999999731779099,
+            0.0
+          ]
+        },
+        "Joint2D": {
+          "anchor": [
+            -0.5,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "breakForce": 0.0,
+          "collideConnected": false,
+          "damping": 0.699999988079071,
+          "length": 0.0,
+          "limits": false,
+          "lower": 0.0,
+          "maxMotorForce": 100.0,
+          "motor": false,
+          "motorSpeed": 0.0,
+          "other": 25,
+          "otherAnchor": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "stiffness": 0.0,
+          "type": "Revolute",
+          "upper": 0.0
+        },
+        "Sprite": {
+          "alpha": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": 4,
+          "lit": true,
+          "normalMap": "",
+          "order": 0,
+          "parallax": 1.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 16.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/plank.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 26,
+      "name": "Plank",
+      "parent": 0,
+      "pos": [
+        55.5,
+        0.88,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Body2D": {
+          "angularDamping": 0.05000000074505806,
+          "bullet": false,
+          "canSleep": true,
+          "fixedRotation": false,
+          "gravityScale": 1.0,
+          "linearDamping": 0.20000000298023224,
+          "type": "Dynamic",
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Collider2D": {
+          "category": 1,
+          "density": 2.0,
+          "friction": 0.6000000238418579,
+          "mask": -1,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "radius": 0.0,
+          "restitution": 0.0,
+          "sensor": false,
+          "shape": "Box",
+          "size": [
+            0.47999998927116394,
+            0.11999999731779099,
+            0.0
+          ]
+        },
+        "Joint2D": {
+          "anchor": [
+            -0.5,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "breakForce": 0.0,
+          "collideConnected": false,
+          "damping": 0.699999988079071,
+          "length": 0.0,
+          "limits": false,
+          "lower": 0.0,
+          "maxMotorForce": 100.0,
+          "motor": false,
+          "motorSpeed": 0.0,
+          "other": 26,
+          "otherAnchor": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "stiffness": 0.0,
+          "type": "Revolute",
+          "upper": 0.0
+        },
+        "Sprite": {
+          "alpha": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": 4,
+          "lit": true,
+          "normalMap": "",
+          "order": 0,
+          "parallax": 1.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 16.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/plank.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 27,
+      "name": "Plank",
+      "parent": 0,
+      "pos": [
+        56.5,
+        0.88,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Body2D": {
+          "angularDamping": 0.05000000074505806,
+          "bullet": false,
+          "canSleep": true,
+          "fixedRotation": false,
+          "gravityScale": 1.0,
+          "linearDamping": 0.20000000298023224,
+          "type": "Dynamic",
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Collider2D": {
+          "category": 1,
+          "density": 2.0,
+          "friction": 0.6000000238418579,
+          "mask": -1,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "radius": 0.0,
+          "restitution": 0.0,
+          "sensor": false,
+          "shape": "Box",
+          "size": [
+            0.47999998927116394,
+            0.11999999731779099,
+            0.0
+          ]
+        },
+        "Joint2D": {
+          "anchor": [
+            -0.5,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "breakForce": 0.0,
+          "collideConnected": false,
+          "damping": 0.699999988079071,
+          "length": 0.0,
+          "limits": false,
+          "lower": 0.0,
+          "maxMotorForce": 100.0,
+          "motor": false,
+          "motorSpeed": 0.0,
+          "other": 27,
+          "otherAnchor": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "stiffness": 0.0,
+          "type": "Revolute",
+          "upper": 0.0
+        },
+        "Sprite": {
+          "alpha": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": 4,
+          "lit": true,
+          "normalMap": "",
+          "order": 0,
+          "parallax": 1.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 16.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/plank.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 28,
+      "name": "Plank",
+      "parent": 0,
+      "pos": [
+        57.5,
+        0.88,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Body2D": {
+          "angularDamping": 0.05000000074505806,
+          "bullet": false,
+          "canSleep": true,
+          "fixedRotation": false,
+          "gravityScale": 1.0,
+          "linearDamping": 0.20000000298023224,
+          "type": "Dynamic",
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Collider2D": {
+          "category": 1,
+          "density": 2.0,
+          "friction": 0.6000000238418579,
+          "mask": -1,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "radius": 0.0,
+          "restitution": 0.0,
+          "sensor": false,
+          "shape": "Box",
+          "size": [
+            0.47999998927116394,
+            0.11999999731779099,
+            0.0
+          ]
+        },
+        "Joint2D": {
+          "anchor": [
+            -0.5,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "breakForce": 0.0,
+          "collideConnected": false,
+          "damping": 0.699999988079071,
+          "length": 0.0,
+          "limits": false,
+          "lower": 0.0,
+          "maxMotorForce": 100.0,
+          "motor": false,
+          "motorSpeed": 0.0,
+          "other": 28,
+          "otherAnchor": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "stiffness": 0.0,
+          "type": "Revolute",
+          "upper": 0.0
+        },
+        "Sprite": {
+          "alpha": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": 4,
+          "lit": true,
+          "normalMap": "",
+          "order": 0,
+          "parallax": 1.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 16.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/plank.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 29,
+      "name": "Plank",
+      "parent": 0,
+      "pos": [
+        58.5,
+        0.88,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Body2D": {
+          "angularDamping": 0.05000000074505806,
+          "bullet": false,
+          "canSleep": true,
+          "fixedRotation": false,
+          "gravityScale": 1.0,
+          "linearDamping": 0.20000000298023224,
+          "type": "Dynamic",
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Collider2D": {
+          "category": 1,
+          "density": 2.0,
+          "friction": 0.6000000238418579,
+          "mask": -1,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "radius": 0.0,
+          "restitution": 0.0,
+          "sensor": false,
+          "shape": "Box",
+          "size": [
+            0.47999998927116394,
+            0.11999999731779099,
+            0.0
+          ]
+        },
+        "Joint2D": {
+          "anchor": [
+            -0.5,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "breakForce": 0.0,
+          "collideConnected": false,
+          "damping": 0.699999988079071,
+          "length": 0.0,
+          "limits": false,
+          "lower": 0.0,
+          "maxMotorForce": 100.0,
+          "motor": false,
+          "motorSpeed": 0.0,
+          "other": 29,
+          "otherAnchor": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "stiffness": 0.0,
+          "type": "Revolute",
+          "upper": 0.0
+        },
+        "Sprite": {
+          "alpha": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": 4,
+          "lit": true,
+          "normalMap": "",
+          "order": 0,
+          "parallax": 1.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 16.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/plank.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 30,
+      "name": "Plank",
+      "parent": 0,
+      "pos": [
+        59.5,
+        0.88,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Body2D": {
+          "angularDamping": 0.05000000074505806,
+          "bullet": false,
+          "canSleep": true,
+          "fixedRotation": false,
+          "gravityScale": 1.0,
+          "linearDamping": 0.20000000298023224,
+          "type": "Dynamic",
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Collider2D": {
+          "category": 1,
+          "density": 2.0,
+          "friction": 0.6000000238418579,
+          "mask": -1,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "radius": 0.0,
+          "restitution": 0.0,
+          "sensor": false,
+          "shape": "Box",
+          "size": [
+            0.47999998927116394,
+            0.11999999731779099,
+            0.0
+          ]
+        },
+        "Joint2D": {
+          "anchor": [
+            -0.5,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "breakForce": 0.0,
+          "collideConnected": false,
+          "damping": 0.699999988079071,
+          "length": 0.0,
+          "limits": false,
+          "lower": 0.0,
+          "maxMotorForce": 100.0,
+          "motor": false,
+          "motorSpeed": 0.0,
+          "other": 30,
+          "otherAnchor": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "stiffness": 0.0,
+          "type": "Revolute",
+          "upper": 0.0
+        },
+        "Sprite": {
+          "alpha": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": 4,
+          "lit": true,
+          "normalMap": "",
+          "order": 0,
+          "parallax": 1.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 16.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/plank.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 31,
+      "name": "Plank",
+      "parent": 0,
+      "pos": [
+        60.5,
+        0.88,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Body2D": {
+          "angularDamping": 0.05000000074505806,
+          "bullet": false,
+          "canSleep": true,
+          "fixedRotation": false,
+          "gravityScale": 1.0,
+          "linearDamping": 0.20000000298023224,
+          "type": "Dynamic",
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Collider2D": {
+          "category": 1,
+          "density": 2.0,
+          "friction": 0.6000000238418579,
+          "mask": -1,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "radius": 0.0,
+          "restitution": 0.0,
+          "sensor": false,
+          "shape": "Box",
+          "size": [
+            0.47999998927116394,
+            0.11999999731779099,
+            0.0
+          ]
+        },
+        "Joint2D": {
+          "anchor": [
+            -0.5,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "breakForce": 0.0,
+          "collideConnected": false,
+          "damping": 0.699999988079071,
+          "length": 0.0,
+          "limits": false,
+          "lower": 0.0,
+          "maxMotorForce": 100.0,
+          "motor": false,
+          "motorSpeed": 0.0,
+          "other": 31,
+          "otherAnchor": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "stiffness": 0.0,
+          "type": "Revolute",
+          "upper": 0.0
+        },
+        "Sprite": {
+          "alpha": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": 4,
+          "lit": true,
+          "normalMap": "",
+          "order": 0,
+          "parallax": 1.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 16.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/plank.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 32,
+      "name": "Plank",
+      "parent": 0,
+      "pos": [
+        61.5,
+        0.88,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Body2D": {
+          "angularDamping": 0.05000000074505806,
+          "bullet": false,
+          "canSleep": true,
+          "fixedRotation": false,
+          "gravityScale": 1.0,
+          "linearDamping": 0.20000000298023224,
+          "type": "Dynamic",
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Collider2D": {
+          "category": 1,
+          "density": 2.0,
+          "friction": 0.6000000238418579,
+          "mask": -1,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "radius": 0.0,
+          "restitution": 0.0,
+          "sensor": false,
+          "shape": "Box",
+          "size": [
+            0.47999998927116394,
+            0.11999999731779099,
+            0.0
+          ]
+        },
+        "Joint2D": {
+          "anchor": [
+            -0.5,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "breakForce": 0.0,
+          "collideConnected": false,
+          "damping": 0.699999988079071,
+          "length": 0.0,
+          "limits": false,
+          "lower": 0.0,
+          "maxMotorForce": 100.0,
+          "motor": false,
+          "motorSpeed": 0.0,
+          "other": 32,
+          "otherAnchor": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "stiffness": 0.0,
+          "type": "Revolute",
+          "upper": 0.0
+        },
+        "Sprite": {
+          "alpha": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": 4,
+          "lit": true,
+          "normalMap": "",
+          "order": 0,
+          "parallax": 1.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 16.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/plank.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 33,
+      "name": "Plank",
+      "parent": 0,
+      "pos": [
+        62.5,
+        0.88,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Body2D": {
+          "angularDamping": 0.05000000074505806,
+          "bullet": false,
+          "canSleep": true,
+          "fixedRotation": false,
+          "gravityScale": 1.0,
+          "linearDamping": 0.20000000298023224,
+          "type": "Dynamic",
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Collider2D": {
+          "category": 1,
+          "density": 2.0,
+          "friction": 0.6000000238418579,
+          "mask": -1,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "radius": 0.0,
+          "restitution": 0.0,
+          "sensor": false,
+          "shape": "Box",
+          "size": [
+            0.47999998927116394,
+            0.11999999731779099,
+            0.0
+          ]
+        },
+        "Joint2D": {
+          "anchor": [
+            -0.5,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "breakForce": 0.0,
+          "collideConnected": false,
+          "damping": 0.699999988079071,
+          "length": 0.0,
+          "limits": false,
+          "lower": 0.0,
+          "maxMotorForce": 100.0,
+          "motor": false,
+          "motorSpeed": 0.0,
+          "other": 33,
+          "otherAnchor": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "stiffness": 0.0,
+          "type": "Revolute",
+          "upper": 0.0
+        },
+        "Sprite": {
+          "alpha": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.0,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": 4,
+          "lit": true,
+          "normalMap": "",
+          "order": 0,
+          "parallax": 1.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 16.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/plank.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 34,
+      "name": "Plank",
+      "parent": 0,
+      "pos": [
+        63.5,
+        0.88,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Body2D": {
+          "angularDamping": 0.05000000074505806,
+          "bullet": false,
+          "canSleep": true,
+          "fixedRotation": false,
+          "gravityScale": 1.0,
+          "linearDamping": 0.0,
+          "type": "Static",
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Joint2D": {
+          "anchor": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "breakForce": 0.0,
+          "collideConnected": false,
+          "damping": 0.699999988079071,
+          "length": 0.0,
+          "limits": false,
+          "lower": 0.0,
+          "maxMotorForce": 100.0,
+          "motor": false,
+          "motorSpeed": 0.0,
+          "other": 34,
+          "otherAnchor": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "stiffness": 0.0,
+          "type": "Revolute",
+          "upper": 0.0
+        }
+      },
+      "enabled": true,
+      "id": 35,
+      "name": "Bridge End",
+      "parent": 0,
+      "pos": [
+        64.0,
+        0.88,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Body2D": {
+          "angularDamping": 0.5,
+          "bullet": false,
+          "canSleep": true,
+          "fixedRotation": false,
+          "gravityScale": 1.0,
+          "linearDamping": 0.0,
+          "type": "Dynamic",
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Collider2D": {
+          "category": 1,
+          "density": 1.0,
+          "friction": 0.6000000238418579,
+          "mask": -1,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "radius": 0.0,
+          "restitution": 0.0,
+          "sensor": false,
+          "shape": "Circle",
+          "size": [
+            0.25,
+            0.0,
+            0.0
+          ]
+        },
+        "Joint2D": {
+          "anchor": [
+            0.0,
+            0.30000001192092896,
+            0.0
+          ],
+          "axis": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "breakForce": 0.0,
+          "collideConnected": false,
+          "damping": 0.699999988079071,
+          "length": 0.0,
+          "limits": false,
+          "lower": 0.0,
+          "maxMotorForce": 100.0,
+          "motor": false,
+          "motorSpeed": 0.0,
+          "other": 0,
+          "otherAnchor": [
+            26.0,
+            -3.0,
+            0.0
+          ],
+          "stiffness": 0.0,
+          "type": "Distance",
+          "upper": 0.0
+        },
+        "Light2D": {
+          "angle": -1.2,
+          "color": [
+            1.0,
+            0.75,
+            0.4000000059604645
+          ],
+          "falloff": 1.5,
+          "flicker": true,
+          "height": 1.0,
+          "intensity": 1.100000023841858,
+          "radius": 7.0,
+          "type": "Point"
+        },
+        "Sprite": {
+          "alpha": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": 0.6000000238418579,
+          "filter": "Nearest",
+          "flipX": false,
+          "flipY": false,
+          "frame": "",
+          "layer": 6,
+          "lit": true,
+          "normalMap": "",
+          "order": 0,
+          "parallax": 1.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5,
+          "pixelsPerUnit": 16.0,
+          "regionH": 0,
+          "regionW": 0,
+          "regionX": 0,
+          "regionY": 0,
+          "repeatX": 1.0,
+          "repeatY": 1.0,
+          "texture": "assets/lantern.png",
+          "ySort": false
+        }
+      },
+      "enabled": true,
+      "id": 36,
+      "name": "Lantern",
+      "parent": 0,
+      "pos": [
+        27.5,
+        -6.2,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Camera2D": {
+          "background": [
+            0.44999998807907104,
+            0.6399999856948853,
+            0.8799999952316284
+          ],
+          "clearBackground": true,
+          "limits": true,
+          "maxX": 96.5,
+          "maxY": 30.0,
+          "minX": -33.5,
+          "minY": -30.0,
+          "offset": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "pixelPerfect": true,
+          "pixelsPerUnit": 16.0,
+          "player": 0,
+          "size": 14.0,
+          "smoothing": 8.0,
+          "target": 16,
+          "zoom": 1.0
+        }
+      },
+      "enabled": true,
+      "id": 37,
+      "name": "Camera",
+      "parent": 0,
+      "pos": [
+        0.0,
+        3.0,
+        10.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    }
+  ],
+  "format": "kosmos.scene/1",
+  "name": "Sandbox2D",
+  "nextId": 38,
+  "starId": "0",
+  "time": 0.0,
+  "timeScale": 1.0
+}
