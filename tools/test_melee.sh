@@ -30,6 +30,9 @@ setup() {   # the kits scene, guards still and tough, a fox standing on the grou
   G=$(A physics.ray -10 0 -18 0 -1 0 20 | j "d['pos'][1]")
   A ent.create Fox Land MeshRenderer Animator Health Dismember Ragdoll >/dev/null
   A ent.set Fox MeshRenderer.model '"data/samples/Fox/Fox.gltf"' >/dev/null; A ent.set Fox pos "[-10, $G, -18]" >/dev/null; A ent.set Fox scale 0.012 >/dev/null
+  # a still pose: its idle clip and the hit reactions (a struck part gives way for a moment) would move other bones
+  # into the next test sweep's path (the blade rightly strikes whatever is there)
+  A ent.set Fox Animator.playing false >/dev/null; A ent.set Fox Ragdoll.hitReactions false >/dev/null
   A weapon.give "Guard 1" sword >/dev/null
   for i in $(seq 1 40); do [ "$(A melee.bones Fox | j "len(d['bones'])")" = "21" ] && break; sleep 0.25; done   # (its model in, drawn once)
   sleep 0.5
