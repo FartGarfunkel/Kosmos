@@ -22,6 +22,7 @@
 //     (env::addWindSource) that grass, dust and cloth feel.
 #include <algorithm>
 
+#include "audio.h"
 #include "environment.h"
 #include "flight.h"
 #include "net.h"
@@ -653,6 +654,35 @@ void flightShipsAfterStep(Scene& s, double dt) {
       P.setVelocity(b, vec3(0));
     }
   }
+  // sounds (audio v2): the drive as a turbine, its roar boosting and pulsing, the attitude jets' puffs
+  if (dt > 0)
+    for (auto& [id, e] : s.entities()) {
+      Ship* S = e->get<Ship>();
+      if (!S || !e->enabled || (S->phase == ShipPhase::Parked && S->thr < 0.02f) || S->phase == ShipPhase::Landed) continue;
+      PlayParams p;
+      p.spatial = true;
+      p.entity = id;
+      p.minDistance = 4;
+      p.maxDistance = 300;
+      p.reverb = 0.1f;
+      float size = std::clamp(std::sqrt(std::max(1.0f, shipBody(*e) != NO_BODY ? P.mass(shipBody(*e)) : 9000.0f) / 9000.0f), 0.6f, 3.0f);
+      EngineSound es;
+      es.kind = 3;   // a turbine: the ship's drive
+      es.rpm = 2500 + 9000 * std::clamp(S->thr, 0.0f, 1.2f);
+      es.load = std::clamp(S->thr, 0.0f, 1.0f);
+      es.throttle = S->throttle;
+      es.size = size;
+      PlayParams pe = p;
+      pe.volume = 0.55f;
+      audio::engineSound(strf("ship%u", id), es, pe);
+      float roar = std::max(S->thr - 0.9f, 0.0f) + S->retro * 0.4f + (S->phase == ShipPhase::Landing ? 0.35f : 0.0f) +
+                   std::max({std::abs(S->rcs.x), std::abs(S->rcs.y), std::abs(S->rcs.z)}) * 0.15f;
+      if (roar > 0.03f) {
+        PlayParams pt = p;
+        pt.volume = 0.7f;
+        audio::thrusterSound(strf("ship%u", id), std::clamp(roar, 0.0f, 1.2f), size, pt);
+      }
+    }
   // terrain colliders round ships in a planet's frame: under them and ahead of them
   for (auto& [id, e] : s.entities()) {
     if (!e->get<Ship>() || e->parent != s.activeFrame || frames::kind(s, s.activeFrame) != FrameKind::Planet) continue;

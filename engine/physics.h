@@ -263,6 +263,7 @@ struct CharacterInput {     // one step of what the player wants
   vec3 refAccel{0};         // zero-G: how that reference speeds up (a ship's thrust and fall): the dampers follow it
   bool space = false;       // the frame is space (no air): off the ground is zero-G flight, the jetpack is airless
   bool magBoots = false;    // stick to the surface under the feet
+  vec3 wind{0};             // the air's motion here (frame m/s, environment.h): it drags at you in the air, more when jetting
 };
 enum class Stance : u8 { Stand, Crouch, Crawl };
 struct CharacterState {     // what a step changes besides position and velocity (network replays restore it)

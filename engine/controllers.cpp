@@ -20,6 +20,7 @@
 #include "app.h"
 #include "audio.h"
 #include "camera_rig.h"
+#include "environment.h"
 #include "flight.h"
 #include "graphics.h"
 #include "kits.h"
@@ -152,6 +153,10 @@ static void characterStep(Scene&, Entity& e, Script& s, const NetCmd& c, float d
     in.dampers = !c.down("damp_off");
     in.magBoots = c.down("mag_on");
     in.space = frames::kind(engine().scene, e.parent) == FrameKind::Space;
+    if (!in.space && frames::kind(engine().scene, e.parent) != FrameKind::None) {   // the wind, in the character's frame
+      WorldXf fx = engine().scene.world(e.parent);
+      in.wind = vec3(glm::inverse(fx.rot) * env::windAt(fx.toWorld(ch->position())));
+    }
     if (in.space || zeroG) {
       double best = 60;
       for (auto& [id, se] : engine().scene.entities()) {
@@ -299,6 +304,17 @@ static void characterLate(Scene& sc, Entity& e, Script& s, double dt) {
     ev.pos = fxf.toWorld(feetL);
     ev.surface = ch->groundSurface();
     feelEvent(ev);
+  }
+  // the suit's thrusters: the jetpack's burn, zero-G pushes and the dampers' puffs
+  if (dt > 0 && (st.jetting || glm::length(st.thrust) > 0.3f)) {
+    PlayParams jp;
+    jp.spatial = true;
+    jp.entity = e.id;
+    jp.minDistance = 1;
+    jp.maxDistance = 60;
+    jp.volume = 0.45f;
+    float power = st.jetting ? (st.ignite > 0 ? 1.0f : 0.7f) : std::clamp(glm::length(st.thrust) / std::max(1.0f, P.suit.boostAccel), 0.1f, 0.8f);
+    audio::thrusterSound(strf("suit%u", e.id), power, 0.25f, jp);
   }
   // footsteps: one per stride walked on the ground (ladders: per rung climbed)
   if (F.init && dt > 0) {

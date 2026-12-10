@@ -337,6 +337,10 @@ void CharacterImpl::substep(float dt) {
     else if (vUp < 0) gm = prm.fallGravity;
     if (water) gm *= 1.0f - 0.8f * submerged;   // (wading in from a jump)
     nv = gv + nh + up * vUp + gJ * (gm * dt);
+    // the wind drags at a body in the air (sideways only: a light pull, a little more spread out on a burning pack)
+    Vec3 wind = toJ(in.wind) - gv;
+    wind -= up * wind.Dot(up);
+    nv += (wind - nh) * std::min(1.0f, (st.jetting ? 0.25f : 0.08f) * dt);
     float fall = -nv.Dot(up);
     if (fall > prm.maxFall) nv += up * (fall - prm.maxFall);
   }

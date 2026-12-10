@@ -135,6 +135,7 @@ struct Flyer : Component {   // a simple VTOL: holds its height by itself, tilts
   float in[4] = {0, 0, 0, 0};                   // runtime: forward (-1..1), turn (-1..1), lift (-1..1), brake
   double heading = 0;                           // runtime: yaw it holds (radians about up)
   bool headingSet = false;
+  float washT = 0;                              // runtime: seconds to the next downwash puff
   void onRemove(Scene&) override;
   void onEdited(Scene&, const Field&) override;
   void draw(const Scene&, const WorldXf& xf, FrameScene& fs) const override;
