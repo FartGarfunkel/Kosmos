@@ -17,7 +17,7 @@
 namespace kosmos {
 
 // ---- command buttons --------------------------------------------------------------------------------------------------
-static std::vector<std::string> g_buttons = {"jump", "run", "crouch", "use", "alt_use", "interact", "handbrake", "next_tool", "prev_tool"};
+static std::vector<std::string> g_buttons = {"jump", "run", "crouch", "use", "alt_use", "interact", "handbrake", "next_tool", "prev_tool", "crawl"};
 namespace net {
 std::vector<std::string>& commandButtons() { return g_buttons; }
 int buttonBit(const std::string& action) {

@@ -328,6 +328,7 @@ VehicleDesc Vehicle::desc() const {
   if (!g.empty()) r.gears = g;
   r.maxSteer = glm::radians(std::clamp(maxSteerDeg, 0.0f, 80.0f));
   r.maxPitchRoll = glm::radians(std::clamp(maxPitchRollDeg, 5.0f, 180.0f));
+  r.towed = trailer;
   return r;
 }
 void Vehicle::onRemove(Scene&) {

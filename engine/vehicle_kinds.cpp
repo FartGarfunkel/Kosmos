@@ -68,8 +68,8 @@ void hoverForces(HoverCraft& H, float h) {
   float th = H.in[0], steer = H.in[1], br = H.in[2], hb = H.in[3];
   dvec3 vFlat = flatten(dvec3(v), upG);
   double fwdSpeed = glm::dot(vFlat, fwd);
-  dvec3 F = fwd * (double)(m * (th * H.thrust - (fwdSpeed > 0.5 ? br * H.thrust : br * H.reverse)));
-  if (th < 0) F = fwd * (double)(m * th * H.reverse);
+  dvec3 F = fwd * (double)(m * (th > 0 ? th * H.thrust : th * H.reverse));
+  F -= fwd * (std::clamp(fwdSpeed * 2.0, -1.0, 1.0) * br * H.thrust * m);   // braking works against the motion
   F -= right * (glm::dot(vFlat, right) * m * H.grip * (touching ? 1.0 : 0.3));
   F -= dvec3(v) * (double)(m * H.drag);
   if (th == 0 && br == 0) F -= vFlat * (double)(m * 0.25);

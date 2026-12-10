@@ -127,7 +127,7 @@ BodyId Physics::addVehicle(const VehicleDesc& d) {
       bool rear = a == axles - 1 || (axles >= 3 && a == axles - 2);
       for (int side = 0; side < 2; side++) wvWheel(Vec3(side == 0 ? -d.trackWidth : d.trackWidth, d.wheelY, z), steer, rear);
       bool drive = d.drive == DriveType::AllWheel || (d.drive == DriveType::FrontWheel && a == 0) || (d.drive == DriveType::RearWheel && rear);
-      if (drive) driven.push_back(a);
+      if (drive && !d.towed) driven.push_back(a);
       if (d.antiRoll > 0) {
         VehicleAntiRollBar bar;
         bar.mLeftWheel = 2 * a;
@@ -144,7 +144,7 @@ BodyId Physics::addVehicle(const VehicleDesc& d) {
       ds.mRightWheel = 2 * a + 1;
       ds.mDifferentialRatio = d.finalDrive;
       ds.mLimitedSlipRatio = d.limitedSlip;
-      ds.mEngineTorqueRatio = 1.0f / driven.size();
+      ds.mEngineTorqueRatio = 1.0f / (float)driven.size();
       c->mDifferentials.push_back(ds);
     }
     c->mDifferentialLimitedSlipRatio = d.limitedSlip;

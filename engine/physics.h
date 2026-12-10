@@ -136,6 +136,7 @@ struct VehicleDesc {
   // chassis); the chassis still hits both
   u32 wheelLayers = (1u << 1) | (1u << 2) | (1u << 4);   // Static | Dynamic | Vehicle
   int velocitySteps = 0;                 // solver velocity iterations for this body (0 = default; trucks, tanks: 15+)
+  bool towed = false;                    // a trailer: no engine on the wheels (they roll free)
 };
 struct WheelState {
   bool contact = false;

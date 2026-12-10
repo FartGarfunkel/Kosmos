@@ -1,14 +1,22 @@
-// vehicles.cpp: driving (game module). The "Car" behaviour goes on Vehicle entities:
-//   walk up to one and press F (pad B) to get in; W/S or the triggers drive (S brakes first, then reverses), A/D or the
-//   left stick steer, Space (pad X) is the handbrake, F again gets out (on the driver's side). The player is disabled
-//   while driving and rides along with the car; the chase camera swings behind the car, the mouse / right stick orbit it.
-// Commands: vehicle.spawn [car|truck|bike|tank] (in front of the player, or of the editor camera), vehicle.info [entity],
-// vehicle.enter [entity], vehicle.exit. Built into the engine (registerVehicleBehaviours), so every project can drive.
+// vehicles.cpp: driving. The "Car" behaviour goes on anything drivable (Vehicle: cars, trucks, bikes, tanks;
+// HoverCraft; Flyer):
+//   walk up to one and press vehicle_toggle (F / pad Y) to get in; throttle and brake (W/S, the triggers; S brakes while
+//   rolling forward, then reverses), steer (A/D, the left stick; speed-sensitive, eased), handbrake (Space / pad B).
+//   Flyers climb with jump or RB and sink with crouch or LB. Hold vehicle_flip (R / D-pad left) to put it back on its
+//   wheels. toggle_view (V / pad Back) switches chase and cockpit cameras (CameraRig); the mouse / right stick orbit the
+//   chase camera, which swings back behind when you drive. Pads get response curves (settings steerCurve, triggerCurve).
+//   The player rides along (disabled) and gets out on the driver's side.
+// Network (vehicle_net.cpp): a client drives a server's car by commands (the car's NetMover), predicted on its side.
+// Commands: vehicle.spawn [car|truck|bike|tank|trailer|hover|flyer], vehicle.info, vehicle.enter, vehicle.exit,
+// vehicle.flip, vehicle.hitch. Built into the engine (registerVehicleBehaviours), so every project can drive.
 #include <SDL.h>
 
 #include <algorithm>
 
+#include "camera_rig.h"
 #include "kosmos.h"
+#include "net.h"
+#include "vehicles.h"
 
 namespace kosmos {
 void registerVehicleBehaviours(Engine* en);
@@ -37,6 +45,7 @@ void preset(Vehicle& v, const std::string& kind) {
     d.suspMin = 0.15f, d.suspMax = 0.5f, d.suspFrequency = 1.3f, d.antiRoll = 8000;
     d.maxTorque = 1500, d.minRpm = 700, d.maxRpm = 3200, d.shiftUpRpm = 2600, d.shiftDownRpm = 1200;
     d.finalDrive = 4.1f, d.drive = DriveType::AllWheel, d.brakeTorque = 5000, d.handbrakeTorque = 9000;
+    d.velocitySteps = 15;
     v.gears = "5.0 3.2 2.1 1.4 1.0 0.8";
     v.maxSteerDeg = 30;
     v.color = vec3(0.18f, 0.38f, 0.66f);
@@ -64,116 +73,67 @@ void preset(Vehicle& v, const std::string& kind) {
     d.wheelRadius = 0.3f, d.wheelWidth = 0.4f;
     d.suspMin = 0.3f, d.suspMax = 0.5f, d.suspFrequency = 1.0f, d.antiRoll = 0;
     d.maxTorque = 1800, d.maxRpm = 4000, d.shiftUpRpm = 3200, d.shiftDownRpm = 1400, d.finalDrive = 10, d.brakeTorque = 1500;
+    d.velocitySteps = 15;
     v.gears = "4.0 2.6 1.6 1.0";   // ~45 km/h flat out
     v.color = vec3(0.33f, 0.38f, 0.22f);
+  } else if (kind == "trailer") {
+    d.mass = 700;
+    d.halfSize = vec3(0.85f, 0.3f, 1.4f);
+    d.comOffset = vec3(0, -0.2f, 0);
+    d.axles = 1;
+    d.trackWidth = 0.8f, d.wheelY = -0.05f;
+    d.wheelRadius = 0.33f, d.wheelWidth = 0.2f;
+    d.maxTorque = 10, d.brakeTorque = 600, d.handbrakeTorque = 1500;
+    v.trailer = true;
+    v.color = vec3(0.5f, 0.5f, 0.52f);
   }
 }
 
-struct DriveInput {
-  float throttle = 0, steer = 0, handbrake = 0;
-  bool toggle = false;
-  vec2 look{0};
-};
+// speed-sensitive, eased steering and "S brakes, then reverses"
+float shapeCurve(float v, float k) { return (v < 0 ? -1.0f : 1.0f) * std::pow(std::abs(v), std::clamp(k, 0.5f, 4.0f)); }
 
-// driving through input actions (data/input.json: throttle, brake, steer_left/right, handbrake, vehicle_toggle), so
-// it can be rebound and player 1 drives with the keyboard or their gamepad
-DriveInput readDrive(Engine& en, const LocalPlayer& lp) {
-  DriveInput d;
-  if (en.paused) return d;
-  Input& in = en.input;
-  Actions& A = actions();
-  int pad = lp.pad;
-  bool kbm = en.gameInput;
-  d.throttle = std::clamp(A.value("throttle", in, pad, kbm) - A.value("brake", in, pad, kbm), -1.0f, 1.0f);
-  d.steer = A.axis("steer_left", "steer_right", in, pad, kbm);
-  d.handbrake = A.value("handbrake", in, pad, kbm);
-  d.toggle = A.pressed("vehicle_toggle", in, pad, kbm);
-  d.look = vec2(A.axis("look_left", "look_right", in, pad, kbm), A.axis("look_up", "look_down", in, pad, kbm)) * (float)en.dt * 2.6f;
-  if (pad < 0 && kbm) d.look += in.mouseDelta * settings().value("mouseSensitivity", 0.12f) * 0.0174533f;
-  return d;
-}
-
-// "up" at a point of the frame an entity lives in: radial on planets, the terrain's y on flat worlds
+// the frame an entity lives in: radial up on planets, the terrain's y on flat worlds
 dvec3 upIn(Scene& sc, u32 frame, dvec3 local) {
   Entity* f = sc.get(frame);
   if (Terrain* t = f ? f->get<Terrain>() : nullptr) return t->rt->upAt(local);
   return glm::length(local) > 1e-6 ? glm::normalize(local) : dvec3(0, 1, 0);
 }
-
 dvec3 tangent(dvec3 v, dvec3 up, dvec3 fallback) {
   dvec3 t = v - up * glm::dot(v, up);
   return glm::length(t) > 1e-6 ? glm::normalize(t) : fallback;
 }
 
-void enterCar(Scene& sc, Entity& car, Script& s, Entity& pe, int local) {
-  Character* ch = engine().character(pe.id, false);
-  if (!ch) return;
-  s.props["driver"] = pe.id;
-  s.props["local"] = local;
-  s.props["camYaw"] = 0.0;
-  s.props.erase("camDir");
-  s.props["steerSmooth"] = 0.0;
-  ch->setEnabled(false);
-  pe.enabled = false;
-  g_toggleFrame = engine().frame;
-  KLOG("%s got into %s", pe.name.c_str(), car.name.c_str());
-}
-
-void exitCar(Scene& sc, Entity& car, Script& s) {
-  Engine& en = engine();
-  Entity* pe = sc.get(s.props.value("driver", 0u));
-  s.props["driver"] = 0;
-  g_toggleFrame = en.frame;
-  Vehicle* v = car.get<Vehicle>();
-  if (v) v->drive(0, 0, 0, 1);
-  Character* ch = pe ? en.character(pe->id, false) : nullptr;
-  if (!pe || !ch) return;
-  dvec3 up = upIn(en.scene, car.parent, car.pos), right = car.rot * dvec3(1, 0, 0);
-  double side = (v ? v->d.halfSize.x : 1.0) + 0.8;
-  // driver's side first, then the other side, then the roof
-  dvec3 spots[3] = {car.pos - right * side + up * 0.4, car.pos + right * side + up * 0.4, car.pos + up * ((v ? v->d.halfSize.y : 1.0) + 1.4)};
-  dvec3 out = spots[2];
-  for (auto& p : spots) {
-    std::vector<RayHit> hits;
-    QueryFilter f;
-    f.layers = layerBit(PhysLayer::Static) | layerBit(PhysLayer::Dynamic) | layerBit(PhysLayer::Vehicle);
-    if (physics().overlapSphere(p, 0.45f, hits, f) == 0) {
-      out = p;
-      break;
-    }
-  }
-  ch->setPosition(out);
-  ch->setEnabled(true);
-  if (v && v->alive()) ch->setVelocity(physics().velocity(v->body));
-  pe->enabled = true;
-  pe->pos = out;
-  if (Script* ps = pe->get<Script>()) {   // face the way the car faces
-    dquat q = car.rot;
-    ps->props["q"] = {q.w, q.x, q.y, q.z};
-    ps->props["pitch"] = -0.15;
-  }
-  KLOG("%s got out of %s", pe->name.c_str(), car.name.c_str());
+// presentation and per-frame state of a driven vehicle (not saved)
+struct CarRt {
+  DriveInput in;
+  float steerSmooth = 0, flipHeld = 0, skidT = 0;
+};
+std::unordered_map<u32, CarRt>& carRt() {
+  static std::unordered_map<u32, CarRt> m;
+  return m;
 }
 
 void carStart(Scene&, Entity&, Script& s) {
   if (!s.props.contains("driver")) s.props["driver"] = 0;
 }
+void carStop(Scene&, Entity& e, Script&) { carRt().erase(e.id); }
 
 void carUpdate(Scene& sc, Entity& e, Script& s, double dt) {
   Engine& en = engine();
+  if (!drivable(e)) return;
   Vehicle* v = e.get<Vehicle>();
-  if (!v) return;
   u32 driver = s.props.value("driver", 0u);
   if (!driver) {
-    v->drive(0, 0, 0, 1);   // parked
+    if (!v || !v->trailer) driveApply(e, DriveCmd{0, 0, 0, 1, 0});   // parked
     if (dt <= 0 || en.frame == g_toggleFrame) return;
+    double reach = (v ? glm::length(v->d.halfSize) : e.get<HoverCraft>() ? glm::length(e.get<HoverCraft>()->size) : 2.5) + 2.5;
     for (auto& lp : en.players) {   // someone close presses F: in they get
       Entity* pe = sc.get(lp.entity);
       Character* ch = pe ? en.character(pe->id, false) : nullptr;
       if (!pe || !ch || !pe->enabled || pe->parent != e.parent) continue;
-      if (glm::distance(ch->position(), e.pos) > glm::length(v->d.halfSize) + 2.5) continue;
+      if (glm::distance(ch->position(), e.pos) > reach) continue;
       if (readDrive(en, lp).toggle) {
-        enterCar(sc, e, s, *pe, lp.index);
+        enterVehicle(sc, e, s, *pe, lp.index);
         return;
       }
     }
@@ -181,83 +141,92 @@ void carUpdate(Scene& sc, Entity& e, Script& s, double dt) {
   }
   Entity* pe = sc.get(driver);
   Character* ch = pe ? en.character(driver, false) : nullptr;
-  int local = s.props.value("local", 0);
-  if (!pe || !ch || local >= (int)en.players.size()) {
+  int local = localIndexOf(driver);
+  if (local < 0) return;   // a remote player drives (the network moves it: vehicle_net.cpp)
+  if (!pe || !ch) {
     s.props["driver"] = 0;
     return;
   }
+  CarRt& R = carRt()[e.id];
   DriveInput in = dt > 0 ? readDrive(en, en.players[local]) : DriveInput{};
+  R.in = in;
   if (in.toggle && en.frame != g_toggleFrame) {
-    exitCar(sc, e, s);
+    exitVehicle(sc, e, s);
     return;
   }
-  // S brakes while rolling forward, then reverses (and W the other way round)
-  float speed = v->telemetry.speed, th = in.throttle, br = 0;
-  if (th < 0 && speed > 1.0f) br = -th, th = 0;
-  else if (th > 0 && speed < -1.0f) br = th, th = 0;
-  // smooth, speed-sensitive steering (keys are all-or-nothing)
-  double st = s.props.value("steerSmooth", 0.0), target = in.steer / (1.0 + std::abs(speed) * 0.04);
-  double rate = (std::abs(target) < std::abs(st) ? 5.0 : 3.0) * dt;
-  st += std::clamp(target - st, -rate, rate);
-  s.props["steerSmooth"] = st;
-  v->drive(th, (float)st, br, in.handbrake);
+  // hold flip for half a second: back on its wheels
+  R.flipHeld = in.flip ? R.flipHeld + (float)dt : 0.0f;
+  if (R.flipHeld > 0.5f) {
+    R.flipHeld = -10;
+    if (net::role() == NetRole::Client) net::rpc(0, "vehicle.flip", json{{"car", e.id}});
+    vehicleFlip(e, true);
+  }
+  if (in.view) {
+    const CameraRig* rig = e.get<CameraRig>();
+    if (!rig || rig->canToggle) cameraToggle(local, true);
+  }
+  if (!net::movesFromCommands(e)) driveApply(e, shapeDrive(e, in, R.steerSmooth, (float)dt));
   // the driver rides along (terrain detail and colliders follow players)
-  ch->setPosition(e.pos + upIn(engine().scene, e.parent, e.pos) * 0.8);
+  ch->setPosition(e.pos + vehicleUp(sc, e) * 0.8);
   pe->pos = ch->position();
-  // orbit the camera with the mouse; it swings back behind the car when driving
-  double yaw = s.props.value("camYaw", 0.0) - in.look.x, pitch = std::clamp(s.props.value("camPitch", 0.22) + in.look.y, -0.2, 1.2);
-  if (std::abs(th) > 0.1f && glm::length(in.look) < 1e-4f) yaw *= std::exp(-dt * 1.5);
-  s.props["camYaw"] = yaw;
-  s.props["camPitch"] = pitch;
 }
 
-void carLate(Scene& sc, Entity& e, Script& s, double dt) {   // chase camera, after physics moved the car
+void carLate(Scene& sc, Entity& e, Script& s, double dt) {   // chase / cockpit camera, tyre events, after physics moved it
   Engine& en = engine();
-  Vehicle* v = e.get<Vehicle>();
-  int local = s.props.value("local", 0);
-  if (!v || !s.props.value("driver", 0u) || local >= (int)en.players.size()) return;
+  int local = localIndexOf(s.props.value("driver", 0u));
+  if (!drivable(e) || local < 0) return;
   Entity* planet = sc.get(e.parent);
   if (!planet) return;
   LocalPlayer& lp = en.players[local];
-  WorldXf pxf = sc.world(planet);
-  dvec3 up = upIn(sc, e.parent, e.pos);
-  dvec3 fwd = tangent(e.rot * dvec3(0, 0, -1), up, tangent(dvec3(0, 0, -1), up, dvec3(1, 0, 0)));
-  dvec3 dir = fwd;   // the camera's heading follows the car's, a little late (swings in turns)
-  if (s.props.contains("camDir")) {
-    auto& c = s.props["camDir"];
-    dir = tangent(dvec3(c[0].get<double>(), c[1].get<double>(), c[2].get<double>()), up, fwd);
-    double k = 1.0 - std::exp(-dt * 4.0);
-    dir = tangent(glm::mix(dir, fwd, k), up, fwd);
+  CarRt& R = carRt()[e.id];
+  BodyId b = driveBody(e);
+  Vehicle* v = e.get<Vehicle>();
+  RigTarget t;
+  t.frame = sc.world(planet);
+  t.pos = e.pos;
+  t.body = e.rot;
+  t.view = e.rot;
+  t.up = vehicleUp(sc, e);
+  t.vel = b != NO_BODY ? physics().velocity(b) : vec3(0);
+  vec3 half = v ? v->d.halfSize : e.get<HoverCraft>() ? e.get<HoverCraft>()->size : e.get<Flyer>() ? e.get<Flyer>()->size : vec3(1);
+  t.size = glm::length(half);
+  t.halfHeight = half.y;
+  t.vehicle = true;
+  t.look = R.in.look;
+  t.lookHeld = R.in.lookHeld;
+  t.driving = std::abs(R.in.throttle - R.in.brake) > 0.1f;
+  t.ignore[0] = b;
+  if (Character* ch = en.character(s.props.value("driver", 0u), false)) t.ignore[1] = ch->bodyId();
+  cameraRigUpdate(lp, e.get<CameraRig>(), t, dt);
+  // tyres: a skid event (with the surface) while a wheel slides
+  if (v && dt > 0) {
+    R.skidT -= (float)dt;
+    for (auto& w : v->telemetry.wheels)
+      if (w.contact && R.skidT <= 0 && std::abs(v->telemetry.speed) > 3 && (std::abs(w.slipLat) > 0.3f || std::abs(w.slipLong) > 0.4f)) {
+        FeelEvent fe;
+        fe.kind = "skid";
+        fe.entity = e.id;
+        fe.pos = t.frame.toWorld(e.pos + e.rot * dvec3(w.localPos));
+        fe.speed = std::abs(v->telemetry.speed);
+        fe.surface = w.surface;
+        feelEvent(fe);
+        R.skidT = 0.3f;
+        break;
+      }
   }
-  s.props["camDir"] = {dir.x, dir.y, dir.z};
-  double yaw = s.props.value("camYaw", 0.0), pitch = s.props.value("camPitch", 0.22);
-  dvec3 d = glm::angleAxis(yaw, up) * dir;
-  double size = glm::length(v->d.halfSize);
-  double dist = 3.5 + size * 1.6;
-  dvec3 look = e.pos + up * (v->d.halfSize.y + 0.9);
-  dvec3 cam = look - d * (dist * std::cos(pitch)) + up * (dist * std::sin(pitch));
-  RayHit h;   // keep the camera out of the ground and walls
-  QueryFilter f;
-  f.ignore = v->body;
-  f.layers = layerBit(PhysLayer::Static);
-  dvec3 to = cam - look;
-  if (physics().raycast(look, vec3(to), glm::length(to) + 0.3, h, f)) cam = look + glm::normalize(to) * std::max(0.5, h.dist - 0.3);
-  lp.cam.pos = pxf.toWorld(cam);
-  lp.cam.rot = glm::quatLookAt(glm::normalize(pxf.toWorld(look) - lp.cam.pos), pxf.rot * up);
-  lp.cam.fovY = glm::radians(settings().value("fov", 75.0f));
-  lp.cam.nearZ = 0.05f;
 }
 
-// physics events (Behaviour::contact): hard hits count as crashes and shake the driver's pad
+// physics events (Behaviour::contact): hard hits count as crashes, shake the camera and the driver's pad
 void carContact(Scene& sc, Entity& e, Script& s, const ContactEvent& ev) {
   if (ev.kind != ContactKind::Hit || ev.impulse < 4000) return;
   s.props["crashes"] = s.props.value("crashes", 0) + 1;
   s.props["lastCrash"] = {{"impulse", ev.impulse}, {"speed", ev.speed}, {"with", sc.get((u32)ev.userB) ? sc.get((u32)ev.userB)->name : ""}};
-  int local = s.props.value("local", 0);
+  int local = localIndexOf(s.props.value("driver", 0u));
   Engine& en = engine();
-  if (s.props.value("driver", 0u) && local < (int)en.players.size()) {
+  if (local >= 0) {
     int pad = en.players[local].pad;
     if (pad >= 0 && pad < (int)en.input.pads.size()) en.input.pads[pad].rumble(0.8f, 0.8f, 250);
+    cameraShake(local, std::clamp(ev.speed * 0.06f, 0.15f, 0.8f));
   }
 }
 
@@ -275,16 +244,16 @@ void checkpointContact(Scene& sc, Entity& e, Script& s, const ContactEvent& ev) 
   }
 }
 
-// the car a player drives, or 0
+// the vehicle a player drives, or 0
 Entity* drivenBy(Scene& sc, u32 player) {
   for (auto& [id, e] : sc.entities())
-    if (Script* s = e->get<Script>(); s && s->behaviour == "Car" && e->get<Vehicle>() && player && s->props.value("driver", 0u) == player) return e.get();
+    if (Script* s = e->get<Script>(); s && s->behaviour == "Car" && drivable(*e) && player && s->props.value("driver", 0u) == player) return e.get();
   return nullptr;
 }
 Entity* nearestCar(Scene& sc, dvec3 pos, u32 frame, double maxDist) {
   Entity* best = nullptr;
   for (auto& [id, e] : sc.entities())
-    if (e->get<Vehicle>() && e->parent == frame) {
+    if (drivable(*e) && e->parent == frame) {
       double d = glm::distance(e->pos, pos);
       if (d < maxDist) maxDist = d, best = e.get();
     }
@@ -301,8 +270,8 @@ void hud(LocalPlayer& lp, ivec4 r) {
     Entity* pe = sc.get(lp.entity);
     Character* ch = pe && pe->enabled ? en.character(pe->id, false) : nullptr;
     Entity* near = ch ? nearestCar(sc, ch->position(), pe->parent, 6.0) : nullptr;
-    if (near && near->get<Script>() && near->get<Script>()->behaviour == "Car") {
-      std::string t = strf("F  drive the %s", near->name.c_str());
+    if (near && near->get<Script>() && near->get<Script>()->behaviour == "Car" && !near->get<Script>()->props.value("driver", 0u)) {
+      std::string t = strf("%s  drive the %s", lp.pad >= 0 ? "Y" : "F", near->name.c_str());
       ImVec2 ts = ImGui::CalcTextSize(t.c_str());
       ImVec2 p(r.x + r.z * 0.5f - ts.x * 0.5f, r.y + r.w * 0.5f + 40);
       dl->AddRectFilled(ImVec2(p.x - 10, p.y - 5), ImVec2(p.x + ts.x + 10, p.y + ts.y + 5), dim, 6);
@@ -311,20 +280,34 @@ void hud(LocalPlayer& lp, ivec4 r) {
     return;
   }
   Vehicle* v = car->get<Vehicle>();
-  const VehicleTelemetry& t = v->telemetry;
   float w = 230, h = 112;
   ImVec2 a(r.x + r.z - w - 24, r.y + r.w - h - 90), b(a.x + w, a.y + h);
   dl->AddRectFilled(a, b, dim, 8);
-  std::string gear = t.gear < 0 ? "R" : t.gear == 0 ? "N" : std::to_string(t.gear);
   ImFont* big = en.bigFont ? en.bigFont : ImGui::GetFont();
-  dl->AddText(big, big->FontSize, ImVec2(a.x + 14, a.y + 6), white, strf("%.0f", std::abs(t.speed) * 3.6f).c_str());
+  float speed = driveSpeed(*car);
+  dl->AddText(big, big->FontSize, ImVec2(a.x + 14, a.y + 6), white, strf("%.0f", std::abs(speed) * 3.6f).c_str());
   dl->AddText(ImVec2(a.x + 120, a.y + 18), white, "km/h");
-  dl->AddText(ImVec2(a.x + 175, a.y + 10), accent, gear.c_str());
-  float rpm01 = std::clamp(t.rpm / std::max(1.0f, v->d.maxRpm), 0.0f, 1.0f);
-  dl->AddRectFilled(ImVec2(a.x + 14, a.y + 62), ImVec2(a.x + w - 14, a.y + 72), IM_COL32(60, 64, 76, 200), 3);
-  dl->AddRectFilled(ImVec2(a.x + 14, a.y + 62), ImVec2(a.x + 14 + (w - 28) * rpm01, a.y + 72), rpm01 > 0.85f ? IM_COL32(255, 80, 60, 255) : accent, 3);
-  dl->AddText(ImVec2(a.x + 14, a.y + 80), white, strf("%.0f rpm   %d/%d wheels down%s", t.rpm, t.wheelsOnGround, (int)t.wheels.size(), t.handbrake > 0.5f ? "   (P)" : "").c_str());
-  std::string help = "W/S drive  A/D steer  Space handbrake  F get out  mouse look";
+  std::string help;
+  if (v) {
+    const VehicleTelemetry& t = v->telemetry;
+    std::string gear = t.gear < 0 ? "R" : t.gear == 0 ? "N" : std::to_string(t.gear);
+    dl->AddText(ImVec2(a.x + 175, a.y + 10), accent, gear.c_str());
+    float rpm01 = std::clamp(t.rpm / std::max(1.0f, v->d.maxRpm), 0.0f, 1.0f);
+    dl->AddRectFilled(ImVec2(a.x + 14, a.y + 62), ImVec2(a.x + w - 14, a.y + 72), IM_COL32(60, 64, 76, 200), 3);
+    dl->AddRectFilled(ImVec2(a.x + 14, a.y + 62), ImVec2(a.x + 14 + (w - 28) * rpm01, a.y + 72), rpm01 > 0.85f ? IM_COL32(255, 80, 60, 255) : accent, 3);
+    dl->AddText(ImVec2(a.x + 14, a.y + 80), white, strf("%.0f rpm   %d/%d wheels down%s", t.rpm, t.wheelsOnGround, (int)t.wheels.size(), t.handbrake > 0.5f ? "   (P)" : "").c_str());
+    help = lp.pad >= 0 ? "RT/LT drive  stick steer  B handbrake  Y get out  hold D-pad left: flip  Back: camera"
+                       : "W/S drive  A/D steer  Space handbrake  F get out  hold R: flip  V: camera";
+  } else {
+    dvec3 up = vehicleUp(sc, *car);
+    RayHit hit;
+    QueryFilter f;
+    f.ignore = driveBody(*car);
+    double alt = physics().raycast(car->pos, vec3(-up), 2000, hit, f) ? hit.dist : -1;
+    dl->AddText(ImVec2(a.x + 14, a.y + 62), white, alt >= 0 ? strf("altitude %.1f m", alt).c_str() : "altitude: high");
+    help = car->get<Flyer>() ? (lp.pad >= 0 ? "RT/LT fly  stick turn  A/RB climb  RS/LB sink  Y get out" : "W/S fly  A/D turn  Space climb  Ctrl sink  F get out")
+                             : (lp.pad >= 0 ? "RT/LT thrust  stick steer  B brake  Y get out" : "W/S thrust  A/D steer  Space brake  F get out");
+  }
   ImVec2 hs = ImGui::CalcTextSize(help.c_str());
   dl->AddText(ImVec2(r.x + r.z * 0.5f - hs.x * 0.5f, r.y + 46), white, help.c_str());
 }
@@ -338,18 +321,134 @@ Entity* entArg(Scene& sc, const std::string& s) {
 
 }  // namespace
 
+// ---- shared with vehicle_net.cpp --------------------------------------------------------------------------------------
+namespace kosmos {
+
+dvec3 vehicleUp(Scene& sc, const Entity& e) { return upIn(sc, e.parent, e.pos); }
+int localIndexOf(u32 player) {
+  if (!player) return -1;
+  for (auto& lp : engine().players)
+    if (lp.entity == player) return lp.index;
+  return -1;
+}
+
+// driving through input actions (data/input.json: throttle, brake, steer_left/right, handbrake, vehicle_toggle,
+// vehicle_flip, toggle_view; flyers: jump/next_tool up, crouch/prev_tool down), so it can be rebound and player 1 drives
+// with the keyboard or their gamepad. Pads: a response curve on the stick (fine control near the middle) and triggers.
+DriveInput readDrive(Engine& en, const LocalPlayer& lp) {
+  DriveInput d;
+  if (en.paused) return d;
+  Input& in = en.input;
+  Actions& A = actions();
+  int pad = lp.pad;
+  bool kbm = en.gameInput;
+  float tc = settings().value("triggerCurve", 1.3f), sc = settings().value("steerCurve", 1.6f);
+  d.throttle = shapeCurve(std::clamp(A.value("throttle", in, pad, kbm), 0.0f, 1.0f), tc);
+  d.brake = shapeCurve(std::clamp(A.value("brake", in, pad, kbm), 0.0f, 1.0f), tc);
+  d.steer = shapeCurve(std::clamp(A.axis("steer_left", "steer_right", in, pad, kbm), -1.0f, 1.0f), sc);
+  d.handbrake = std::clamp(A.value("handbrake", in, pad, kbm), 0.0f, 1.0f);
+  d.lift = (A.down("jump", in, pad, kbm) || A.down("next_tool", in, pad, kbm) ? 1.0f : 0.0f) -
+           (A.down("crouch", in, pad, kbm) || A.down("prev_tool", in, pad, kbm) ? 1.0f : 0.0f);
+  d.toggle = A.pressed("vehicle_toggle", in, pad, kbm);
+  d.flip = A.down("vehicle_flip", in, pad, kbm);
+  d.view = A.pressed("toggle_view", in, pad, kbm);
+  d.look = vec2(A.axis("look_left", "look_right", in, pad, kbm), A.axis("look_up", "look_down", in, pad, kbm)) * (float)en.dt * 2.6f;
+  if (pad < 0 && kbm) d.look += in.mouseDelta * settings().value("mouseSensitivity", 0.12f) * 0.0174533f;
+  d.lookHeld = glm::length(d.look) > 1e-5f;
+  return d;
+}
+
+DriveCmd shapeDrive(const Entity& e, const DriveInput& in, float& st, float dt) {
+  DriveCmd c;
+  float speed = driveSpeed(e);
+  bool flyer = e.get<Flyer>() != nullptr;
+  float th = in.throttle - in.brake, br = 0;
+  if (!flyer) {   // S brakes while rolling forward, then reverses (and W the other way round)
+    if (th < 0 && speed > 1.0f) br = -th, th = 0;
+    else if (th > 0 && speed < -1.0f) br = th, th = 0;
+  }
+  float target = flyer ? in.steer : in.steer / (1.0f + std::abs(speed) * 0.04f);
+  float rate = (std::abs(target) < std::abs(st) ? 5.0f : 3.0f) * dt;
+  st += std::clamp(target - st, -rate, rate);
+  c.throttle = th;
+  c.brake = br;
+  c.steer = st;
+  c.handbrake = flyer ? 0.0f : in.handbrake;
+  c.lift = in.lift;
+  return c;
+}
+
+void enterVehicle(Scene& sc, Entity& car, Script& s, Entity& pe, int local) {
+  Character* ch = engine().character(pe.id, false);
+  if (!ch) return;
+  s.props["driver"] = pe.id;
+  s.props["local"] = local;
+  ch->setEnabled(false);
+  pe.enabled = false;
+  g_toggleFrame = engine().frame;
+  if (local >= 0) cameraReset(local);
+  KLOG("%s got into %s", pe.name.c_str(), car.name.c_str());
+  (void)sc;
+}
+
+void exitVehicle(Scene& sc, Entity& car, Script& s, dvec3* where) {
+  Engine& en = engine();
+  Entity* pe = sc.get(s.props.value("driver", 0u));
+  int local = localIndexOf(s.props.value("driver", 0u));
+  s.props["driver"] = 0;
+  g_toggleFrame = en.frame;
+  Vehicle* v = car.get<Vehicle>();
+  if (!v || !v->trailer) driveApply(car, DriveCmd{0, 0, 0, 1, 0});
+  Character* ch = pe ? en.character(pe->id, false) : nullptr;
+  if (!pe || !ch) return;
+  dvec3 up = vehicleUp(sc, car), right = car.rot * dvec3(1, 0, 0);
+  vec3 half = v ? v->d.halfSize : car.get<HoverCraft>() ? car.get<HoverCraft>()->size : car.get<Flyer>() ? car.get<Flyer>()->size : vec3(1);
+  double side = half.x + 0.8;
+  // driver's side first, then the other side, then the roof
+  dvec3 spots[3] = {car.pos - right * side + up * 0.4, car.pos + right * side + up * 0.4, car.pos + up * (half.y + 1.4)};
+  dvec3 out = spots[2];
+  for (auto& p : spots) {
+    std::vector<RayHit> hits;
+    QueryFilter f;
+    f.layers = layerBit(PhysLayer::Static) | layerBit(PhysLayer::Dynamic) | layerBit(PhysLayer::Vehicle);
+    if (physics().overlapSphere(p, 0.45f, hits, f) == 0) {
+      out = p;
+      break;
+    }
+  }
+  if (where) out = *where;
+  ch->setPosition(out);
+  ch->setEnabled(true);
+  BodyId b = driveBody(car);
+  if (b != NO_BODY) ch->setVelocity(physics().velocity(b));
+  pe->enabled = true;
+  pe->pos = out;
+  if (Script* ps = pe->get<Script>()) {   // face the way the car faces
+    dquat q = car.rot;
+    ps->props["q"] = {q.w, q.x, q.y, q.z};
+    ps->props["pitch"] = -0.15;
+  }
+  if (local >= 0) cameraReset(local);
+  if (net::role() == NetRole::Client) net::rpc(0, "vehicle.exit", json{{"car", car.id}, {"pos", {out.x, out.y, out.z}}});
+  KLOG("%s got out of %s", pe->name.c_str(), car.name.c_str());
+}
+
+}  // namespace kosmos
+
 // declared inside kosmos_game_load (an extern "C" function), so it has C linkage
 void kosmos::registerVehicleBehaviours(Engine* en) {
-  registerBehaviour({"Car", "A drivable vehicle: F to get in/out, WASD drive, Space handbrake, chase camera.", carStart, nullptr, carUpdate,
-                     carContact, carLate});
+  registerBehaviour({"Car", "Drive it (Vehicle, HoverCraft or Flyer): F / pad Y in and out, W/S or triggers, A/D or stick, Space handbrake, V camera.",
+                     carStart, carStop, carUpdate, carContact, carLate});
   registerBehaviour({"Checkpoint", "A trigger zone (RigidBody, isSensor on): counts who enters and leaves.", nullptr, nullptr, nullptr,
                      checkpointContact, nullptr});
   en->addHud(hud);
-  registerCommand("vehicle.spawn", "vehicle.spawn [car|truck|bike|tank]: a vehicle in front of the player (or the editor camera)", [](auto& a) {
+  registerVehicleNet();
+  registerCommand("vehicle.spawn", "vehicle.spawn [car|truck|bike|tank|trailer|hover|flyer]: a vehicle in front of the player (or the editor camera)", [](auto& a) {
     Engine& en = engine();
     Scene& sc = en.scene;
     std::string kind = a.size() > 1 ? a[1] : "car";
-    if (kind != "car" && kind != "truck" && kind != "bike" && kind != "tank") return fail("vehicle.spawn [car|truck|bike|tank]");
+    static const std::vector<std::string> kinds = {"car", "truck", "bike", "tank", "trailer", "hover", "flyer"};
+    if (std::find(kinds.begin(), kinds.end(), kind) == kinds.end()) return fail("vehicle.spawn [car|truck|bike|tank|trailer|hover|flyer]");
     u32 planet = 0;
     dvec3 pos, fwd;
     Entity* pe = en.playing() && !en.players.empty() ? sc.get(en.players[0].entity) : nullptr;
@@ -374,21 +473,34 @@ void kosmos::registerVehicleBehaviours(Engine* en) {
     Entity* pl = sc.get(planet);
     Terrain* t = pl ? pl->get<Terrain>() : nullptr;
     if (!t) return fail("not on a planet");
-    Entity* ce = sc.create(kind == "car" ? "Car" : kind == "truck" ? "Truck" : kind == "bike" ? "Motorbike" : "Tank", planet);
-    Vehicle* v = sc.add<Vehicle>(ce);
-    preset(*v, kind);
+    static const std::map<std::string, std::string> names = {{"car", "Car"}, {"truck", "Truck"}, {"bike", "Motorbike"}, {"tank", "Tank"},
+                                                             {"trailer", "Trailer"}, {"hover", "Hovercraft"}, {"flyer", "Flyer"}};
+    Entity* ce = sc.create(names.at(kind), planet);
+    double length = 2.2, clearance = 1.0;
+    if (kind == "hover") {
+      HoverCraft* h = sc.add<HoverCraft>(ce);
+      length = h->size.z, clearance = h->size.y + h->hoverHeight + 0.2;
+    } else if (kind == "flyer") {
+      Flyer* f = sc.add<Flyer>(ce);
+      length = f->size.z, clearance = f->size.y + 0.3;
+    } else {
+      Vehicle* v = sc.add<Vehicle>(ce);
+      preset(*v, kind);
+      length = v->d.halfSize.z, clearance = v->d.suspMax + v->d.wheelRadius - v->d.wheelY + 0.25;
+    }
     dvec3 up = t->rt->upAt(pos);
     fwd = tangent(fwd, up, tangent(dvec3(1, 0, 0), up, dvec3(0, 0, 1)));
-    dvec3 at = pos + fwd * (ch ? v->d.halfSize.z + 2.5 : 0.0);   // within reach: F gets in
+    dvec3 at = pos + fwd * (ch ? length + 2.5 : 0.0);   // within reach: F gets in
     dvec3 g = t->rt->groundBelow(at);   // planets and flat worlds alike
     up = t->rt->upAt(g);
     double ground = t->p.shape == TerrainShape::Plane ? g.y : glm::length(g);
-    double clearance = v->d.suspMax + v->d.wheelRadius - v->d.wheelY + 0.25;
     ce->pos = g + up * clearance;
     ce->rot = glm::quatLookAt(tangent(fwd, up, fwd), up);   // -Z along fwd: square to the player
-    Script* s = sc.add<Script>(ce);
-    s->behaviour = "Car";
-    s->props["driver"] = 0;
+    if (kind != "trailer") {
+      Script* s = sc.add<Script>(ce);
+      s->behaviour = "Car";
+      s->props["driver"] = 0;
+    }
     return json{{"id", ce->id}, {"name", ce->name}, {"pos", {ce->pos.x, ce->pos.y, ce->pos.z}}, {"ground", ground}};
   });
   registerCommand("vehicle.info", "vehicle.info [entity]: the vehicle being driven (or the nearest): speed, rpm, gear, wheels", [](auto& a) {
@@ -398,19 +510,31 @@ void kosmos::registerVehicleBehaviours(Engine* en) {
     Entity* pe = en.players.empty() ? nullptr : sc.get(en.players[0].entity);
     if (!e && pe) e = drivenBy(sc, pe->id);
     if (!e && pe) e = nearestCar(sc, pe->pos, pe->parent, 1e9);
-    Vehicle* v = e ? e->get<Vehicle>() : nullptr;
-    if (!v) return fail("no vehicle");
-    const VehicleTelemetry& t = v->telemetry;
+    if (!e || !drivable(*e)) return fail("no vehicle");
     Entity* pl = sc.get(e->parent);
     Body* b = pl ? pl->get<Body>() : nullptr;
-    json wheels = json::array();
-    for (auto& w : t.wheels) wheels.push_back({{"contact", w.contact}, {"susp", w.suspension}, {"spin", w.angularVelocity}, {"slip", w.slipLong}});
     Script* s = e->get<Script>();
-    return json{{"id", e->id}, {"name", e->name}, {"alive", v->alive()}, {"driver", s ? s->props.value("driver", 0u) : 0u},
-                {"crashes", s ? s->props.value("crashes", 0) : 0}, {"lastCrash", s && s->props.contains("lastCrash") ? s->props["lastCrash"] : json()},
-                {"speed", t.speed}, {"kmh", t.speed * 3.6f}, {"rpm", t.rpm}, {"gear", t.gear}, {"throttle", t.throttle}, {"steer", t.steer},
-                {"brake", t.brake}, {"handbrake", t.handbrake}, {"wheelsOnGround", t.wheelsOnGround}, {"wheels", wheels},
-                {"pos", {e->pos.x, e->pos.y, e->pos.z}}, {"altitude", glm::length(e->pos) - (b ? b->radius : 0.0)}};
+    dvec3 up = vehicleUp(sc, *e);
+    json j = {{"id", e->id}, {"name", e->name}, {"alive", driveBody(*e) != NO_BODY}, {"driver", s ? s->props.value("driver", 0u) : 0u},
+              {"crashes", s ? s->props.value("crashes", 0) : 0}, {"lastCrash", s && s->props.contains("lastCrash") ? s->props["lastCrash"] : json()},
+              {"speed", driveSpeed(*e)}, {"kmh", driveSpeed(*e) * 3.6f}, {"pos", {e->pos.x, e->pos.y, e->pos.z}},
+              {"upright", glm::dot(e->rot * dvec3(0, 1, 0), up)}, {"altitude", glm::length(e->pos) - (b ? b->radius : 0.0)}};
+    if (Vehicle* v = e->get<Vehicle>()) {
+      const VehicleTelemetry& t = v->telemetry;
+      json wheels = json::array();
+      for (auto& w : t.wheels)
+        wheels.push_back({{"contact", w.contact}, {"susp", w.suspension}, {"spin", w.angularVelocity}, {"slip", w.slipLong}, {"slipAngle", w.slipLat},
+                          {"surface", w.surface >= 0 ? surface(w.surface).name : ""}});
+      j.update(json{{"rpm", t.rpm}, {"gear", t.gear}, {"throttle", t.throttle}, {"steer", t.steer}, {"brake", t.brake}, {"handbrake", t.handbrake},
+                    {"wheelsOnGround", t.wheelsOnGround}, {"wheels", wheels}, {"trailer", v->trailer}});
+    }
+    if (HoverCraft* h = e->get<HoverCraft>()) j["hoverAltitude"] = h->altitude, j["input"] = {h->in[0], h->in[1], h->in[2], h->in[3]};
+    if (Flyer* f = e->get<Flyer>()) j["input"] = {f->in[0], f->in[1], f->in[2], f->in[3]};
+    if (pl && pl->get<Terrain>() && pl->get<Terrain>()->p.shape == TerrainShape::Plane) {   // flat world: height over the ground
+      dvec3 g = pl->get<Terrain>()->rt->groundBelow(e->pos);
+      j["altitude"] = e->pos.y - g.y;
+    }
+    return j;
   });
   registerCommand("vehicle.enter", "vehicle.enter [entity]: the first player gets into a vehicle (default: the nearest)", [](auto& a) {
     Engine& en = engine();
@@ -420,7 +544,11 @@ void kosmos::registerVehicleBehaviours(Engine* en) {
     Entity* e = a.size() > 1 ? entArg(sc, a[1]) : nearestCar(sc, pe->pos, pe->parent, 1e9);
     Script* s = e ? e->get<Script>() : nullptr;
     if (!e || !s || s->behaviour != "Car" || s->props.value("driver", 0u)) return fail("no free car");
-    enterCar(sc, *e, *s, *pe, 0);
+    if (net::role() == NetRole::Client) {   // the server hands it over
+      net::rpc(0, "vehicle.enter", json{{"car", e->id}, {"player", pe->id}});
+      return json{{"asked", e->name}};
+    }
+    enterVehicle(sc, *e, *s, *pe, 0);
     return json{{"driving", e->name}};
   });
   registerCommand("vehicle.exit", "vehicle.exit: the first player gets out", [](auto&) {
@@ -428,7 +556,54 @@ void kosmos::registerVehicleBehaviours(Engine* en) {
     Scene& sc = en.scene;
     Entity* e = en.players.empty() ? nullptr : drivenBy(sc, en.players[0].entity);
     if (!e) return fail("not driving");
-    exitCar(sc, *e, *e->get<Script>());
+    exitVehicle(sc, *e, *e->get<Script>());
     return json("out");
+  });
+  registerCommand("vehicle.flip", "vehicle.flip [entity]: put a vehicle back on its wheels (the driven or nearest one)", [](auto& a) {
+    Engine& en = engine();
+    Scene& sc = en.scene;
+    Entity* pe = en.players.empty() ? nullptr : sc.get(en.players[0].entity);
+    Entity* e = a.size() > 1 ? entArg(sc, a[1]) : pe ? drivenBy(sc, pe->id) : nullptr;
+    if (!e && pe) e = nearestCar(sc, pe->pos, pe->parent, 1e9);
+    if (!e) return fail("no vehicle");
+    bool done = vehicleFlip(*e, true);
+    return json{{"flipped", done}, {"name", e->name}};
+  });
+  registerCommand("vehicle.hitch", "vehicle.hitch [trailer]: hitch a trailer behind the driven (or nearest) car; with none near, one is made", [](auto& a) {
+    Engine& en = engine();
+    Scene& sc = en.scene;
+    Entity* pe = en.players.empty() ? nullptr : sc.get(en.players[0].entity);
+    Entity* car = pe ? drivenBy(sc, pe->id) : nullptr;
+    if (!car && pe) car = nearestCar(sc, pe->pos, pe->parent, 1e9);
+    Vehicle* cv = car ? car->get<Vehicle>() : nullptr;
+    if (!cv || cv->trailer) return fail("no car to hitch to");
+    Entity* tr = a.size() > 1 ? entArg(sc, a[1]) : nullptr;
+    if (!tr)
+      for (auto& [id, e] : sc.entities())
+        if (Vehicle* v = e->get<Vehicle>(); v && v->trailer && e->parent == car->parent && !e->get<Joint>() && glm::distance(e->pos, car->pos) < 25) tr = e.get();
+    if (!tr) {
+      tr = sc.create("Trailer", car->parent);
+      preset(*sc.add<Vehicle>(tr), "trailer");
+    }
+    Vehicle* tv = tr->get<Vehicle>();
+    if (!tv) return fail("not a trailer");
+    // the tow ball behind the car, the trailer's drawbar on it, both square to the car
+    dvec3 back = car->rot * dvec3(0, 0, 1);
+    dvec3 ball = car->pos + car->rot * dvec3(0, -cv->d.halfSize.y * 0.6, cv->d.halfSize.z + 0.35);
+    double bar = tv->d.halfSize.z + 0.9;
+    tr->rot = car->rot;
+    tr->pos = ball + back * bar + vehicleUp(sc, *car) * (double)(cv->d.halfSize.y * 0.6 + 0.05);
+    if (BodyId b = driveBody(*tr); b != NO_BODY) physics().setTransform(b, tr->pos, tr->rot), physics().setVelocity(b, physics().velocity(driveBody(*car)));
+    Joint* j = tr->get<Joint>() ? tr->get<Joint>() : sc.add<Joint>(tr);
+    j->type = JointType::Cone;   // a ball hitch: free to turn and pitch, not to fold up
+    j->other = (int)car->id;
+    j->anchor = vec3(0, -tv->d.halfSize.y * 0.6f - 0.05f, -(float)bar);
+    j->axis = vec3(0, 0, 1);
+    j->limits = true;
+    j->limitMax = 75;
+    j->broken = false;
+    if (j->id != NO_JOINT && j->gen == physics().generation()) physics().removeJoint(j->id);
+    j->id = NO_JOINT;
+    return json{{"trailer", tr->id}, {"car", car->id}};
   });
 }
