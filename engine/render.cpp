@@ -76,6 +76,7 @@ void ViewTarget::resize(ivec2 s) {
 // ---- shaders --------------------------------------------------------------------------------------------------------
 // (polishC: #line directives give every file its own GLSL source-string number, deps[n - 1], and its own line numbers,
 // so compile errors point at the real file and line through #includes and the #version/#define preamble)
+static const std::string* g_surface = nullptr;   // (polishC) the Shader being compiled's surface file, for "@surface"
 static bool loadSource(const std::string& file, std::string& out, std::vector<std::string>& deps, int depth) {
   std::string src;
   if (depth > 8 || !readFile(file, src)) return false;
@@ -92,7 +93,9 @@ static bool loadSource(const std::string& file, std::string& out, std::vector<st
     if (line.rfind("#include", 0) == 0) {
       auto a = line.find('"'), b = line.rfind('"');
       std::string inc = line.substr(a + 1, b - a - 1);
-      if (!loadSource(paths::shader(inc), out, deps, depth + 1)) return false;
+      if (inc == "@surface") {   // (polishC) a material's own surface function (render_material.cpp); none: nothing
+        if (g_surface && !g_surface->empty() && !loadSource(*g_surface, out, deps, depth + 1)) return false;
+      } else if (!loadSource(paths::shader(inc), out, deps, depth + 1)) return false;
       out += "#line " + std::to_string(ln + 1) + " " + std::to_string(idx) + "\n";   // back in this file, after the include
     } else {
       out += line + "\n";
@@ -136,8 +139,11 @@ static std::string mapShaderLog(const std::string& log, const std::vector<std::s
 bool compileShader(Shader& sh, std::string& log) {
   std::string src;
   std::vector<std::string> deps;
-  if (!loadSource(paths::shader(sh.name + ".glsl"), src, deps, 0)) {
-    log += "shader " + sh.name + ": cannot read\n";
+  g_surface = &sh.surface;
+  bool read = loadSource(paths::shader(sh.name + ".glsl"), src, deps, 0);
+  g_surface = nullptr;
+  if (!read) {
+    log += "shader " + sh.name + ": cannot read" + (sh.surface.empty() ? "" : " (or " + sh.surface + ")") + "\n";
     return false;
   }
   // (a variant can do without the file's geometry stage: defs "NO_GEOMETRY", e.g. terrain from the arena)

@@ -33,7 +33,11 @@ void Engine::registerCommands() {
     return r;
   });
   registerCommand("version", "engine version", [](auto&) { return json(KOSMOS_VERSION); });
-  registerCommand("quit", "close Kosmos", [](auto&) { engine().quit = true; return json("bye"); });
+  registerCommand("quit", "close Kosmos", [](auto&) {
+    engine().quit = true;
+    engine().restartRequested = false;   // (an explicit quit wins over a restart for a rebuild asked the same frame)
+    return json("bye");
+  });
   registerCommand("mode", "mode editor|game: the editor, or the game full-window in this process", [](auto& a) {
     if (a.size() < 2) return json(engine().mode == Mode::Editor ? "editor" : "game");
     engine().setMode(a[1] == "game" ? Mode::Game : Mode::Editor);

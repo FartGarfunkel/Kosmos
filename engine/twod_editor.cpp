@@ -38,6 +38,8 @@ struct Ed2D {
   bool painting = false;
   ivec2 lastCell{0};
   bool panning = false;
+  int ptDrag = -1;                  // a polygon point being dragged (Collider2D / LightOccluder2D outline)
+  bool ptMoved = false;
   bool grid = true, colliders = true;
   float height = 16;
   // tileset panel
@@ -156,7 +158,19 @@ void drawCollider(const Scene& sc, const Entity& e, const Collider2D& c, vec4 co
       line2D(p + dvec3(std::cos(t0) * r, std::sin(t0) * r, 0), p + dvec3(std::cos(t1) * r, std::sin(t1) * r, 0), col);
     }
   };
-  if (c.shape == Shape2D::Box) rect2D(ctr, vec2(c.size) * k, a, col);
+  if (c.shape == Shape2D::Polygon) {   // the outline, and the convex parts physics will use (faint)
+    std::vector<dvec2> o = colliderOutline(sc, e, c);
+    for (size_t i = 0; i < o.size(); i++) line2D(dvec3(o[i], 0), dvec3(o[(i + 1) % o.size()], 0), col);
+    if (o.size() >= 3 && !polygonSimple(std::vector<vec2>(c.points.begin(), c.points.end())))
+      for (size_t i = 0; i < o.size(); i++) line2D(dvec3(o[i], 0), dvec3(o[(i + 1) % o.size()], 0), vec4(1, 0.3f, 0.2f, 1));   // crossing edges: red
+    std::vector<vec2> loc;
+    for (auto& p : o) loc.push_back(vec2(p - o[0]));
+    auto parts = convexParts(loc);
+    if (parts.size() > 1)
+      for (auto& part : parts)
+        for (size_t i = 0; i < part.size(); i++)
+          line2D(dvec3(o[0] + dvec2(part[i]), 0), dvec3(o[0] + dvec2(part[(i + 1) % part.size()]), 0), col * vec4(1, 1, 1, 0.3f));
+  } else if (c.shape == Shape2D::Box) rect2D(ctr, vec2(c.size) * k, a, col);
   else if (c.shape == Shape2D::Circle) circle(ctr, c.size.x * k.x);
   else {
     dvec3 up = xf.rot * dvec3(0, c.size.y * k.y, 0), side = xf.rot * dvec3(c.size.x * k.x, 0, 0);
@@ -186,8 +200,23 @@ void overlays(const Camera& cam) {
     line2D(dvec3(0, cam.pos.y - h, 0), dvec3(0, cam.pos.y + h, 0), vec4(0.3f, 0.9f, 0.3f, 0.35f));
   }
   if (d.colliders)
-    for (auto& [id, e] : sc.entities())
-      if (Collider2D* c = e->get<Collider2D>(); c && e->enabled) drawCollider(sc, *e, *c, c->sensor ? vec4(0.3f, 0.8f, 1, 0.6f) : vec4(0.4f, 1, 0.5f, 0.6f));
+    for (auto& [id, e] : sc.entities()) {
+      if (Collider2D* c = e->get<Collider2D>(); c && e->enabled) {
+        drawCollider(sc, *e, *c, c->sensor ? vec4(0.3f, 0.8f, 1, 0.6f) : c->oneWay ? vec4(1, 0.85f, 0.3f, 0.7f) : vec4(0.4f, 1, 0.5f, 0.6f));
+        if (c->oneWay) {   // its top: a small arrow up from the middle
+          WorldXf w = sc.world(e.get());
+          dvec3 m = w.toWorld(dvec3(c->offset)), up = w.rot * dvec3(0, 0.4, 0), sd = w.rot * dvec3(0.12, 0, 0);
+          line2D(m, m + up, vec4(1, 0.85f, 0.3f, 0.9f));
+          line2D(m + up, m + up * 0.6 + sd, vec4(1, 0.85f, 0.3f, 0.9f));
+          line2D(m + up, m + up * 0.6 - sd, vec4(1, 0.85f, 0.3f, 0.9f));
+        }
+      }
+      if (LightOccluder2D* o = e->get<LightOccluder2D>(); o && e->enabled && !o->useCollider) {   // its own outline: dark violet
+        bool closed = true;
+        std::vector<dvec2> p = occluderOutline(sc, *e, *o, closed);
+        for (size_t i = 0; i + (closed ? 0 : 1) < p.size() && p.size() > 1; i++) line2D(dvec3(p[i], 0), dvec3(p[(i + 1) % p.size()], 0), vec4(0.7f, 0.45f, 1, 0.8f));
+      }
+    }
   // the selection
   Entity* e = sc.get(editorSelection());
   if (!e) return;
@@ -315,7 +344,7 @@ void panelPalette() {
     const Render2DStats& r = render2DStats();
     const Physics2DStats& p = physics2d::stats();
     ImGui::Text("sprites %d (drawn %d)  tiles drawn %d  chunks %d/%d", r.sprites, r.spritesDrawn, r.tilesDrawn, r.chunksDrawn, r.chunks);
-    ImGui::Text("batches %d  lights %d  CPU %.2f ms  GPU %.3f ms", r.batches, r.lights, r.cpuMs, r.gpuMs);
+    ImGui::Text("batches %d  lights %d (shadows %d, %d occluder edges)  CPU %.2f ms  GPU %.3f ms", r.batches, r.lights, r.shadowLights, r.occluderEdges, r.cpuMs, r.gpuMs);
     ImGui::Text("bodies %d (awake %d)  shapes %d  tile shapes %d  joints %d  step %.2f ms", p.bodies, p.awake, p.shapes, p.tileShapes, p.joints, p.stepMs);
   }
   if (!tm || !tm->ts) {
@@ -547,6 +576,8 @@ void editor2DCamera(Camera& cam, double dt, bool hovered) {
 
 dvec2 editor2DMouseWorld() { return mouseWorld(engine().editorCam); }
 
+bool pointTool(Scene& sc, dvec2 m, bool click, bool down, bool ctrl);   // below
+
 void editor2DTools(vec2 vpMin, vec2 vpSize, bool hovered) {
   Ed2D& d = D();
   Engine& en = engine();
@@ -566,6 +597,7 @@ void editor2DTools(vec2 vpMin, vec2 vpSize, bool hovered) {
   dvec2 m = mouseWorld(cam);
   bool down = ImGui::IsMouseDown(ImGuiMouseButton_Left), click = hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
   bool ctrl = in.down(SDL_SCANCODE_LCTRL) || in.down(SDL_SCANCODE_RCTRL);
+  if (d.tool == Tool2D::Select && pointTool(sc, m, click, down, ctrl)) return;   // a polygon's points
   if (d.tool == Tool2D::Select) {
     if (click) {
       u32 id = pick(m);
@@ -626,6 +658,84 @@ void editor2DTools(vec2 vpMin, vec2 vpSize, bool hovered) {
       d.tool = Tool2D::Paint;
     }
   }
+}
+
+// the selection's editable outline: a polygon Collider2D, or a LightOccluder2D with its own points. Drag a point to move
+// it, click the + between two to add one there, Ctrl+click a point to remove it (3 stay). Returns true while it has the
+// mouse (the Select tool does not pick or move then).
+bool pointTool(Scene& sc, dvec2 m, bool click, bool down, bool ctrl) {
+  Ed2D& d = D();
+  Entity* e = sc.get(editorSelection());
+  if (!e) return d.ptDrag = -1, false;
+  Collider2D* c = e->get<Collider2D>();
+  LightOccluder2D* oc = e->get<LightOccluder2D>();
+  std::vector<vec2>* pts = nullptr;
+  dvec2 off(0);
+  if (c && c->shape == Shape2D::Polygon) pts = &c->points, off = dvec2(c->offset);
+  else if (oc && !oc->useCollider) pts = &oc->points;
+  if (!pts || pts->empty()) return d.ptDrag = -1, false;
+  WorldXf xf = sc.world(e);
+  dvec2 k(e->scale.x, e->scale.y);
+  for (int i = 0; i < 2; i++)
+    if (std::abs(k[i]) < 1e-6) k[i] = 1e-6;
+  auto toW = [&](vec2 p) { return dvec2(xf.toWorld(dvec3(off + dvec2(p) * k, 0))); };
+  auto toL = [&](dvec2 w) { return vec2((dvec2(xf.toLocal(dvec3(w, 0))) - off) / k); };
+  double px = engine().editorCam.orthoHeight / std::max(1.0f, d.vpSize.y), hs = 4 * px, grab = 7 * px;
+  int n = (int)pts->size();
+  bool loop = !(oc && !oc->useCollider && !oc->closed && pts == &oc->points);
+  int hitPt = -1, hitMid = -1;
+  for (int i = 0; i < n; i++) {
+    dvec2 w = toW((*pts)[i]);
+    rect2D(dvec3(w, 0), vec2((float)hs), 0, i == d.ptDrag ? vec4(1, 0.8f, 0.2f, 1) : vec4(1, 1, 1, 0.9f));
+    if (glm::distance(w, m) < grab && hitPt < 0) hitPt = i;
+    if (i + 1 < n || loop) {
+      dvec2 mid = (w + toW((*pts)[(i + 1) % n])) * 0.5;
+      line2D(dvec3(mid - dvec2(hs * 0.7, 0), 0), dvec3(mid + dvec2(hs * 0.7, 0), 0), vec4(0.6f, 1, 0.6f, 0.8f));
+      line2D(dvec3(mid - dvec2(0, hs * 0.7), 0), dvec3(mid + dvec2(0, hs * 0.7), 0), vec4(0.6f, 1, 0.6f, 0.8f));
+      if (glm::distance(mid, m) < grab && hitMid < 0) hitMid = i;
+    }
+  }
+  auto changed = [&] {
+    if (c && pts == &c->points) c->onRemove(sc);   // (playing: the shape is made again)
+  };
+  if (click) {
+    if (hitPt >= 0 && ctrl) {
+      if (n > 3) {
+        editorPushUndo("remove point");
+        pts->erase(pts->begin() + hitPt);
+        changed();
+      }
+      return true;
+    }
+    if (hitPt >= 0) {
+      d.ptDrag = hitPt, d.ptMoved = false;
+      return true;
+    }
+    if (hitMid >= 0) {
+      editorPushUndo("add point");
+      pts->insert(pts->begin() + hitMid + 1, toL(m));
+      d.ptDrag = hitMid + 1, d.ptMoved = true;
+      changed();
+      return true;
+    }
+  }
+  if (d.ptDrag >= 0 && d.ptDrag < (int)pts->size()) {
+    if (!down) {
+      d.ptDrag = -1;
+      return false;
+    }
+    vec2 want = toL(m);
+    if (ctrl) want = glm::round(want * 16.0f) / 16.0f;   // snap to 1/16
+    if (want != (*pts)[d.ptDrag]) {
+      if (!d.ptMoved) editorPushUndo("move point");
+      d.ptMoved = true;
+      (*pts)[d.ptDrag] = want;
+      changed();
+    }
+    return true;
+  }
+  d.ptDrag = -1;
+  return false;
 }
 
 // tests: a real mouse press at a world point of the 2D viewport, optionally dragged to a second point, as SDL events

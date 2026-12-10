@@ -330,9 +330,13 @@ std::vector<std::string> splitWords(const std::string& line) {
 
 static thread_local std::string g_cmdLine;
 const std::string& commandLine() { return g_cmdLine; }
+static std::function<std::string(const std::string&)> g_cmdGate;   // (polishC) setCommandGate
+void setCommandGate(std::function<std::string(const std::string& name)> gate) { g_cmdGate = std::move(gate); }
 json runCommand(const std::string& line) {
   auto w = splitWords(line);
   if (w.empty()) return json{{"error", "empty command"}};
+  if (g_cmdGate)
+    if (std::string refused = g_cmdGate(w[0]); !refused.empty()) return json{{"error", refused}};
   for (auto& c : cmdList())
     if (c.name == w[0]) {
       struct Keep {   // commands may run commands: the outer line comes back afterwards (also on a throw)

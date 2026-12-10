@@ -1,6 +1,7 @@
 // graphics.cpp: MeshRenderer / Light / Animator, their console commands and the "Rendering" editor panel.
 // See graphics.h.
 #include "graphics.h"
+#include "materials.h"
 
 #include <imgui.h>
 #include <imgui_stdlib.h>
@@ -138,6 +139,7 @@ void graphicsBuildFrame(const Scene& sc, FrameScene& fs) {
         d.receiveDecals = mr->decals == 1 || (mr->decals == 0 && d.model->jointCount == 0);
         if (mr->overrideMaterial) d.metalRough = vec2(mr->metallic, mr->roughness);
         if (mr->emissiveStrength > 0) d.emissive = mr->emissive * mr->emissiveStrength;
+        d.material = matassets::handle(mr->material);
         d.entity = id;
         if (Animator* an = e->get<Animator>(); an && an->valid && an->model == d.model && an->modelVersion == d.model->version) {
           d.nodes = an->nodes.data();
@@ -632,7 +634,9 @@ void registerGraphicsComponents() {
                 inGroup(KFIELD(MeshRenderer, metallic, FieldType::Float, 0, 1), "Material override"),
                 inGroup(KFIELD(MeshRenderer, roughness, FieldType::Float, 0, 1), "Material override"),
                 inGroup(KFIELD(MeshRenderer, emissive, FieldType::Color, 0, 0, "glow colour (added to the model's emission)"), "Material override"),
-                inGroup(KFIELD(MeshRenderer, emissiveStrength, FieldType::Float, 0, 50, "0: no extra glow"), "Material override")};
+                inGroup(KFIELD(MeshRenderer, emissiveStrength, FieldType::Float, 0, 50, "0: no extra glow"), "Material override"),
+                KFIELD(MeshRenderer, material, FieldType::String, 0, 0,
+                       "a material asset (.material.json) whose surface shader draws this model; its parameters show below")};
     registerComponentType(t);
   }
   {

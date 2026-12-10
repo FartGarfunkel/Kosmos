@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <filesystem>
 
+#include "addons.h"
 #include "editor_internal.h"
 #include "script_internal.h"
 
@@ -51,6 +52,7 @@ void listAutoloads() {
       if (f.is_string()) files.push_back(f.get<std::string>());
   for (auto& f : listDir(paths::projectFile("scripts/autoload")))
     if (f.ends_with(".lua") || f.ends_with(".luau")) files.push_back("scripts/autoload/" + f);
+  for (auto& f : addons::enabledFiles("autoload")) files.push_back(f);   // (polishC) enabled add-ons' (addons.cpp)
   u32 n = 0;
   for (auto& f : files) {
     std::string p = projectRel(f);
@@ -81,6 +83,7 @@ void scanTools() {
   if (!paths::project().empty())
     for (auto& f : listDir(paths::projectFile("tools")))
       if (f.ends_with(".lua") || f.ends_with(".luau")) files.push_back({"tools/" + f, paths::projectFile("tools/" + f)});
+  for (auto& f : addons::enabledFiles("tools")) files.push_back({f, paths::projectFile(f)});   // (polishC) enabled add-ons' tools
   std::vector<Tool> now;
   u32 n = 0;
   for (auto& [rel, abs] : files) {
