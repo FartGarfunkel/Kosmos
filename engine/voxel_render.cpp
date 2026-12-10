@@ -11,6 +11,7 @@
 
 #include "assets.h"
 #include "render_impl.h"
+#include "render_lighting.h"
 #include "voxel_grid.h"
 
 namespace kosmos {
@@ -629,6 +630,33 @@ void voxelDrawGridShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st, const
   }
   if (ortho) glDisable(GL_CULL_FACE);
   glUseProgram(V.prog);
+}
+
+// (polishB) building grids into a GI cascade's voxels (render_gi.cpp): voxel.glsl's VOXELIZE variant, chunks in `keep`
+// (ray-marched grids are left out)
+void voxelGridsVoxelize(Renderer::Impl& I, FrameCtx& f, Shader& S, const std::function<bool(vec3, float)>& keep) {
+  const FrameScene& sc = *f.sc;
+  if (sc.grids.empty() || !S.prog) return;
+  const Camera& cam = *f.cam;
+  glUseProgram(S.prog);
+  S.set("uMode", 1);
+  S.set("uBlocks", 0);
+  S.set("uLocalOrigin", vec3(0));
+  S.set("uTint", vec4(1));
+  S.set("uSelected", 0.0f);
+  for (auto& gd : sc.grids) {
+    if (gd.rayMarch) continue;
+    GridGpu* G = gpuOf(gd.gpu);
+    if (!G || G->chunks.empty()) continue;
+    mat4 M = gridModel(gd, cam);
+    planetUniforms(S, f, gd.pos);
+    S.set("uModel", M);
+    bindPalette(S, G);
+    size_t tris = 0;
+    multiDraw(I, *G, [&](vec3 lo, vec3 hi) { return keep(vec3(M * vec4((lo + hi) * 0.5f, 1.0f)), glm::length(hi - lo) * 0.5f); }, tris, true);
+  }
+  S.set("uUsePalette", 0);
+  glBindVertexArray(I.vao);
 }
 
 json voxelRenderStats() {

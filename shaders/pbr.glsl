@@ -5,6 +5,9 @@
 #include "common.glsl"
 #include "lighting.glsl"
 #include "lod_fade.glsl"
+#ifdef VOXELIZE
+#include "gi_voxelize.glsl"   // (variant VOXELIZE: into the GI voxels instead of the screen, render_gi.cpp)
+#endif
 
 struct Instance {
   mat4 model;     // camera-relative
@@ -187,7 +190,9 @@ struct SurfaceIn {
 void main() {
   // LOD cross-fade (render_pbr.cpp): flags bits 8-15 presence, 16-23 the finer level's (0 and 0: not fading)
   uint fa = (fi.flags >> 8) & 255u, fb = (fi.flags >> 16) & 255u;
+#ifndef VOXELIZE
   if ((fa | fb) != 0u && lodFadeDiscard(gl_FragCoord.xy, float(fa) / 255.0, float(fb) / 255.0)) discard;
+#endif
   vec4 base = uBaseColor * fi.tint * fi.color;
   if (uTexFlags.x != 0) base *= texture(tBase, fi.uv);
   if (uFlags.y == 1 && base.a < uEmissive.a) discard;
@@ -215,6 +220,10 @@ void main() {
 
   vec3 Ng = normalize(fi.normal);
   if (!gl_FrontFacing) Ng = -Ng;   // double-sided materials light their back face as a front face
+#ifdef VOXELIZE
+  giVoxelWrite(fi.worldRel, base.rgb * (1.0 - metal * 0.7), emissive, gl_FrontFacing ? Ng : -Ng);   // (metals: little diffuse bounce; the surface's own normal)
+  return;
+#endif
   vec3 N = Ng;
   if (uTexFlags.z != 0) {
     vec3 T = fi.tangent.xyz - Ng * dot(Ng, fi.tangent.xyz);
@@ -263,7 +272,7 @@ void main() {
   // the sky light (skylight.glsl): diffuse from its harmonics, reflections from its prefiltered cubemap
   float NoV = max(dot(N, V), 1e-4);
   vec3 R = reflect(-V, N);
-  vec3 ambient = dif * skyIrradiance(N) * ao;
+  vec3 ambient = dif * skyIrradianceAt(fi.worldRel, N) * ao;
   ambient += skySpecularAt(fi.worldRel, R, rough) * envBRDF(f0, rough, NoV) * specularAO(NoV, ao, rough) * specularHorizon(R, Ng);
   col += ambient;
 
@@ -279,9 +288,12 @@ void main() {
   else if (dv == 7) col = vec3(metal, rough, 0.0);
   else if (dv == 8) col = heatColor(float(clusterLightCount(gl_FragCoord.xy, fi.worldRel)) / 32.0) * (0.3 + 0.7 * max(dot(N, V), 0.0));
   else if (dv == 9) col = cascadeColor(cascade) * (0.25 + 0.75 * sh) * (0.4 + 0.6 * max(NoL, 0.0));
+  else if (dv == 10) col = gGiIrr;   // (the indirect light alone: render_gi.cpp)
+  else if (dv == 11) col = vec3(gGiVis);   // (its sky share)
   if ((fi.flags & 1u) != 0u) col = mix(col, vec3(1.0, 0.6, 0.1), 0.25);
   outColor = vec4(col, base.a);
   outIndirect = indirectOut(dv == 0 && !unlit ? ambient : vec3(0.0), sunLight, col);
+  if (dv >= 10) outIndirect = vec4(0.0);   // (the AO pass leaves the GI debug views alone)
   outVelocity = vec4(motionUv(fi.curClip, fi.prevClip), 0.0, 1.0);
 }
 #endif

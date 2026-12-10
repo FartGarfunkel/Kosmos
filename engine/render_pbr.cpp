@@ -55,6 +55,7 @@ struct Renderer::Impl::PbrState {
   std::vector<GpuInstance> inst;
   std::vector<mat4> joints;
   std::vector<Batch> main, shadow[SHADOW_CASCADES], ls[LS_MAX_LIGHTS];   // ls: point/spot shadow casters per light
+  std::vector<Batch> gi;   // the models in the GI cascade voxelised this frame (render_gi.cpp)
   struct Item {   // one visible-or-shadowing MeshRenderer this frame
     const ModelDraw* d;
     mat4 M;                   // entity, camera-relative, scaled
@@ -816,6 +817,10 @@ void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     if (!f.shadowsOn) { S.shadow[c].clear(); continue; }
     buildBatches(S, S.shadow[c], [&](auto& it) { return it.primary && it.d->castShadows && shadowCaster(f, c, it.c, it.r); }, 0);
   }
+  vec4 giSphere;   // (GI: the cascade voxelised this frame, render_gi.cpp)
+  if (giVoxelizeSphere(f, giSphere))
+    buildBatches(S, S.gi, [&](auto& it) { return it.primary && glm::distance(it.c, vec3(giSphere)) < giSphere.w + it.r; }, 0);
+  else S.gi.clear();
   for (int k = 0; k < (int)f.lsLights.size(); k++)
     if (f.lsLights[k].draw) buildBatches(S, S.ls[k], [&](auto& it) { return it.primary && it.d->castShadows && inLight(k)(it.c, it.r); }, 0);
   st.modelBatches = 0;
@@ -949,6 +954,58 @@ void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   glEnable(GL_CULL_FACE);
 }
 
+// the models of this frame's GI cascade into its voxels with pbr.glsl's VOXELIZE variant (render_gi.cpp): base colour
+// (x texture, tint, a picture or video shown on it), emission; see-through materials are left out
+void pbrVoxelize(Renderer::Impl& I, FrameCtx& f, Shader& P, const mat4& VP) {
+  auto& S = *I.pbrState;
+  if (S.gi.empty() || !P.prog) return;
+  glUseProgram(P.prog);
+  P.set("uViewProj", VP);
+  glBindVertexArray(I.modelVao);
+  glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, I.instBuf);
+  glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, I.jointBuf);
+  if (f.motion) {
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 24, I.prevInstBuf);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 25, I.prevJointBuf);
+  }
+  static const PbrMaterial defMat = [] { PbrMaterial d; d.metallic = 0; d.roughness = 0.6f; return d; }();
+  for (auto& b : S.gi) {
+    const Model& m = *b.model;
+    glVertexArrayVertexBuffer(I.modelVao, 0, m.vbo, 0, sizeof(ModelVertex));
+    glVertexArrayElementBuffer(I.modelVao, m.ibo);
+    P.set("uInstanceBase", (int)b.first);
+    morphBind(m);
+    for (auto& pr : m.meshes[m.nodes[b.node].mesh].prims) {
+      const PbrMaterial& mat = pr.material >= 0 && pr.material < (int)m.materials.size() ? m.materials[pr.material] : defMat;
+      if (mat.alpha == AlphaMode::Blend) continue;
+      morphUniforms(P, m, pr);
+      uvTransform(P, &mat);
+      bool bt = mat.baseTex && mat.baseTex->id, et = mat.emissiveTex && mat.emissiveTex->id;
+      glBindTextureUnit(0, bt ? mat.baseTex->id : I.whiteTex);
+      glBindTextureUnit(4, et ? mat.emissiveTex->id : I.whiteTex);
+      vec4 baseColor = mat.baseColor;
+      vec3 emissive = et || glm::length2(mat.emissive) > 0 ? mat.emissive : vec3(0);
+      int baseFlag = bt ? 1 : 0, emFlag = et ? 1 : 0;
+      if (b.tex && (b.texSlot < 0 || b.texSlot == pr.material)) {
+        glBindTextureUnit(0, b.tex), baseFlag = 1, baseColor = vec4(1);
+        if (b.texGlow > 0) baseColor = vec4(0, 0, 0, 1), glBindTextureUnit(4, b.tex), emFlag = 1, emissive = vec3(b.texGlow);
+      }
+      if (b.screenTex && (b.screenMat < 0 || b.screenMat == pr.material)) {
+        glBindTextureUnit(0, b.screenTex), baseFlag = 1, baseColor = b.screenGlow > 0 ? vec4(vec3(0.08f), 1) : vec4(1);
+        glBindTextureUnit(4, b.screenTex), emFlag = 1, emissive = vec3(b.screenGlow);
+      }
+      P.set("uBaseColor", baseColor);
+      P.set("uMaterial", vec4(mat.metallic, mat.roughness, mat.occlusionStrength, mat.normalScale));
+      P.set("uEmissive", vec4(emissive, mat.alphaCutoff));
+      P.set("uTexFlags", ivec4(baseFlag, 0, 0, 0));
+      P.set("uFlags", ivec4(emFlag, (int)mat.alpha, mat.unlit ? 1 : 0, 1));
+      u32 first, count;
+      primRange(pr, b.lod, first, count);
+      glDrawElementsInstancedBaseVertex(GL_TRIANGLES, count, GL_UNSIGNED_INT, (void*)(uintptr_t)(first * 4), b.count, pr.baseVertex);
+    }
+  }
+}
+
 void pbrBindFrame(Renderer::Impl& I) {
   skyBindLit();   // sky light: SH + reflection cubemap (render_sky.cpp)
   glBindBufferBase(GL_UNIFORM_BUFFER, 1, I.frameUbo);
@@ -957,6 +1014,7 @@ void pbrBindFrame(Renderer::Impl& I) {
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, I.indexBuf);
   glBindTextureUnit(8, I.shadowTex);
   probesBind();   // reflection probes (render_probes.cpp)
+  giBind();       // global illumination: its probes (render_gi.cpp)
   glBindTextureUnit(9, I.lsAtlas);
   if (I.lsTileBuf) glBindBufferBase(GL_UNIFORM_BUFFER, 9, I.lsTileBuf);
 }

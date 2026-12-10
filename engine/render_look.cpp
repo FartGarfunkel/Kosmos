@@ -232,6 +232,7 @@ void applyQualityPreset(RenderSettings& rs, int level) {
   rs.contactShadows = level >= 2;
   rs.sunRays = level >= 1;
   rs.lensFlare = level >= 3;
+  rs.gi = level == 0 ? 0 : level == 1 ? 2 : 3;   // (polishB) global illumination: off on Low, Medium, High
   rs.motionBlur = level >= 2;   // (polishB) motion blur and depth of field: off below High
   rs.dof = level >= 2;
   rs.galaxyStars = true;
@@ -318,6 +319,14 @@ void panelLighting() {
       changed |= ImGui::Combo("AO quality", &rs.aoQuality, aq, 3);
     }
     changed |= ImGui::Checkbox("Contact shadows", &rs.contactShadows);
+    const char* gq[] = {"Off", "Low", "Medium", "High"};   // (polishB) render_gi.cpp
+    changed |= ImGui::Combo("Global illumination", &rs.gi, gq, 4);
+    if (rs.gi > 0) {
+      changed |= ImGui::SliderFloat("GI strength", &rs.giIntensity, 0.0f, 3.0f);
+      changed |= ImGui::SliderFloat("GI bounce", &rs.giBounce, 0.0f, 1.0f);
+      const char* gd[] = {"None", "Indirect light alone", "Probes", "Sky share"};
+      if (ImGui::Combo("GI debug", &rs.giDebug, gd, 4)) rs.debugView = rs.giDebug == 1 ? 10 : rs.giDebug == 3 ? 11 : 0, changed = true;
+    }
   }
   if (ImGui::CollapsingHeader("Anti-aliasing and resolution", ImGuiTreeNodeFlags_DefaultOpen)) {
     changed |= ImGui::Checkbox("TAA", &rs.taa);
@@ -433,8 +442,10 @@ void lightingInit(Renderer::Impl& I) {
   impostorInit(I);
   probesInit(I);
   dofInit(I);
+  giInit(I);
 }
 void lightingShutdown(Renderer::Impl& I) {
+  giShutdown(I);
   dofShutdown(I);
   probesShutdown(I);
   impostorShutdown(I);

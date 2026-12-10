@@ -91,6 +91,18 @@ bool occlusionHidden(const FrameCtx& f, vec3 centerRel, float radius);   // a ba
 void occlusionBuild(Renderer::Impl& I, FrameCtx& f);       // after the opaque pass: this frame's map, read back later
 json occlusionStats();
 
+// ---- render_gi.cpp: real-time global illumination (voxel cascades + irradiance probes; gi.glsl) ----------------------
+void giInit(Renderer::Impl& I);
+void giShutdown(Renderer::Impl& I);
+bool giVoxelizeSphere(const FrameCtx& f, vec4& sphere);   // this view voxelises a GI cascade: its bounds (camera-relative)
+void giPlan(Renderer::Impl& I, FrameCtx& f);              // before pbrShadows: which cascade, where
+void giUpdate(Renderer::Impl& I, FrameCtx& f, RenderStats& st);   // after the shadow maps: voxelise, light, probes
+void giBind();                                            // uniform block 11, texture units 10 and 23 (pbrBindFrame)
+void giDebugDraw(Renderer::Impl& I, FrameCtx& f);         // probes as spheres (render.gi debug probes)
+void pbrVoxelize(Renderer::Impl& I, FrameCtx& f, Shader& P, const mat4& VP);   // render_pbr.cpp
+void terrainVoxelize(Renderer::Impl& I, FrameCtx& f, Shader& S, const mat4* VPs, int nVP, const std::function<bool(vec3, float)>& keep);   // render_terrain.cpp
+void voxelGridsVoxelize(Renderer::Impl& I, FrameCtx& f, Shader& S, const std::function<bool(vec3, float)>& keep);   // voxel_render.cpp
+
 // ---- render_dof.cpp: motion blur + depth of field after TAA ---------------------------------------------------------
 void dofInit(Renderer::Impl& I);
 void dofShutdown(Renderer::Impl& I);

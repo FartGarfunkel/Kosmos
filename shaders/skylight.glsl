@@ -37,6 +37,19 @@ vec3 skySpecular(vec3 r, float rough) {
   float lod = uSkyParams.x * rough * (2.0 - rough);
   return textureLod(uSkySpec, r, lod).rgb * uSkyParams.y + uSkyFloor.rgb;
 }
+// global illumination (engine/render_gi.cpp): probes traced through the voxelised world
+#include "gi.glsl"
+vec3 gGiIrr = vec3(0.0);   // (debug view 10: the indirect light alone)
+// the light reaching a surface from everything round it (multiplies albedo): bounced light from the GI probes where
+// they reach (the sky included, so caves are dark), else the sky light
+vec3 skyIrradianceAt(vec3 posRel, vec3 n) {
+  vec3 e;
+  if (giIrradiance(posRel, n, e)) e += uSkyFloor.rgb * gGiVis;
+  else e = skyIrradiance(n);
+  gGiIrr = e;
+  return e;
+}
+
 // reflection probes (engine/render_probes.cpp): boxes with their own prefiltered cubemaps, smallest first; a pixel in a
 // box takes its reflections from it (box-projected: the ray traced to the box's wall, then looked up from the capture
 // point), fading out over the probe's blend distance inside its walls; what is left comes from the sky light
@@ -49,7 +62,7 @@ struct ReflProbe {
 layout(std140, binding = 10) uniform ReflProbes { vec4 uProbeHead; ReflProbe reflProbes[16]; };   // x count, y mips - 1
 layout(binding = 17) uniform samplerCubeArray uProbeCubes;
 vec3 skySpecularAt(vec3 posRel, vec3 r, float rough) {
-  vec3 sky = skySpecular(r, rough);
+  vec3 sky = skySpecular(r, rough) * gGiVis;   // (the GI's sky share where the pixel is: no bright sky in a cave)
   int n = int(uProbeHead.x);
   if (n == 0) return sky;
   float lod = uProbeHead.y * rough * (2.0 - rough);

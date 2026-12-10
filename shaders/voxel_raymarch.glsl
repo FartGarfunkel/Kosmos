@@ -238,7 +238,7 @@ void main() {
   float rr = clamp(max(rough, 0.3), 0.0, 1.0);
   vec3 V = normalize(-worldRel);
   vec3 sunLight = albedo * sunCol * ndl * sh * aoK;
-  vec3 ambient = albedo * skyIrradiance(N) * aoK;
+  vec3 ambient = albedo * skyIrradianceAt(worldRel, N) * aoK;
   vec3 R = reflect(-V, N);
   ambient += skySpecularAt(worldRel, R, rr) * envBRDF(vec3(0.04), rr, max(dot(N, V), 1e-4)) * specularHorizon(R, N) * aoK;
   vec3 col = sunLight + ambient;

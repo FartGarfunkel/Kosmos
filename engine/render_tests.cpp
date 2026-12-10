@@ -119,9 +119,30 @@ json occlusionStats();   // render_occlusion.cpp
 
 void renderTargetsRegisterCommands();   // render_rtt.cpp
 json lightShadowStats();                // render_pbr.cpp
+json giStats();                         // render_gi.cpp
 void registerRenderTests();
 void registerRenderTests() {
   renderTargetsRegisterCommands();
+  registerCommand("render.gi", "render.gi [off|low|medium|high] [debug off|irradiance|sky|probes] [strength x] [bounce x]: real-time global illumination; "
+                  "its cascades read back (voxels, probes off, mean irradiance and sky share: a debugging aid)",
+                  [](auto& a) {
+                    auto& rs = engine().rs;
+                    for (size_t i = 1; i < a.size(); i++) {
+                      if (a[i] == "off") rs.gi = 0;
+                      else if (a[i] == "low") rs.gi = 1;
+                      else if (a[i] == "medium") rs.gi = 2;
+                      else if (a[i] == "high") rs.gi = 3;
+                      else if (a[i] == "debug" && i + 1 < a.size()) {
+                        std::string m = a[++i];
+                        rs.giDebug = m == "irradiance" ? 1 : m == "probes" ? 2 : m == "sky" ? 3 : 0;
+                        rs.debugView = rs.giDebug == 1 ? 10 : rs.giDebug == 3 ? 11 : 0;
+                      } else if (a[i] == "strength" && i + 1 < a.size()) rs.giIntensity = std::stof(a[++i]);
+                      else if (a[i] == "bounce" && i + 1 < a.size()) rs.giBounce = std::stof(a[++i]);
+                    }
+                    json j = giStats();
+                    j["level"] = rs.gi, j["debug"] = rs.giDebug, j["strength"] = rs.giIntensity, j["bounce"] = rs.giBounce;
+                    return j;
+                  });
   registerCommand("render.lens", "render.lens [dof off|auto|<metres>] [fstop <n>] [blur on|off] [shutter <0-1>]: depth of field + motion blur for cameras without their own",
                   [](auto& a) {
                     auto& rs = engine().rs;

@@ -11,6 +11,9 @@
 #include "terrain_common.glsl"
 #include "lod_fade.glsl"
 #endif
+#ifdef VOXELIZE
+#include "gi_voxelize.glsl"   // (variant VOXELIZE: into the GI voxels instead of the screen, render_gi.cpp)
+#endif
 
 layout(std140, binding = 0) uniform Materials {
   vec4 matColor[64];    // rgb, a = roughness
@@ -250,6 +253,10 @@ void main() {
   int level = uLevel;
 #endif
 
+#ifdef VOXELIZE   // (the surface's own normal: not turned toward the voxelising view)
+  giVoxelWrite(fi.worldRel, albedo, albedo * emissive * 4.0, !gl_FrontFacing && !isSkirt ? -N : N);
+  return;
+#endif
   // light: sun (fades at dusk, reddens near the horizon) + the sky light (its lower half is the sunlit ground: the
   // bounce), all darkened by the mesher's AO
   vec3 L = normalize(uSunDir);
@@ -262,7 +269,7 @@ void main() {
   float ao = fi.ao, aoK = mix(0.35, 1.0, ao);
   vec3 V = normalize(-fi.worldRel);
   vec3 sunLight = albedo * sunCol * ndl * sh * aoK;
-  vec3 ambient = albedo * skyIrradiance(N) * aoK;
+  vec3 ambient = albedo * skyIrradianceAt(fi.worldRel, N) * aoK;
   vec3 R = reflect(-V, N);   // (the ground is a rough dielectric: a faint sheen of sky at grazing angles)
   float rr = clamp(max(rough, 0.3), 0.0, 1.0);
   ambient += skySpecularAt(fi.worldRel, R, rr) * envBRDF(vec3(0.04), rr, max(dot(N, V), 1e-4)) * specularHorizon(R, N) * aoK;
@@ -282,6 +289,9 @@ void main() {
   else if (uDebugView == 7) col = vec3(0.0, rough, 0.0);
   else if (uDebugView == 8) col = heatColor(float(clusterLightCount(gl_FragCoord.xy, fi.worldRel)) / 32.0) * (0.3 + 0.7 * ndl);
   else if (uDebugView == 9) col = cascadeColor(cascade) * (0.25 + 0.75 * sh) * (0.4 + 0.6 * ndl);
+  else if (uDebugView == 10) col = gGiIrr;
+  else if (uDebugView == 11) col = vec3(gGiVis);
+  if (uDebugView >= 10) outIndirect = vec4(0.0);   // (the AO pass leaves the GI debug views alone)
   if (uSelected > 0.5) col = mix(col, vec3(1.0, 0.6, 0.1), 0.25);
   outColor = vec4(col, 1.0);
 #ifdef TERRAIN

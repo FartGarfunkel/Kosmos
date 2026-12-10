@@ -580,7 +580,10 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   const mat4 VPview = VP;    // un-jittered (the 2D/UI view passes)
   VP = f.VP;
   double cpu1 = nowSeconds();
+  giPlan(I, f);              // global illumination: the cascade this frame refreshes (render_gi.cpp)
   pbrShadows(I, f, stats);   // sun cascades
+  pbrBindFrame(I);
+  giUpdate(I, f, stats);     // ... voxelised, lit, its probes traced (render_gi.cpp)
   stats.cpuPrepMs = (cpu1 - cpu0) * 1000, stats.cpuShadowMs = (nowSeconds() - cpu1) * 1000;
   stage(1);
   glBindFramebuffer(GL_FRAMEBUFFER, vt.fbo);
@@ -662,6 +665,7 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   }
   glBindVertexArray(I.vao);
   voxelDrawGrids(I, f, stats);         // building grids (voxel_render.cpp)
+  giDebugDraw(I, f);                   // (render.gi debug probes)
   lightingMrt(f.motion, true);         // models also write their motion (TAA)
   pbrDrawModels(I, f, stats, false);   // glTF models, opaque and alpha-tested
   impostorDraw(I, f, stats);           // far models as cards (render_impostor.cpp)
@@ -721,6 +725,7 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   Pp.set("uTan", vec2(th * aspect, th));
   Pp.set("uNear", cam.nearZ);
   skyPostUniforms(I, f, Pp);   // sun, stars, planets far to near, the LUT atmosphere's planet (render_sky.cpp)
+  giBind();                    // (no haze where the GI sees no sky: caves; render_gi.cpp)
   waterBindPost();             // the analytic sea's waves, underwater (render_water.cpp)
   glBindVertexArray(I.emptyVao);
   glDrawArrays(GL_TRIANGLES, 0, 3);

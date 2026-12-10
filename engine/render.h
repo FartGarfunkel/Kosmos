@@ -202,6 +202,11 @@ struct RenderSettings {
   bool dof = true;               // depth of field for cameras with a focus distance; presets: High and Ultra
   float dofFocus = 0;            // the focus for cameras without their own (0: none, < 0: the middle of the view)
   float dofFStop = 2.8f;
+  int gi = 3;                    // global illumination (render_gi.cpp): 0 off, 1 low, 2 medium, 3 high; presets: Low off
+  float giIntensity = 1.0f;      // the bounced light's strength
+  float giBounce = 0.9f;         // how much of the bounced light bounces again (0: one bounce)
+  int giDebug = 0;               // 1 the indirect light alone (debug view 10), 2 the probes
+  bool giDrive = true;           // this view moves and refreshes the GI cascades (render-to-texture and probe views: no)
   bool reflectionProbes = true;  // ReflectionProbe boxes reflect their own surroundings (render_probes.cpp)
   int probeRes = 128;            // their cubemaps' size
   bool occlusionCulling = true;  // skip models and terrain chunks hidden behind what earlier frames drew (render_occlusion.cpp)

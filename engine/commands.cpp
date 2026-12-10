@@ -331,11 +331,12 @@ void Engine::registerCommands() {
     dvec3 f = c.forward();
     return json{{"pos", {c.pos.x, c.pos.y, c.pos.z}}, {"forward", {f.x, f.y, f.z}}, {"rot", {c.rot.w, c.rot.x, c.rot.y, c.rot.z}}};
   });
-  registerCommand("cam.set", "cam.set x y z [lookX lookY lookZ]", [](auto& a) {
-    if (a.size() < 4) return fail("cam.set x y z [lx ly lz]");
+  registerCommand("cam.set", "cam.set x y z [lookX lookY lookZ [upX upY upZ]]", [](auto& a) {
+    if (a.size() < 4) return fail("cam.set x y z [lx ly lz [ux uy uz]]");
     Camera& c = engine().editorCam;
     c.pos = dvec3(std::stod(a[1]), std::stod(a[2]), std::stod(a[3]));
-    if (a.size() >= 7) c.rot = glm::quatLookAt(glm::normalize(dvec3(std::stod(a[4]), std::stod(a[5]), std::stod(a[6])) - c.pos), dvec3(0, 1, 0));
+    dvec3 up = a.size() >= 10 ? glm::normalize(dvec3(std::stod(a[7]), std::stod(a[8]), std::stod(a[9]))) : dvec3(0, 1, 0);   // (polishB: up on a planet)
+    if (a.size() >= 7) c.rot = glm::quatLookAt(glm::normalize(dvec3(std::stod(a[4]), std::stod(a[5]), std::stod(a[6])) - c.pos), up);
     return json("ok");
   });
   registerCommand("cam.goto", "cam.goto <entity> [altitude m] [lat deg] [lon deg]: put the editor camera over a body, looking at its horizon", [](auto& a) {
