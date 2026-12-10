@@ -7,8 +7,9 @@
 //    flower, fern, mushroom, crystal) grown into meshes: trunks and limbs from DokuQuest's tree grower, crowns of leaf
 //    clusters, fronds, ribbed columns, rosettes, bulbs and tendrils; a simpler LOD; per-vertex wind weights; colours
 //    from the climate. They render through Scatter (kind Flora, `species`: tiles, instancing, wind, shadows,
-//    colliders), or one at a time through the Plant component. A world's palette (lifeFloraPalette) picks species
-//    that suit its climate; each species has a biome niche Scatter checks at every candidate point.
+//    colliders), or one at a time through the Plant component (life_plant.cpp, with the Scatter species provider and
+//    the flora commands). A world's palette (lifeFloraPalette) picks species that suit its climate; each species has
+//    a biome niche Scatter checks at every candidate point.
 //  - Creatures (life_creature.cpp): body plans (biped, quadruped, hexapod, serpent, flyer, swimmer) from a seed: a
 //    skeleton, a skinned body lofted along it, a patterned skin, and animation clips baked by a gait generator (idle,
 //    walk, run, fly, glide, swim, attack, eat, hurt, die). A creature is the model "life:creature/<seed>/<plan>" (an
