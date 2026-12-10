@@ -244,6 +244,9 @@ void worldgenSyncHidden(u32 terrain, const std::unordered_map<u64, dvec3>& ids) 
 
 void worldgenScatterRegister() {
   engine().addUpdateHook(updateAll);
+  // free the layers (their GPU meshes) while GL is alive: as a function-static map they were destroyed at exit, after
+  // the context, and deleting their buffers crashed every quit
+  engine().addShutdownHook([] { terrains().clear(); });
   registerCommand("biome.scatter", "biome.scatter: the biome scatter layers per terrain (instances, tiles, placement ms) and the manager's main-thread cost",
                   [](auto&) {
                     json out{{"managerMs", g_scatterMs}};
