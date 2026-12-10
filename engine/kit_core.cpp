@@ -603,6 +603,9 @@ void registerKits() {
   registerWater();
   registerPerception();
   registerBrains();
+  registerDialogue();
+  registerQuests();
+  registerDialogueEditor();
   registerKitLua();
   registerKitNet();
   // kits + animation: a Ragdoll on the actor (or on its model) takes over at death, pushed the way the blow went;
@@ -647,6 +650,8 @@ void registerKits() {
     waterFrame(sc, step);
     perceptionFrame(sc, step);
     brainsFrame(sc, step);
+    dialogueFrame(sc, dt);
+    questFrame(sc, step);
     itemsUi(sc);
   });
   en.addHud([](LocalPlayer& p, ivec4 r) { drawFloats(p, r); });

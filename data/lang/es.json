@@ -313,5 +313,18 @@
     "vehicle": "Vehículo",
     "system": "Sistema",
     "menus": "Menús"
+  },
+  "dlg": {
+    "continue": "Continuar",
+    "end": "Fin",
+    "skip": "Saltar"
+  },
+  "quest": {
+    "title": "Misiones",
+    "active": "Activas",
+    "done": "Terminadas",
+    "journal": "Diario",
+    "none": "Aún no hay misiones",
+    "track": "Seguir"
   }
 }

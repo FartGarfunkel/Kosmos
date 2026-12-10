@@ -313,5 +313,18 @@
     "vehicle": "Fahrzeug",
     "system": "System",
     "menus": "Menüs"
+  },
+  "dlg": {
+    "continue": "Weiter",
+    "end": "Ende",
+    "skip": "Überspringen"
+  },
+  "quest": {
+    "title": "Aufgaben",
+    "active": "Aktiv",
+    "done": "Erledigt",
+    "journal": "Tagebuch",
+    "none": "Noch keine Aufgaben",
+    "track": "Verfolgen"
   }
 }

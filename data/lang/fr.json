@@ -313,5 +313,18 @@
     "vehicle": "Véhicule",
     "system": "Système",
     "menus": "Menus"
+  },
+  "dlg": {
+    "continue": "Continuer",
+    "end": "Fin",
+    "skip": "Passer"
+  },
+  "quest": {
+    "title": "Quêtes",
+    "active": "En cours",
+    "done": "Terminées",
+    "journal": "Journal",
+    "none": "Aucune quête pour l’instant",
+    "track": "Suivre"
   }
 }
