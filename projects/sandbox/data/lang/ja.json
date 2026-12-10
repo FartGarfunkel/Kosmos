@@ -1,0 +1,12 @@
+{
+  "_name": "日本語",
+  "lang_demo": {
+    "title": "言語テスト",
+    "start": "ゲーム開始",
+    "options": "設定",
+    "quit": "終了",
+    "items": "{count, plural, =0 {アイテムなし} other {アイテム#個}}",
+    "mixed": "Kosmos バージョン{v}の準備ができました",
+    "name": "あなたの名前"
+  }
+}

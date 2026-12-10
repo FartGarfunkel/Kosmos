@@ -1,0 +1,30 @@
+<rml>
+<head>
+  <title>Language test</title>
+  <link type="text/rcss" href="theme.rcss"/>
+  <style>
+    .wrap { display: flex; justify-content: center; align-items: center; width: 100%; height: 100%; background-color: #050a12cc; }
+    #menu { width: 560dp; }
+    #menu .title { text-align: center; }
+    #menu button { margin: 6dp 0; }
+    .msg { display: block; margin: 4dp 0; }
+    body[dir=rtl] .msg, body[dir=rtl] .label { text-align: right; }
+    input.text { width: 100%; }
+  </style>
+</head>
+<!-- (parity1) text and language test: plural forms, a mixed-direction line, an IME text field. ui.lang <code> + ui.open ui/language.rml -->
+<body capture="true" onback="close">
+  <div class="wrap">
+    <div id="menu" class="panel fade-in">
+      <div class="title">[[lang_demo.title]]</div>
+      <button id="start" class="primary" autofocus="true">[[lang_demo.start]]</button>
+      <button id="options">[[lang_demo.options]]</button>
+      <button id="quit" class="danger" onclick="close">[[lang_demo.quit]]</button>
+      <div class="msg">[[lang_demo.items count=0]] · [[lang_demo.items count=1]] · [[lang_demo.items count=2]] · [[lang_demo.items count=5]] · [[lang_demo.items count=21]]</div>
+      <div class="msg">[[lang_demo.mixed v=2.1]]</div>
+      <div class="label">[[lang_demo.name]]</div>
+      <input id="name" class="text" type="text" value=""/>
+    </div>
+  </div>
+</body>
+</rml>

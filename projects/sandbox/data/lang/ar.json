@@ -1,0 +1,12 @@
+{
+  "_name": "العربية",
+  "lang_demo": {
+    "title": "اختبار اللغة",
+    "start": "ابدأ اللعبة",
+    "options": "الخيارات",
+    "quit": "خروج",
+    "items": "{count, plural, zero {لا عناصر} one {عنصر واحد} two {عنصران} few {# عناصر} many {# عنصرًا} other {# عنصر}}",
+    "mixed": "الإصدار {v} من Kosmos جاهز",
+    "name": "اسمك"
+  }
+}

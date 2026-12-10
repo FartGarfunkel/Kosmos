@@ -96,6 +96,11 @@ struct Input {
   bool quit = false;
   bool uiWantsKeyboard = false, uiWantsMouse = false;   // set from ImGui each frame
   std::string text;                                     // text typed this frame
+  struct ImeEdit {                                      // (parity1) IME composition updates this frame (SDL_TEXTEDITING)
+    std::string text;                                   //   the text being composed ("" = composition ended)
+    int start = 0, length = 0;                          //   its selected part (code points)
+  };
+  std::vector<ImeEdit> imeEdits;
   std::vector<Gamepad> pads;
   std::vector<RawJoystick> unknownPads;                 // connected, not in the controller database (set them up)
   // Who reads which gamepad: player 1 (pad -1) has the keyboard, the mouse and its own pad (sharedPad: the first pad

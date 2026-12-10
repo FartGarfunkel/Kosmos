@@ -11,6 +11,7 @@
 #include "tween.h"
 #include "cursor.h"
 #include "http.h"
+#include "text.h"
 #include "graphics.h"
 #include "nav.h"
 #include "options.h"
@@ -166,6 +167,7 @@ bool Engine::init(int argc, char** argv) {
   registerTweens();               // tween.h (parity1): tween::to / Luau tween.* / tween.* commands
   cursor::registerCursors();      // cursor.h (parity1): custom mouse cursors, cursor.* commands
   http::registerHttp();           // http.h (parity1): async HTTP client, http.* commands
+  text::registerText();           // text.h (parity1): lang.* (plurals, CSV/PO, missing strings), ime.* commands
   registerGraphicsComponents();   // MeshRenderer, Light, Animator, model./light./anim. commands, Rendering panel
   registerSceneCamera();          // polishC: the Camera component (scene_camera.cpp)
   registerVfx();                  // vfx.h: particles, weather, clouds, decals; vfx.* commands; Particles + Weather panels

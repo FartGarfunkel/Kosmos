@@ -21,8 +21,11 @@ t0=$($K stats | python3 -c "import json,sys; print(json.load(sys.stdin)['simTime
 t1=$($K stats | python3 -c "import json,sys; print(json.load(sys.stdin)['simTime'])"); echo "  paused: simTime $t0 -> $t1"
 $K shot $SP/2_pause.png >/dev/null
 echo "3 settings (Return), language, text entry, back"; key Return 10; f Return
-key Down; f Down; key End; $K ui.type " of the Coast" >/dev/null; $K wait 3 >/dev/null; echo "  profile.name = $($K ui.get profile.name)"
-key Up; key Right; f Right; key Return 20; echo "  language: $($K ui.lang | python3 -c "import json,sys; print(json.load(sys.stdin)['language'])")"
+# (parity1) the language row can wrap (the sandbox has 6 languages): move until the wanted element has focus
+fid() { $K ui.focus | python3 -c "import json,sys; f=json.load(sys.stdin)['focus']; print(f['id'] if f else '')"; }
+until_focus() { for i in 1 2 3 4 5 6 7 8; do [ "$(fid)" = "$2" ] && break; key $1; done; }
+until_focus Down name; f Down; key End; $K ui.type " of the Coast" >/dev/null; $K wait 3 >/dev/null; echo "  profile.name = $($K ui.get profile.name)"
+key Up; until_focus Right lang_en; f Right; key Return 20; echo "  language: $($K ui.lang | python3 -c "import json,sys; print(json.load(sys.stdin)['language'])")"
 $K wait 20 >/dev/null; $K shot $SP/3_settings_en.png >/dev/null
 $K ui.lang de >/dev/null; $K wait 20 >/dev/null; $K shot $SP/3b_settings_de.png >/dev/null; $K ui.lang en >/dev/null; $K wait 10 >/dev/null
 key Escape; f "Escape (back to pause)"; key Escape; f "Escape (resume)"

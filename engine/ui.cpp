@@ -8,6 +8,7 @@
 #include <filesystem>
 
 #include "cursor.h"   // (parity1)
+#include "text.h"     // (parity1) messages, HarfBuzz/bidi font engine, fallback fonts, IME
 #include "options.h"
 #include "ui_internal.h"
 
@@ -64,6 +65,12 @@ static void loadLanguage() {
   loadLangInto("en", S().fallback);
   if (S().lang != "en") loadLangInto(S().lang, S().strings);
 }
+// (parity1) a document gets the UI language (shaping) and, for right-to-left languages, dir="rtl" unless it says otherwise
+static void langAttributes(Rml::Element* doc) {
+  if (!doc) return;
+  if (!doc->HasAttribute("lang")) doc->SetAttribute("lang", S().lang);
+  if (!doc->HasAttribute("dir") && kosmos::text::isRtl(S().lang)) doc->SetAttribute("dir", "rtl");
+}
 static const std::string* lookup(const std::string& key) {
   auto it = S().strings.find(key);
   if (it != S().strings.end()) return &it->second;
@@ -90,8 +97,15 @@ class SystemIf : public Rml::SystemInterface {
       if (e == std::string::npos) break;
       out.append(in, at, p - at);
       std::string key = trim(in.substr(p + 2, e - p - 2));
+      // (parity1) [[key count=3 name=Ann]]: arguments for the message (plurals, select, {name})
+      json args = json::object();
+      if (size_t sp = key.find(' '); sp != std::string::npos && key.find('=', sp) != std::string::npos) {
+        for (auto& w : splitWords(key.substr(sp + 1)))
+          if (size_t eq = w.find('='); eq != std::string::npos) args[w.substr(0, eq)] = w.substr(eq + 1);
+        key = key.substr(0, sp);
+      }
       const std::string* s = lookup(key);
-      out += s ? *s : key;
+      out += s ? (args.empty() && s->find('{') == std::string::npos ? *s : kosmos::text::format(*s, args, S().lang)) : key;
       n++;
       at = e + 2;
       p = in.find("[[", at);
@@ -119,6 +133,7 @@ class SystemIf : public Rml::SystemInterface {
     return true;
   }
   void SetMouseCursor(const Rml::String& name) override { cursor::fromUi(name); }   // (parity1) RCSS `cursor:` (cursor.h)
+  void ActivateKeyboard(Rml::Vector2f caret, float lineHeight) override { kosmos::text::imeCaret(caret.x, caret.y, lineHeight); }   // (parity1) IME window
   void SetClipboardText(const Rml::String& text) override { SDL_SetClipboardText(text.c_str()); }
   void GetClipboardText(Rml::String& text) override {
     char* c = SDL_GetClipboardText();
@@ -607,6 +622,7 @@ Doc* loadDoc(Surface* s, const std::string& path, u32 entity) {
     KERR("ui: %s", raw->error.c_str());
     return raw;
   }
+  langAttributes(raw->el);   // (parity1)
   raw->capture = raw->el->GetAttribute<Rml::String>("capture", "") == "true";
   raw->pause = raw->el->GetAttribute<Rml::String>("pause", "") == "true";
   raw->el->Hide();
@@ -866,6 +882,7 @@ static void loadFonts() {
       if (Rml::LoadFontFace(dir + "/" + f, fallback)) n++;
     }
   }
+  n += kosmos::text::loadSystemFallbackFonts();   // (parity1) CJK, Arabic, Hebrew, Indic, Thai... from the system's fonts
   KLOG("ui: %d font face(s)", n);
 }
 
@@ -890,6 +907,8 @@ static void initRmlUi() {
   g_files = new FileIf();
   g_instancer = new ActionInstancer();
   Rml::SetSystemInterface(g_system);
+  Rml::SetFontEngineInterface(kosmos::text::fontEngine());     // (parity1) HarfBuzz shaping + bidi runs (text.cpp)
+  Rml::SetTextInputHandler(kosmos::text::imeHandler());       // (parity1) IME compositions into text fields
   Rml::SetFileInterface(g_files);
   if (!Rml::Initialise()) {
     KERR("ui: RmlUi did not start");
@@ -1001,6 +1020,7 @@ void reload() {
       if (d->error.empty()) d->error = "could not load " + d->path;
       continue;
     }
+    langAttributes(d->el);   // (parity1)
     d->capture = d->el->GetAttribute<Rml::String>("capture", "") == "true";
     d->pause = d->el->GetAttribute<Rml::String>("pause", "") == "true";
     d->el->Hide();
@@ -1090,12 +1110,8 @@ void emit(const Event& e) {
 std::string tr(const std::string& key, const json& args) {
   const std::string* s = lookup(key);
   std::string out = s ? *s : key;
-  if (args.is_object() || args.is_array())   // {name} from an object, {0} {1} from an array
-    for (auto& [k, v] : args.items()) {
-      std::string tok = "{" + k + "}", val = v.is_string() ? v.get<std::string>() : v.dump();
-      for (size_t p = out.find(tok); p != std::string::npos; p = out.find(tok, p + val.size())) out.replace(p, tok.size(), val);
-    }
-  return out;
+  // {name} from an object, {0} {1} from an array; (parity1) plural/select/number forms (text.h)
+  return kosmos::text::format(out, args.is_object() || args.is_array() ? args : json::object(), S().lang);
 }
 
 void setLanguage(const std::string& code) {
