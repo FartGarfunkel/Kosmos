@@ -82,6 +82,14 @@ void lookShutdown(Renderer::Impl& I);
 void lookTonemapUniforms(Renderer::Impl& I, const FrameCtx& f, Shader& tonemap);   // tonemap.glsl extras
 bool lookFog(const FrameCtx& f, vec4& fog, vec3& up);       // height fog for post.glsl (the world's Look)
 
+// ---- render_occlusion.cpp: occlusion culling from the previous frames' depth (a farthest-depth tile map, read back) -----
+void occlusionInit(Renderer::Impl& I);
+void occlusionShutdown(Renderer::Impl& I);
+void occlusionBegin(FrameCtx& f);                          // first thing in a view: the newest map that arrived
+bool occlusionHidden(const FrameCtx& f, vec3 centerRel, float radius);   // a ball hidden behind earlier frames' depth
+void occlusionBuild(Renderer::Impl& I, FrameCtx& f);       // after the opaque pass: this frame's map, read back later
+json occlusionStats();
+
 // ---- render_space.cpp: real stars (Galaxy), baked nebula backdrop, planet globe impostors ---------------------------
 void spaceInit(Renderer::Impl& I);
 void spaceShutdown(Renderer::Impl& I);

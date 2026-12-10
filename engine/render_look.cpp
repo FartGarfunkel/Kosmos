@@ -410,8 +410,10 @@ void lightingInit(Renderer::Impl& I) {
   aoInit(I);
   lookInit(I);
   spaceInit(I);
+  occlusionInit(I);
 }
 void lightingShutdown(Renderer::Impl& I) {
+  occlusionShutdown(I);
   spaceShutdown(I);
   lookShutdown(I);
   aoShutdown(I);

@@ -327,7 +327,7 @@ void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     vec3 lc = (m->bmin + m->bmax) * 0.5f;
     it.c = vec3(it.M * vec4(lc, 1));
     it.r = glm::length(m->bmax - m->bmin) * 0.5f * std::max({std::abs(d.scale.x), std::abs(d.scale.y), std::abs(d.scale.z)});
-    it.visible = f.fr.sphere(it.c, it.r);
+    it.visible = f.fr.sphere(it.c, it.r) && !occlusionHidden(f, it.c, it.r);
     if (!it.visible && !(d.castShadows && rs.shadows && f.hasSun)) {
       st.modelsCulled++;
       continue;

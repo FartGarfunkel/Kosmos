@@ -168,7 +168,7 @@ struct State {
   bool prepared = false;
   // stats
   double uploadMs = 0, lastUploadMs = 0, maxUploadMs = 0, uploadCpuMs = 0;
-  int horizonCulled = 0, frustumCulled = 0, mdiCalls = 0, cmdsMain = 0, shadowCmds = 0, fading = 0;
+  int horizonCulled = 0, frustumCulled = 0, mdiCalls = 0, cmdsMain = 0, shadowCmds = 0, fading = 0, occluded = 0;
   int uploads = 0, frees = 0;
   u32 gens = 0;
 };
@@ -432,7 +432,7 @@ void terrainPrepare(Renderer::Impl&, FrameCtx& f, RenderStats& stats) {
   S.items.clear();
   S.gpu.clear();
   S.order.clear();
-  S.horizonCulled = S.frustumCulled = S.mdiCalls = S.cmdsMain = S.shadowCmds = S.fading = 0;
+  S.horizonCulled = S.frustumCulled = S.mdiCalls = S.cmdsMain = S.shadowCmds = S.fading = S.occluded = 0;
   S.prepared = true;
   if (!S.gl) return;
   for (auto& pd : f.sc->planets) {
@@ -473,7 +473,9 @@ void terrainPrepare(Renderer::Impl&, FrameCtx& f, RenderStats& stats) {
                      glm::length(cL - pc.sunL * glm::dot(cL, pc.sunL)) < pc.occ - r;
       bool inFrustum = f.fr.sphere(it.c, r);
       bool hidden = inFrustum && G.horizonCull && pc.sphere && belowHorizon(camL, pc.occ, cL, r);
-      it.visible = inFrustum && !hidden;
+      bool occluded = inFrustum && !hidden && occlusionHidden(f, it.c, r);   // (behind nearer ground: render_occlusion.cpp)
+      it.visible = inFrustum && !hidden && !occluded;
+      S.occluded += occluded;
       if (!inFrustum) S.frustumCulled++;
       if (hidden) S.horizonCulled++;
       S.fading += it.fading;
@@ -629,7 +631,7 @@ json terrainRenderStats() {
               {"commands", S.cmdsMain},              {"shadowCommands", S.shadowCmds},  {"arenaMB", S.total / 1048576.0},
               {"usedMB", S.used / 1048576.0},        {"pages", (int)S.pages.size()},    {"freeMB", freeUnits * UNIT / 1048576.0},
               {"uploads", S.uploads},                {"frees", S.frees},                {"multiDraw", G.multiDraw},
-              {"horizonCull", G.horizonCull},        {"lodFade", G.lodFade},            {"material", G.material},
+              {"horizonCull", G.horizonCull},        {"occluded", S.occluded},        {"lodFade", G.lodFade},            {"material", G.material},
               {"cpuMs", rs.cpuMs},                   {"cpuPrepMs", rs.cpuPrepMs},       {"cpuShadowMs", rs.cpuShadowMs},
               {"gpuMs", rs.gpuMs},                   {"shadowMs", rs.shadowMs},         {"opaqueMs", rs.opaqueMs},
               {"postMs", rs.postMs},                 {"drawCalls", rs.drawCalls},       {"shadowDraws", rs.shadowDraws},

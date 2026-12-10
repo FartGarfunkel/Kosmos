@@ -115,6 +115,7 @@ void flyStep(double) {
 }  // namespace
 
 json pbrLodStats();   // render_pbr.cpp
+json occlusionStats();   // render_occlusion.cpp
 
 void registerRenderTests();
 void registerRenderTests() {
@@ -168,6 +169,14 @@ void registerRenderTests() {
                       made++;
                     }
                     return json{{"made", made}, {"model", model}};
+                  });
+  registerCommand("render.occlusion", "render.occlusion [on|off]: occlusion culling from earlier frames' depth; answers what the last view tested and hid",
+                  [](auto& a) {
+                    RenderSettings& rs = engine().rs;
+                    if (a.size() > 1) rs.occlusionCulling = a[1] == "on" || a[1] == "1";
+                    json j = occlusionStats();
+                    j["on"] = rs.occlusionCulling;
+                    return j;
                   });
   registerCommand("render.lods", "render.lods [on|off] [bias]: model levels of detail (simplified by size on screen); answers how many instances draw each level",
                   [](auto& a) {

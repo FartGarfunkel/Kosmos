@@ -489,6 +489,7 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   f.cam = &cam, f.sc = &sc, f.rs = &rs, f.vt = &vt;
   f.aspect = aspect, f.P = P, f.V = V, f.VP = VP;
   f.fr.from(VP);
+  occlusionBegin(f);         // the occlusion map earlier frames of this view left (render_occlusion.cpp)
   pbrPrepare(I, f, stats);   // the sun, lights -> clusters, model instances
   terrainPrepare(I, f, stats);   // terrain chunks: collected and culled once for the view and its shadow maps
   worldPrepare(I, f, stats); // scatter and spline batches (render_world.cpp)
@@ -583,6 +584,7 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   worldDraw(I, f, stats);              // foliage, rocks, roads, rivers (render_world.cpp)
   glStencilMask(0xff);
   glDisable(GL_STENCIL_TEST);          // (the decal mask is written)
+  occlusionBuild(I, f);                // the opaque depth's farthest-per-tile map for the next frames' culling
   lightingMrt(false, false);           // (passes below write colour only)
   vfxAfterOpaque(I, f, stats);         // decals, wet ground / snow cover / cloud shadows, particle simulation
   aoRun(I, f, stats);                  // GTAO + contact shadows on the opaque image (render_ao.cpp)
