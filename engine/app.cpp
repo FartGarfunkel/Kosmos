@@ -14,6 +14,7 @@
 #include "vfx.h"
 #include "world.h"
 #include "voxel_grid.h"
+#include "kits.h"
 
 #include <SDL.h>
 #include <glad/gl.h>
@@ -157,6 +158,7 @@ bool Engine::init(int argc, char** argv) {
   registerWorldBuilding();        // world.h: Scatter, Spline, RoadGenerator, floating origin, terrain.heightmap
   registerAnimation();            // anim.h: anim graphs (state machines, blend spaces, events, root motion), IK, ragdolls, Animation panel
   registerVoxelTools();   // voxel_grid.h: voxel.* commands, the Voxels panel, destruction and debris each frame
+  registerKits();                 // kits.h: interaction, health/damage, items/crafting, stats/effects/dice, water, AI (after scripting and UI)
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));
@@ -527,7 +529,8 @@ void Engine::play() {
   if (playing()) return;
   impl->playSnapshot = scene.save();
   impl->playReturn = mode;
-  physics().clear();
+  resetPlayWorld();   // (not just physics().clear(): game mode steps the world while stopped, and the characters and
+                      // body ids made then would dangle: a crash in characterUpdate, props stuck at the origin)
   scene.playing = true;
   paused = false;
   if (players.empty()) addLocalPlayer(-1);

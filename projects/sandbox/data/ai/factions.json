@@ -1,0 +1,6 @@
+{
+  "_comment": "The sandbox's factions: guards attack players (and bandits); added to data/ai/factions.json.",
+  "factions": {
+    "guards": { "player": "hostile", "bandits": "hostile" }
+  }
+}

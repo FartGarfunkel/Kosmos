@@ -1,0 +1,17 @@
+{
+  "_comment": "Engine status effects (kits.h §4). A project adds or replaces them in projects/<p>/data/effects/*.json. stack: refresh (longest time, highest level kept), extend (add the time), stack (+1 stack up to maxStacks), replace, ignore. damage/heal per tick and mods scale with (level + 1) x stacks. mods: {stat: number (adds) | {add|pct|set: number}}.",
+  "effects": {
+    "regen":     { "name": "Regeneration", "duration": 10, "tick": 1.0, "heal": 2 },
+    "poison":    { "name": "Poison", "bad": true, "duration": 8, "tick": 1.25, "damage": 2, "damageType": "poison", "lethal": false, "stack": "extend" },
+    "burning":   { "name": "Burning", "bad": true, "duration": 4, "tick": 0.5, "damage": 2, "damageType": "fire" },
+    "bleeding":  { "name": "Bleeding", "bad": true, "duration": 6, "tick": 1.0, "damage": 1, "damageType": "physical", "stack": "stack", "maxStacks": 5 },
+    "slow":      { "name": "Slowness", "bad": true, "duration": 6, "mods": { "speed": { "pct": -0.15 } } },
+    "haste":     { "name": "Haste", "duration": 15, "mods": { "speed": { "pct": 0.2 } } },
+    "strength":  { "name": "Strength", "duration": 30, "mods": { "damageDealt": 0.2 } },
+    "weakness":  { "name": "Weakness", "bad": true, "duration": 20, "mods": { "damageDealt": -0.3 } },
+    "stoneskin": { "name": "Stoneskin", "duration": 20, "mods": { "armour": 4 } },
+    "fireward":  { "name": "Fire ward", "duration": 60, "mods": { "resist.fire": 0.5 } },
+    "invisible": { "name": "Invisibility", "duration": 20, "mods": { "visibility": { "pct": -0.85 } } },
+    "stunned":   { "name": "Stunned", "bad": true, "duration": 1.5, "stack": "refresh", "mods": { "speed": { "set": 0 } } }
+  }
+}

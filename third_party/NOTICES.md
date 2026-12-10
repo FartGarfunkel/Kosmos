@@ -19,3 +19,9 @@ must ship this file.
 | `shaders/vfx_weather.glsl` (snow turbulence: drops circle their path by sin/cos of time) | Torque3D `Engine/source/T3D/fx/precipitation.cpp` (turbulence) | MIT | (c) 2012 GarageGames, LLC |
 | `shaders/clouds_*.glsl`, `engine/vfx_clouds.cpp` (cloud density profile, noise recipe, lighting, composite) | DokuQuest `assets/shaders/clouds_vol.glsl`, `clouds_comp.glsl`, `src/render/clouds_volume.cpp` | owner's own | the owner |
 | `engine/voxel_dc.cpp` (QEF / Jacobi SVD solver) | BinaryMeshFitting, `BinaryMeshFitting/qef_simd.h` (itself Nick Gildea's public-domain qef_simd), rewritten as scalar C++ | MIT | Copyright (c) 2018 John ("Lin20") |
+| `engine/kit_items.cpp` (ItemStack, items::add/remove/move/transfer/sort) | DokuQuest `src/core/itemstack.h`, `src/sim/inventory.cpp` (addToSlots, removeFrom, canMergeStacks), `src/sim/inv_ops.cpp` (slotClick, quickMove, sortGroup) | owner's own | the owner |
+| `engine/kit_health.cpp` (damage pipeline, explode) | DokuQuest `src/sim/combat.cpp` (armour 3.2%/point, at most 80%; hurt handlers; knockback), `src/sim/creature_rig.cpp` (creatureBodyHit zone multipliers), `src/sim/explosion.cpp` (explode) | owner's own | the owner |
+| `engine/kit_health.cpp` (`rayCapsule`) | Inigo Quilez, "Ray-capsule intersection" (iquilezles.org/articles/intersectors) | MIT | (c) Inigo Quilez |
+| `engine/kit_stats.cpp` (StatLine sources, effect stacking) | DokuQuest `src/sim/gear_stats.h` (StatLine/StatSource), `src/sim/balance.h` (clamp table), `src/sim/effects.cpp` (giveEffect: a stronger running effect is kept; poison ticks) | owner's own | the owner |
+| `engine/kit_crafting.cpp` (tags, matchGrid) | DokuQuest `src/sim/crafting.cpp` (tagMatch, matchGrid), `src/sim/inventory.cpp` (Bags counting) | owner's own | the owner |
+| `engine/kit_ai.cpp` (perception) | DokuQuest `src/sim/effects.cpp` (hiddenFrom: invisibility narrows who notices) and creature aggro/panic ideas | owner's own | the owner |

@@ -2,5 +2,53 @@
   "description": "An endless smooth voxel world.",
   "name": "Sandbox",
   "startScene": "scenes/main.json",
-  "template": "flat"
+  "template": "flat",
+  "kits": {
+    "player": {
+      "Health": {
+        "max": 100,
+        "current": 100,
+        "regen": 1,
+        "regenDelay": 5,
+        "respawnTime": 4,
+        "fallDamage": 6,
+        "hurtSound": "synth:player_hurt",
+        "deathSound": "synth:player_death"
+      },
+      "Inventory": {
+        "size": 24,
+        "maxWeight": 60,
+        "autoPickup": true,
+        "title": "Backpack",
+        "items": [
+          {
+            "id": "bandage",
+            "n": 3
+          },
+          {
+            "id": "cloth",
+            "n": 4
+          },
+          {
+            "id": "wood",
+            "n": 3
+          },
+          {
+            "id": "potion_regen",
+            "n": 1
+          },
+          {
+            "id": "bomb",
+            "n": 2
+          }
+        ]
+      },
+      "Equipment": {
+        "slotNames": "head body mainhand offhand"
+      },
+      "Stats": {
+        "base": "speed:4.2"
+      }
+    }
+  }
 }

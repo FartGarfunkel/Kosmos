@@ -1,0 +1,8 @@
+{
+  "_comment": "Who is hostile to whom (kits.h §6). Same faction = friendly; unlisted pairs = neutral; \"*\" = every other faction. Looked up both ways. Players are faction \"player\". A project's data/ai/factions.json adds rows.",
+  "factions": {
+    "monsters": { "*": "hostile" },
+    "bandits":  { "player": "hostile", "guards": "hostile" },
+    "wildlife": {}
+  }
+}
