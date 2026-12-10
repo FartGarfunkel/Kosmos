@@ -1,0 +1,43 @@
+{
+ "name": "Pickup",
+ "category": "Gameplay",
+ "order": 32,
+ "description": "A spinning collectable: touch it and it is collected (score in its props).",
+ "lift": 0.6,
+ "entities": [
+  {
+   "name": "Pickup",
+   "scale": [
+    0.018,
+    0.018,
+    0.018
+   ],
+   "components": {
+    "MeshRenderer": {
+     "model": "data/samples/Lantern/Lantern.glb"
+    },
+    "RigidBody": {
+     "shape": "Sphere",
+     "size": [
+      0.35,
+      0.35,
+      0.35
+     ],
+     "motion": "Static",
+     "color": [
+      1,
+      0.85,
+      0.1
+     ],
+     "isSensor": true
+    },
+    "Script": {
+     "behaviour": "lua:data/scripts/pickup.lua",
+     "props": {
+      "sound": "synth:pickup_chime"
+     }
+    }
+   }
+  }
+ ]
+}

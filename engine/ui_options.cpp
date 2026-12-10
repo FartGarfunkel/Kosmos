@@ -452,6 +452,7 @@ struct Capture {
   std::string action;
   bool pad = false;
   double t0 = 0;
+  bool editor = false;   // started by the editor's Input panel (no Options screen to close)
 };
 static Capture g_cap;
 
@@ -865,6 +866,14 @@ static void attachOptions(Doc* d) {
 
 // ---- press-to-bind ----------------------------------------------------------------------------------------------------
 bool bindCaptureActive() { return g_cap.on; }
+void bindCaptureStart(int player, const std::string& action, bool pad) {
+  startCapture(player, action, pad);
+  g_cap.editor = true;
+}
+std::string bindCaptureAction(bool* pad) {
+  if (pad) *pad = g_cap.pad;
+  return g_cap.on ? g_cap.action : "";
+}
 
 static void finishBind(const std::string& bind, bool clear) {
   std::vector<std::string> keep;
@@ -1169,7 +1178,7 @@ void optionsFrame() {
   }
   wizFrame(en.input.dt);
   calibFrame(en.input.dt);
-  if (g_cap.on) {   // the screen closed or the player left while listening
+  if (g_cap.on && !g_cap.editor) {   // the screen closed or the player left while listening
     Surface* s = surfaceOfPlayer(g_cap.player);
     bool open = false;
     for (auto& d : S().docs) open |= d->surf == s && d->visible && d->controller == "options";

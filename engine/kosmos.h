@@ -4,6 +4,7 @@
 #include "app.h"
 #include "audio.h"
 #include "core.h"
+#include "environment.h"
 #include "graphics.h"
 #include "nav.h"
 #include "physics.h"

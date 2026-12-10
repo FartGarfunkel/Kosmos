@@ -1,0 +1,31 @@
+{
+ "name": "NPC (wanders)",
+ "category": "Characters",
+ "order": 40,
+ "description": "An animated animal that walks around on the navigation mesh (NavAgent: Wander, Patrol, Follow).",
+ "entities": [
+  {
+   "name": "NPC",
+   "scale": [
+    0.01,
+    0.01,
+    0.01
+   ],
+   "components": {
+    "MeshRenderer": {
+     "model": "data/samples/Fox/Fox.gltf"
+    },
+    "Animator": {
+     "clip": "Walk",
+     "loop": true,
+     "playing": true
+    },
+    "NavAgent": {
+     "mode": "Wander",
+     "wanderRadius": 15,
+     "speed": 1.6
+    }
+   }
+  }
+ ]
+}

@@ -77,6 +77,10 @@ void emit(const std::string& event, const json& args = json::array());
 // reload one script (project-relative path) or, with "", every script that is loaded
 bool reload(const std::string& path = "");
 json stats();               // what script.list prints
+// a script's settings for the inspector: its `props` defaults in the order the file lists them, typed and described by
+// an optional `propInfo` table:  MyScript.propInfo = { speed = { min = 0, max = 10, tip = "how fast" },
+//                                                     target = { type = "entity" }, look = { type = "asset:model" } }
+std::vector<PropSpec> declaredProps(const std::string& path);
 }  // namespace script
 
 }  // namespace kosmos

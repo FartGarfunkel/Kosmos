@@ -9,7 +9,8 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 |---|---|---|
 | Built-in controllers: walking Character, Car (any Vehicle) | all | ✅ |
 | Editor: docking panels, inspector (reflection), gizmos, undo, play-in-editor, run-in-window, console | all | ✅ |
-| Live collaboration: live API, game-code hot swap, engine restart into the session | all | ✅ |
+| Live collaboration: live API, game-code hot swap, engine restart into the session | all | ✅ + MCP server, change feed, agent-safe undo |
+| Ease of use: crash restore, Problems, typed inspector, Create menu, genre templates, Help, drag-drop import | all | ✅ (auto-scaling imports ⬜, hold/toggle in the Input panel ⬜) |
 | Editor productivity: multi-select, copy/paste, snapping/grid, scene tabs, thumbnails, material editor | all | ✅ |
 | Projects, templates, prefabs, assets panel, export (Linux) | all | ✅ (nested prefab overrides ⬜, Windows ⬜) |
 | Input actions, gamepads, split-screen views | all | ✅ rebinding, pad wizard, per-player menus, on-screen keyboard, glyphs |
@@ -26,6 +27,8 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 | Skeletal animation + crossfade | all | ✅ |
 | Animation state machines, blend spaces, IK, root motion, ragdolls | R M F S | ✅ (retargeting ⬜, powered ragdolls ⬜) |
 | Physics: bodies, characters, vehicles, joints, triggers, queries, buoyancy | all | ✅ |
+| One physical environment: shared wind field (foliage, particles, cloth, hair, water, clouds, flight, audio), weather simulation (climate, fronts, seasons), snow/wet accumulation, hair/fur spring bones, flowing water + shallow-water sandbox fluid | all | 🔄 (env API ✅) |
+| Soft bodies (cloth, rope, volumes); vehicle damage (mesh dents or BeamNG-style node-beam), parts, repair, swapping, fluids | D S F | 🔄 |
 | Destruction (blocks fall as bodies) | F S | ✅ grids (terrain islands ⬜, structural stress ⬜) |
 | Micro-voxels (2.5 cm) at scale: chunked grids, ray-marched bricks, sharp (dual contouring) meshing, .vox import | S F | ✅ (edit operations over the network ⬜) |
 | Navigation (navmesh, crowds) | R M S | ✅ flat worlds, 🔶 planets (long trips) |

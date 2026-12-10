@@ -1,0 +1,75 @@
+{
+ "name": "Tank",
+ "category": "Vehicles",
+ "order": 304,
+ "description": "A tracked vehicle.",
+ "lift": 1.35,
+ "entities": [
+  {
+   "components": {
+    "Script": {
+     "behaviour": "Car",
+     "props": {
+      "driver": 0
+     }
+    },
+    "Vehicle": {
+     "antiRoll": 0.0,
+     "autoGear": true,
+     "axles": 9,
+     "brakeTorque": 1500.0,
+     "clutchStrength": 10.0,
+     "color": [
+      0.33000001311302185,
+      0.3799999952316284,
+      0.2199999988079071
+     ],
+     "comOffset": [
+      0.0,
+      -0.5,
+      0.0
+     ],
+     "drive": "RearWheel",
+     "finalDrive": 10.0,
+     "friction": 0.5,
+     "frontAxle": 2.950000047683716,
+     "gears": "4.0 2.6 1.6 1.0",
+     "grip": 1.0,
+     "halfSize": [
+      1.7000000476837158,
+      0.5,
+      3.200000047683716
+     ],
+     "handbrakeTorque": 4000.0,
+     "limitedSlip": 1.399999976158142,
+     "mass": 6000.0,
+     "maxPitchRollDeg": 180.0,
+     "maxRpm": 4000.0,
+     "maxSteerDeg": 32.0,
+     "maxTorque": 1800.0,
+     "minRpm": 900.0,
+     "rearAxle": 2.75,
+     "reverseGear": -2.9000000953674316,
+     "shiftDownRpm": 1400.0,
+     "shiftUpRpm": 3200.0,
+     "suspDamping": 0.5,
+     "suspFrequency": 1.0,
+     "suspMax": 0.5,
+     "suspMin": 0.30000001192092896,
+     "trackWidth": 1.7000000476837158,
+     "type": "Tracked",
+     "wheelRadius": 0.30000001192092896,
+     "wheelWidth": 0.4000000059604645,
+     "wheelY": -0.30000001192092896
+    }
+   },
+   "enabled": true,
+   "name": "Tank",
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ ]
+}

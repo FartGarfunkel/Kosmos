@@ -1,0 +1,20 @@
+<rml>
+<head>
+  <title>Welcome</title>
+  <link type="text/rcss" href="../../ui/theme.rcss"/>
+  <style>
+    body { pointer-events: none; }
+    #box { position: absolute; left: 32dp; top: 32dp; width: 420dp; padding: 18dp 22dp; border-radius: 12dp;
+           background-color: #101820d8; color: #e6edf5; }
+    h1 { font-size: 26dp; color: #5fd4ff; margin-bottom: 8dp; }
+    p { font-size: 18dp; line-height: 1.4em; }
+  </style>
+</head>
+<!-- A screen panel made by Create > UI. Edit this file (or copy it into your project's ui/ folder) and save: it reloads. -->
+<body>
+  <div id="box">
+    <h1>Hello!</h1>
+    <p>This is a game UI document. Change the text in data/create/ui/welcome.rml, or point the UIDocument at your own .rml file.</p>
+  </div>
+</body>
+</rml>

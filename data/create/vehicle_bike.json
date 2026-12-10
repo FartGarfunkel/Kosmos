@@ -1,0 +1,75 @@
+{
+ "name": "Motorbike",
+ "category": "Vehicles",
+ "order": 303,
+ "description": "A motorbike (leans into turns).",
+ "lift": 1.34,
+ "entities": [
+  {
+   "components": {
+    "Script": {
+     "behaviour": "Car",
+     "props": {
+      "driver": 0
+     }
+    },
+    "Vehicle": {
+     "antiRoll": 0.0,
+     "autoGear": true,
+     "axles": 2,
+     "brakeTorque": 500.0,
+     "clutchStrength": 2.0,
+     "color": [
+      0.10000000149011612,
+      0.10000000149011612,
+      0.11999999731779099
+     ],
+     "comOffset": [
+      0.0,
+      -0.30000001192092896,
+      0.0
+     ],
+     "drive": "RearWheel",
+     "finalDrive": 4.800000190734863,
+     "friction": 0.5,
+     "frontAxle": 0.7200000286102295,
+     "gears": "2.27 1.63 1.3 1.09 0.96 0.88",
+     "grip": 1.0,
+     "halfSize": [
+      0.20000000298023224,
+      0.30000001192092896,
+      0.550000011920929
+     ],
+     "handbrakeTorque": 1000.0,
+     "limitedSlip": 1.399999976158142,
+     "mass": 240.0,
+     "maxPitchRollDeg": 60.0,
+     "maxRpm": 10000.0,
+     "maxSteerDeg": 30.0,
+     "maxTorque": 150.0,
+     "minRpm": 1000.0,
+     "rearAxle": 0.699999988079071,
+     "reverseGear": -4.0,
+     "shiftDownRpm": 2000.0,
+     "shiftUpRpm": 8000.0,
+     "suspDamping": 0.5,
+     "suspFrequency": 2.0,
+     "suspMax": 0.5,
+     "suspMin": 0.30000001192092896,
+     "trackWidth": 0.0,
+     "type": "Motorcycle",
+     "wheelRadius": 0.3199999928474426,
+     "wheelWidth": 0.07999999821186066,
+     "wheelY": -0.27000001072883606
+    }
+   },
+   "enabled": true,
+   "name": "Motorbike",
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ ]
+}

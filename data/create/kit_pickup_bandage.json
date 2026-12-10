@@ -1,0 +1,70 @@
+{
+ "name": "Item pickup: bandage",
+ "category": "Gameplay",
+ "order": 40,
+ "lift": 0.14,
+ "description": "An item lying in the world: walk over it (or press E) to put it in your backpack (ItemPickup). Change Item and Count in the Inspector.",
+ "entities": [
+  {
+   "components": {
+    "Interactable": {
+     "action": "interact",
+     "consume": false,
+     "cooldown": 0.30000001192092896,
+     "enabled": true,
+     "hold": 0.0,
+     "needLook": true,
+     "needs": "",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "prompt": "Pick up Bandage (2)",
+     "range": 2.5999999046325684,
+     "uses": 0
+    },
+    "ItemPickup": {
+     "autoPickup": true,
+     "count": 2,
+     "despawn": 0.0,
+     "item": "bandage",
+     "wear": 0.0
+    },
+    "RigidBody": {
+     "color": [
+      0.9490196108818054,
+      0.9490196108818054,
+      0.9490196108818054
+     ],
+     "density": 300.0,
+     "friction": 0.800000011920929,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Dynamic",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.14000000059604645,
+      0.14000000059604645,
+      0.14000000059604645
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 24,
+   "name": "Bandage",
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ ]
+}

@@ -1,0 +1,33 @@
+{
+ "name": "Trigger zone",
+ "category": "Gameplay",
+ "order": 31,
+ "description": "An invisible box that notices what enters it (Checkpoint behaviour counts them; scripts get TriggerEnter/Exit).",
+ "lift": 1,
+ "entities": [
+  {
+   "name": "Trigger",
+   "components": {
+    "RigidBody": {
+     "shape": "Box",
+     "size": [
+      2,
+      1,
+      2
+     ],
+     "motion": "Static",
+     "color": [
+      0.3,
+      0.9,
+      0.5
+     ],
+     "isSensor": true
+    },
+    "Script": {
+     "behaviour": "Checkpoint",
+     "props": {}
+    }
+   }
+  }
+ ]
+}

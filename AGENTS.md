@@ -39,6 +39,8 @@ owner keeps the editor open and sees every change an agent makes. Read `docs/REA
 | `engine/render_sky.cpp`, `render_taa.cpp`, `render_ao.cpp`, `render_space.cpp`, `render_look.cpp`, `shaders/skylight.glsl`, `atmosphere.glsl`, `taa.glsl`, `gtao.glsl`, `space.glsl` | lighting v3: sky light (cubemap + SH9), LUT atmosphere + aerial perspective, TAA/FSR1/dynamic resolution, GTAO + contact shadows, galaxy stars/nebula/planet globes, AgX + `Look` grade/fog, sun rays/flare, `render.quality` presets, `render.passes`, Lighting panel. Texture units 12-15 are the sky light's and the atmosphere's |
 | `engine/physics_character.cpp`, `physics_vehicle.cpp`, `camera_rig.*`, `vehicle_kinds.cpp`, `vehicle_net.cpp`, `feel_tests.cpp` | feel: drawn poses interpolated, DokuQuest movement (coyote, buffer, stances, ladders, swimming, platforms) in the predicted step, CameraRig (first person, shoulder, orbit, chase, cockpit, shake/bob/FOV kick), physics surfaces (`data/materials.json`), hovercraft/flyer/trailer, network driving; `feel.test`, `camera.*`, `vehicle.*` |
 | `engine/render_terrain.*`, `render_terrain_tex.cpp`, `render_shadow_cache.cpp`, `shaders/terrain_*.glsl`, `lod_fade.glsl` | terrain rendering v3: arena + multi-draw, horizon culling, textured triplanar terrain (`data/textures/terrain/`), LOD cross-fades (`LodFade`), shadow caching; `terrain.gfx`, `terrain.stats`. Texture units 20-22, SSBO 23 |
+| `engine/crash.*`, `editor_problems.cpp`, `editor_undo.cpp`, `editor_fields.cpp`, `editor_create.cpp`, `editor_help.cpp`, `editor_import.cpp`, `editor_tools.cpp`, `editor_input.cpp`, `tool_behaviours.cpp` | editor ease of use: crash reports + restore, Problems panel, entity-scoped undo tagged human/agent (History, `/events`), typed behaviour props (`PropSpec`) and pickers, Create menu (`data/create`) + genre templates (`data/templates`), Help + live reference (`docs/manual`), drag-and-drop import, terrain brush panel, press-to-bind Input panel, TerrainTool/BuildTool behaviours |
+| `engine/environment.*` | the shared environment: `env::windAt/windMeanAt/temperatureAt/humidityAt/weatherAt/addWindSource`. Everything that reacts to wind or weather (foliage, particles, cloth, hair, water, clouds, flight, audio) asks here, never its own setting |
 | `engine/savegame.*` | save games: slots (`user()/saves/<project>/<slot>/`), thumbnails, autosave, quick save/load, hooks for game data, `save.*`, Saves panel |
 | `engine/vehicles.cpp` | built-in "Car" (drive any Vehicle: enter/exit, chase camera, HUD) and "Checkpoint" behaviours, `vehicle.*` |
 | `engine/nav.h`, `nav.cpp`, `navmesh.h`, `agents.cpp` | navigation: Recast/Detour tiled navmesh built at runtime round agents (flat worlds; tangent regions on planets), NavAgent crowds, path/ray queries, `nav.*`, Navigation panel |
@@ -110,6 +112,11 @@ build/bin/kosmos --game                 # the game alone (what "Run in window" /
   `window.key ctrl+d`, `window.type text` (`ui.*` is the game UI: `ui.open`, `ui.click <id>`, `ui.type`).
 - Editor shortcuts: Q/W/E/R select/move/rotate/scale, G snap, X local/global, F frame, End drop, F2 rename, Ctrl+P palette,
   Ctrl+1..9 store camera bookmark, 1..9 recall.
+- Agents: `tools/kosmos-mcp` is an MCP server over the live API (tools from `help`, screenshots, batch, events;
+  `--name` tags your edits in History). `GET /events?since=N&wait=S` is a change feed. `undo`/`redo [mine|agent]`,
+  `history`. Scripted playtests: `test.run <file>`.
+- Test runs (tools/headless.sh) set KOSMOS_STRICT_PORT: if the live port is taken the run stops (exit 4) instead of
+  moving to the next port. Quit every instance you start; check `ps` for leftovers.
 - Update hooks (`engine().addUpdateHook`) run once per frame after the world moved and before it is drawn.
 
 ## Projects, worlds, prefabs, input

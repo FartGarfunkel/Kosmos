@@ -1,0 +1,49 @@
+{
+ "name": "Water pool (swim)",
+ "category": "World",
+ "order": 430,
+ "lift": 0.6,
+ "description": "A box of water: players swim in it, things float or sink by their density (WaterVolume). Size and current in the Inspector.",
+ "entities": [
+  {
+   "components": {
+    "WaterVolume": {
+     "affectCharacters": true,
+     "color": [
+      0.10000000149011612,
+      0.44999998807907104,
+      0.800000011920929
+     ],
+     "density": 1000.0,
+     "drag": 1.0,
+     "flow": [
+      0,
+      0,
+      0
+     ],
+     "global": false,
+     "outline": true,
+     "size": [
+      2.5,
+      1.399999976158142,
+      2.5
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 26,
+   "name": "Water pool",
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ ]
+}

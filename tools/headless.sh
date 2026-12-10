@@ -8,4 +8,6 @@ ud="${1:-${TMPDIR:-/tmp}/kosmos-headless}"; shift || true
 mkdir -p "$ud"
 # test runs never ask the home router to forward ports (net.host would otherwise do it by default)
 export KOSMOS_NO_UPNP="${KOSMOS_NO_UPNP:-1}"
+# the live API port asked for is that port or the run stops (never silently the next port: kctl would drive another instance)
+export KOSMOS_STRICT_PORT="${KOSMOS_STRICT_PORT:-1}"
 SDL_HINT_EGL_DEVICE=1 SDL_VIDEODRIVER=offscreen exec "$here/build/bin/kosmos" --userdir "$ud" --size 1600x900 "${@:---editor}" > "$ud/engine.log" 2>&1

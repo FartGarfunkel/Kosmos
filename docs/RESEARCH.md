@@ -1719,6 +1719,11 @@ OpenGL 4.5 (descriptor sets become bindings, push constants become uniforms or U
 | VoxyEnginePlus (KosmosisDire) | no licence: ideas only | C++/Vulkan (Daxa) voxel renderer | – |
 | Lin20 `isosurface`, `ClosestPointContouringTable` | no licence: ideas only | Uniform and adaptive dual contouring, dual marching squares; closest-point contouring table | – |
 
+MagicaVoxel itself (ephtracy) is a closed-source editor. Its page states "License: Free to use for any project", so
+the owner may build models in it for any game; Kosmos must not bundle it. Kosmos reads and writes its `.vox` format
+(voxel tools, drag-and-drop import into `assets/voxels`). The format spec and sample models
+(github.com/ephtracy/voxel-model) are MIT.
+
 Isosurface extraction, from the literature (the ScienceDirect topic page summarises the same papers):
 - **Marching cubes** (Lorensen & Cline 1987) and marching tetrahedra: simple, many triangles, ambiguous cases.
 - **Surface nets** (Gibson 1998), what Kosmos uses now: one vertex per cell, quads, smooth and cheap, but sharp edges

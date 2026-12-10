@@ -1,0 +1,38 @@
+{
+ "name": "Build grid",
+ "category": "Building",
+ "order": 70,
+ "description": "A voxel grid with one block to build on (Build tool, B: click a block to add one, Shift+click removes). Any voxel size from 2.5 cm to 2 m.",
+ "lift": 0.0,
+ "entities": [
+  {
+   "name": "Grid",
+   "components": {
+    "Grid": {
+     "voxelSize": 0.25,
+     "style": 0,
+     "physicsMode": "Static",
+     "voxels": {
+      "voxel": 0.25,
+      "style": 0,
+      "chunks": [
+       {
+        "c": [
+         0,
+         0,
+         0
+        ],
+        "rle": [
+         10,
+         1,
+         0,
+         4095
+        ]
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

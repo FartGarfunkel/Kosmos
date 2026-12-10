@@ -3,11 +3,13 @@
 #include "app.h"
 #include "anim.h"
 #include "audio.h"
+#include "crash.h"
 #include "net.h"
 #include "physics_components.h"
 #include "graphics.h"
 #include "nav.h"
 #include "options.h"
+#include "environment.h"
 #include "savegame.h"
 #include "script.h"
 #include "twod.h"
@@ -94,6 +96,7 @@ bool Engine::init(int argc, char** argv) {
   impl = new Impl();
   for (int i = 0; i < argc; i++) args.push_back(argv[i]);
   paths::init(argc ? argv[0] : nullptr, argValue(argc, argv, "--userdir"));
+  crash::install(argc, argv);   // crash.h: a report, the editor's session, and the editor starts again
   // the project: --project, else the last one opened, else the first in projects/
   std::string proj = resolveProject(argValue(argc, argv, "--project"));
   if (proj.empty()) proj = resolveProject(settings().value("lastProject", std::string()));
@@ -145,6 +148,7 @@ bool Engine::init(int argc, char** argv) {
   physics().init();
   registerBuiltinComponents();
   registerBuiltinBehaviours();
+  registerEnvironment();             // environment.h: env::windAt / temperatureAt / weatherAt shared by every system
   registerVehicleBehaviours(this);   // vehicles.cpp: "Car" and "Checkpoint" behaviours, vehicle.* commands, the car HUD
   registerSaveGames();               // savegame.h: save slots, autosave, quick save/load, save.* commands, Saves panel
   if (server) setenv("KOSMOS_AUDIO", "off", 1);   // a dedicated server plays no sound
@@ -264,14 +268,27 @@ static bool binaryComplete(const std::string& path) {
 #endif
 }
 
-void Engine::requestRestart(const std::string& why) {
+// a restart may run the new build: the engine library and the program are linked completely and quiet for a moment
+bool engineBinariesReady() {
+  std::string lib = paths::exeDir() + "/" + sharedLibName("kosmos_engine"), exe = paths::exeDir() + "/kosmos";
+  i64 a = fileMTime(lib), b = fileMTime(exe);
+  if (!binaryComplete(lib) || !binaryComplete(exe)) return false;
+  std::this_thread::sleep_for(std::chrono::milliseconds(700));
+  return fileMTime(lib) == a && fileMTime(exe) == b && binaryComplete(lib) && binaryComplete(exe);
+}
+
+json Engine::sessionJson() {
   json j;
   j["scene"] = playing() ? impl->playSnapshot : scene.save();
   j["path"] = scene.path;
   j["cam"] = {{"pos", {editorCam.pos.x, editorCam.pos.y, editorCam.pos.z}}, {"rot", {editorCam.rot.w, editorCam.rot.x, editorCam.rot.y, editorCam.rot.z}}};
   j["selected"] = editorSelection();
   j["timeScale"] = scene.timeScale;
-  saveJson(paths::userFile("session.json"), j);
+  return j;
+}
+
+void Engine::requestRestart(const std::string& why) {
+  saveJson(paths::userFile("session.json"), sessionJson());
   KLOG("restarting (%s): session saved, back in a moment", why.c_str());
   restartRequested = true;
   quit = true;
@@ -367,9 +384,11 @@ void Engine::buildGame() {
       while (fgets(line, sizeof line, f)) {
         std::string l(line);
         while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
-        bool err = l.find("error") != std::string::npos;
+        // compiler and linker messages (file:line:col: error: ...), not every line that mentions "error"
+        bool err = l.find(": error:") != std::string::npos || l.find(": fatal error:") != std::string::npos || l.rfind("FAILED:", 0) == 0 ||
+                   l.find("undefined reference") != std::string::npos;
         errors |= err;
-        if (err || l.find("warning") != std::string::npos) logMsg(err ? LogLevel::Error : LogLevel::Warn, "build: %s", l.c_str());
+        if (err || l.find(": warning:") != std::string::npos) logMsg(err ? LogLevel::Error : LogLevel::Warn, "build: %s", l.c_str());
       }
       int rc = pclose(f);
       if (rc == 0) KLOG("build OK: the game module swaps in a moment");
@@ -551,7 +570,7 @@ void Engine::play() {
   if (!pl) pl = spawnPlayer(0);
   else if (u32 f = physicsFrameOf(scene, pl)) scene.activeFrame = f;
   players[0].entity = pl;
-  if (!findBehaviour("Player")) KWARN("play: no 'Player' behaviour (is the game module loaded? see Console)");
+  if (!findBehaviour("Player")) KLOG("play: the built-in Character is the player (a 'Player' behaviour in the game code replaces it)");
   KLOG("play");
 }
 
@@ -802,7 +821,7 @@ void Engine::loadGameModule() {
     return;
   }
   setCurrentModule(GAME_MODULE);
-  load(this, impl->game.generation() > 1);
+  crash::guarded("load", [&] { load(this, impl->game.generation() > 1); });
   setCurrentModule(0);
   gameModuleStatus = strf("loaded (generation %d)", impl->game.generation());
   KLOG("game module %s", gameModuleStatus.c_str());
@@ -823,7 +842,7 @@ void Engine::reloadGameModule() {
         e->comps.erase(e->comps.begin() + i);
       } else i++;
     }
-  if (impl->unload) impl->unload(this);
+  if (impl->unload) crash::guarded("unload", [&] { impl->unload(this); });
   dropModuleCommands(GAME_MODULE);
   dropModuleBehaviours(GAME_MODULE);
   dropModuleComponentTypes(GAME_MODULE);
@@ -847,8 +866,11 @@ void Engine::reloadGameModule() {
   KLOG("game module hot-reloaded (%d component(s) carried over)", (int)saved.size());
 }
 
-void Engine::addHud(HudFn fn) { impl->huds.push_back({currentModule(), std::move(fn)}); }
-void Engine::addUpdateHook(std::function<void(double)> fn) { impl->updates.push_back({currentModule(), std::move(fn)}); }
+// (the game module's callbacks run guarded: a throw is reported and that callback switched off, the editor keeps going)
+void Engine::addHud(HudFn fn) { impl->huds.push_back({currentModule(), currentModule() ? crash::guardFn<LocalPlayer&, ivec4>("HUD", std::move(fn)) : std::move(fn)}); }
+void Engine::addUpdateHook(std::function<void(double)> fn) {
+  impl->updates.push_back({currentModule(), currentModule() ? crash::guardFn<double>("update hook", std::move(fn)) : std::move(fn)});
+}
 void Engine::addShutdownHook(std::function<void()> fn) { impl->shutdowns.push_back({currentModule(), std::move(fn)}); }
 void Engine::runUpdateHooks(double dtFrame) {
   for (auto& [m, fn] : impl->updates) fn(dtFrame);

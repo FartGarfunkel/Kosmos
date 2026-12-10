@@ -1,0 +1,57 @@
+{
+ "name": "Rocks",
+ "category": "World",
+ "order": 432,
+ "description": "Rocks scattered over the land.",
+ "entities": [
+  {
+   "components": {
+    "Scatter": {
+     "aboveWater": true,
+     "alignToNormal": 0.800000011920929,
+     "altitudeFalloff": 10.0,
+     "castShadows": true,
+     "collider": "Sphere",
+     "colliderHeight": 5.0,
+     "colliderRadius": 0.6000000238418579,
+     "colliderRange": 40.0,
+     "color": [
+      1.0,
+      1.0,
+      1.0
+     ],
+     "colorVariation": 0.10000000149011612,
+     "density": 0.006000000052154064,
+     "fadeStart": 0.800000011920929,
+     "kind": "Rock",
+     "lodDistance": 60.0,
+     "materials": "",
+     "maxAltitude": 10000.0,
+     "maxDistance": 320.0,
+     "maxSlope": 60.0,
+     "minAltitude": -10000.0,
+     "minSlope": 0.0,
+     "model": "",
+     "noiseFalloff": 0.4000000059604645,
+     "noiseScale": 120.0,
+     "noiseThreshold": -0.20000000298023224,
+     "randomYaw": true,
+     "scaleMax": 2.200000047683716,
+     "scaleMin": 0.3499999940395355,
+     "seed": 486,
+     "sink": 0.25,
+     "slopeFalloff": 6.0,
+     "wind": 0.0
+    }
+   },
+   "enabled": true,
+   "name": "Rocks",
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ ],
+ "place": "terrain"
+}
