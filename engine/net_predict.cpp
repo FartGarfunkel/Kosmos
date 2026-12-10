@@ -155,7 +155,9 @@ static int padOf(const Script& s) {
   auto& pl = engine().players;
   return local >= 0 && local < (int)pl.size() ? pl[local].pad : -1;
 }
-static bool inputOk(int pad) { return pad >= 0 || engine().gameInput; }
+// keyboard and mouse only when they belong to the game (Engine::gameInput), gamepads always (as the Character reads them)
+static bool inputOk(int) { return !engine().paused; }
+static bool kbm() { return engine().gameInput; }
 
 // Ported from Torque3D Engine/source/T3D/gameBase/moveList.cpp MoveList::getNextMove (MIT, Copyright (c) 2012
 // GarageGames, LLC): a trigger counts for a move if it is held, or if it went down (and maybe up again) since the
@@ -165,7 +167,7 @@ static void latchButtons(Pred& P, int pad) {
   Input& in = engine().input;
   Actions& A = actions();
   for (size_t i = 0; i < g_buttons.size() && i < 32; i++)
-    if (A.down(g_buttons[i], in, pad) || A.pressed(g_buttons[i], in, pad)) P.latch |= 1u << i;
+    if (A.down(g_buttons[i], in, pad, kbm()) || A.pressed(g_buttons[i], in, pad, kbm())) P.latch |= 1u << i;
 }
 
 static NetCmd gather(Entity& e, Script& s, Pred& P, const NetMover& m) {
@@ -175,7 +177,7 @@ static NetCmd gather(Entity& e, Script& s, Pred& P, const NetMover& m) {
   if (inputOk(pad)) {
     Input& in = engine().input;
     Actions& A = actions();
-    c.move = glm::clamp(vec2(A.axis("move_left", "move_right", in, pad), A.axis("move_back", "move_forward", in, pad)), vec2(-1), vec2(1));
+    c.move = glm::clamp(vec2(A.axis("move_left", "move_right", in, pad, kbm()), A.axis("move_back", "move_forward", in, pad, kbm())), vec2(-1), vec2(1));
   }
   c.buttons = P.latch;
   P.latch = 0;
