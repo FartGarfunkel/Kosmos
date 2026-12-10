@@ -1,0 +1,28 @@
+{
+  "parameters": [
+    {
+      "name": "speed",
+      "type": "float",
+      "value": 1
+    }
+  ],
+  "layers": [
+    {
+      "name": "Base",
+      "entry": "Walk",
+      "states": [
+        {
+          "name": "Walk",
+          "clip": "Walk",
+          "speedParam": "speed",
+          "pos": [
+            40,
+            40
+          ]
+        }
+      ],
+      "transitions": []
+    }
+  ],
+  "events": []
+}

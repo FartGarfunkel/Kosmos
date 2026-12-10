@@ -214,6 +214,7 @@ static void registerAnimCommands() {
     u32 frame = 0;
     for (Entity* p = sc.get(e->parent); p; p = sc.get(p->parent)) frame = p->id;
     json r = json::object();
+    r["entity"] = {{"world", {xf.pos.x, xf.pos.y, xf.pos.z}}};
     for (size_t i = 2; i < a.size(); i++) {
       int nd = an->inst->sk.find(a[i]);
       if (nd < 0 || nd >= (int)an->nodes.size()) continue;
