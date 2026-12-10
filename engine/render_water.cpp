@@ -502,7 +502,10 @@ void waterPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   const WaterSettings& S = waterSettings();
   w.view = SeaView{};
   w.u = WaterUbo{};
-  if (!S.enabled) return;
+  if (!S.enabled) {   // (post.glsl must not see last frame's sea or box)
+    if (w.ubo) glNamedBufferSubData(w.ubo, 0, sizeof(WaterUbo), &w.u);
+    return;
+  }
   if (!w.compiled) compileAll(I, w);
   ensureGrid(w);
   waterSetFocus(f.cam->pos);   // (the sea state's wind is read here)

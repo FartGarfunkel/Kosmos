@@ -300,7 +300,15 @@ void main() {
       vec3 above = waterSSR(P, t, uViewProjNoJitter, near, sw);
       through = mix(through, above, sw);
     }
-    col = waterShadeBelow(s, rd, through, depthsCol, sunRad * shadow, L);
+    // outside the window the surface mirrors what is under it (a pool's walls and floor; the open sea's depths)
+    float rw;
+    vec3 mirrored = waterSSR(P, reflect(rd, nv), uViewProjNoJitter, near, rw);
+    vec3 depthsSeen = depthsCol;
+#if defined(BOX) || defined(FIELD) || defined(RIVER)
+    depthsSeen *= 4.0;   // (shallow water: what it mirrors is a sunlit floor and walls, not the dark of the deep sea)
+#endif
+    depthsSeen = mix(depthsSeen, mirrored, rw);
+    col = waterShadeBelow(s, rd, through, depthsSeen, sunRad * shadow, L);
   }
   outColor = vec4(col, 1.0);
   outVelocity = vec4(motionUv(fi.curClip, fi.prevClip), 0.0, 1.0);
