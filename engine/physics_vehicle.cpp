@@ -159,10 +159,14 @@ BodyId Physics::addVehicle(const VehicleDesc& d) {
   Ref<VehicleCollisionTester> tester = new VehicleCollisionTesterCastCylinder(OL(PhysLayer::Vehicle), collideRadiusFraction);
   tester->SetObjectLayerFilter(v->wheelLayers.get());
   v->c->SetVehicleCollisionTester(tester);
-  // tyre grip on this ground: its surface's friction and grip (ice, mud, asphalt), else the body's friction
-  v->c->SetCombineFriction([](uint, float& lon, float& lat, const Body& b2, const SubShapeID& sub2) {
+  // tyre grip on this ground: its surface's friction and grip (ice, mud, asphalt), else the body's friction; times what
+  // lies on it (snow, ice, wet: groundGrip)
+  Physics* self = this;
+  VehicleConstraint* vcon = v->c;
+  v->c->SetCombineFriction([self, vcon](uint wheel, float& lon, float& lat, const Body& b2, const SubShapeID& sub2) {
     int si = surfaceIndexOf(b2, sub2);
     float f = si >= 0 ? surface(si).friction : b2.GetFriction(), g = si >= 0 ? surface(si).grip : 1.0f;
+    if (self->groundGrip) g *= self->groundGrip(toD(vcon->GetWheel(wheel)->GetContactPosition()));
     lon = std::sqrt(std::max(0.0f, lon * f)) * g;
     lat = std::sqrt(std::max(0.0f, lat * f)) * g;
   });

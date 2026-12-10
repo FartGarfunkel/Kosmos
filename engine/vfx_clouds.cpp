@@ -6,6 +6,7 @@
 // The cloud layer belongs to the nearest entity with a Clouds component: a round planet (shell round its Body) or a
 // flat world (a layer on the flat sky's virtual Earth-sized planet). Weather zones thicken and darken it.
 #include "app.h"
+#include "env_internal.h"
 #include "render_lighting.h"
 #include "vfx_internal.h"
 
@@ -120,13 +121,18 @@ static bool setupClouds(const FrameCtx& f, CloudSetup& cs) {
   const Clouds& c = *cs.c;
   double t = sc.time;
   double tile = std::max(c.scale, 10.0f) * 8.0;
+  // where the world simulates weather the clouds drift with its wind aloft, like the weather systems they mark
+  // (environment.h); else with the component's own wind
+  double et = 0, omega = 0;
+  vec2 steer(0);
+  bool envMove = envi::cloudMotion(cs.entity, et, steer, omega);
   if (cs.flat) {
     cs.up = cs.frameRot * dvec3(0, 1, 0);
     cs.R = FLAT_R;
     cs.h0 = glm::dot(cam.pos - cs.framePos, cs.up);
     cs.centerRel = cs.framePos - cs.up * FLAT_R - cam.pos;
     dvec3 local = glm::inverse(cs.frameRot) * (cam.pos - cs.framePos);
-    dvec3 wind = dvec3(std::cos(c.windHeading), 0, std::sin(c.windHeading)) * (double)c.windSpeed * t;
+    dvec3 wind = envMove ? dvec3(steer.x, 0, steer.y) * et : dvec3(std::cos(c.windHeading), 0, std::sin(c.windHeading)) * (double)c.windSpeed * t;
     dvec3 o = local - wind;
     o.x -= std::floor(o.x / tile) * tile;
     o.z -= std::floor(o.z / tile) * tile;
@@ -144,8 +150,8 @@ static bool setupClouds(const FrameCtx& f, CloudSetup& cs) {
     cs.h0 = dist - cs.R;
     cs.centerRel = cs.framePos - cam.pos;
     // the clouds circle the planet: a turn about an axis tilted by the wind's heading
-    dvec3 axis = glm::normalize(dvec3(0, std::cos(c.windHeading), std::sin(c.windHeading)));
-    double ang = c.windSpeed / (cs.R + c.altitude + c.thickness * 0.5) * t;
+    dvec3 axis = envMove ? dvec3(0, 1, 0) : glm::normalize(dvec3(0, std::cos(c.windHeading), std::sin(c.windHeading)));
+    double ang = envMove ? omega * et : c.windSpeed / (cs.R + c.altitude + c.thickness * 0.5) * t;
     dquat wr = glm::angleAxis(-std::fmod(ang, TAU), axis);
     dquat toNoise = wr * glm::inverse(cs.frameRot);
     cs.noiseRot = mat3(glm::mat3_cast(toNoise));
@@ -170,20 +176,20 @@ static void setCommonUniforms(Shader& s, const CloudSetup& cs, const FrameCtx& f
   s.set("uCRot", cs.noiseRot);
   s.set("uCOrigin", cs.noiseOrigin);
   s.set("uCStorm", vec4(storm, boost, weatherState().flash, cs.limit));
-  // local weather zones on this world
-  vec4 za[4] = {}, zb[4] = {};
+  // local weather zones on this world (authored, then the simulated systems nearest the camera; negative boosts clear)
+  vec4 za[8] = {}, zb[8] = {};
   int n = 0;
   Scene& sc = engine().scene;
   WorldXf fx = sc.world(cs.frame);
   for (auto& z : weatherZones(cs.frame)) {
-    if (z.radius <= 0 || n >= 4) continue;
+    if (z.radius <= 0 || n >= 8) continue;
     za[n] = vec4(vec3(fx.toWorld(z.center) - f.cam->pos), z.radius);
     zb[n] = vec4(z.falloff, z.intensity * 0.85f, z.storm, 0);
     n++;
   }
   s.set("uCZones", n);
-  glProgramUniform4fv(s.prog, s.loc("uCZone"), 4, &za[0].x);
-  glProgramUniform4fv(s.prog, s.loc("uCZoneB"), 4, &zb[0].x);
+  glProgramUniform4fv(s.prog, s.loc("uCZone"), 8, &za[0].x);
+  glProgramUniform4fv(s.prog, s.loc("uCZoneB"), 8, &zb[0].x);
   glBindTextureUnit(5, C().shape);
   glBindTextureUnit(6, C().detail);
 }
