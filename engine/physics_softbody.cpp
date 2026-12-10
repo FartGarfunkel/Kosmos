@@ -582,6 +582,31 @@ bool vehicleApplyTuning(BodyId id, const VehicleTuning& t) {
   return true;
 }
 
+json vehicleTuningInfo(BodyId id) {
+  VehicleImpl* v;
+  VehBase* b = baseOf(id, v);
+  if (!b) return json();
+  VehicleController* c = v->c->GetController();
+  float torque = v->type == VehicleType::Tracked ? static_cast<TrackedVehicleController*>(c)->GetEngine().mMaxTorque
+                                                 : static_cast<WheeledVehicleController*>(c)->GetEngine().mMaxTorque;
+  json w = json::array();
+  auto peak = [](const LinearCurve& lc) {
+    float m = 0;
+    for (auto& p : lc.mPoints) m = std::max(m, p.mY);
+    return m;
+  };
+  for (const Wheel* wh : v->c->GetWheels()) {
+    const WheelSettings* s = wh->GetSettings();
+    json j = {{"radius", s->mRadius}, {"forward", {s->mWheelForward.GetX(), s->mWheelForward.GetY(), s->mWheelForward.GetZ()}}, {"springHz", s->mSuspensionSpring.mFrequency}};
+    if (v->type != VehicleType::Tracked) {
+      auto* sw = static_cast<const WheelSettingsWV*>(s);
+      j["gripLong"] = peak(sw->mLongitudinalFriction), j["gripLat"] = peak(sw->mLateralFriction), j["brake"] = sw->mMaxBrakeTorque;
+    }
+    w.push_back(j);
+  }
+  return json{{"torque", torque}, {"baseTorque", b->torque}, {"wheels", w}};
+}
+
 bool vehicleSetChassisBoxes(BodyId id, const std::vector<std::pair<vec3, vec3>>& boxes) {
   VehicleImpl* v;
   VehBase* b = baseOf(id, v);

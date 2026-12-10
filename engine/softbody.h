@@ -139,6 +139,7 @@ struct VehicleTuning {
   std::vector<float> spring;            // per wheel: suspension frequency multiplier (broken springs)
 };
 bool vehicleApplyTuning(BodyId chassis, const VehicleTuning& t);
+json vehicleTuningInfo(BodyId chassis);   // what the engine and wheels have now (diagnostics: vehicle.tuning)
 // the chassis collision shape as boxes (centre, half extents; vehicle space): a dented body gets smaller boxes, a cabin
 // its own box. Mass and centre of mass stay as they were.
 bool vehicleSetChassisBoxes(BodyId chassis, const std::vector<std::pair<vec3, vec3>>& boxes);

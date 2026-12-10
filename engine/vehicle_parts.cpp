@@ -372,10 +372,21 @@ u32 vehicleDetach(Scene& sc, Entity& e, const std::string& slot, bool fly, vec3 
   WorldXf vx = sc.world(&e), sx = sc.world(p->entity);
   ItemStack st(p->item, 1);
   st.tag = partTag(*p);
-  dvec3 up = vx.rot * dvec3(0, 1, 0);
-  dvec3 out = sx.pos - vx.pos;
-  out = glm::length(out) > 1e-3 ? glm::normalize(out) : up;
-  dvec3 at = fly ? sx.pos : sx.pos + out * 0.6 + up * 0.3;
+  // taken off by hand: set down on the ground outside the body, on the slot's side (never inside the car: a part
+  // spawned in the chassis would throw it); torn off: from where it was
+  dvec3 at = sx.pos;
+  if (!fly) {
+    Vehicle* vv = vehicleOf(e);
+    vec3 hs = vv ? vv->d.halfSize : vec3(1);
+    vec3 l = vec3(p->entity->pos);
+    vec3 d(l.x, 0, l.z);
+    if (glm::length(d) < 0.05f) d = vec3(-1, 0, 0);   // (the middle: the driver's side)
+    d = glm::normalize(d);
+    float t = std::min(std::abs(d.x) > 1e-4f ? hs.x / std::abs(d.x) : 1e9f, std::abs(d.z) > 1e-4f ? hs.z / std::abs(d.z) : 1e9f);
+    vec3 drop = d * (t + glm::length(p->size) + 0.45f);
+    drop.y = std::max(l.y, 0.0f) + 0.3f;
+    at = vx.toWorld(dvec3(drop));
+  }
   vec3 vel = fly ? vec3(vx.rot * dvec3(kick)) : vec3(0);
   Vehicle* v = vehicleOf(e);
   if (fly && v && v->alive()) vel += vec3(frameXfOf(sc).rot * dvec3(physics().velocity(v->body)));
@@ -459,7 +470,22 @@ struct Plan {
   Act act = Act::None;
   std::string needs, prompt, item;
   float hold = 1;
+  u32 lying = 0;   // Install: a part lying on the ground beside the slot (dragged there: an engine is no backpack item)
 };
+// a part item lying within reach of the slot (world pickups), of a kind the slot takes
+u32 lyingNear(Scene& sc, Entity& slot, const std::string& tag) {
+  WorldXf sx = sc.world(&slot);
+  u32 best = 0;
+  double bd = 2.5;
+  for (auto& [id, e] : sc.entities()) {
+    ItemPickup* ip = e->get<ItemPickup>();
+    const ItemDef* d = ip ? items::def(ip->item) : nullptr;
+    if (!d || !d->hasTag(tag)) continue;
+    double dd = glm::distance(sc.world(e.get()).pos, sx.pos);
+    if (dd < bd) bd = dd, best = id;
+  }
+  return best;
+}
 const ItemStack* carried(Scene& sc, u32 user, const std::function<bool(const ItemStack&)>& want) {
   Entity* u = sc.get(user);
   Inventory* inv = u ? u->get<Inventory>() : nullptr;
@@ -468,46 +494,87 @@ const ItemStack* carried(Scene& sc, u32 user, const std::function<bool(const Ite
     if (!s.empty() && want(s)) return &s;
   return nullptr;
 }
+// what the user holds (kits Equipment "mainhand"): it picks the job (a fuel can refuels, a repair kit mends, a hammer
+// beats out dents); with nothing held the inventory decides, and a bolted part comes off with the tool it needs
+const ItemStack* held(Scene& sc, u32 user) {
+  Entity* u = sc.get(user);
+  Equipment* eq = u ? u->get<Equipment>() : nullptr;
+  if (!eq) return nullptr;
+  auto it = eq->worn.find("mainhand");
+  return it == eq->worn.end() || it->second.empty() ? nullptr : &it->second;
+}
 Plan planFor(Scene& sc, Entity& vehicle, VehiclePart& p, u32 user) {
   Plan pl;
   std::string nm = partName(p);
+  const ItemStack* hand = held(sc, user);
+  const ItemDef* hd = hand ? items::def(hand->id) : nullptr;
+  auto handHas = [&](const char* tag) { return hd && hd->hasTag(tag); };
   if (p.kind == PartKind::Body) {
-    pl.act = Act::Hammer, pl.needs = "#hammer", pl.hold = 2;
+    pl.act = Act::Hammer, pl.needs = handHas("hammer") ? "" : "#hammer", pl.hold = 2;
     pl.prompt = strf("Hammer out dents (body %.0f%%)", p.condition);
     return pl;
   }
   if (p.item.empty()) {
     std::string tag = std::string("part:") + partKindName(p.kind);
     std::transform(tag.begin(), tag.end(), tag.begin(), ::tolower);
-    const ItemStack* s = carried(sc, user, [&](const ItemStack& x) { const ItemDef* d = items::def(x.id); return d && d->hasTag(tag); });
+    const ItemStack* s = hd && hd->hasTag(tag) ? hand : carried(sc, user, [&](const ItemStack& x) { const ItemDef* d = items::def(x.id); return d && d->hasTag(tag); });
+    u32 lying = s || !p.entity ? 0 : lyingNear(sc, *p.entity, tag);
     if (s) {
-      pl.act = Act::Install, pl.needs = s->id, pl.item = s->id, pl.hold = 1.0f + bolts(p.kind) * 0.25f;
+      pl.act = Act::Install, pl.needs = s == hand ? "" : s->id, pl.item = s->id, pl.hold = 1.0f + bolts(p.kind) * 0.25f;
       pl.prompt = "Fit " + items::name(s->id);
+    } else if (Entity* le = lying ? sc.get(lying) : nullptr) {
+      pl.act = Act::Install, pl.item = le->get<ItemPickup>()->item, pl.lying = lying, pl.hold = 1.0f + bolts(p.kind) * 0.25f;
+      pl.needs = p.kind == PartKind::Light || p.kind == PartKind::Window || p.kind == PartKind::Seat ? "#screwdriver" : "#wrench";
+      if (handHas(pl.needs.c_str() + 1)) pl.needs.clear();
+      pl.prompt = "Fit the " + items::name(pl.item) + " lying here";
     } else {
       pl.act = Act::Install, pl.needs = "#" + tag, pl.hold = 1;
       pl.prompt = "Empty " + p.slot;
     }
     return pl;
   }
-  // fluids first (a fuel can at the tank refuels), then repairs, else take it off
   std::string fl = fluidOf(p.kind);
-  if (!fl.empty() && p.level < p.capacity * 0.98f) {
-    const ItemStack* s = carried(sc, user, [&](const ItemStack& x) { const ItemDef* d = items::def(x.id); return d && d->data.value("fluid", std::string()) == fl; });
-    if (s) {
-      pl.act = Act::Refill, pl.needs = s->id, pl.item = s->id, pl.hold = 2;
-      pl.prompt = strf("%s (%.0f / %.0f)", fl == "fuel" ? "Refuel" : fl == "coolant" ? "Top up coolant" : fl == "oil" ? "Add oil" : "Charge battery", p.level, p.capacity);
-      return pl;
-    }
-  }
-  if (p.condition < 95 && carried(sc, user, [](const ItemStack& x) { const ItemDef* d = items::def(x.id); return d && d->hasTag("repair"); })) {
+  auto isFluid = [&](const ItemStack& x) { const ItemDef* d = items::def(x.id); return d && d->data.value("fluid", std::string()) == fl; };
+  auto refill = [&](const ItemStack& s) {
+    pl.act = Act::Refill, pl.needs = s.id, pl.item = s.id, pl.hold = 2;
+    pl.prompt = strf("%s (%.0f / %.0f)", fl == "fuel" ? "Refuel" : fl == "coolant" ? "Top up coolant" : fl == "oil" ? "Add oil" : "Charge battery", p.level, p.capacity);
+  };
+  auto repair = [&]() {
     pl.act = Act::Repair, pl.needs = "#repair", pl.hold = 3;
     pl.prompt = strf("Repair %s (%.0f%%)", nm.c_str(), p.condition);
-    return pl;
+  };
+  Entity* ue = sc.get(user);
+  if (ue && ue->get<Equipment>()) {   // hands: what is held says what to do; empty hands (or a tool) take parts off
+    if (hand && !fl.empty() && isFluid(*hand) && p.level < p.capacity * 0.98f) return refill(*hand), pl.needs.clear(), pl;
+    if (handHas("repair") && p.condition < 99.5f) return repair(), pl.needs.clear(), pl;
+  } else {      // no hands: what the inventory allows, fluids and repairs first
+    if (!fl.empty() && p.level < p.capacity * 0.98f)
+      if (const ItemStack* s = carried(sc, user, isFluid)) return refill(*s), pl;
+    if (p.condition < 95 && carried(sc, user, [](const ItemStack& x) { const ItemDef* d = items::def(x.id); return d && d->hasTag("repair"); })) return repair(), pl;
   }
   pl.act = Act::Remove, pl.needs = toolFor(p.kind), pl.hold = 1.0f + bolts(p.kind) * 0.3f;
+  if (handHas(pl.needs.c_str() + 1)) pl.needs.clear();   // (held: the kits only count the backpack)
   pl.prompt = strf("Remove %s (%.0f%%)", nm.c_str(), p.condition);
   (void)vehicle;
   return pl;
+}
+// one of an item used up: from the hand if it is held there, else from the backpack
+void useUp(Scene& sc, u32 user, const std::string& want) {
+  Entity* u = sc.get(user);
+  Equipment* eq = u ? u->get<Equipment>() : nullptr;
+  if (eq) {
+    auto it = eq->worn.find("mainhand");
+    if (it != eq->worn.end() && !it->second.empty() && items::matches(want, it->second.id)) {
+      std::string id = it->second.id;
+      if (--it->second.n <= 0) {   // the last one in the hand: another from the backpack, if there is one
+        it->second.clear();
+        if (items::take(sc, user, id, 1) == 1) it->second = ItemStack(id, 1);
+      }
+      eq->rev++;
+      return;
+    }
+  }
+  items::take(sc, user, want, 1);
 }
 // the user's eye ray (local players: their camera; others: their entity)
 bool eyeRay(Scene& sc, u32 user, dvec3& o, dvec3& d) {
@@ -533,13 +600,21 @@ void onInteract(Scene& sc, const kit::Event& ev) {
     case Act::Remove: vehicleDetach(sc, *ve, p->slot, false); break;
     case Act::Install: {
       if (pl.item.empty()) return;
-      const ItemStack* s = carried(sc, ev.other, [&](const ItemStack& x) { return x.id == pl.item; });
+      if (Entity* le = pl.lying ? sc.get(pl.lying) : nullptr) {   // bolted in from the ground
+        ItemPickup* ip = le->get<ItemPickup>();
+        json tag = ip ? ip->tag : json();
+        if (VehiclePart* lp = le->get<VehiclePart>()) tag = json{{"condition", lp->condition}, {"level", lp->level}, {"bend", lp->bend}};
+        if (vehicleInstall(sc, *ve, p->slot, pl.item, tag)) sc.destroy(pl.lying);
+        break;
+      }
+      const ItemStack* s = held(sc, ev.other);
+      if (!s || s->id != pl.item) s = carried(sc, ev.other, [&](const ItemStack& x) { return x.id == pl.item; });
       json tag = s ? s->tag : json();
-      if (vehicleInstall(sc, *ve, p->slot, pl.item, tag)) items::take(sc, ev.other, pl.item, 1);
+      if (vehicleInstall(sc, *ve, p->slot, pl.item, tag)) useUp(sc, ev.other, pl.item);
       break;
     }
     case Act::Repair: {
-      items::take(sc, ev.other, "#repair", 1);
+      useUp(sc, ev.other, "#repair");
       p->condition = std::min(100.0f, p->condition + 40);
       p->bend *= 0.4f;
       if (isPanelKind(p->kind)) {
@@ -577,7 +652,7 @@ void onInteract(Scene& sc, const kit::Event& ev) {
     case Act::Refill: {
       const ItemDef* d = items::def(pl.item);
       float amount = d ? d->data.value("litres", d->data.value("amount", 10.0f)) : 10.0f;
-      items::take(sc, ev.other, pl.item, 1);
+      useUp(sc, ev.other, pl.item);
       p->level = std::min(p->capacity, p->level + amount);
       kit::send(sc, "vehicleRepaired", ve->id, ev.other, json{{"slot", p->slot}, {"level", p->level}});
       break;
@@ -690,7 +765,7 @@ void simulate(Scene& sc, Entity& e, VehicleDamage& d, Vehicle& v, Parts& P, doub
     if (p->item.empty() || !p->attached || p->wheel < 0 || p->wheel >= (int)t.wheels.size()) continue;
     const WheelState& ws = t.wheels[p->wheel];
     if (!ws.contact) continue;
-    float slip = std::abs(ws.slipLong) + std::abs(ws.slipLat) * 0.5f;
+    float slip = std::min(std::abs(ws.slipLong), 1.0f) + std::min(std::abs(ws.slipLat), 1.0f) * 0.5f;   // (Jolt's slip ratio is unbounded in a wheelspin)
     if (slip > 0.15f) p->condition = std::max(0.0f, p->condition - (slip - 0.15f) * std::abs(t.speed) * 0.004f * stat(p->item, "wear", 1.0f) * h);
   }
   // smoke from a sick engine, steam from a boiling one
@@ -1007,6 +1082,25 @@ void registerVehicleParts() {
     if (!e) return fail("no vehicle");
     if (!vehicleInstall(sc, *e, a[1], a[2])) return fail("slot taken, or the item does not fit it");
     return partJson(*vehicleSlot(*e, a[1]));
+  });
+  registerCommand("vehicle.slotpos", "vehicle.slotpos <entity> <slot>: where a slot is (world) and which way is out of the car (for tests and tools)", [](auto& a) {
+    Scene& sc = engine().scene;
+    Entity* e = vehicleArg(sc, a, 1);
+    VehiclePart* p = e && a.size() > 2 ? vehicleSlot(*e, a[2]) : nullptr;
+    if (!p || !p->entity) return fail("vehicle.slotpos <entity> <slot>");
+    WorldXf vx = sc.world(e), sx = sc.world(p->entity);
+    dvec3 up = vx.rot * dvec3(0, 1, 0), out = sx.pos - vx.pos;
+    out -= up * glm::dot(out, up);
+    if (glm::length(out) < 0.05) out = vx.rot * dvec3(0, 0, -1);
+    out = glm::normalize(out);
+    return json{{"world", {sx.pos.x, sx.pos.y, sx.pos.z}}, {"out", {out.x, out.y, out.z}}, {"entity", p->entity->id}};
+  });
+  registerCommand("vehicle.tuning", "vehicle.tuning [entity]: what the parts give the Jolt vehicle now: engine torque, per wheel grip, radius, toe, springs, brakes", [](auto& a) {
+    Scene& sc = engine().scene;
+    Entity* e = vehicleArg(sc, a, 1);
+    Vehicle* v = e ? vehicleOf(*e) : nullptr;
+    if (!v || !v->alive()) return fail("no live vehicle");
+    return vehicleTuningInfo(v->body);
   });
   registerCommand("vehicle.refuel", "vehicle.refuel [entity] [litres]: fuel (and coolant, oil, charge) topped up", [](auto& a) {
     Scene& sc = engine().scene;

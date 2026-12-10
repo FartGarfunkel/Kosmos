@@ -1,5 +1,5 @@
 {
-  "_comment": "Vehicle parts and the tools to fit and mend them (vehicle_damage.h). data.part: kind (Engine, Gearbox, Radiator, Battery, FuelTank, Wheel, Suspension, Door, Hood, Trunk, Bumper, Light, Window, Seat), and what the part does: power (engine torque x), fuelUse (x), capacity (L or Ah), cooling (radiator x), grip and wear (tyres x), toughness (N s from new to broken), breakImpulse (N s that tears a panel off), mass (kg loose). Tags: part, part:<kind>. Tools: #wrench (bolted parts), #screwdriver (lights, windows, seats), #hammer (dents), #repair (mends a part). data.fluid + litres: what a can refills.",
+  "_comment": "Vehicle parts and the tools to fit and mend them (vehicle_damage.h). data.part: kind (Engine, Gearbox, Radiator, Battery, FuelTank, Wheel, Suspension, Door, Hood, Trunk, Bumper, Light, Window, Seat), and what the part does: power (engine torque x), fuelUse (x), capacity (L or Ah), cooling (radiator x), grip and wear (tyres x), toughness (N s from new to broken), breakImpulse (N s that tears a panel off), mass (kg loose). Tags: part, part:<kind>. Hold a tool or can (equip: mainhand) to pick the job at a slot; with nothing held the inventory decides. Tools: #wrench (bolted parts), #screwdriver (lights, windows, seats), #hammer (dents), #repair (mends a part). data.fluid + litres: what a can refills.",
   "items": {
     "engine_i4":      { "name": "Inline-4 engine", "desc": "A small petrol four. Thrifty, not quick.", "color": "#7a8088", "stack": 1, "weight": 140, "tags": ["part", "part:engine"], "data": { "part": { "kind": "Engine", "power": 1.0, "fuelUse": 1.0, "capacity": 4.5, "mass": 140 } } },
     "engine_v8":      { "name": "V8 engine", "desc": "Big, loud and thirsty: 70% more torque.", "color": "#5b6068", "stack": 1, "weight": 210, "rarity": "rare", "tags": ["part", "part:engine"], "data": { "part": { "kind": "Engine", "power": 1.7, "fuelUse": 1.8, "capacity": 6.0, "toughness": 70000, "mass": 210 } } },
@@ -25,14 +25,14 @@
     "windscreen":     { "name": "Windscreen", "color": "#9ab4c8", "stack": 1, "weight": 12, "tags": ["part", "part:window"], "data": { "part": { "kind": "Window", "toughness": 14000, "mass": 12 } } },
     "window":         { "name": "Window glass", "color": "#9ab4c8", "stack": 4, "weight": 5, "tags": ["part", "part:window"], "data": { "part": { "kind": "Window", "mass": 5 } } },
     "seat":           { "name": "Seat", "color": "#2a2522", "stack": 1, "weight": 15, "tags": ["part", "part:seat"], "data": { "part": { "kind": "Seat", "mass": 15 } } },
-    "wrench":         { "name": "Wrench", "desc": "Undoes and does up bolts: engines, wheels, panels.", "color": "#9aa2aa", "stack": 1, "weight": 0.6, "tags": ["tool", "wrench"] },
-    "screwdriver":    { "name": "Screwdriver", "desc": "Lights, windows, seats.", "color": "#d6b34a", "stack": 1, "weight": 0.2, "tags": ["tool", "screwdriver"] },
-    "hammer":         { "name": "Panel hammer", "desc": "Beats dents out of a body, a bit at a time.", "color": "#7f6a55", "stack": 1, "weight": 0.9, "tags": ["tool", "hammer"] },
-    "repair_kit":     { "name": "Repair kit", "desc": "Mends 40% of a part.", "color": "#d45a2a", "stack": 10, "weight": 1.5, "tags": ["repair"] },
+    "wrench":         { "name": "Wrench", "desc": "Undoes and does up bolts: engines, wheels, panels.", "color": "#9aa2aa", "equip": "mainhand", "stack": 1, "weight": 0.6, "tags": ["tool", "wrench"] },
+    "screwdriver":    { "name": "Screwdriver", "desc": "Lights, windows, seats.", "color": "#d6b34a", "equip": "mainhand", "stack": 1, "weight": 0.2, "tags": ["tool", "screwdriver"] },
+    "hammer":         { "name": "Panel hammer", "desc": "Beats dents out of a body, a bit at a time.", "color": "#7f6a55", "equip": "mainhand", "stack": 1, "weight": 0.9, "tags": ["tool", "hammer"] },
+    "repair_kit":     { "name": "Repair kit", "desc": "Mends 40% of a part.", "color": "#d45a2a", "equip": "mainhand", "stack": 10, "weight": 1.5, "tags": ["repair"] },
     "scrap_metal":    { "name": "Scrap metal", "desc": "Bits of car. Three make a repair kit.", "color": "#7a7068", "stack": 30, "weight": 2, "tags": ["material", "metal_scrap"] },
-    "fuel_can":       { "name": "Fuel can", "desc": "20 litres of petrol.", "color": "#c22a1e", "stack": 4, "weight": 16, "tags": ["fluid"], "data": { "fluid": "fuel", "litres": 20 } },
-    "coolant":        { "name": "Coolant", "desc": "5 litres.", "color": "#3fbf6a", "stack": 4, "weight": 5, "tags": ["fluid"], "data": { "fluid": "coolant", "litres": 5 } },
-    "engine_oil":     { "name": "Engine oil", "desc": "4 litres.", "color": "#a07d2a", "stack": 4, "weight": 4, "tags": ["fluid"], "data": { "fluid": "oil", "litres": 4 } },
-    "jump_pack":      { "name": "Jump pack", "desc": "Charges a flat battery (40 Ah).", "color": "#e0c040", "stack": 1, "weight": 3, "tags": ["fluid"], "data": { "fluid": "charge", "amount": 40, "litres": 40 } }
+    "fuel_can":       { "name": "Fuel can", "desc": "20 litres of petrol.", "color": "#c22a1e", "equip": "mainhand", "stack": 4, "weight": 16, "tags": ["fluid"], "data": { "fluid": "fuel", "litres": 20 } },
+    "coolant":        { "name": "Coolant", "desc": "5 litres.", "color": "#3fbf6a", "equip": "mainhand", "stack": 4, "weight": 5, "tags": ["fluid"], "data": { "fluid": "coolant", "litres": 5 } },
+    "engine_oil":     { "name": "Engine oil", "desc": "4 litres.", "color": "#a07d2a", "equip": "mainhand", "stack": 4, "weight": 4, "tags": ["fluid"], "data": { "fluid": "oil", "litres": 4 } },
+    "jump_pack":      { "name": "Jump pack", "desc": "Charges a flat battery (40 Ah).", "color": "#e0c040", "equip": "mainhand", "stack": 1, "weight": 3, "tags": ["fluid"], "data": { "fluid": "charge", "amount": 40, "litres": 40 } }
   }
 }

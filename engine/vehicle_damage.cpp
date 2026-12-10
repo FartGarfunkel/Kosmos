@@ -1161,6 +1161,17 @@ void registerVehicleDamage() {
     physics().setAngularVelocity(v->body, vec3(0));
     return json{{"vehicle", e->id}, {"obstacle", w->id}, {"kind", what}, {"kmh", kmh}, {"distanceM", dist - v->d.halfSize.z}, {"etaS", (dist - v->d.halfSize.z) / c.speed}};
   });
+  registerCommand("vehicle.push", "vehicle.push <km/h> [entity]: tests: set the vehicle rolling forward at that speed", [](auto& a) {
+    Scene& sc = engine().scene;
+    Entity* e = vehicleArg(sc, a, 2);
+    Vehicle* v = e ? vehicleOf(*e) : nullptr;
+    if (!v || !v->alive() || a.size() < 2) return fail("vehicle.push <km/h> [entity]");
+    dvec3 p;
+    dquat q;
+    vehiclePose(*e, p, q);
+    physics().setVelocity(v->body, vec3(q * dvec3(0, 0, -1)) * (std::stof(a[1]) / 3.6f));
+    return json{{"vehicle", e->id}, {"kmh", std::stof(a[1])}};
+  });
   registerCommand("vehicle.heatmap", "vehicle.heatmap [on|off] [entity]: draw the body's deformation as colours (green .. red)", [](auto& a) {
     Scene& sc = engine().scene;
     bool on = a.size() < 2 || a[1] == "on" || a[1] == "1";
