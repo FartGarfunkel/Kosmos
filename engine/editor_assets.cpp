@@ -16,6 +16,7 @@
 
 #include "editor_internal.h"
 #include "graphics.h"
+#include "twod.h"
 
 namespace kosmos {
 
@@ -65,6 +66,7 @@ static u32 frameFor(u32 hitEntity, dvec3 world, dvec3& local) {
 }
 
 u32 spawnAsset(const std::string& path, dvec3 world, u32 hitEntity) {
+  if (u32 id = spawnAsset2D(path, world)) return id;   // images, sprite atlases, tilesets (twod.cpp)
   Scene& sc = engine().scene;
   dvec3 local;
   u32 frame = frameFor(hitEntity, world, local);

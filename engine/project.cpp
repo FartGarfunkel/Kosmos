@@ -6,6 +6,7 @@
 #include <filesystem>
 
 #include "app.h"
+#include "twod.h"
 
 namespace fs = std::filesystem;
 
@@ -126,13 +127,15 @@ bool createProject(const std::string& name, const std::string& tmpl) {
     return false;
   }
   json pj = {{"name", name}, {"template", tmpl}, {"startScene", "scenes/main.json"},
-             {"description", tmpl == "space" ? "A star system with smooth voxel planets." : tmpl == "flat" ? "An endless smooth voxel world." : "An empty stage."}};
+             {"description", tmpl == "space" ? "A star system with smooth voxel planets." : tmpl == "flat" ? "An endless smooth voxel world."
+                             : tmpl == "2d" ? "A 2D platformer level: sprites, tilemaps, 2D lights and physics." : "An empty stage."}};
   saveJson(dir + "/project.json", pj);
   writeFile(dir + "/game/game.cpp", kGameTemplate);
   writeFile(dir + "/assets/.keep", "");
   Scene sc;
   if (tmpl == "space") generateSystem(sc, engine().galaxy.homeStar());
   else if (tmpl == "flat") buildFlatWorld(sc, hashString(name));
+  else if (tmpl == "2d") build2DWorld(sc, dir);   // twod_template.cpp: placeholder art + a level
   else buildEmptyWorld(sc);
   sc.name = name;
   saveJson(dir + "/scenes/main.json", sc.save());

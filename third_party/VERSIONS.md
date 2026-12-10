@@ -18,4 +18,5 @@
 | miniaudio | 0.11.21 | MIT-0 | audio device, WAV/MP3/FLAC decoders (`engine/audio.cpp`) |
 | Recast/Detour (+DetourCrowd) | v1.6.0 (recastnavigation release) | zlib | navigation meshes, paths, crowd steering |
 | Luau | 0.749 (github.com/luau-lang/luau, tag 0.749; Common, Ast, Bytecode, Compiler, VM only) | MIT (+ Lua 5.1 MIT, `lua_LICENSE.txt`) | scripting (`engine/script*.cpp`), built with double-precision vectors |
+| Box2D | v3.2.0 (github.com/erincatto/box2d, `src/` + `include/` only) | MIT | 2D physics (`engine/twod_physics.cpp`) |
 Fonts in assets/fonts: Roboto Medium (Apache-2.0, from ImGui), Noto Sans Mono Medium (SIL OFL, see OFL-NotoSansMono.txt).

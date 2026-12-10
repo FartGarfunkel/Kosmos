@@ -17,6 +17,7 @@
 
 #include "editor_internal.h"
 #include "graphics.h"
+#include "twod.h"
 
 namespace kosmos {
 
@@ -87,6 +88,7 @@ void flyCamera(double dt) {
   Engine& en = engine();
   Input& in = en.input;
   Camera& c = en.editorCam;
+  if (editor2DMode()) return editor2DCamera(c, dt, E.viewportHovered);   // 2D: pan and zoom (twod_editor.cpp)
   if (!E.viewportHovered && !E.looking) return;
   bool rmb = in.mouseDown(SDL_BUTTON_RIGHT);
   if (rmb && !E.looking && E.viewportHovered) {
@@ -696,6 +698,7 @@ static void viewportToolbar() {
     if (ImGui::MenuItem(kToolNames[i], nullptr, (int)E.tool == i)) E.tool = (Tool)i;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s (%s)", kToolNames[i], keys[i]);
   }
+  editor2DMenu();   // the 2D toggle and 2D tools
   ImGui::Separator();
   if (toggleButton(E.gizmoLocal ? "Local" : "Global", E.gizmoLocal, "Gizmo axes (X): the entity's own (Local) or its planet's / world's (Global)"))
     E.gizmoLocal = !E.gizmoLocal;
@@ -791,8 +794,11 @@ void panelViewport() {
     if (!en.players.empty()) en.drawHud(en.players[0], ivec4((int)E.vpMin.x, (int)E.vpMin.y, (int)avail.x, (int)avail.y));
   } else {
     en.gameInput = false;
-    gizmo();
-    viewportTools();
+    if (editor2DMode()) editor2DTools(vec2(E.vpMin.x, E.vpMin.y), vec2(avail.x, avail.y), E.viewportHovered);
+    else {
+      gizmo();
+      viewportTools();
+    }
   }
   ImGui::End();
 }

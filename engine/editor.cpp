@@ -107,7 +107,7 @@ const char* panelCategory(const std::string& name) {
       {"Physics", "Simulation"},    {"Navigation", "Simulation"}, {"Animation", "Simulation"}, {"Voxels", "Simulation"},
       {"Audio", "Audio"},           {"Network", "Online"},       {"Input", "Game"},           {"Saves", "Game"},
       {"UI", "Game"},               {"Console", "Diagnostics"},  {"Stats", "Diagnostics"},    {"Profiler", "Diagnostics"},
-      {"Project Settings", "Project"}};
+      {"Tile Palette", "2D"},        {"Tileset", "2D"},           {"Project Settings", "Project"}};
   for (auto& p : extPanels())
     if (p.name == name && !p.category.empty()) return p.category.c_str();
   for (auto& [n, c] : known)
@@ -332,7 +332,7 @@ static ImGuiID dockOf(const char* window) {
 }
 static ImGuiID extDockFor(const std::string& name) {
   std::string c = panelCategory(name);
-  bool side = c == "Rendering" || c == "Simulation" || c == "Audio" || c == "Online" || c == "Diagnostics";
+  bool side = c == "Rendering" || c == "Simulation" || c == "Audio" || c == "Online" || c == "Diagnostics" || c == "2D";
   if (!g_dockSide) g_dockSide = dockOf("Stats") ? dockOf("Stats") : dockOf("Render");
   if (!g_dockBottom) g_dockBottom = dockOf("Console") ? dockOf("Console") : dockOf("Assets");
   ImGuiID id = side ? g_dockSide : g_dockBottom;
@@ -459,11 +459,12 @@ static void menuBar() {
   if (openNew) ImGui::OpenPopup("New project");
   if (ImGui::BeginPopupModal("New project", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
     ImGui::InputText("Name", newName, sizeof newName);
-    const char* tmpls[] = {"Flat world (driving, RPG, survival, open world)", "Space (star system, planets, orbits)", "Empty (a ground and a box)"};
-    ImGui::Combo("Template", &newTmpl, tmpls, 3);
+    const char* tmpls[] = {"Flat world (driving, RPG, survival, open world)", "Space (star system, planets, orbits)", "Empty (a ground and a box)",
+                           "2D (sprites, tilemaps, 2D physics, a platformer level)"};
+    ImGui::Combo("Template", &newTmpl, tmpls, 4);
     ImGui::TextDisabled("Makes projects/<name>/ with game code, a scene and an assets folder.");
     if (ImGui::Button("Create and open", ImVec2(200, 0))) {
-      static const char* keys[] = {"flat", "space", "empty"};
+      static const char* keys[] = {"flat", "space", "empty", "2d"};
       std::string dir;
       for (char c : std::string(newName)) dir += std::isalnum((unsigned char)c) ? (char)std::tolower((unsigned char)c) : '_';
       if (createProject(newName, keys[newTmpl])) en.openProject(dir);
@@ -516,7 +517,7 @@ static void menuBar() {
     ImGui::EndMenu();
   }
   if (ImGui::BeginMenu("View")) {
-    static const char* groups[] = {"Scene", "Content", "Rendering", "Simulation", "Audio", "Online", "Game", "Diagnostics", "Project", "Other"};
+    static const char* groups[] = {"Scene", "Content", "Rendering", "Simulation", "2D", "Audio", "Online", "Game", "Diagnostics", "Project", "Other"};
     std::vector<std::string> names = panelNames();
     for (const char* g : groups) {   // panels by group; a group with one panel is a plain item
       std::vector<std::string> in;

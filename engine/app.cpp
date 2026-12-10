@@ -8,6 +8,7 @@
 #include "nav.h"
 #include "savegame.h"
 #include "script.h"
+#include "twod.h"
 
 #include <SDL.h>
 #include <glad/gl.h>
@@ -143,6 +144,7 @@ bool Engine::init(int argc, char** argv) {
   registerGraphicsComponents();   // MeshRenderer, Light, Animator, model./light./anim. commands, Rendering panel
   registerNavComponents();
   registerScripting();            // script.h: Luau scripts ("lua:<path>" behaviours), lua/script.* commands, Scripts panel
+  registerTwoD();                 // twod.h: sprites, tilemaps, 2D camera/lights/physics (Box2D), platformer, 2D editor
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));
@@ -814,6 +816,11 @@ bool Engine::pickRay(const Camera& cam, vec2 ndc, dvec3& origin, dvec3& dir) con
   if (mode == Mode::Editor && editorView.size.y > 0) aspect = editorView.size.x / float(editorView.size.y);
   else if (!players.empty() && players[0].view.size.y > 0) aspect = players[0].view.size.x / float(players[0].view.size.y);
   dvec3 d(ndc.x * th * aspect, ndc.y * th, -1.0);
+  if (cam.ortho) {   // parallel rays from the point under the mouse
+    origin = cam.pos + cam.rot * dvec3(ndc.x * cam.orthoHeight * 0.5 * aspect, ndc.y * cam.orthoHeight * 0.5, 0);
+    dir = cam.forward();
+    return true;
+  }
   origin = cam.pos;
   dir = glm::normalize(cam.rot * glm::normalize(d));
   return true;
