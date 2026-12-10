@@ -901,24 +901,31 @@ void Engine::frameOnce() {
   if (input.pressed(SDL_SCANCODE_F11)) window.setFullscreen(!window.fullscreen());
 
   ivec2 ws = window.size();
+  input.claimedPads = 0;   // pads of split-screen players 2+ (player 1 shares keyboard, mouse and its own pad)
+  for (auto& p : players)
+    if (p.pad >= 0 && p.pad < 32) input.claimedPads |= 1u << p.pad;
   if (mode == Mode::Editor) {
     editorFrame();
   } else {
-    if (input.pressed(SDL_SCANCODE_ESCAPE) || (!players.empty() && players[0].pad >= 0 && players[0].pad < (int)input.pads.size() && input.pads[players[0].pad].pressed(PAD_START))) {
+    // Start: on player 1's pad (or any claimed pad) the menu; on another, unclaimed pad a new split-screen player
+    bool menu = input.pressed(SDL_SCANCODE_ESCAPE);
+    for (int i = 0; i < (int)input.pads.size(); i++) {
+      if (!input.pads[i].pressed(PAD_START)) continue;
+      bool claimed = input.claimedPads >> i & 1;
+      if (claimed || input.sharedPad < 0 || input.sharedPad == i || players.size() >= 4 || impl->gameMenu) menu = true;
+      else {
+        LocalPlayer& lp = addLocalPlayer(i);
+        lp.entity = spawnPlayer(lp.index);
+        input.claimedPads |= 1u << i;
+        KLOG("player %d joined (pad %d)", lp.index + 1, i);
+      }
+    }
+    if (menu) {
       impl->gameMenu = !impl->gameMenu;
       paused = impl->gameMenu;
       input.setRelativeMouse(!impl->gameMenu);
     }
-    // join: Start on an unused pad adds a split-screen player
-    for (int i = 0; i < (int)input.pads.size(); i++) {
-      bool used = false;
-      for (auto& p : players) used |= p.pad == i;
-      if (!used && input.pads[i].pressed(PAD_START) && players.size() < 4) {
-        LocalPlayer& lp = addLocalPlayer(i);
-        lp.entity = spawnPlayer(lp.index);
-        KLOG("player %d joined (pad %d)", lp.index + 1, i);
-      }
-    }
+    input.kbmGame = !input.uiWantsKeyboard;
     gameInput = !impl->gameMenu && !input.uiWantsKeyboard;
     scene.lodViewers.clear();
     for (auto& p : players) scene.lodViewers.push_back(p.cam.pos);

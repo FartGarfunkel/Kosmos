@@ -828,7 +828,7 @@ void platformerUpdate(Scene& sc, Entity& e, Script& s, double dt) {
   float move = 0;
   bool jumpPressed = false, jumpHeld = false, run = false;
   Actions& A = actions();
-  if (lp.pad >= 0 || en.gameInput) {
+  if (!en.paused) {   // keyboard through Actions (kbmGame), pads always
     move = A.axis("move_left", "move_right", en.input, lp.pad);
     jumpPressed = A.pressed("jump", en.input, lp.pad);
     jumpHeld = A.down("jump", en.input, lp.pad);
@@ -922,7 +922,7 @@ void diggerUpdate(Scene& sc, Entity& e, Script& s, double dt) {
   double reach = s.props.value("reach", 5.0);
   bool inReach = glm::distance(dvec2(cc), dvec2(from)) <= reach;
   rect2D(cc, vec2(tm->cellSize * 0.5f), 0, inReach ? vec4(1, 1, 1, 0.85f) : vec4(1, 0.3f, 0.2f, 0.6f));
-  bool canAct = lp.pad >= 0 || en.gameInput;
+  bool canAct = !en.paused;
   Actions& A = actions();
   bool dig = canAct && A.down("use", en.input, lp.pad), place = canAct && A.down("alt_use", en.input, lp.pad);
   PlatState& st = P().plat[e.id];

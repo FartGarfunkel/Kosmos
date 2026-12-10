@@ -1194,9 +1194,11 @@ static void panelViewport() {
     if (E.viewportHovered && ImGui::IsMouseClicked(0) && !en.input.relativeMouse()) en.input.setRelativeMouse(true);
     if (en.input.relativeMouse() && en.input.pressed(SDL_SCANCODE_ESCAPE)) en.input.setRelativeMouse(false);
     en.gameInput = en.input.relativeMouse() && !en.paused;
+    en.input.kbmGame = en.input.relativeMouse();   // gamepads play without capturing the mouse
     if (!en.players.empty()) en.drawHud(en.players[0], ivec4((int)E.vpMin.x, (int)E.vpMin.y, (int)avail.x, (int)avail.y));
   } else {
     en.gameInput = false;
+    en.input.kbmGame = false;
     if (editor2DMode()) editor2DTools(vec2(E.vpMin.x, E.vpMin.y), vec2(avail.x, avail.y), E.viewportHovered);
     else {
       gizmo();
