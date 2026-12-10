@@ -63,8 +63,12 @@ StreamBudgets& streaming::budgets() {
   return b;
 }
 
+static std::function<bool(u32, dvec3)> g_readyCheck;
+void streaming::setReadyCheck(std::function<bool(u32, dvec3)> fn) { g_readyCheck = std::move(fn); }
+
 bool streaming::ready(u32 frame, dvec3 pos, double radius) {
   Scene& sc = engine().scene;
+  if (g_readyCheck && !g_readyCheck(frame, pos)) return false;
   Entity* fe = sc.get(frame);
   Terrain* t = fe ? fe->get<Terrain>() : nullptr;
   if (!t || !t->rt) return true;

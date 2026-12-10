@@ -40,6 +40,8 @@ bool pinCharacter(u32 entity, Character& c);
 void loadAdditive(const std::string& path, u32 parent, dvec3 pos, std::function<void(u32 root)> done = nullptr);
 json stats();
 void update(double dt);   // per frame (engine update hook): sources, holds, additive loads
+// more that must be in before ready() says yes (a world store's entity cells round the point)
+void setReadyCheck(std::function<bool(u32 frame, dvec3 localPos)> fn);
 }  // namespace streaming
 
 void registerStreaming();   // StreamAnchor component, update hook, stream.* commands

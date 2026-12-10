@@ -14,16 +14,19 @@
 //   SPAWN   (3) msgpack+deflate entity JSON (ids in the sender's range: peer << 24)       WORLD
 //   DESTROY (4) id                                                                        WORLD
 //   PATCH   (5) id, n x [component, op, n x (field index, raw value), merge patch]        WORLD, 10 Hz when changed
-//   TEDIT   (6) planet, local seq, SdfEdit (49 bytes)                                     WORLD
+//   TEDIT   (6) planet, local seq, SdfEdit (the 32-byte record, terrain_edits.h)          WORLD
 //   VEDIT   (7) grid, n x [x y z, material]                                               WORLD
 //   CHAT (8) text   TSYNC (9) planet: "send me the whole edit log"
+//   TBAKE  (12) planet, region: "send me the baked terrain of this region" (the stubs its terrain wants)
 //  server -> client
 //   REFUSE (32) reason · WELCOME (33) peer id, id range, first id, server time, tick rate, spawn planet and place,
 //   session name · SCENE (34) Scene::save, msgpack+deflate · SNAP (35) seq, base seq, server time, scene time, time
 //   scale, changed entities [id delta, flags, absolute state or deltas vs the base], removed ids — MOVE, every tick,
 //   only entities within the interest radius of the client's players, never the client's own ·
 //   SPAWN/DESTROY/PATCH (36-38) as above · TEDIT (39) planet, log index, author peer, author seq, SdfEdit: in the
-//   server's log order, to everyone (the author takes it as confirmation) · VEDIT (40) · TSYNC (41) planet, whole log ·
+//   server's log order, to everyone (the author takes it as confirmation) · VEDIT (40) · TSYNC (41) planet, the live
+//   log as a KED1 blob (32-byte records from its base; older edits are baked) · TLOG (47) planet, first seq, end, KED1
+//   piece (after the scene: its terrains carry their baked chunks only as keys) · TBAKED (48) planet, n x KBC1 chunk ·
 //   PLAYERS (42) the player list · CHAT (43) · KICK (44) reason · CORRECT (45) id, state: "you are here"
 // Authority: the server orders and applies everything. Clients own their Player entities (movement is
 // client-authoritative, the server checks the speed and corrects); everything else the server simulates. Clients

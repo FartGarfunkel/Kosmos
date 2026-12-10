@@ -221,6 +221,10 @@ struct PlanetTerrain::BakePass {
   std::atomic<bool> planned{false};
   double started = 0, cpuMs = 0;
   size_t chunks = 0;
+  // the new layer (the old one + this pass's chunks) is put together on a job: copying a big layer's table is too
+  // slow for the main thread. Done again if region arrivals changed the layer meanwhile.
+  std::shared_ptr<const BakedLayer> base, layer;
+  std::atomic<int> compose{0};              // 0 not yet, 1 on a job, 2 done
 };
 
 static bool inShell(const PlanetParams& p, double c0, int level, ivec3 c) {
@@ -365,33 +369,53 @@ void PlanetTerrain::bakeUpdate() {
     double t0;
     ~Account() { g_bakeMainMs += (nowSeconds() - t0) * 1000; }
   } account{tMain};
-  auto bp = std::move(bakePass_);
-  bakePass_.reset();
-  if (!bp->missing.empty()) {   // some of its chunks were baked before and are still on disk / on the server: fetch, retry
-    for (auto& [lv, c] : bp->missing)
+  BakePass& pass = *bakePass_;
+  if (!pass.missing.empty()) {   // some of its chunks were baked before and are still on disk / on the server: fetch, retry
+    for (auto& [lv, c] : pass.missing)
       if (onMissing) onMissing(lv, c);
     bakeRetryAt_ = nowSeconds() + 1.0;
+    bakePass_.reset();
     return;
   }
   // the log must still hold the cut (no undo below it, no other log loaded meanwhile)
-  if (edits_->baked != bp->snap->baked || edits_->first != bp->snap->first || EditList::commonEnd(*edits_, *bp->snap) < bp->cut ||
-      edits_->last < bp->cut) {
+  if (edits_->first != pass.snap->first || EditList::commonEnd(*edits_, *pass.snap) < pass.cut || edits_->last < pass.cut ||
+      (edits_->baked && pass.snap->baked && edits_->baked->lineage != pass.snap->baked->lineage)) {
     KLOG("terrain: a bake pass was dropped (the edit log changed under it)");
+    bakePass_.reset();
     return;
   }
-  auto layer = std::make_shared<BakedLayer>();
-  if (edits_->baked) *layer = *edits_->baked;
-  else {
-    layer->lineage = newBakedLineage();
-    layer->plane = params_.shape == TerrainShape::Plane;
-    layer->voxel = params_.voxel;
+  if (pass.compose == 2 && pass.base != edits_->baked) pass.compose = 0;   // regions arrived meanwhile: on the new layer
+  if (pass.compose == 0) {
+    pass.compose = 1;
+    pass.base = edits_->baked;
+    auto bpp = bakePass_;
+    bool plane = params_.shape == TerrainShape::Plane;
+    float voxel = params_.voxel;
+    jobs().submit(
+        [bpp, plane, voxel] {
+          auto layer = std::make_shared<BakedLayer>();
+          if (bpp->base) *layer = *bpp->base;
+          else {
+            layer->lineage = newBakedLineage();
+            layer->plane = plane;
+            layer->voxel = voxel;
+          }
+          layer->seq = bpp->cut;
+          for (auto& b : bpp->done) {
+            auto& slot = layer->chunks[terrainNodeKey(layer->plane, b->level, b->c)];
+            if (slot && slot->stub) layer->stubs--;
+            slot = b;
+          }
+          bpp->layer = layer;
+          bpp->compose = 2;
+        },
+        -100);
+    return;
   }
-  layer->seq = bp->cut;
-  for (auto& b : bp->done) {
-    auto& slot = layer->chunks[terrainNodeKey(layer->plane, b->level, b->c)];
-    if (slot && slot->stub) layer->stubs--;
-    slot = b;
-  }
+  if (pass.compose != 2) return;
+  auto bp = std::move(bakePass_);
+  bakePass_.reset();
+  auto layer = bp->layer;
   auto nl = std::make_shared<EditList>(*edits_);
   nl->baked = layer;
   nl->retire(bp->cut);
@@ -411,16 +435,13 @@ void PlanetTerrain::bakeUpdate() {
 
 bool PlanetTerrain::bakeWait(double timeout) {
   double t0 = nowSeconds();
+  bool en = bake.enabled;
+  bake.enabled = false;   // (finish this pass only)
   while (bakePass_ && nowSeconds() - t0 < timeout) {
-    if (bakePass_->planned && bakePass_->left.load() == 0) {
-      bool en = bake.enabled;
-      bake.enabled = false;   // (finish this pass only)
-      bakeUpdate();
-      bake.enabled = en;
-      return true;
-    }
-    std::this_thread::sleep_for(std::chrono::microseconds(200));
+    bakeUpdate();
+    if (bakePass_) std::this_thread::sleep_for(std::chrono::microseconds(200));
   }
+  bake.enabled = en;
   return !bakePass_;
 }
 

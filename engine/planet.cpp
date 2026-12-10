@@ -1092,7 +1092,8 @@ void PlanetTerrain::editsFromJson(const json& j) {
 void PlanetTerrain::loadLog(const std::vector<SdfEdit>& in, u64 first, std::shared_ptr<const BakedLayer> baked) {
   if (bakePass_) bakePass_.reset();   // (its result would no longer fit)
   const EditList& cur = *edits_;
-  bool sameBase = baked == cur.baked && (baked ? first == cur.first : true);
+  // the same ground under both logs, and the incoming one joins this one (it does not start past its end)
+  bool sameBase = baked == cur.baked && (baked ? first == cur.first : true) && first <= cur.last;
   // where the two logs part (edits compared as records); everything after that, in either, rebuilds its chunks
   u64 same = first;
   if (sameBase) {

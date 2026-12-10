@@ -698,6 +698,7 @@ void serverTick(double now, bool fieldsDue) {
 // region (8^3 level-0 chunks a side, coarser levels by their corner); the server answers once every chunk of it is in
 // its own memory (a region still in its world store's files is fetched first), in messages of about 64 KB.
 static std::unordered_map<u32, std::unordered_set<u64>> g_asked;   // client: (terrain -> regions asked for)
+static std::unordered_map<u32, std::vector<std::shared_ptr<const BakedChunk>>> g_arrived;   // client: joined once a tick
 static u64 g_regionsIn = 0, g_regionBytesIn = 0, g_regionsOut = 0, g_regionBytesOut = 0;
 
 void serveRegionAsks() {
@@ -1033,6 +1034,7 @@ bool loadWorld(Reader& r) {   // S_SCENE pieces: [total][offset][terrain log byt
   en.scene.path.clear();   // (saving must not write the server's world over a file of ours)
   en.scene.nextId = st.idNext;
   g_asked.clear();
+  g_arrived.clear();
   for (auto& [id, e] : en.scene.entities())
     if (Terrain* t = e->get<Terrain>(); t && t->rt) watchStubs(id, *t);
   replStart();
@@ -1086,6 +1088,9 @@ void clientTick(double now, bool fieldsDue) {
     toServer(CH_WORLD, w);
   }
   attachJournals();
+  for (auto& [id, chunks] : g_arrived)   // baked regions that came: one new layer per terrain per tick
+    if (Terrain* t = terrainOf(id)) t->rt->addBaked(chunks);
+  g_arrived.clear();
   for (auto& [id, e] : s.entities()) {
     if (Terrain* t = e->get<Terrain>(); t && t->rt) flushEditsClient(id, *t);
     if (e->get<Grid>()) flushJournal(id);
@@ -1204,7 +1209,7 @@ void onServerMessage(u8 type, Reader& r) {
         g_regionBytesIn += b.size();
         if (auto c = decodeBakedBlob(b.data(), b.size())) got.push_back(c);
       }
-      if (t && r.ok) t->rt->addBaked(got);
+      if (t && r.ok) g_arrived[id].insert(g_arrived[id].end(), got.begin(), got.end());
       g_regionsIn++;
       break;
     }

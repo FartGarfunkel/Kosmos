@@ -4,6 +4,8 @@
 //   scene.kscn                 the always-loaded scene ("KSCN", CRC32, deflated msgpack): every entity, terrains by
 //                              reference (their live edit tail), runtime state (velocities, players), saves:: hook data
 //   players/<key>.json         player records (players:: below), one file each
+//   grids/<guid>.kvx           voxel grids ("KGRD", CRC32, KVX1), rewritten only when the grid changed
+//   cells/<frame>/c.X.Y.Z.kcel streamed entities (the Streamed component) by place, loaded round stream sources
 //   terrain/<guid>/r.X.Y.Z.kreg  region files of baked chunks (8^3 level-0 chunks a region; coarser levels by their
 //                              corner): "KREG", a table (key, offset, length, CRC32, time, level, chunk), then blobs.
 //                              Whole files, replaced atomically, never changed in place (so snapshots are hard links)
@@ -34,6 +36,10 @@ struct Options {
   bool bake = true;               // terrains bake old edits (PlanetTerrain::bake)
   int bakeMinEdits = 128;
   double bakeKeepSeconds = 8;
+  // entity cells: entities with a Streamed component live in cells/<frame>/c.X.Y.Z.kcel by where they are (cells of
+  // cellSize metres in their planet's or flat land's frame), are made when a stream source comes within loadRadius and
+  // are saved and removed past unloadRadius
+  double cellSize = 128, cellLoadRadius = 192, cellUnloadRadius = 320;
 };
 Options& options();
 // mount a world folder (made if missing; an old worlds/<name>/scene.json is read once and becomes a store). It does not

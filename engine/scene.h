@@ -169,6 +169,10 @@ struct Grid : Component {   // methods in voxel_runtime.cpp
   BodyId body = NO_BODY;
   vec3 com{0};                 // centre of mass offset (dynamic grids)
   std::shared_ptr<GridRuntime> rt;
+  // a world store (worldstore.cpp) keeps grids as their own files, written only when changed: saves made for it write
+  // {"store": ...} instead of the voxels, and loads of such a reference read the file
+  static inline std::function<bool(const Grid&, json&)> storeSave;
+  static inline std::function<bool(Grid&, const json&)> storeLoad;
   void onEdited(Scene&, const Field&) override;
   void update(Scene&, double dt) override;
   void onRemove(Scene&) override;

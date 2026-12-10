@@ -23,6 +23,7 @@
 
 #include "app.h"
 #include "savegame.h"
+#include "streaming.h"
 #include "terrain_edits.h"
 
 namespace kosmos {
@@ -319,6 +320,7 @@ struct TStore {   // one terrain in the store (main thread)
   bool journalDirty = false;
   std::unordered_set<u64> regions;                 // region files on disk (or being written)
   std::unordered_set<u64> loading, loaded;         // regions read on demand
+  std::vector<std::shared_ptr<const BakedChunk>> arrived;   // read, waiting to join the terrain (once a frame)
   u64 bakedSeq = 0, lineage = 0;
   bool attached = false;
 };
@@ -326,8 +328,30 @@ struct Capture {
   std::vector<u32> ids;
   size_t next = 0;
   json head, ents = json::array();
+  std::unordered_map<std::string, json> cells;      // streamed entities by cell
+  std::unordered_map<std::string, u64> cellEpochs;  // each loaded cell's epoch when the capture began
   double started = 0, mainMs = 0;
   std::vector<std::function<void(bool)>> done;
+};
+struct Cell {   // a place streamed entities live in
+  u64 frame = 0;   // the guid of the planet / flat land it is in (0: no frame)
+  ivec3 c{0};
+  bool onDisk = false, loaded = false, loading = false;
+  u64 epoch = 0;   // bumps when it loads or unloads (a capture that saw an older one leaves its file alone)
+  u64 hash = 0;    // of what its file holds
+};
+struct CellLoad {   // a cell read from disk, being made a few entities a frame
+  std::string key;
+  json ents;
+  size_t next = 0;
+  std::unordered_map<u32, u32> remap;
+  u32 frameId = 0;
+};
+// Streamed entities: the component marks the root of what moves together (a prop, a dropped item, an NPC, a small
+// build: its children go with it). Persistent entities (planets, players, managers) stay in scene.kscn.
+struct Streamed : Component {
+  static constexpr const char* TYPE = "Streamed";
+  const char* typeName() const override { return TYPE; }
 };
 struct State {
   bool open = false;
@@ -339,6 +363,13 @@ struct State {
   u64 gen = 1;                          // bumps on close/restore: IO results of an older world are dropped
   int saves = 0;
   double lastSaveMs = 0, lastCaptureMs = 0, worstSliceMs = 0, lastSaveBytes = 0;
+  std::unordered_map<std::string, Cell> cells;   // "frameHex/c.x.y.z"
+  std::deque<CellLoad> cellLoads;
+  double lastCellCheck = 0;
+  u64 cellsLoaded = 0, cellsUnloaded = 0, cellWrites = 0, cellEntitiesMade = 0;
+  double worstCellSliceMs = 0;
+  std::unordered_map<u64, u64> gridRevs;   // grid guid -> the revision its file holds (written only when changed)
+  u64 gridWrites = 0, gridSkips = 0;
   double sliceMs = 0;                   // this frame's
   // main-thread time persistence took per frame (bake passes finishing, journals, capture slices, finishing a save)
   double worstFrameMs = 0, sumMs = 0;
@@ -349,6 +380,22 @@ State& S() {
   return s;
 }
 std::string hex(u64 v) { return strf("%016llx", (unsigned long long)v); }
+
+// the streamed root an entity belongs to (itself or an ancestor with Streamed), or null
+const Entity* streamedRoot(const Scene& sc, const Entity* e) {
+  for (const Entity* x = e; x; x = sc.get(x->parent))
+    if (x->get<Streamed>()) return x;
+  return nullptr;
+}
+std::string cellKeyOf(const Scene& sc, const Entity& root, u64* frameOut = nullptr, ivec3* cOut = nullptr) {
+  const Entity* f = sc.get(root.parent);
+  u64 frame = f ? f->guid : 0;
+  double size = std::max(8.0, world::options().cellSize);
+  ivec3 c = ivec3(glm::floor(root.pos / size));
+  if (frameOut) *frameOut = frame;
+  if (cOut) *cOut = c;
+  return strf("%s/c.%d.%d.%d", hex(frame).c_str(), c.x, c.y, c.z);
+}
 }  // namespace
 
 world::Options& world::options() {
@@ -590,7 +637,8 @@ static void attachTerrain(Entity& e, Terrain& t) {
         if (s.gen != gen || it == s.terrains.end() || !tt) return;
         it->second.loading.erase(r);
         it->second.loaded.insert(r);
-        tt->rt->addBaked(chunks);
+        auto& a = it->second.arrived;   // (joined in world::update: one new layer a frame however many regions came)
+        a.insert(a.end(), chunks.begin(), chunks.end());
       });
     });
   };
@@ -709,6 +757,189 @@ static json worldInfoNow() {
   return w;
 }
 
+// ---- entity cells ---------------------------------------------------------------------------------------------------------
+static std::string cellFile(const std::string& key) { return S().dir + "/cells/" + key + ".kcel"; }
+// write the cells whose entities changed: `cells` holds every loaded cell's entities as captured (a loaded cell missing
+// from it has none left: its file goes). Cells loaded or unloaded since the capture began are left alone.
+static void writeCells(std::unordered_map<std::string, json>& cells, const std::unordered_map<std::string, u64>* epochs) {
+  State& st = S();
+  auto write = [&](const std::string& key, const json& ents) {
+    Cell& cell = st.cells[key];
+    std::string dump = ents.dump();
+    u64 h = hashString(dump);
+    if (cell.onDisk && h == cell.hash) return;
+    cell.hash = h;
+    std::string path = cellFile(key);
+    st.cellWrites++;
+    if (ents.empty()) {
+      cell.onDisk = false;
+      io().post([path] {
+        std::error_code ec;
+        fs::remove(path, ec);
+      });
+      return;
+    }
+    cell.onDisk = true;
+    json body = {{"format", "kosmos.cell/1"}, {"componentVersions", Scene::componentVersions()}, {"entities", ents}};
+    io().post([path, body = std::move(body)] {
+      std::vector<u8> bytes = packScene(body);
+      writeDurable(path, bytes.data(), bytes.size());
+    });
+  };
+  for (auto& [key, ents] : cells) {
+    if (epochs) {
+      auto it = epochs->find(key);
+      if (it != epochs->end() && st.cells[key].epoch != it->second) continue;
+    }
+    st.cells[key].loaded = true;
+    write(key, ents);
+  }
+  if (epochs)
+    for (auto& [key, ep] : *epochs)
+      if (!cells.count(key) && st.cells[key].epoch == ep && st.cells[key].loaded) write(key, json::array());
+}
+
+// sources: where cells must be (world positions)
+static void cellSources(std::vector<dvec3>& out) {
+  Engine& en = engine();
+  Scene& sc = en.scene;
+  out = sc.lodViewers;
+  out.insert(out.end(), sc.streamViewers.begin(), sc.streamViewers.end());
+  WorldXf fx = sc.world(sc.activeFrame);
+  for (auto& [frame, local] : sc.physicsViewers) out.push_back(fx.toWorld(local));
+  for (auto& p : en.players)
+    if (Entity* e = sc.get(p.entity)) out.push_back(sc.world(e).pos);
+}
+
+static void updateCells() {
+  State& st = S();
+  Engine& en = engine();
+  Scene& sc = en.scene;
+  world::Options& o = world::options();
+  double size = std::max(8.0, o.cellSize);
+  // make the cells read from disk, a few entities a frame
+  double t0 = nowSeconds(), budget = streaming::budgets().instantiateMs;
+  while (!st.cellLoads.empty() && (nowSeconds() - t0) * 1000 < budget) {
+    CellLoad& L = st.cellLoads.front();
+    auto& es = L.ents;
+    if (L.next == 0)
+      for (auto& je : es) L.remap[je.value("id", 0u)] = sc.nextId++;
+    while (L.next < es.size() && (nowSeconds() - t0) * 1000 < budget) {
+      json je = es[L.next++];
+      u32 oid = je.value("id", 0u), op = je.value("parent", 0u);
+      je["id"] = L.remap[oid];
+      if (L.remap.count(op)) je["parent"] = L.remap[op];
+      else {   // the cell's roots: under their frame, found by guid
+        Entity* f = sc.findGuid(std::stoull(je.value("parentGuid", std::string("0"))));
+        je["parent"] = f ? f->id : 0u;
+      }
+      je.erase("parentGuid");
+      json versions = Scene::componentVersions();
+      sc.loadEntity(je, &versions);
+      u32 id = L.remap[oid];
+      if (Entity* e = sc.get(id))
+        if (Entity* p = sc.get(e->parent)) p->children.push_back(id);
+      st.cellEntitiesMade++;
+    }
+    if (L.next >= es.size()) {
+      Cell& cell = st.cells[L.key];
+      cell.loading = false;
+      cell.loaded = true;
+      cell.epoch++;
+      st.cellsLoaded++;
+      sc.revision++;
+      st.cellLoads.pop_front();
+    }
+  }
+  st.worstCellSliceMs = std::max(st.worstCellSliceMs, (nowSeconds() - t0) * 1000);
+  if (en.time - st.lastCellCheck < 0.5) return;
+  st.lastCellCheck = en.time;
+  std::vector<dvec3> src;
+  cellSources(src);
+  auto nearest = [&](u64 frame, ivec3 c) {
+    Entity* f = frame ? sc.findGuid(frame) : nullptr;
+    if (frame && !f) return 1e300;
+    WorldXf xf = f ? sc.world(f) : WorldXf{};
+    dvec3 centre = xf.toWorld((dvec3(c) + 0.5) * size);
+    double best = 1e300;
+    for (auto& p : src) best = std::min(best, glm::distance(p, centre));
+    return best;
+  };
+  // cells whose streamed entities are here are loaded (a scene that had them before the store, entities made in play)
+  std::unordered_map<std::string, std::vector<u32>> live;
+  for (auto& [id, e] : sc.entities())
+    if (e->get<Streamed>()) {
+      u64 frame;
+      ivec3 c;
+      std::string k = cellKeyOf(sc, *e, &frame, &c);
+      live[k].push_back(id);
+      Cell& cell = st.cells[k];
+      cell.frame = frame, cell.c = c;
+      if (!cell.loaded && !cell.loading && !cell.onDisk) cell.loaded = true;
+    }
+  if (!sc.playing) return;
+  // load near, unload far (hysteresis between the two radii)
+  int unloads = 0;
+  for (auto& [key, cell] : st.cells) {
+    double d = nearest(cell.frame, cell.c);
+    if (!cell.loaded && !cell.loading && cell.onDisk && d < o.cellLoadRadius) {
+      cell.loading = true;
+      std::string path = cellFile(key), k = key;
+      u64 gen = st.gen;
+      io().post([path, k, gen] {
+        std::vector<u8> bytes;
+        json j;
+        std::string err;
+        bool ok = readAll(path, bytes) && unpackScene(bytes, j, err);
+        jobs().runOnMain([k, gen, ok, j = std::move(j)]() mutable {
+          State& s = S();
+          if (s.gen != gen) return;
+          if (!ok) {
+            KWARN("world: cell %s could not be read", k.c_str());
+            s.cells[k].loading = false;
+            s.cells[k].onDisk = false;
+            return;
+          }
+          CellLoad L;
+          L.key = k;
+          L.ents = j.value("entities", json::array());
+          s.cellLoads.push_back(std::move(L));
+        });
+      });
+    } else if (cell.loaded && d > o.cellUnloadRadius && unloads < 4) {   // save it and let it go
+      auto it = live.find(key);
+      json ents = json::array();
+      std::vector<u32> roots = it == live.end() ? std::vector<u32>{} : it->second;
+      {
+        SaveScope scope(SaveFor::Store);
+        for (u32 r : roots) {
+          std::vector<u32> stack{r};
+          while (!stack.empty()) {
+            u32 id = stack.back();
+            stack.pop_back();
+            Entity* e = sc.get(id);
+            if (!e) continue;
+            json je = entityToJson(*e);
+            if (id == r) {
+              const Entity* f = sc.get(e->parent);
+              je["parentGuid"] = std::to_string(f ? f->guid : 0);
+            }
+            ents.push_back(std::move(je));
+            for (u32 k : e->children) stack.push_back(k);
+          }
+        }
+      }
+      std::unordered_map<std::string, json> one{{key, std::move(ents)}};
+      writeCells(one, nullptr);
+      for (u32 r : roots) sc.destroy(r);
+      cell.loaded = false;
+      cell.epoch++;
+      st.cellsUnloaded++;
+      unloads++;
+    }
+  }
+}
+
 // a capture done: the rest off the main thread
 static void finishCapture(std::unique_ptr<Capture> cap) {
   State& st = S();
@@ -724,6 +955,7 @@ static void finishCapture(std::unique_ptr<Capture> cap) {
   json info = worldInfoNow();
   st.info = info;
   players::save();
+  writeCells(cap->cells, &cap->cellEpochs);
   std::string dir = st.dir;
   double mainMs = cap->mainMs, started = cap->started;
   auto done = std::move(cap->done);
@@ -772,6 +1004,8 @@ static void startCapture(std::function<void(bool)> done) {
   h["activeFrame"] = sc.activeFrame;
   for (auto& [id, e] : sc.entities()) cap->ids.push_back(id);
   std::sort(cap->ids.begin(), cap->ids.end());
+  for (auto& [k, cell] : st.cells)
+    if (cell.loaded) cap->cellEpochs[k] = cell.epoch;
   if (done) cap->done.push_back(std::move(done));
   st.cap = std::move(cap);
 }
@@ -788,7 +1022,17 @@ static void stepCapture(double budgetMs) {
   for (auto& [g, ts] : st.terrains)
     if (Terrain* t = terrainByGuid(g)) followLog(ts, *t);
   while (c.next < c.ids.size()) {
-    if (Entity* e = sc.get(c.ids[c.next])) c.ents.push_back(entityToJson(*e));
+    if (Entity* e = sc.get(c.ids[c.next])) {
+      if (const Entity* root = streamedRoot(sc, e)) {   // a streamed entity: its cell's file, not the scene's
+        json je = entityToJson(*e);
+        if (root == e) {   // (the root's parent is its frame: by guid, the frame's id may differ when the cell comes back)
+          const Entity* f = sc.get(e->parent);
+          je["parentGuid"] = std::to_string(f ? f->guid : 0);
+        }
+        c.cells[cellKeyOf(sc, *root)].push_back(std::move(je));
+      } else
+        c.ents.push_back(entityToJson(*e));
+    }
     c.next++;
     if (budgetMs > 0 && (nowSeconds() - t0) * 1000 > budgetMs) break;
   }
@@ -851,6 +1095,15 @@ bool world::open(const std::string& dirIn, std::string* err) {
   st.open = true;
   st.lastSave = engine().time;
   loadStorePlayers();
+  std::error_code ec2;
+  for (auto it = fs::recursive_directory_iterator(st.dir + "/cells", ec2); !ec2 && it != fs::recursive_directory_iterator(); it.increment(ec2)) {
+    if (!it->is_regular_file() || it->path().extension() != ".kcel") continue;
+    std::string key = it->path().parent_path().filename().string() + "/" + it->path().stem().string();
+    Cell& cell = st.cells[key];
+    cell.onDisk = true;
+    cell.frame = std::stoull(it->path().parent_path().filename().string(), nullptr, 16);
+    if (sscanf(it->path().stem().string().c_str(), "c.%d.%d.%d", &cell.c.x, &cell.c.y, &cell.c.z) != 3) st.cells.erase(key);
+  }
   KLOG("world: opened %s%s", st.dir.c_str(), st.legacyScene.empty() ? (st.info.empty() ? " (new)" : "") : " (an old scene.json world: it becomes a store)");
   return true;
 }
@@ -1034,6 +1287,10 @@ json world::status() {
           {"worstSliceMs", st.worstSliceMs}, {"lastSceneBytes", st.lastSaveBytes}, {"diskBytes", bytes}, {"files", files},
           {"ioBytesWritten", io().bytesWritten.load()}, {"regionWrites", io().writes.load()}, {"terrains", ts},
           {"players", P().records.size()}, {"autosaveSeconds", options().autosaveSeconds},
+          {"grids", {{"written", st.gridWrites}, {"unchanged", st.gridSkips}}},
+          {"cells", {{"known", st.cells.size()}, {"loaded", std::count_if(st.cells.begin(), st.cells.end(), [](auto& c) { return c.second.loaded; })},
+                     {"loads", st.cellsLoaded}, {"unloads", st.cellsUnloaded}, {"writes", st.cellWrites}, {"entitiesMade", st.cellEntitiesMade},
+                     {"pending", st.cellLoads.size()}, {"worstSliceMs", st.worstCellSliceMs}}},
           {"mainThread", {{"frames", st.frames}, {"worstMs", st.worstFrameMs}, {"meanMs", st.frames ? st.sumMs / st.frames : 0.0},
                           {"over1ms", st.over1}, {"over2ms", st.over2}, {"over4ms", st.over4}}}};
 }
@@ -1061,7 +1318,10 @@ static void updateInner() {
     world::attach(en.scene);
   }
   for (auto& [g, ts] : st.terrains)
-    if (Terrain* t = terrainByGuid(g)) followLog(ts, *t);
+    if (Terrain* t = terrainByGuid(g)) {
+      followLog(ts, *t);
+      if (!ts.arrived.empty()) t->rt->addBaked(ts.arrived), ts.arrived.clear();
+    }
   if (en.time - st.lastSync > 1.0) {   // the journals reach the disk at least every second
     st.lastSync = en.time;
     for (auto& [g, ts] : st.terrains)
@@ -1072,6 +1332,7 @@ static void updateInner() {
         });
       }
   }
+  updateCells();
   // autosave (playing worlds and servers)
   if (en.playing() && world::options().autosaveSeconds > 0 && !st.cap && en.time - st.lastSave > world::options().autosaveSeconds) world::save(false);
   stepCapture(world::options().sliceMs);
@@ -1091,6 +1352,58 @@ void registerWorldStore() {
     return true;
   };
   Terrain::storeLoad = loadTerrainStore;
+  {
+    ComponentType t{"Streamed", "World", "Lives in the world's cells: saved by place, made when a player comes near, saved and removed when none is (world stores).", {}, [] { return std::make_unique<Streamed>(); }};
+    registerComponentType(t);
+  }
+  streaming::setReadyCheck([](u32 frame, dvec3 local) {   // the cell under a point (and its neighbours) is in
+    State& st = S();
+    if (!st.open) return true;
+    Entity* f = engine().scene.get(frame);
+    u64 fg = f ? f->guid : 0;
+    double size = std::max(8.0, world::options().cellSize);
+    ivec3 c = ivec3(glm::floor(local / size));
+    for (int z = -1; z <= 1; z++)
+      for (int y = -1; y <= 1; y++)
+        for (int x = -1; x <= 1; x++) {
+          auto it = st.cells.find(strf("%s/c.%d.%d.%d", hex(fg).c_str(), c.x + x, c.y + y, c.z + z));
+          if (it != st.cells.end() && it->second.onDisk && !it->second.loaded) return false;
+        }
+    return true;
+  });
+  // grids: grids/<guid>.kvx ("KGRD", u32 CRC32, KVX1 bytes), rewritten only when the grid's revision moved
+  Grid::storeSave = [](const Grid& g, json& j) {
+    State& st = S();
+    if (!st.open || !g.entity) return false;
+    u64 guid = g.entity->guid, rev = g.grid.revision();
+    std::string path = st.dir + "/grids/" + hex(guid) + ".kvx";
+    auto it = st.gridRevs.find(guid);
+    if (it == st.gridRevs.end() || it->second != rev || !fileExists(path)) {
+      std::vector<u8> bin = g.grid.toBinary();   // (main thread: the voxels change under us otherwise)
+      std::vector<u8> out(8 + bin.size());
+      memcpy(out.data(), "KGRD", 4);
+      w32(out.data() + 4, crc32Of(bin.data(), bin.size()));
+      memcpy(out.data() + 8, bin.data(), bin.size());
+      io().post([path, out = std::move(out)] { writeDurable(path, out.data(), out.size()); });
+      st.gridRevs[guid] = rev;
+      st.gridWrites++;
+    } else
+      st.gridSkips++;
+    j["store"] = hex(guid);
+    return true;
+  };
+  Grid::storeLoad = [](Grid& g, const json& j) {
+    State& st = S();
+    if (!st.open) return false;
+    std::string path = st.dir + "/grids/" + j.value("store", std::string()) + ".kvx";
+    std::vector<u8> d;
+    if (!readAll(path, d) || d.size() < 8 || memcmp(d.data(), "KGRD", 4) != 0 || crc32Of(d.data() + 8, d.size() - 8) != r32(d.data() + 4)) return false;
+    if (!g.grid.fromBinary(d.data() + 8, d.size() - 8)) return false;
+    g.voxelSize = g.grid.voxel;
+    g.style = (u8)g.grid.style;
+    if (g.entity) st.gridRevs[g.entity->guid] = g.grid.revision();
+    return true;
+  };
   registerCommand("world.open", "world.open <name|dir> [load]: mount a world store (user()/worlds/<name>); load: play what it holds, else the scene being played becomes its content", [](auto& a) {
     if (a.size() < 2) return json{{"error", "world.open <name|dir> [load]"}};
     std::string d = a[1].find('/') != std::string::npos ? a[1] : paths::userFile("worlds/" + a[1]);
