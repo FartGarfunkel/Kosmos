@@ -5,7 +5,10 @@
 // so shaders have one path.
 // Units: the cubemap holds radiance as drawn on screen, so a white card under an overcast sky matches the sky, and a
 // mirror shows the sky as it is; sky light is scaled by the Ambient setting (uSkyParams.y).
-// Bindings: uniform block 2 (SkyLight), texture unit 12 (uSkySpec). Ported pieces: see render_sky.cpp.
+// Bindings: uniform block 2 (SkyLight), texture unit 12 (uSkySpec).
+// The roughness -> mip mapping (lod = levels * r * (2 - r)) and specularHorizon() follow Filament
+// shaders/src/surface_light_indirect.fs (Apache-2.0, Copyright (C) 2016 The Android Open Source Project; modified:
+// rewritten for Kosmos's sky light); specularAO() is Lagarde & de Rousiers' approximation (Moving Frostbite to PBR).
 #ifndef KOSMOS_SKYLIGHT
 #define KOSMOS_SKYLIGHT
 

@@ -66,7 +66,7 @@ vec3 tonemapAgx(vec3 c) {
   c = max(outset * c, vec3(0.0));
   // a touch more colour than Blender's base look (like its "Punchy" look): AgX alone greys out daylight greens
   float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  return clamp(mix(vec3(y), c, 1.15), 0.0, 1.0);
+  return clamp(mix(vec3(y), c, 1.25), 0.0, 1.0);
 }
 vec3 srgbEncode(vec3 c) { return mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, c * 12.92, lessThan(c, vec3(0.0031308))); }
 

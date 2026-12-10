@@ -295,8 +295,9 @@ vec3 atmoMarch(vec3 rd, float tUnits, float samples, out vec3 trans) {
 
 // the LUT atmosphere over what lies along a camera ray: col (sky, sun, sea or ground) seen through the air sceneT
 // metres away (> 1e29: nothing, the sky). The sky comes from the sky-view table, the haze from the aerial-perspective
-// volume; from space and past the volume's range it is ray marched with the tables.
-void atmosphereApply(vec3 rd, float sceneT, vec2 uv, inout vec3 col) {
+// volume; from space and past the volume's range it is ray marched with the tables. useAP false: views other than the
+// camera's (the sky light's cube faces) always ray march.
+void atmosphereApply(vec3 rd, float sceneT, vec2 uv, bool useAP, inout vec3 col) {
   bool sky = sceneT > 1e29;
   float t = sky ? 1e9 : sceneT / aRadii.z;
   vec3 tr;
@@ -307,7 +308,7 @@ void atmosphereApply(vec3 rd, float sceneT, vec2 uv, inout vec3 col) {
       col = col * atmoTransmittanceTo(atmoCamera(), rd) * drown * drown + L;
       return;
     }
-    float k = t / aGround.w;
+    float k = useAP ? t / aGround.w : 2.0;
     if (k < 1.0) {
       vec4 ap = aerialPerspective(uv, sceneT);
       vec3 c = col * (1.0 - ap.a) + ap.rgb;

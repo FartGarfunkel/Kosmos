@@ -156,7 +156,7 @@ struct RenderSettings {
   int aoQuality = 1;             // 0 low (2 slices), 1 medium (3), 2 high (4)
   bool contactShadows = true;    // short screen-space shadow rays toward the sun (grass, pebbles, feet)
   int tonemapper = 1;            // 0 ACES (fit), 1 AgX
-  float agxContrast = 1.25f;
+  float agxContrast = 1.4f;
   bool sunRays = true;           // screen-space light shafts from the sun (DokuQuest)
   float sunRaysStrength = 0.35f;
   bool lensFlare = false;        // ghosts and a star on the sun (DokuQuest)

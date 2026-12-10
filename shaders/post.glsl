@@ -193,6 +193,7 @@ void shadeWater(int i, vec3 p, vec3 up, vec3 lp, vec3 rd, float tHit, vec3 sunDi
   vec3 q = lp * 0.35 + vec3(uTime * 0.25, 0.0, uTime * 0.18);
   float h0 = vnoise(q), hx = vnoise(q + vec3(e, 0, 0)), hz = vnoise(q + vec3(0, 0, e));
   vec3 wn = uPlanetRot[i] * vec3(h0 - hx, 0.0, h0 - hz) * 0.9;
+  wn *= 1.0 / (1.0 + tHit * 0.0025);   // far waves are smaller than a pixel: flatten them (no sparkle)
   n = normalize(n + wn - up * dot(wn, up));
   float depth = sceneT - tHit;
   float day = smoothstep(-0.15, 0.15, dot(up, sunDir));
@@ -295,7 +296,11 @@ void main() {
 #endif
     if (uAtmos == 0 || uPlanetB[i].x <= 0.0) continue;
     if (i == uLutPlanet && atmoActive()) {
-      atmosphereApply(rd, sceneT, vUV, col);
+#ifdef CAPTURE
+      atmosphereApply(rd, sceneT, vUV, false, col);
+#else
+      atmosphereApply(rd, sceneT, vUV, true, col);
+#endif
     } else if (isFlat) {
       vec3 up = uPlanetRot[i] * vec3(0, 1, 0);
       vec3 C = uPlanet[i].xyz - up * FLAT_R;
