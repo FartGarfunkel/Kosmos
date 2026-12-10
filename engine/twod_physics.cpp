@@ -1122,6 +1122,7 @@ bool grounded(u32 entity, float probe, vec2* normal, u32* groundEntity) {
 
 void registerTwoDPhysics() {
   engine().addUpdateHook(update2D);
+  engine().addShutdownHook([] { destroyWorld(); });
   engine().addHud(cursorHud);
   registerBehaviour({"Platformer2D",
                      "Built-in 2D player: run (A/D, stick; Shift runs), jump (Space / pad A) with coyote time, buffering and variable height. "
