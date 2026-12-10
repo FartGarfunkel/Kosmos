@@ -304,7 +304,11 @@ static void panelParticles() {
     vfxApplyPreset(*pe, names[presetIdx], std::clamp(partIdx, 0, parts - 1));
   }
   bool ch = false;
-  ch |= scalarCurveEdit("Size over life (x start size)", pe->sizeCurve, 5.0f);
+  static float sizeRange = 2;   // the size graph's top: grows to fit the keys (and shrinks back when they come down)
+  float top = 1;
+  for (auto& kk : pe->sizeCurve.keys) top = std::max(top, kk.v.x);
+  if (!ImGui::IsMouseDown(0)) sizeRange = std::max(2.0f, std::ceil(top * 1.25f));
+  ch |= scalarCurveEdit("Size over life (x start size)", pe->sizeCurve, sizeRange);
   ch |= scalarCurveEdit("Alpha over life", pe->alphaCurve, 1.0f);
   ch |= colorCurveEdit(pe->colorCurve);
   if (ch) pe->curveVersion++;
