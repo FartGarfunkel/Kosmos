@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<!-- Procedural creatures (engine/life.h): a passive creature roams near home and grazes; it runs from whoever hurts it,
+     rests at night (or by day if nocturnal) and in storms, and follows its owner once tamed. Life* nodes: engine/life_fauna.cpp. -->
+<root BTCPP_format="4" main_tree_to_execute="LifePassiveTree">
+  <BehaviorTree ID="LifePassiveTree">
+    <ReactiveFallback>
+      <ReactiveSequence>
+        <LifeTamed/>
+        <LifeFollowOwner/>
+      </ReactiveSequence>
+      <ReactiveSequence>
+        <LifeHurt seconds="5"/>
+        <LifeFlee from="{attacker}" distance="20"/>
+      </ReactiveSequence>
+      <ReactiveSequence>
+        <LifeShouldRest/>
+        <LifeRest/>
+      </ReactiveSequence>
+      <Sequence>
+        <LifeRoam radius="{roam}"/>
+        <LifeGraze seconds="6"/>
+      </Sequence>
+    </ReactiveFallback>
+  </BehaviorTree>
+</root>

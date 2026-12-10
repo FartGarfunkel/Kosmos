@@ -471,6 +471,44 @@ Update this file when a design decision changes.
 - Agents: `tools/kosmos-mcp` (an MCP server: 389 tools from `help`, screenshots, resources) and `test.run`
   playtests (DokuQuest test_script).
 
+## 9x. Water (merged 2026-12-10)
+- Horizon haze seam fixed: a camera below the planet's reference radius (valleys, basins) used to stop haze rays at
+  the ground sphere. Haze toward geometry is now marched from the true camera position.
+- Ocean:
+  - three FFT cascades (233/60/15 m, one wind-driven spectrum from `env::windMeanAt`; GodotOceanWaves, MIT) with
+    choppy crests and foam, 0.07 ms;
+  - camera-centred rings bent onto planets, handing over to the analytic sea in post.glsl with the same material;
+  - reflections (sky cubemap + SSR), refraction with absorption, glints, subsurface glow, shoreline foam, caustics,
+    TAA motion vectors.
+- Physics follows the waves: the CPU runs the two big cascades (9 mm RMS from the GPU); `waterSurfaceAt`, buoyancy
+  and `kit::waterAt` use them.
+- Pools (WaterVolume tops) and spline rivers (flow along the spline, `Spline.flowSpeed`). Underwater fog, caustics,
+  Snell's window. Rain rings from `env::weatherAt`.
+- `waterField*` draws any heightfield with the water material (for the envsim shallow-water simulation).
+- ~0.24 ms GPU per view.
+
+## 9y. Procedural life (merged 2026-12-10)
+- Flora: species `form:seed` in 12 forms (tree, conifer, palm, bush, cactus, succulent, alien, grass, flower, fern,
+  mushroom, crystal).
+  - Trees are grown as in DokuQuest's tree_grow. Near and far LODs carry wind weights; a glow material brightens at
+    night.
+  - A planet climate (warmth, wetness, alienness, life) comes from terrain, atmosphere and gravity; local biomes from
+    latitude, altitude and a seeded moisture field. The palette picks forms and species niches.
+  - Drawn through Scatter's instanced path (kind Flora).
+- Creatures: model paths `life:creature/<seed>/<plan>` built by code through an asset-provider hook, so they're
+  ordinary models to MeshRenderer, Animator, FootIK, prefabs, saves and the network.
+  - Six body plans; a generated skeleton and skinned lofted body with patterns.
+  - A gait generator bakes walk/run (1 m/s per playback speed) and other clips; a shared anim graph fills speed and
+    turn from motion.
+  - A pose hook (after the graph, before IK) adds springs, lean and look.
+- Behaviour: five temperament trees (passive, skittish, herd, territorial, predator) on Perception, Brain, Health
+  and NavAgent with new nodes.
+  - Herds keep formation; flyers circle; swimmers stay in water.
+  - Rest at night or in storms; activity follows temperature.
+- Fauna: deterministic spawn cells (world seed + cell + biome + medium) filled round players, server only. Only
+  kills and tames persist.
+- 100 creatures: ~2 ms CPU per frame across systems, 0.95 ms GPU.
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular

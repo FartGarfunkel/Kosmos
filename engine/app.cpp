@@ -20,6 +20,7 @@
 #include "kits.h"
 #include "softbody.h"
 #include "vehicle_damage.h"
+#include "life.h"
 
 #include <SDL.h>
 #include <glad/gl.h>
@@ -170,6 +171,7 @@ bool Engine::init(int argc, char** argv) {
   registerKits();                 // kits.h: interaction, health/damage, items/crafting, stats/effects/dice, water, AI (after scripting and UI)
   registerSoftBodies();           // softbody.h: SoftBody component (cloth, ropes, jelly, volumes), softbody.* commands
   registerVehicleDamage();        // vehicle_damage.h: dents, node-beam bodies, parts and slots, repair; vehicle.damage/crash/parts/repair, Vehicle panel
+  registerLife();                 // life.h: procedural flora and creatures, Fauna spawning, the Life panel (after kits and animation)
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));

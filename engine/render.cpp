@@ -8,6 +8,7 @@
 #include "render_impl.h"
 #include "render_terrain.h"
 #include "render_lighting.h"
+#include "render_water.h"
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb_image_write.h>
 
@@ -261,6 +262,7 @@ void Renderer::shutdown() {
   pbrShutdown(*impl_);
   postShutdown(*impl_);
   lightingShutdown(*impl_);
+  waterShutdown(*impl_);   // render_water.cpp
   assets().shutdown();   // models and textures still referenced by the scene must not touch GL after this
   delete impl_;
   impl_ = nullptr;
@@ -417,6 +419,7 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   terrainPrepare(I, f, stats);   // terrain chunks: collected and culled once for the view and its shadow maps
   worldPrepare(I, f, stats); // scatter and spline batches (render_world.cpp)
   skyPrepare(I, f, stats);   // LUT atmosphere + sky light capture, bound for every lit shader (render_sky.cpp)
+  waterPrepare(I, f, stats); // FFT waves, this view's near-field sea (render_water.cpp)
   taaBeginView(I, f);        // TAA: sub-pixel jitter in f.P / f.VP (render_taa.cpp); VP below follows it
   const mat4 VPview = VP;    // un-jittered (the 2D/UI view passes)
   VP = f.VP;
@@ -501,6 +504,7 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   vfxAfterOpaque(I, f, stats);         // decals, wet ground / snow cover / cloud shadows, particle simulation
   aoRun(I, f, stats);                  // GTAO + contact shadows on the opaque image (render_ao.cpp)
   spaceDrawSky(I, f, stats);           // real stars + nebula backdrop into the empty sky (render_space.cpp)
+  waterDraw(I, f, stats);              // sea near the camera, pools, rivers: over a copy of the opaque scene (render_water.cpp)
   pbrDrawModels(I, f, stats, true);    // then alpha-blended, far to near
   if (rs.wireframe) glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 
@@ -547,6 +551,7 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   Pp.set("uTan", vec2(th * aspect, th));
   Pp.set("uNear", cam.nearZ);
   skyPostUniforms(I, f, Pp);   // sun, stars, planets far to near, the LUT atmosphere's planet (render_sky.cpp)
+  waterBindPost();             // the analytic sea's waves, underwater (render_water.cpp)
   glBindVertexArray(I.emptyVao);
   glDrawArrays(GL_TRIANGLES, 0, 3);
   vfxAfterPost(I, f, stats);           // clouds and weather haze, particles, rain and snow (into hdrTex)

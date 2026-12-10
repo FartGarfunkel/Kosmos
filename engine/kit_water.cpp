@@ -8,6 +8,7 @@
 #include "audio.h"
 #include "kit_internal.h"
 #include "nav.h"
+#include "water.h"
 
 namespace kosmos {
 using namespace kiti;
@@ -58,12 +59,15 @@ WaterQuery waterAt(Scene& sc, dvec3 w) {
     double r = s.flat ? p.y : glm::length(p);
     dvec3 upL = s.flat ? dvec3(0, 1, 0) : (r > 1e-6 ? p / r : dvec3(0, 1, 0));
     double depth = s.radius - r;
+    WaveSample ws;   // the waves that are drawn (water_sim.cpp)
+    bool waves = waterSurfaceAt(p, ws);
+    if (waves) depth = ws.depth;
     if (depth > best.depth) {
       best = WaterQuery{};
       best.inWater = depth > 0;
       best.depth = depth;
       best.up = fx.rot * upL;
-      best.surface = fx.toWorld(p + upL * depth);
+      best.surface = fx.toWorld(waves ? ws.surface : p + upL * depth);
       best.density = 1000;
       best.drag = 0.5f;
       for (auto& [id, e] : sc.entities())   // a global WaterVolume gives the sea its properties
@@ -153,6 +157,7 @@ void waterFrame(Scene& sc, double dt) {
 }
 
 void registerWater() {
+  registerWaterSim();   // the sea's waves on the CPU (water_sim.cpp): buoyancy and waterAt follow them
   ComponentType t{"WaterVolume", "Gameplay", "A box of water (pools, rivers, lava; its top is the surface) or the frame's sea (global): buoyancy, drag, flow, swimming, splash events.", {}, [] { return std::make_unique<WaterVolume>(); }};
   t.fields = {KFIELD(WaterVolume, size, FieldType::Vec3, 0.05f, 2000, "half extents (m); the top face is the surface"),
               KFIELD(WaterVolume, global, FieldType::Bool, 0, 0, "the frame's sea instead of a box"),
