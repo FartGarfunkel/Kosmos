@@ -366,6 +366,25 @@ Update this file when a design decision changes.
 - Multiplayer: changes run on the entity's owner, and other machines ask through the `kits.op` RPC. A client is
   still authoritative over its own player's health and inventory (to tighten later).
 
+## 9s. Player layer: options, controllers, game shell (merged 2026-12-09)
+- Input v2 (platform.*), keeping the Actions API:
+  - per-action dead zones (Godot's rule), curves and modes (toggle, double-tap, long-press); action sets;
+  - `Actions::look()` with sensitivity, invert and curve;
+  - pads: positional face buttons with Xbox/PlayStation/Nintendo labels, a drift guard, calibration, the
+    SDL_GameControllerDB mappings plus the wizard's; pads drive nothing until touched; slots stay through
+    unplugging.
+- A settings schema (engine + per project) drives the Options screen: pages, search, live apply and reset, and
+  press-to-bind (keyboard/mouse and pad separately) with clash warnings. Values are kept in `settings.json`;
+  rebinding is per project.
+- Controller everywhere:
+  - one pad feeder for ImGui menus;
+  - an on-screen keyboard for RmlUi and ImGui text;
+  - glyph prompts drawn by code;
+  - a pause menu per split-screen player, and players 2-4 can leave.
+- Game shell (RmlUi, overridable per project): title (Continue, New, Load with thumbnails, Multiplayer, Options,
+  Credits from VERSIONS/NOTICES), pause, multiplayer (host, join, LAN, progress). `--release` starts at the title.
+- Accessibility: colour-blind filters (a view hook), text size, captions, toggle instead of hold.
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular

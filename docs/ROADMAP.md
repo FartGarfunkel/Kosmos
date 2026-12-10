@@ -12,7 +12,8 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 | Live collaboration: live API, game-code hot swap, engine restart into the session | all | ✅ |
 | Editor productivity: multi-select, copy/paste, snapping/grid, scene tabs, thumbnails, material editor | all | ✅ |
 | Projects, templates, prefabs, assets panel, export (Linux) | all | ✅ (nested prefab overrides ⬜, Windows ⬜) |
-| Input actions, gamepads, split-screen views | all | ✅ player 1 keyboard+pad, per-player UI (rebinding UI ⬜, pad wizard ⬜) |
+| Input actions, gamepads, split-screen views | all | ✅ rebinding, pad wizard, per-player menus, on-screen keyboard, glyphs |
+| Player options + default game shell (title, load, pause, multiplayer, credits), accessibility | all | ✅ (per-player options ⬜, translations beyond English for shell ⬜) |
 | Scripting language (no compile step) alongside C++ hot reload | all | ✅ Luau (editor tool scripts ⬜, type checking ⬜) |
 | Game UI: HUD, menus, inventories, dialogue boxes, fonts, gamepad navigation | all | ✅ RmlUi (icons for button prompts ⬜, HarfBuzz ⬜) |
 | Save games: slots, runtime state, autosave, quick save, thumbnails, game data hooks | all | ✅ (network sessions ⬜) |

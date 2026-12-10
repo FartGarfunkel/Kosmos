@@ -21,6 +21,14 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-09 (night, 10): options, controllers and the game shell merged
+- Merged the player layer (§9s).
+- Checked after the merge:
+  - `tools/options_test.sh` passes all checks (title, controls, clashes, wizard, calibration, on-screen keyboard,
+    load, credits, pause, colour filter, captions, text scale, glyph styles, toggle, player 2's pause and leave);
+  - `tools/ui_test.sh` passes after one fix: the kits' inventory selected only on click, so the details now follow
+    the D-pad focus.
+
 ## 2026-12-09 (night, 9): gameplay kits merged
 - Merged the kits (§9r) with no conflicts. The demo scene runs after the merge (guards patrol and attack).
 - Joins added by the lead:
