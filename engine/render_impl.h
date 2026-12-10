@@ -178,6 +178,12 @@ void pbrBindFrame(Renderer::Impl& I);                                      // UB
 void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transparent);
 bool shadowCaster(const FrameCtx& f, int cascade, vec3 centerRel, float radius);   // in cascade's light box?
 
+// voxel_render.cpp: building grids (meshed chunks culled one by one, or ray-marched bricks) into the bound view / into
+// the bound shadow map (`keep` as in drawTerrainShadows)
+void voxelDrawGrids(Renderer::Impl& I, FrameCtx& f, RenderStats& st);
+void voxelDrawGridShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st, const mat4& lightVP, const std::function<bool(vec3, float)>& keep);
+json voxelRenderStats();
+
 // render_post.cpp
 void postInit(Renderer::Impl& I);
 void postShutdown(Renderer::Impl& I);

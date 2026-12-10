@@ -18,8 +18,9 @@ namespace kosmos {
 enum class TerrainShape : u8 { Sphere, Plane };
 
 // Smooth: surface nets (Astroneer, No Man's Sky). Blocks: cubes of `voxel` size (Minecraft, Ace of Spades), same
-// generator, edits and physics.
-enum class TerrainStyle : u8 { Smooth, Blocks };
+// generator, edits and physics. Sharp: dual contouring (QEF vertices): dug walls, flattened roads and cube brushes keep
+// crisp edges while the natural ground stays smooth.
+enum class TerrainStyle : u8 { Smooth, Blocks, Sharp };
 
 struct PlanetParams {
   TerrainShape shape = TerrainShape::Sphere;

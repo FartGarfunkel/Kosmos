@@ -7,6 +7,7 @@
 #include "graphics.h"
 #include "nav.h"
 #include "savegame.h"
+#include "voxel_grid.h"
 
 #include <SDL.h>
 #include <glad/gl.h>
@@ -138,6 +139,7 @@ bool Engine::init(int argc, char** argv) {
   registerPhysicsComponents();
   registerGraphicsComponents();   // MeshRenderer, Light, Animator, model./light./anim. commands, Rendering panel
   registerNavComponents();
+  registerVoxelTools();   // voxel_grid.h: voxel.* commands, the Voxels panel, destruction and debris each frame
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));

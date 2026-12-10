@@ -9,6 +9,8 @@
 #pragma once
 #include "core.h"
 
+#include <unordered_set>
+
 namespace kosmos {
 
 // ---- materials ------------------------------------------------------------------------------------------------------
@@ -71,11 +73,21 @@ struct VoxelSamples {
 // the same size meet exactly). voxel = cell size in metres. skirts: hang a short wall off the mesh's open border
 // (hides cracks against chunks of another level of detail).
 // skirtDown: the direction skirts hang (terrain: toward the planet's centre); zero = into the surface (-normal).
-void meshSurfaceNets(const VoxelSamples& s, float voxel, bool skirts, MeshData& out, vec3 skirtDown = vec3(0));
+// sharp: dual contouring: each cell's vertex minimises a QEF of its edge crossings and their normals (voxel_dc.cpp),
+// so carved corners, walls and roads keep crisp edges; vertices are flagged (flags bit 2) for flat shading at creases.
+void meshSurfaceNets(const VoxelSamples& s, float voxel, bool skirts, MeshData& out, vec3 skirtDown = vec3(0), bool sharp = false);
+void addSkirts(MeshData& out, float voxel, vec3 skirtDown);   // the skirt walls (meshSurfaceNets calls it)
+// voxel_dc.cpp: the QEF vertex of one cell. c = the 8 corner values, g = their gradients (sample units); returns the
+// vertex in [0,1]^3 cell space (falls back to the mass point when the solve leaves the cell)
+vec3 qefCellVertex(const float c[8], const vec3 g[8], vec3 massPoint);
 
 // Cube meshing of the same samples: the voxel at sample (x,y,z) is a cube centred there, solid where d < 0. Faces
 // between solid and air only, with per-corner ambient occlusion (the classic block look). Cells 0..CHUNK-1.
 void meshBlocks(const VoxelSamples& s, float voxel, MeshData& out);
+
+// Terrain/grid style -> mesher (Smooth: surface nets, Blocks: cubes, Sharp: dual contouring)
+enum class MeshStyle : u8 { Smooth, Blocks, Sharp };
+void meshSamples(const VoxelSamples& s, float voxel, MeshStyle style, bool skirts, MeshData& out, vec3 skirtDown = vec3(0));
 
 // ---- edits (brushes) ------------------------------------------------------------------------------------------------
 enum class EditKind : u8 { Add, Dig, Flatten, Paint, Smooth };
@@ -96,14 +108,19 @@ struct SdfEdit {
   static SdfEdit fromJson(const json& j);
 };
 
-// ---- building grids -------------------------------------------------------------------------------------------------
-// A sparse grid of material ids (0 = empty), meshed as cubes (greedy) or smooth (surface nets over the occupancy).
-enum class GridStyle : u8 { Cubes, Smooth };
+// ---- building grids (voxel_grid.cpp) --------------------------------------------------------------------------------
+// A sparse grid of material ids (0 = empty), meshed as cubes (greedy), smooth (surface nets over the occupancy) or
+// sharp (dual contouring). Storage: 16^3 chunks; a chunk that is all one material keeps no array (solid interiors of
+// big 2.5 cm structures cost a few bytes). Edits mark 32^3 "mesh chunks" dirty (with the 2-voxel border the meshers
+// read), so a big grid re-meshes, re-culls and rebuilds physics only where it changed (voxel_runtime.cpp).
+enum class GridStyle : u8 { Cubes, Smooth, Sharp };
 class VoxelGrid {
  public:
-  static constexpr int GC = 16;   // grid chunk side (voxels)
-  float voxel = 0.25f;            // voxel size in metres (0.025 .. 1)
+  static constexpr int GC = 16;      // storage chunk side (voxels)
+  static constexpr int MC = CHUNK;   // mesh chunk side (32 voxels): the unit of re-meshing, culling and physics
+  float voxel = 0.25f;               // voxel size in metres (0.025 .. 2)
   GridStyle style = GridStyle::Cubes;
+  std::vector<u32> palette;          // optional: voxel values index these colours (RGBA8, .vox) instead of materials
 
   u8 get(ivec3 p) const;
   void set(ivec3 p, u8 m);
@@ -112,24 +129,82 @@ class VoxelGrid {
   int count() const { return count_; }
   bool dirty() const { return dirty_; }
   void clearDirty() { dirty_ = false; }
-  void markDirty() { dirty_ = true; }
-  void bounds(ivec3& mn, ivec3& mx) const;
-  void mesh(MeshData& out) const;   // whole grid in one mesh (grids are small; chunked meshing comes with big grids)
+  void markDirty() { dirty_ = true; allDirty_ = true; rev_++; }   // everything re-meshes
+  void bounds(ivec3& mn, ivec3& mx) const;        // storage-chunk aligned
+  void tightBounds(ivec3& mn, ivec3& mx) const;   // the exact voxel bounds
+  void mesh(MeshData& out) const;   // whole grid in one mesh (small grids, navigation); big grids mesh per chunk
   // Greedy box decomposition (for physics: a compound of boxes, so grids can be dynamic bodies)
   struct Box { ivec3 a, b; u8 m; };
   std::vector<Box> boxes() const;
-  // raycast in grid-local metres: hit voxel and the empty voxel before it (for placing)
-  bool raycast(vec3 origin, vec3 dir, float maxDist, ivec3& hit, ivec3& before) const;
-  json toJson() const;              // run-length encoded
+  void boxesIn(ivec3 lo, ivec3 size, std::vector<Box>& out) const;   // boxes of one region (a mesh chunk)
+  // raycast in grid-local metres: hit voxel and the empty voxel before it (for placing). Skips empty chunks.
+  bool raycast(vec3 origin, vec3 dir, float maxDist, ivec3& hit, ivec3& before, float* dist = nullptr) const;
+  json toJson() const;              // run-length encoded (old scenes); Grid saves use toBinary
   void fromJson(const json& j);
+  std::vector<u8> toBinary() const;                // compact: chunks + palette + deflate (format in voxel_grid.cpp)
+  bool fromBinary(const u8* data, size_t size);
   std::shared_ptr<std::vector<std::pair<ivec3, u8>>> journal;   // when set, set() logs each change here (network sync)
+
+  // ---- big grids ----
+  static u64 key(ivec3 c);          // chunk coordinates (21 bits each, signed) <-> a map key
+  static ivec3 unkey(u64 k);
+  void clear();
+  size_t memoryBytes() const;
+  int chunkCount() const { return (int)chunks_.size(); }
+  u64 revision() const { return rev_; }            // bumps on every change
+  // Mesh chunks (MC^3 voxels) changed since the last call. Returns true when everything must be redone (load, style).
+  bool takeDirty(std::vector<ivec3>& meshChunks);
+  std::vector<ivec3> meshChunks() const;           // every mesh chunk holding voxels, sorted
+  std::vector<ivec3> chunkCoords() const;          // every storage chunk, sorted (deterministic order)
+  const u8* chunkData(ivec3 c, u8& uniform) const; // null when uniform (all `uniform`; 0 = no chunk)
+  void extract(ivec3 origin, ivec3 size, u8* out) const;   // dense copy, x fastest
+  void compact();                                  // all-one-material chunks drop their arrays
+  // voxels cleared since the last call (destruction seeds), when trackRemovals is on
+  bool trackRemovals = false;
+  std::vector<ivec3> takeRemoved() { return std::move(removed_); }
+  bool removedOverflow() const { return removedOverflow_; }
  private:
-  struct Chunk { u8 v[GC * GC * GC] = {}; int n = 0; };
-  std::unordered_map<u64, std::unique_ptr<Chunk>> chunks_;
+  struct Chunk {
+    std::unique_ptr<u8[]> v;   // GC^3, or null when every voxel is `uni`
+    u8 uni = 0;
+    int n = 0;                 // solid voxels
+  };
+  std::unordered_map<u64, Chunk> chunks_;
   int count_ = 0;
-  bool dirty_ = true;
-  static u64 key(ivec3 c);
+  bool dirty_ = true, allDirty_ = true, removedOverflow_ = false;
+  u64 rev_ = 1, lastDirtyKey_ = ~0ull;
+  std::unordered_set<u64> dirtyMesh_;
+  std::vector<ivec3> removed_;
+  void markMeshDirty(ivec3 p);                 // one voxel changed
+  void markMeshDirtyBox(ivec3 lo, ivec3 hi);   // a box of voxels changed (inclusive)
+  friend class VoxelAccess;
 };
+// Fast sequential voxel reads (caches the last chunk). Not thread-safe across grids being edited.
+class VoxelAccess {
+ public:
+  explicit VoxelAccess(const VoxelGrid& g) : g_(g) {}
+  u8 get(ivec3 p) {
+    u64 k = VoxelGrid::key(p >> 4);
+    if (k != key_) {
+      key_ = k;
+      auto it = g_.chunks_.find(k);
+      ch_ = it == g_.chunks_.end() ? nullptr : &it->second;
+    }
+    if (!ch_) return 0;
+    if (!ch_->v) return ch_->uni;
+    ivec3 l = p & 15;
+    return ch_->v[(l.z * 16 + l.y) * 16 + l.x];
+  }
+ private:
+  const VoxelGrid& g_;
+  u64 key_ = ~0ull;
+  const VoxelGrid::Chunk* ch_ = nullptr;
+};
+// solid cells of a dense block (x fastest) -> merged boxes (in voxel units, + offset)
+void voxelGreedyBoxes(const u8* d, ivec3 size, ivec3 offset, std::vector<VoxelGrid::Box>& out);
+// Greedy cube mesh of one mesh chunk from a dense padded block (VoxelSamples layout: (MC+4)^3 materials, 2 voxels of
+// border), positions offset by `origin` metres. Faces toward the border voxels are culled like interior faces.
+void meshGridCubes(const u8* block, float voxel, vec3 origin, MeshData& out);
 
 // smooth-min helpers used by brushes and generators
 inline float smin(float a, float b, float k) {

@@ -399,6 +399,7 @@ static void drawCasters(Renderer::Impl& I, FrameCtx& f, RenderStats& st, const m
     glDrawElements(GL_TRIANGLES, g.solid, GL_UNSIGNED_INT, nullptr);
     st.shadowDraws++;
   }
+  voxelDrawGridShadows(I, f, st, VP, keep);   // building grids (voxel_render.cpp)
   Shader& P = I.pbrShadow;
   glUseProgram(P.prog);
   P.set("uViewProj", VP);

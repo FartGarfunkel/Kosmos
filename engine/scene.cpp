@@ -167,69 +167,7 @@ void Terrain::load(Scene&, const json& j) {
   if (j.contains("edits")) rt->editsFromJson(j["edits"]);
 }
 
-void Grid::onEdited(Scene&, const Field&) {
-  grid.voxel = std::clamp(voxelSize, 0.025f, 2.0f);
-  grid.style = (GridStyle)style;
-  grid.markDirty();
-  if (body != NO_BODY && physics().ready()) {
-    physics().remove(body);
-    body = NO_BODY;
-  }
-  if (mesh) {
-    renderer().destroyMesh(mesh);
-    mesh = 0;
-  }
-}
-void Grid::update(Scene& s, double) {
-  grid.voxel = std::clamp(voxelSize, 0.025f, 2.0f);
-  grid.style = (GridStyle)style;
-  bool rebuild = grid.dirty() || !mesh;
-  if (rebuild && grid.count() > 0) {
-    MeshData md;
-    grid.mesh(md);
-    if (mesh) renderer().destroyMesh(mesh);
-    mesh = renderer().createMesh(md);
-    grid.clearDirty();
-    if (body != NO_BODY) {   // the shape changed
-      physics().remove(body);
-      body = NO_BODY;
-    }
-  } else if (rebuild && mesh) {
-    renderer().destroyMesh(mesh);
-    mesh = 0;
-    grid.clearDirty();
-  }
-  // physics in play mode, inside the active frame
-  if (s.playing && physics().ready() && body == NO_BODY && physicsMode != GridPhysics::None && grid.count() > 0 && entity &&
-      s.bodyOf(entity->id) == s.activeFrame) {
-    BodyDesc d;
-    if (physicsMode == GridPhysics::Dynamic) {
-      d.shape = makeGridShape(grid, &com);
-      d.motion = Motion::Dynamic;
-    } else {
-      MeshData md;
-      grid.mesh(md);
-      d.shape = makeMeshShape(md);
-      d.motion = Motion::Static;
-    }
-    d.pos = entity->pos;
-    d.rot = entity->rot;
-    d.user = entity->id;
-    if (d.shape) body = physics().add(d);
-  }
-}
-void Grid::onRemove(Scene&) {
-  if (mesh) renderer().destroyMesh(mesh);
-  if (body != NO_BODY && physics().ready()) physics().remove(body);
-  mesh = 0;
-  body = NO_BODY;
-}
-void Grid::save(json& j) const { j["voxels"] = grid.toJson(); }
-void Grid::load(Scene&, const json& j) {
-  if (j.contains("voxels")) grid.fromJson(j["voxels"]);
-  voxelSize = grid.voxel;
-  style = (int)grid.style;
-}
+// Grid: voxel_runtime.cpp
 
 void RigidBody::onRemove(Scene&) {
   if (body != NO_BODY && physics().ready()) physics().remove(body);
@@ -262,7 +200,7 @@ void registerBuiltinComponents() {
     ComponentType t{"Terrain", "Space", "Smooth voxel planet surface (edits are saved).", {}, [] { return std::make_unique<Terrain>(); }};
     t.fields = {
         enumField(KFIELD(Terrain, p.shape, FieldType::Enum), {"Sphere (planet)", "Plane (endless flat world)"}),
-        enumField(KFIELD(Terrain, p.style, FieldType::Enum), {"Smooth", "Blocks"}),
+        enumField(KFIELD(Terrain, p.style, FieldType::Enum), {"Smooth", "Blocks", "Sharp"}),
         KFIELD(Terrain, p.seed, FieldType::U64),
         KFIELD(Terrain, p.radius, FieldType::Double, 100, 50000, "metres (on a plane: the size of continents)"),
         KFIELD(Terrain, p.voxel, FieldType::Float, 0.1f, 2.0f, "finest voxel size (m)"),
@@ -304,10 +242,20 @@ void registerBuiltinComponents() {
     registerComponentType(t);
   }
   {
-    ComponentType t{"Grid", "Building", "Voxel building grid (2.5 cm .. 2 m voxels, cubes or smooth).", {}, [] { return std::make_unique<Grid>(); }};
+    ComponentType t{"Grid", "Building", "Voxel building grid (2.5 cm .. 2 m voxels; cubes, smooth or sharp; destructible).", {}, [] { return std::make_unique<Grid>(); }};
     t.fields = {KFIELD(Grid, voxelSize, FieldType::Float, 0.025f, 2.0f, "metres"),
-                enumField(KFIELD(Grid, style, FieldType::Enum), {"Cubes", "Smooth"}),
-                enumField(KFIELD(Grid, physicsMode, FieldType::Enum), {"None", "Static", "Dynamic"})};
+                enumField(KFIELD(Grid, style, FieldType::Enum), {"Cubes", "Smooth", "Sharp"}),
+                enumField(KFIELD(Grid, physicsMode, FieldType::Enum), {"None", "Static", "Dynamic"}),
+                enumField(KFIELD(Grid, renderMode, FieldType::Enum), {"Auto", "Mesh", "RayMarch"}),
+                KFIELD(Grid, castShadows, FieldType::Bool),
+                KFIELD(Grid, density, FieldType::Float, 10, 20000, "kg/m3 (dynamic)"),
+                inGroup(KFIELD(Grid, destructible, FieldType::Bool, 0, 0, "pieces cut off from the anchor fall"), "Destruction"),
+                inGroup(enumField(KFIELD(Grid, anchor, FieldType::Enum), {"None", "Base", "Terrain"}), "Destruction"),
+                inGroup(KFIELD(Grid, anchorLayers, FieldType::Int, 1, 64, "Base: bottom layers that hold it up"), "Destruction"),
+                inGroup(KFIELD(Grid, maxPieces, FieldType::Int, 1, 256, "falling pieces per split"), "Destruction"),
+                inGroup(KFIELD(Grid, debrisVoxels, FieldType::Int, 0, 100000, "smaller pieces are short-lived debris"), "Destruction"),
+                inGroup(KFIELD(Grid, debrisLifetime, FieldType::Float, 0.5f, 60, "seconds"), "Destruction"),
+                inGroup(KFIELD(Grid, lifetime, FieldType::Float, 0, 600, "> 0: removed after this long in play"), "Destruction")};
     registerComponentType(t);
   }
   {
@@ -494,6 +442,7 @@ void Scene::buildFrame(FrameScene& fs) const {
   fs.planets.clear();
   fs.stars.clear();
   fs.meshes.clear();
+  fs.grids.clear();
   fs.time = time;
   for (auto& [id, e] : ents_) {
     if (!e->enabled) continue;
@@ -540,14 +489,6 @@ void Scene::buildFrame(FrameScene& fs) const {
         pd.mie = a->mie;
       }
       fs.planets.push_back(pd);
-    }
-    if (Grid* g = e->get<Grid>(); g && g->mesh) {
-      MeshDraw md;
-      md.mesh = g->mesh;
-      md.pos = xf.pos;
-      md.rot = xf.rot;
-      md.entity = id;
-      fs.meshes.push_back(md);
     }
     if (RigidBody* rb = e->get<RigidBody>(); rb && !(rb->isSensor && playing)) {
       MeshDraw md;
