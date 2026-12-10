@@ -432,7 +432,7 @@ void importInit() {
                                   "its size; no factor: what it is now",
                   [](auto& a) {
     if (a.size() < 2) return json{{"error", "import.scale <model> [factor|auto]"}};
-    std::string abs = a[1][0] == '/' ? a[1] : fileExists(paths::projectFile(a[1])) ? paths::projectFile(a[1]) : paths::root() + "/" + a[1];
+    std::string abs = isAbsPath(a[1]) ? a[1] :   /* (platform) */ fileExists(paths::projectFile(a[1])) ? paths::projectFile(a[1]) : paths::root() + "/" + a[1];
     if (!fileExists(abs)) return json{{"error", "no file " + a[1]}};
     std::error_code ec;
     if (a.size() > 2 && a[2] == "auto") fs::remove(importFileOf(abs), ec);

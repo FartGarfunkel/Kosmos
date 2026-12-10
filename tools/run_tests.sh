@@ -48,7 +48,11 @@ start() {   # the sandbox project in the editor, headless
   sleep 3
   timeout 400 $K wait-ready 360 > /dev/null 2>&1
 }
-stop() { $K quit > /dev/null 2>&1; sleep 3; }
+stop() {
+  $K quit > /dev/null 2>&1; sleep 3
+  # (Wine: the test prefix's wineserver goes too; tools/wine.sh's default prefix, never ~/.wine)
+  if [ "$WINE" = 1 ]; then WINEPREFIX="${WINEPREFIX:-$HOME/.cache/kosmos-wine}" wineserver -k 2> /dev/null; sleep 1; fi
+}
 
 if ! start; then
   bad "start" "the engine did not answer on port $PORT (log: $OUT/userdir/engine.log)"

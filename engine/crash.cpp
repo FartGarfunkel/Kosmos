@@ -250,6 +250,7 @@ const char* excName(DWORD c) {
     case EXCEPTION_PRIV_INSTRUCTION: return "privileged instruction";
     case EXCEPTION_ARRAY_BOUNDS_EXCEEDED: return "array bounds exceeded";
     case 0xE06D7363: return "unhandled Microsoft C++ exception";
+    case 0x20474343: return "uncaught C++ exception (no catch on this thread)";   // GCC's SEH code ("GCC ")
   }
   return "fatal exception";
 }

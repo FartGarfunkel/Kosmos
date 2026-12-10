@@ -10,8 +10,8 @@
   profile.name = Traveller of the Coast
   Right -> ui/settings.rml#lang_en | capturing True
   language: en
-  Escape (back to pause) -> ui/pause.rml#resume | capturing True
-  Escape (resume) -> ui/pause.rml#resume | capturing False
+  Escape (back to pause) -> ui/pause.rml#settings | capturing True
+  Escape (resume) -> ui/pause.rml#settings | capturing False
 4 inventory (I), arrows
   I -> ui/inventory.rml#slot0 | capturing True
   Right Right Down -> ui/inventory.rml#slot8 | capturing True

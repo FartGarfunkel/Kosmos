@@ -21,6 +21,7 @@ if(MINGW)
   # (every target, Jolt included) GCC cannot align the Win64 stack to 32 bytes for AVX values (GCC bug 54412): aligned
   # vector moves of a DVec3 on the stack crashed (#GP). The assembler makes them unaligned moves (same speed today).
   add_compile_options(-Wa,-muse-unaligned-vector-move)
+  add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wa,-mbig-obj>)   # (COFF's 32k-section limit: Luau.Analysis, the editor)
 endif()
 add_subdirectory(third_party)
 if(WIN32)
@@ -33,7 +34,6 @@ if(MINGW)
   # copied next to the program). Nothing thread_local crosses a module boundary (emulated TLS is per module then).
   add_link_options(-static-libgcc -static-libstdc++)
   add_compile_definitions(__USE_MINGW_ANSI_STDIO=1)   # printf like on Linux (%zu, %lld), not msvcrt's
-  add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wa,-mbig-obj>)   # (COFF's 32k-section limit: the editor, Jolt glue)
 endif()
 
 # The vendored SDL2 quietly leaves out X11/Wayland when their headers are missing; the result can only render
@@ -91,7 +91,7 @@ endif()
 if(MINGW)
   # a DLL exports at most 65535 names: game modules see the engine, ImGui and SDL; the other libraries stay inside
   target_link_options(kosmos_engine PRIVATE -Wl,--export-all-symbols
-    "-Wl,--exclude-libs,libJolt.a:libbox2d.a:librmlui.a:libfreetype.a:libluau.a:librecastnav.a:libbehaviortree_cpp.a:libminiz.a:libminiupnpc.a:libenet.a:libkosmos_miniaudio.a"
+    "-Wl,--exclude-libs,libJolt.a:libbox2d.a:librmlui.a:libfreetype.a:libluau.a:libluau_analysis.a:librecastnav.a:libbehaviortree_cpp.a:libminiz.a:libminiupnpc.a:libenet.a:libkosmos_miniaudio.a"
     "-Wl,--exclude-libs,libgcc.a:libgcc_eh.a:libstdc++.a:libsupc++.a")   # (each module has its own C++ runtime)
 endif()
 target_link_libraries(kosmos_engine PRIVATE behaviortree_cpp)   # gameplay kits: AI brains (engine/kit_ai.cpp)
@@ -132,6 +132,12 @@ if(WIN32)
   if(KOSMOS_WINPTHREAD_DLL)
     add_custom_command(TARGET kosmos POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different ${KOSMOS_WINPTHREAD_DLL} $<TARGET_FILE_DIR:kosmos>)
   endif()
+endif()
+
+if(WIN32 AND CMAKE_HOST_WIN32)   # (native Windows builds) see cmake/move_aside.cmake
+  foreach(t kosmos_engine kosmos)
+    add_custom_command(TARGET ${t} PRE_LINK COMMAND ${CMAKE_COMMAND} -DFILE=$<TARGET_FILE:${t}> -P ${CMAKE_SOURCE_DIR}/cmake/move_aside.cmake)
+  endforeach()
 endif()
 
 # install / package: the program, its libraries and the data folders next to them
