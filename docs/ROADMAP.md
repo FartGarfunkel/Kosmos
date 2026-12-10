@@ -285,8 +285,13 @@ Assignment plan (2026-12-10 night; each agent stabilises its written work first,
 - [~] Restyle tool (`import.restyle <src> --match <ref>`): the Stylized low-poly kits made to match the PSX packs (palette from the PSX textures, dithering, PS1 grain by material class, 64-128 px, nearest filtering, optional decimation); originals untouched; side-by-side previews; then run over all 17 kits once downloaded and tune by eye
 
 **L. Found with GI (2026-12-11)**
-- [ ] BUG: digging ~25 m down on a kosmos planet opened a huge natural cavern that did not mesh (no surface drawn)
-- [ ] BUG: with GI off (Low), the atmosphere's haze lights underground surfaces
-- [ ] BUG: motion blur's first dispatch costs 1-14 ms once (a hitch): warm it up
+- [x] BUG: digging ~25 m down on a kosmos planet opened a huge natural cavern that did not mesh (no surface drawn)
+- [x] BUG: with GI off (Low), the atmosphere's haze lights underground surfaces
+- [x] BUG: motion blur's first dispatch costs 1-14 ms once (a hitch): warm it up
 - [ ] GI: voxelise ray-marched voxel grids and foliage/rocks (they receive bounce light but add none); ship interiors on their own grid; an optional screen-space detail layer
 - [ ] Restyle: skinned models keep their geometry (bake output is static glTF); verify with the real packs
+
+**M. Publishing (owner, 2026-12-11): once the engine work is done, Kosmos goes on https://github.com/FartGarfunkel/Kosmos with a description and example screenshots. Ask the owner before pushing anything.**
+- [ ] Owner's choice: the engine's own licence and public/private
+- [ ] Audit every file in the repo for redistribution: sample models/textures/fonts in projects/ and data/ (licences recorded), no bought pack files, no keys/tokens/personal paths, no large stray files in history
+- [ ] README for GitHub: what Kosmos is, features, screenshots (planets from orbit, ship interior, weather, vehicle damage, GI, PS1 look, editor with the timeline/visual scripting), build instructions (Linux, Windows cross-build), licences
