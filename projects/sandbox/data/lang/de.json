@@ -54,5 +54,8 @@
     "key_d": "Öffnet etwas in der Nähe des Leuchtturms.",
     "seeds": "Samen",
     "seeds_d": "Ein Beutel gemischter Samen."
+  },
+  "set": {
+    "name": "Spielername"
   }
 }

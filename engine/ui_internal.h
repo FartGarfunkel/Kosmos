@@ -59,6 +59,7 @@ struct Doc {
   bool visible = false;
   int order = 0;
   u32 entity = 0;                       // the UIDocument that owns it (0: opened by code or a command)
+  bool want = false, compVisible = false;   // component docs: shown for this player / the component's `visible` last seen
   bool everyPlayer = false;             // opened for player -1
   bool capture = false, pause = false;  // <body capture="true" pause="true">
   std::string error;                    // load errors (RmlUi warnings while it loaded)
@@ -98,9 +99,25 @@ struct State {
   std::vector<std::array<bool, 32>> padLatch;   // pad buttons held when a menu took them (released before the game sees them)
   bool debugger = false;
   std::string previewPath;              // the editor panel's preview document
+  bool focusPanel = false;              // bring the UI panel to the front (ui.preview)
+  double cpuMs = 0, cpuAccum = 0;       // CPU time of the game UI per frame (input, layout, drawing), smoothed
+  u64 cpuFrame = 0;
   std::vector<std::pair<std::string, std::string>> pending;   // deferred actions (reload, language) for the next frame
 };
 State& S();
+
+struct CpuTimer {   // adds a scope's time to the game UI's per-frame CPU cost (ui.list, the UI panel)
+  double t0 = nowSeconds();
+  ~CpuTimer() {
+    State& s = S();
+    if (s.cpuFrame != engine().frame) {
+      s.cpuMs = s.cpuMs * 0.9 + s.cpuAccum * 0.1;
+      s.cpuAccum = 0;
+      s.cpuFrame = engine().frame;
+    }
+    s.cpuAccum += (nowSeconds() - t0) * 1000.0;
+  }
+};
 
 // ui.cpp
 Surface* playerSurface(int player, bool create);
@@ -108,6 +125,7 @@ Surface* createSurface(SurfaceKind kind, const std::string& name, ivec2 size);
 void destroySurface(Surface* s);
 Doc* loadDoc(Surface* s, const std::string& path, u32 entity);
 void showDoc(Doc* d, bool show);
+void setWanted(Doc* d, bool show);      // a component's document for one player (toggles, close): per player in split-screen
 void closeDoc(Doc* d);
 Doc* topCapturing(Surface* s);          // the visible capturing document on top, if any
 bool surfaceCaptures(Surface* s);

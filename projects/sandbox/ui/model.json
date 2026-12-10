@@ -1,30 +1,127 @@
 {
-  "hud": { "health": 82, "stamina": 64, "showHint": true },
+  "profile": {
+    "name": "Traveller"
+  },
+  "hud": {
+    "health": 82,
+    "stamina": 64,
+    "showHint": true
+  },
   "inventory": {
     "selected": 0,
     "items": [
-      { "name": "item.lantern", "desc": "item.lantern_d", "count": 1, "color": "#f2b33d", "rarity": "rare" },
-      { "name": "item.rope", "desc": "item.rope_d", "count": 2, "color": "#b08a5a", "rarity": "common" },
-      { "name": "item.ore", "desc": "item.ore_d", "count": 37, "color": "#c8703f", "rarity": "common" },
-      { "name": "item.compass", "desc": "item.compass_d", "count": 1, "color": "#9fb6c8", "rarity": "rare" },
-      { "name": "item.crystal", "desc": "item.crystal_d", "count": 5, "color": "#7f6bff", "rarity": "epic" },
-      { "name": "item.map", "desc": "item.map_d", "count": 1, "color": "#e7dcb8", "rarity": "common" },
-      { "name": "item.key", "desc": "item.key_d", "count": 1, "color": "#d9a441", "rarity": "legendary" },
-      { "name": "item.seeds", "desc": "item.seeds_d", "count": 12, "color": "#5fae5a", "rarity": "common" },
-      { "name": "", "desc": "", "count": 0, "color": "transparent", "rarity": "empty" },
-      { "name": "", "desc": "", "count": 0, "color": "transparent", "rarity": "empty" },
-      { "name": "", "desc": "", "count": 0, "color": "transparent", "rarity": "empty" },
-      { "name": "", "desc": "", "count": 0, "color": "transparent", "rarity": "empty" }
+      {
+        "name": "item.lantern",
+        "desc": "item.lantern_d",
+        "count": 1,
+        "color": "#f2b33d",
+        "rarity": "rare"
+      },
+      {
+        "name": "item.rope",
+        "desc": "item.rope_d",
+        "count": 2,
+        "color": "#b08a5a",
+        "rarity": "common"
+      },
+      {
+        "name": "item.ore",
+        "desc": "item.ore_d",
+        "count": 37,
+        "color": "#c8703f",
+        "rarity": "common"
+      },
+      {
+        "name": "item.compass",
+        "desc": "item.compass_d",
+        "count": 1,
+        "color": "#9fb6c8",
+        "rarity": "rare"
+      },
+      {
+        "name": "item.crystal",
+        "desc": "item.crystal_d",
+        "count": 5,
+        "color": "#7f6bff",
+        "rarity": "epic"
+      },
+      {
+        "name": "item.map",
+        "desc": "item.map_d",
+        "count": 1,
+        "color": "#e7dcb8",
+        "rarity": "common"
+      },
+      {
+        "name": "item.key",
+        "desc": "item.key_d",
+        "count": 1,
+        "color": "#d9a441",
+        "rarity": "legendary"
+      },
+      {
+        "name": "item.seeds",
+        "desc": "item.seeds_d",
+        "count": 12,
+        "color": "#5fae5a",
+        "rarity": "common"
+      },
+      {
+        "name": "",
+        "desc": "",
+        "count": 0,
+        "color": "transparent",
+        "rarity": "empty"
+      },
+      {
+        "name": "",
+        "desc": "",
+        "count": 0,
+        "color": "transparent",
+        "rarity": "empty"
+      },
+      {
+        "name": "",
+        "desc": "",
+        "count": 0,
+        "color": "transparent",
+        "rarity": "empty"
+      },
+      {
+        "name": "",
+        "desc": "",
+        "count": 0,
+        "color": "transparent",
+        "rarity": "empty"
+      }
     ]
   },
   "dialogue": {
     "speaker": "dlg.keeper",
     "text": "dlg.hello",
     "choices": [
-      { "text": "dlg.ask_way", "action": "set", "a1": "dialogue.text", "a2": "dlg.way" },
-      { "text": "dlg.ask_light", "action": "set", "a1": "dialogue.text", "a2": "dlg.light" },
-      { "text": "dlg.bye", "action": "close", "a1": "", "a2": "" }
+      {
+        "text": "dlg.ask_way",
+        "action": "set",
+        "a1": "dialogue.text",
+        "a2": "dlg.way"
+      },
+      {
+        "text": "dlg.ask_light",
+        "action": "set",
+        "a1": "dialogue.text",
+        "a2": "dlg.light"
+      },
+      {
+        "text": "dlg.bye",
+        "action": "close",
+        "a1": "",
+        "a2": ""
+      }
     ]
   },
-  "terminal": { "clicks": 0, "beacon": false }
+  "terminal": {
+    "clicks": 0,
+    "beacon": false
+  }
 }

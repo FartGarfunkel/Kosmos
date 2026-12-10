@@ -54,5 +54,8 @@
     "key_d": "Abre algo cerca del faro.",
     "seeds": "Semillas",
     "seeds_d": "Una bolsa de semillas variadas."
+  },
+  "set": {
+    "name": "Nombre del jugador"
   }
 }

@@ -182,6 +182,9 @@ static void drawWorld(ViewTarget& vt, const Camera& cam) {
       if (glm::dot(cam.pos - s->pos, n) > 0) panels.push_back(s.get());   // only the front face
     }
   if (panels.empty() || !vt.outTex || !vt.depth || !worldProgram()) return;
+  std::sort(panels.begin(), panels.end(), [&](Surface* a, Surface* b) {   // see-through panels: back to front
+    return glm::distance2(a->pos, cam.pos) > glm::distance2(b->pos, cam.pos);
+  });
   u32& fbo = g_w.viewFbo[&vt];
   if (!fbo) glCreateFramebuffers(1, &fbo);
   glNamedFramebufferTexture(fbo, GL_COLOR_ATTACHMENT0, vt.outTex, 0);   // re-attached each time (views get resized)
@@ -268,6 +271,7 @@ Surface* pickWorld(dvec3 o, dvec3 d, double maxDist, vec2& px, double& dist) {
 // ---- the view hook --------------------------------------------------------------------------------------------------
 void viewHook(ViewTarget& vt, const Camera& cam, LocalPlayer* p) {
   if (!S().ready) return;
+  CpuTimer timer;
   Engine& en = engine();
   for (auto& s : S().surfaces)   // world panels: documents into their textures, once a frame
     if (s->alive && s->kind == SurfaceKind::World && s->drawnFrame != en.frame && hasVisibleDoc(s.get())) {

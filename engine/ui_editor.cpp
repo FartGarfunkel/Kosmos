@@ -2,6 +2,7 @@
 // the "UI" panel (open documents per player and world panel with their errors, a live preview you can click,
 // language, scale, the RmlUi visual debugger, the data model).
 #include <RmlUi/Debugger.h>
+#include <SDL.h>
 #include <imgui.h>
 #include <imgui_stdlib.h>
 
@@ -42,7 +43,8 @@ static json listJson() {
     surfaces.push_back({{"name", s->name}, {"kind", s->kind == SurfaceKind::Player ? "player" : s->kind == SurfaceKind::World ? "world" : "preview"},
                         {"size", {s->size.x, s->size.y}}, {"dp", s->dp}, {"capturing", surfaceCaptures(s.get())}, {"focus", focusInfo(s.get())}, {"docs", docs}});
   }
-  return json{{"surfaces", surfaces}, {"language", S().lang}, {"languages", ui::languages()}, {"available", listDocuments()}, {"ready", S().ready}};
+  return json{{"surfaces", surfaces}, {"language", S().lang}, {"languages", ui::languages()}, {"available", listDocuments()}, {"ready", S().ready},
+              {"cpuMs", S().cpuMs}};
 }
 
 static void registerCommands() {
@@ -86,6 +88,19 @@ static void registerCommands() {
     navAction(p, a[1]);
     return json{{"focus", focusInfo(playerSurface(p, false))}, {"capturing", ui::capturing(p)}, {"_deferFrames", 1}};
   });
+  registerCommand("ui.type", "ui.type <text> [player]: type text into the focused field of a player's UI (tests)", [](auto& a) {
+    if (a.size() < 2) return fail("ui.type <text> [player]");
+    Surface* s = playerSurface(a.size() > 2 ? std::stoi(a[2]) : 0, false);
+    if (!s || !s->ctx) return fail("no UI for that player");
+    s->ctx->ProcessTextInput(a[1]);
+    return json{{"typed", a[1]}, {"focus", focusInfo(s)}, {"_deferFrames", 2}};
+  });
+  registerCommand("ui.preview", "ui.preview <doc>: show a document in the editor's UI panel (live, clickable)", [](auto& a) {
+    if (a.size() < 2) return fail("ui.preview <doc>");
+    S().previewPath = a[1];
+    S().focusPanel = true;
+    return json{{"preview", a[1]}, {"_deferFrames", 3}};
+  });
   registerCommand("ui.focus", "ui.focus [player]: the focused element of a player's UI", [](auto& a) {
     int p = a.size() > 1 ? std::stoi(a[1]) : 0;
     return json{{"focus", focusInfo(playerSurface(p, false))}, {"capturing", ui::capturing(p)}};
@@ -127,6 +142,79 @@ static void registerCommands() {
     S().debugger = !S().debugger;
     showDebugger(s->ctx, S().debugger);
     return json{{"debugger", S().debugger}};
+  });
+}
+
+// ---- virtual gamepads for tests and agents (SDL virtual joysticks): menus, pad navigation, split-screen joins --------
+struct VPad {
+  SDL_Joystick* js = nullptr;
+  struct Hold { bool axis; int idx; int frames; };
+  std::vector<Hold> holds;
+};
+static std::vector<VPad> g_vpads;
+
+static void registerVirtualPads() {
+  registerCommand("input.vpad", "input.vpad add | <n> <A|B|X|Y|Back|Start|LS|RS|LB|RB|Up|Down|Left|Right> [frames] | <n> axis <LX|LY|RX|RY|LT|RT> <-1..1> [frames] | "
+                                "remove <n>: a virtual gamepad for tests (Start on it joins a split-screen player)", [](auto& a) {
+    if (a.size() < 2) return json{{"pads", (int)g_vpads.size()}};
+    if (a[1] == "add") {
+      SDL_VirtualJoystickDesc d;
+      SDL_zero(d);
+      d.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
+      d.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER;
+      d.naxes = SDL_CONTROLLER_AXIS_MAX;
+      d.nbuttons = SDL_CONTROLLER_BUTTON_MAX;
+      d.name = "Kosmos virtual pad";
+      int dev = SDL_JoystickAttachVirtualEx(&d);
+      SDL_Joystick* js = dev >= 0 ? SDL_JoystickOpen(dev) : nullptr;
+      if (!js) return fail(std::string("virtual pad: ") + SDL_GetError());
+      g_vpads.push_back({js, {}});
+      return json{{"added", (int)g_vpads.size() - 1}, {"_deferFrames", 3}};
+    }
+    if (a[1] == "remove" && a.size() > 2) {
+      int n = std::stoi(a[2]);
+      if (n < 0 || n >= (int)g_vpads.size() || !g_vpads[n].js) return fail("no such virtual pad");
+      SDL_JoystickID id = SDL_JoystickInstanceID(g_vpads[n].js);
+      SDL_JoystickClose(g_vpads[n].js);
+      g_vpads[n].js = nullptr;
+      for (int i = 0; i < SDL_NumJoysticks(); i++)
+        if (SDL_JoystickGetDeviceInstanceID(i) == id) SDL_JoystickDetachVirtual(i);
+      return json{{"removed", n}, {"_deferFrames", 2}};
+    }
+    int n = std::stoi(a[1]);
+    if (n < 0 || n >= (int)g_vpads.size() || !g_vpads[n].js || a.size() < 3) return fail("input.vpad <n> <button> [frames] (input.vpad add first)");
+    VPad& p = g_vpads[n];
+    if (a[2] == "axis") {
+      static const char* axes[] = {"LX", "LY", "RX", "RY", "LT", "RT"};
+      int ax = -1;
+      for (int i = 0; i < 6; i++)
+        if (a.size() > 3 && a[3] == axes[i]) ax = i;
+      if (ax < 0 || a.size() < 5) return fail("input.vpad <n> axis LX|LY|RX|RY|LT|RT <-1..1> [frames]");
+      int frames = a.size() > 5 ? std::stoi(a[5]) : 3;
+      SDL_JoystickSetVirtualAxis(p.js, ax, (Sint16)std::clamp(std::stof(a[4]) * 32767.0f, -32768.0f, 32767.0f));
+      p.holds.push_back({true, ax, frames});
+      return json{{"axis", a[3]}, {"frames", frames}, {"_deferFrames", frames + 2}};
+    }
+    static const char* names[] = {"A", "B", "X", "Y", "Back", "Guide", "Start", "LS", "RS", "LB", "RB", "Up", "Down", "Left", "Right"};
+    int b = -1;
+    for (int i = 0; i < 15; i++)
+      if (a[2] == names[i]) b = i;
+    if (b < 0) return fail("unknown button " + a[2]);
+    int frames = a.size() > 3 ? std::stoi(a[3]) : 3;
+    SDL_JoystickSetVirtualButton(p.js, b, 1);
+    p.holds.push_back({false, b, frames});
+    return json{{"button", a[2]}, {"frames", frames}, {"_deferFrames", frames + 2}};
+  });
+  engine().addUpdateHook([](double) {   // let go of held buttons and sticks when their frames are up
+    for (auto& p : g_vpads) {
+      if (!p.js) continue;
+      for (auto& h : p.holds)
+        if (--h.frames <= 0) {
+          if (h.axis) SDL_JoystickSetVirtualAxis(p.js, h.idx, 0);
+          else SDL_JoystickSetVirtualButton(p.js, h.idx, 0);
+        }
+      std::erase_if(p.holds, [](auto& h) { return h.frames <= 0; });
+    }
   });
 }
 
@@ -173,6 +261,10 @@ static void panelUi() {
     return;
   }
   Engine& en = engine();
+  if (S().focusPanel) {
+    ImGui::SetWindowFocus();
+    S().focusPanel = false;
+  }
   // language, scale, tools
   auto langs = ui::languages();
   ImGui::SetNextItemWidth(110);
@@ -191,6 +283,9 @@ static void panelUi() {
   if (ImGui::Checkbox("Debugger", &S().debugger))
     if (Surface* s = playerSurface(0, en.playing())) showDebugger(s->ctx, S().debugger);
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("RmlUi's visual debugger on player 1's UI while playing: element tree, styles, events");
+  ImGui::SameLine();
+  ImGui::TextDisabled("%.2f ms", S().cpuMs);
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("CPU time of the game UI per frame (input, data model, layout, drawing)");
 
   // what is open
   ImGui::SeparatorText("Open");
@@ -210,8 +305,8 @@ static void panelUi() {
         ImGui::PushID(d->id);
         bool vis = d->visible;
         if (ImGui::Checkbox("##vis", &vis) && d->el) {
-          if (Entity* e = en.scene.get(d->entity); e && e->get<UIDocument>()) e->get<UIDocument>()->visible = vis;
-          showDoc(d.get(), vis);
+          if (d->entity) setWanted(d.get(), vis);
+          else showDoc(d.get(), vis);
         }
         ImGui::SameLine();
         ImGui::TextUnformatted(d->path.c_str());
@@ -298,6 +393,7 @@ void uii::registerUiEditor() {
               inGroup(KFIELD(UIDocument, toggleAction, FieldType::String, 0, 0, "screen: input action that shows/hides it, e.g. menu, inventory"), "Screen")};
   registerComponentType(t);
   registerCommands();
+  if (!engine().server) registerVirtualPads();
   editorAddPanel("UI", panelUi);
 }
 

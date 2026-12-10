@@ -54,5 +54,8 @@
     "key_d": "Ouvre quelque chose près du phare.",
     "seeds": "Graines",
     "seeds_d": "Une bourse de graines variées."
+  },
+  "set": {
+    "name": "Nom du joueur"
   }
 }

@@ -53,5 +53,8 @@
     "key_d": "Opens something near the lighthouse.",
     "seeds": "Seeds",
     "seeds_d": "A pouch of mixed seeds."
+  },
+  "set": {
+    "name": "Player name"
   }
 }

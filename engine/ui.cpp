@@ -53,7 +53,9 @@ static void loadLangInto(const std::string& code, std::unordered_map<std::string
     if (fileExists(f) && loadJson(f, j)) flatten(j, "", out);
   }
 }
+static json& languageList();
 static void loadLanguage() {
+  languageList() = nullptr;   // names may have changed
   S().strings.clear();
   S().fallback.clear();
   loadLangInto("en", S().fallback);
@@ -317,12 +319,18 @@ static UIDocument* componentOf(const Doc* d) {
   return e ? e->get<UIDocument>() : nullptr;
 }
 
+void setWanted(Doc* d, bool show) {
+  d->want = show;
+  showDoc(d, show);
+  int copies = 0;   // one copy (one player): the component's own `visible` follows, so the inspector shows it
+  for (auto& x : S().docs) copies += x->entity == d->entity;
+  if (UIDocument* c = componentOf(d); c && copies <= 1) c->visible = d->compVisible = show;
+}
+
 static void dismiss(Doc* d) {   // close a document: components hide theirs, code-opened ones unload
   if (!d) return;
-  if (UIDocument* c = componentOf(d)) {
-    c->visible = false;
-    showDoc(d, false);
-  } else if (d->surf && d->surf->kind == SurfaceKind::Player) closeDoc(d);
+  if (componentOf(d)) setWanted(d, false);
+  else if (d->surf && d->surf->kind == SurfaceKind::Player) closeDoc(d);
   else showDoc(d, false);
 }
 
@@ -415,16 +423,25 @@ float dpRatio(ivec2 view) {
   return std::max(0.25f, scale * view.y / 1080.0f);   // "screen": laid out for 1080 lines, scaled with the view
 }
 
-void updateBuiltinVars(Surface* s) {
-  json langs = json::array();
-  for (auto& c : ui::languages()) {
-    json j;
-    std::string name = c;
-    if (loadJson(paths::data("lang/" + c + ".json"), j) || loadJson(paths::projectFile("data/lang/" + c + ".json"), j)) name = j.value("_name", c);
-    langs.push_back({{"code", c}, {"name", name}, {"current", c == S().lang}});
+static json& languageList() {   // [{code, name, current}] for language pickers; rebuilt when languages load
+  static json list;
+  static std::string forLang = "-";
+  if (forLang != S().lang || list.is_null()) {
+    forLang = S().lang;
+    list = json::array();
+    for (auto& c : ui::languages()) {
+      json j;
+      std::string name = c;
+      if (loadJson(paths::data("lang/" + c + ".json"), j) || loadJson(paths::projectFile("data/lang/" + c + ".json"), j)) name = j.value("_name", c);
+      list.push_back({{"code", c}, {"name", name}, {"current", c == S().lang}});
+    }
   }
+  return list;
+}
+
+void updateBuiltinVars(Surface* s) {
   json u = {{"player", s->kind == SurfaceKind::Player ? s->player : -1}, {"gamepad", S().lastInputPad}, {"lang", S().lang},
-            {"languages", langs}, {"scale", settings().value("gameUiScale", 1.0f)}, {"playing", engine().playing()}};
+            {"languages", languageList()}, {"scale", settings().value("gameUiScale", 1.0f)}, {"playing", engine().playing()}};
   bindVar(s, "ui");
   if (s->vars["ui"] != u) {
     s->vars["ui"] = u;
@@ -655,10 +672,12 @@ void syncComponents() {
       if (!d) {
         if (!playing) continue;
         d = loadDoc(s, c->path, id);
+        if (!d) continue;
+        d->want = d->compVisible = c->visible;
       }
-      if (!d) continue;
+      if (c->visible != d->compVisible) d->compVisible = d->want = c->visible;   // edited (inspector, API, code)
       d->order = c->order;
-      bool want = playing && c->visible && e->enabled;
+      bool want = playing && d->want && e->enabled;
       if (want != d->visible) showDoc(d, want);
       keep.insert(d);
     }
@@ -848,8 +867,8 @@ int open(const std::string& doc, int player) {
   if (!s) return 0;
   for (auto& d : S().docs)   // already loaded (by code, or a UIDocument's): show it on top
     if (d->surf == s && d->path == doc && d->el) {
-      if (UIDocument* c = componentOf(d.get())) c->visible = true;
-      showDoc(d.get(), true);
+      if (componentOf(d.get())) setWanted(d.get(), true);
+      else showDoc(d.get(), true);
       return d->id;
     }
   std::erase_if(S().docs, [&](auto& d) { return d->surf == s && d->path == doc && !d->entity && !d->el; });   // an old failed load

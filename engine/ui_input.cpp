@@ -198,10 +198,19 @@ static void pointWorld(int player, const Camera& cam, ivec2 viewSize, vec2 pixel
 }
 
 // ---- toggles (UIDocument.toggleAction) and Back ------------------------------------------------------------------------
+static bool typing(Surface* s) {   // a text field has the keyboard: letters are text, not toggle keys
+  Rml::Element* f = s && s->ctx ? s->ctx->GetFocusElement() : nullptr;
+  if (!f) return false;
+  if (f->GetTagName() == "textarea") return true;
+  if (f->GetTagName() != "input") return false;
+  std::string t = f->GetAttribute<Rml::String>("type", "text");
+  return t == "text" || t == "password";
+}
+
 static bool handleToggles(int player, int pad, bool& backHandled) {
   Engine& en = engine();
   Surface* s = playerSurface(player, false);
-  if (!s) return false;
+  if (!s || (pad < 0 && ui::capturing(player) && typing(s))) return false;
   bool any = false;
   for (auto& [id, e] : en.scene.entities()) {
     UIDocument* c = e->get<UIDocument>();
@@ -211,15 +220,14 @@ static bool handleToggles(int player, int pad, bool& backHandled) {
     Doc* d = nullptr;
     for (auto& x : S().docs)
       if (x->entity == id && x->surf == s) d = x.get();
+    if (!d || !d->el) continue;
     Doc* top = topCapturing(s);
-    if (c->visible) {
-      if (top && d && top != d) continue;   // a menu above it: Back closes that one first
-      c->visible = false;
-      if (d) showDoc(d, false);
+    if (d->want) {
+      if (top && top != d) continue;   // a menu above it: Back closes that one first
+      setWanted(d, false);
     } else {
-      if (top) continue;                     // another menu is open: don't stack this one on it
-      c->visible = true;
-      if (d) showDoc(d, true);
+      if (top) continue;               // another menu is open: don't stack this one on it
+      setWanted(d, true);
     }
     any = true;
     backHandled = true;
@@ -230,7 +238,10 @@ static bool handleToggles(int player, int pad, bool& backHandled) {
 // ---- play starts / stops ----------------------------------------------------------------------------------------------
 static void onPlayStopped() {
   Engine& en = engine();
-  ui::close("*", -1);
+  std::vector<Doc*> docs;   // every screen document goes (the next play starts from the scene's components again)
+  for (auto& d : S().docs)
+    if (d->surf && d->surf->kind == SurfaceKind::Player) docs.push_back(d.get());
+  for (Doc* d : docs) closeDoc(d);
   S().everyPlayerDocs.clear();
   if (S().pausedByUi) en.paused = false;
   S().pausedByUi = false;
@@ -243,6 +254,7 @@ static void onPlayStopped() {
 
 void inputHook() {
   if (!S().ready) return;
+  CpuTimer timer;
   Engine& en = engine();
   Input& in = en.input;
   runPending();

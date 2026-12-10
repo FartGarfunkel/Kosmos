@@ -9,6 +9,7 @@
     .choices { display: flex; flex-direction: row; flex-wrap: wrap; }
     .choices button { min-width: 130dp; margin: 4dp 8dp 4dp 0; }
     #back { margin-top: 24dp; }
+    input.name { width: 360dp; font-size: 20dp; }
   </style>
 </head>
 <body data-model="game" capture="true" onback="close">
@@ -21,6 +22,9 @@
         <button class="inline" data-for="l : ui.languages" data-attr-id="'lang_' + l.code" data-class-primary="l.current"
                 data-event-click="emit('lang', l.code)">{{ l.name }}</button>
       </div>
+      <h3>[[set.name]]</h3>
+      <!-- text entry, two-way bound: typing changes profile.name; code hears it as the event "var:profile" -->
+      <input type="text" id="name" class="name" maxlength="24" data-value="profile.name"/>
       <h3>[[ui.ui_scale]]</h3>
       <div class="choices">
         <button id="scale_s" class="inline" data-class-primary="ui.scale &lt; 0.95" onclick="uiscale 0.85">85%</button>
