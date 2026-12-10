@@ -134,10 +134,15 @@ if [ -s "$OUT/shaders/manifest.json" ]; then
 fi
 
 if [ "$QUICK" = 0 ] && [ "$WINE" = 0 ]; then
+  # each script starts its own engine on $PORT: wait until the one before has really gone (a quit returns at once,
+  # the engine takes ~0.3 s more to let the port go, and strict ports make a second engine exit if it is still taken)
+  port_free() { for i in $(seq 1 50); do engine_on_port || return 0; sleep 0.2; done; }
+  port_free
   tools/ui_test.sh "$OUT/ui" "$PORT" > "$OUT/ui_test.txt" 2>&1
   if diff <(grep -v -E "simTime|ui cpu|fps |joined|\.png$" "$OUT/ui_test.txt") tests/ui_test.expected > "$OUT/ui_test.diff"; then ok "ui_test.sh"
   else bad "ui_test.sh" "differs from tests/ui_test.expected ($OUT/ui_test.diff)"; fi
   grep -q "paused: simTime \([0-9.]*\) -> \1$" "$OUT/ui_test.txt" && ok "ui_test.sh pause stops time" || bad "ui_test.sh pause stops time"
+  port_free
   tools/options_test.sh "$OUT/options" "$PORT" 27471 > "$OUT/options_test.txt" 2>&1
   sleep 3; pkill -f -- "--server --project sandbox --port 27471 --no-live --userdir $OUT/options/server" 2> /dev/null   # (its server can outlive it)
   n=$(grep -o "^[0-9]* failure(s)" "$OUT/options_test.txt" | grep -o "^[0-9]*")
