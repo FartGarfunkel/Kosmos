@@ -647,6 +647,18 @@ QState stateOf(Entity& e, const NetObject& n) {
     q.id = e.id;
     return q;
   }
+  // what moves at the physics steps: its drawn pose (between the last two steps, one step behind). The step pose
+  // stands still on frames without a step, and stamped with the snapshot's time it reads as a stutter on clients
+  if (e.parent && e.parent == sc().activeFrame) {
+    Engine& en = engine();
+    if (Character* c = en.character(e.id, false); c && !c->manual && c->world() == &physics())
+      return quantize(e.id, e.parent, c->drawPosition(), e.rot);
+    if (auto* rb = e.get<RigidBody>(); rb && rb->motion == Motion::Dynamic && rb->body != NO_BODY) {
+      dvec3 p;
+      dquat r;
+      if (physics().drawTransform(rb->body, p, r)) return quantize(e.id, e.parent, p, r);
+    }
+  }
   return quantize(e.id, e.parent, e.pos, e.rot);
 }
 

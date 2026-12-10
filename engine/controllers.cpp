@@ -402,17 +402,22 @@ static bool kitWater(dvec3 p, WaterSample& o) {
 // drawn between their last two steps instead of at the raw step positions (commands arrive in bursts), and their
 // footsteps and landings sound like a local player's.
 struct RemoteFeel {
-  dvec3 prev{0}, cur{0};
-  double changed = 0;
+  dvec3 cur{0};
+  double t = -1, pushedAt = 0;   // the latest step's time on the step timeline, when it was pushed (our clock)
+  NetInterp ni;                  // drawn a little in the past between steps, the delay following how they come
   bool init = false;
   float stride = 0;
   u32 landings = 0;
   dvec3 lastDrawn{0};
+  // numbers for net.remotefeel: drawn movement per frame (smooth: max near the mean), steps sounded
+  u32 frames = 0, moving = 0, steps = 0, stills = 0, stalls = 0, stallFrames = 0, run = 0;
+  double sum = 0, mx = 0, runStart = 0, dtSum = 0;
 };
+static std::unordered_map<u32, RemoteFeel> g_remoteFeel;
 void remotePlayers(double dt) {
   Engine& en = engine();
   Scene& sc = en.scene;
-  static std::unordered_map<u32, RemoteFeel> st;
+  auto& st = g_remoteFeel;
   if (!sc.playing || net::role() == NetRole::Off) {
     st.clear();
     return;
@@ -427,11 +432,23 @@ void remotePlayers(double dt) {
     if (local) continue;
     RemoteFeel& R = st[id];
     Character* ch = en.character(id, false);
-    if (ch && ch->manual) {   // the server moves it one command at a time: draw it between the last two
+    if (ch && ch->manual) {   // the server moves it one command at a time, in bursts as they arrive
+      // each command is one tick of the sender's: its steps get times a tick apart (from now after a pause), then
+      // drawn like any remote entity. Standing still: the same place again each tick (no coasting past the stop)
       dvec3 p = ch->position();
-      if (!R.init || glm::distance(p, R.cur) > 5) R.prev = R.cur = p, R.init = true;
-      else if (p != R.cur) R.prev = R.cur, R.cur = p, R.changed = now;
-      e->pos = glm::mix(R.prev, R.cur, std::clamp((now - R.changed) / tick, 0.0, 1.0));
+      if (!R.init || glm::distance(p, R.cur) > 5) {
+        R.ni.reset();
+        R.t = -1;
+        R.init = true;
+      }
+      if (R.t < 0 || p != R.cur || now - R.pushedAt > tick * 1.5) {
+        double t = (R.t >= 0 && now - (R.t + tick) < 0.3 && R.t + tick < now + 0.1) ? R.t + tick : now;
+        R.ni.push(t, now, 0.0, p, e->rot);
+        R.t = t, R.pushedAt = now, R.cur = p;
+      }
+      dvec3 vp;
+      dquat vq;
+      if (R.ni.view(now, vp, vq)) e->pos = vp;
     }
     // footsteps from how it moves (a client sees remote players as interpolated poses: no character there)
     WorldXf fx = sc.world(e->parent);
@@ -447,6 +464,15 @@ void remotePlayers(double dt) {
     if (R.lastDrawn != dvec3(0) && dt > 0) {
       dvec3 d = w - R.lastDrawn;
       double flat = glm::length(d - up * glm::dot(d, up));
+      // a stall: frames drawn without moving between moving ones, shorter than 0.4 s (longer: it stood still)
+      if (flat < 2.0 && flat > 1e-4) {
+        if (R.run && now - R.runStart < 0.4) R.stalls++, R.stallFrames += R.run;
+        R.run = 0;
+        R.frames++, R.moving++, R.sum += flat, R.mx = std::max(R.mx, flat / dt), R.dtSum += dt;
+      } else if (flat <= 1e-4 && R.moving) {
+        if (!R.run++) R.runStart = now;
+        R.frames++, R.stills++;
+      }
       if (grounded && flat < 2.0) {
         R.stride += (float)flat;
         if (R.stride > 1.4f) {
@@ -458,6 +484,7 @@ void remotePlayers(double dt) {
           ev.speed = (float)(flat / dt);
           ev.surface = ch ? ch->groundSurface() : -1;
           feelEvent(ev);
+          R.steps++;
         }
       }
       if (ch && ch->state().landings != R.landings && ch->state().landSpeed > 2.5f) {
@@ -476,6 +503,17 @@ void remotePlayers(double dt) {
 }
 
 void registerBuiltinBehaviours() {
+  registerCommand("net.remotefeel", "net.remotefeel [reset]: other machines' players as drawn here: frames, mean/max drawn speed (m/s), frames without movement, footsteps", [](auto& a) {
+    if (a.size() > 1 && a[1] == "reset") {
+      for (auto& [id, R] : g_remoteFeel) R.frames = R.moving = R.steps = R.stills = R.stalls = R.stallFrames = R.run = 0, R.sum = R.mx = R.dtSum = 0;
+      return json("reset");
+    }
+    json r = json::object();
+    for (auto& [id, R] : g_remoteFeel)
+      r[std::to_string(id)] = {{"frames", R.frames}, {"stillFrames", R.stills}, {"meanSpeed", R.dtSum > 0 ? R.sum / R.dtSum : 0}, {"maxSpeed", R.mx}, {"steps", R.steps},
+                                    {"stalls", R.stalls}, {"stallFrames", R.stallFrames}, {"frameMs", R.moving ? R.dtSum / R.moving * 1000 : 0}};
+    return r;
+  });
   physics().waterQuery = kitWater;
   for (const char* b : {"mag_on", "damp_off"})   // the suit's switches travel in the movement commands
     if (net::buttonBit(b) < 0) net::commandButtons().push_back(b);
