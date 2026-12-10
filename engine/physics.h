@@ -168,6 +168,11 @@ class Character {   // walking capsule
   // disabled: not simulated and collides with nothing (e.g. while driving a vehicle); position still settable
   virtual void setEnabled(bool on) = 0;
   virtual bool enabled() const = 0;
+  // stepped by hand (network prediction, server-side commands): step() leaves it alone; simulate() moves it one step
+  // now with the last update() input; refresh() re-reads its ground contacts after setPosition (before a replay)
+  bool manual = false;
+  virtual void simulate(float dt) = 0;
+  virtual void refresh() = 0;
   float height = 1.8f, radius = 0.35f, jumpSpeed = 5.0f;
 };
 

@@ -7,9 +7,22 @@
 //    terrain edits (SdfEdit) and grid voxels in the server's order, and transform snapshots of moving entities at the
 //    tick rate (delta-compressed against the last snapshot the client acknowledged, only entities near its players).
 //    Clients draw remote entities a little in the past, between two snapshots (NetInterp).
-//  - Ownership: NetObject says which machine simulates an entity (runs its behaviours, sends its transform). Players
-//    are owned by their client (client-authoritative movement, the server checks the speed); everything else by the
-//    server. Behaviours of entities another machine owns do not run here (Engine::simulates).
+//  - Ownership: NetObject says which machine simulates an entity (runs its behaviours). Players are owned by their
+//    client; everything else by the server. Behaviours of entities another machine owns do not run here
+//    (Engine::simulates).
+//  - Movement (netcode v2): a player whose behaviour has a NetMover ("Character" does) moves from input commands at a
+//    fixed tick (net.set tick, 60 Hz). Its machine runs each command at once (prediction) and sends it with the few
+//    before it (unreliable, redundant); the server runs the same commands (authority) and answers with where that
+//    left the player; the client goes back there and replays the commands the server has not seen yet, easing out
+//    small differences. `net.set movement client` brings back client-authoritative movement with a speed check.
+//  - Interest management (Torque-style ghosting): each client gets only the entities near its players (or always
+//    relevant ones), spawned when they come into scope and removed when they leave it; spawns, field changes and
+//    transforms share a per-client bandwidth budget, highest priority first (near, in view, moving, important,
+//    waiting long), so thousands of entities and many clients degrade by updating far things less often.
+//  - Lag compensation: the server keeps ~1 s of where every replicated body and character was, and rewinds rays to
+//    what a client saw when it acted (net::rewindRaycast).
+//  - RPCs: named calls between machines (net::rpc), and per-entity events delivered to Behaviour::netEvent.
+//  - net.sim <lag> <jitter> <loss> simulates a bad network on this machine; the Network panel draws a net graph.
 // The wire format and the message list are at the top of net.cpp.
 #pragma once
 #include "scene.h"
@@ -29,7 +42,60 @@ struct NetObject : Component {
   bool transform = true;      // stream its transform in snapshots when it moves
   bool fields = true;         // send its components' field changes
   float radius = 0;           // interest radius (m): 0 = the session's default, < 0 = every client, always
+  float priority = 0;         // how much clients care (0..1; 0 = automatic: players and vehicles 0.75, others 0)
+  bool ownerOnly = false;     // only its owner gets it (and the server): inventories, private state
   void update(Scene&, double dt) override;   // a remote entity follows the network (interpolated, physics proxies)
+};
+
+// ---- commands: one tick of a player's input -------------------------------------------------------------------------
+// Built from the input actions at the network tick on the player's machine, run there at once (prediction) and on
+// the server (authority). Buttons are the actions in net::commandButtons() (held at any moment of the tick).
+struct NetCmd {
+  u32 seq = 0;                // per entity, counting up
+  vec2 move{0};               // -1..1: x right, y forward (move_* actions; a vehicle: steer, throttle)
+  dquat view{1, 0, 0, 0};     // where the body faces, in its parent's frame: the player's own to say (like view angles)
+  float pitch = 0;            // view pitch (radians)
+  u32 buttons = 0, prev = 0;  // held this tick / in the command before (the receiver fills prev)
+  double viewT = 0;           // server time of what the player saw of others (lag compensation)
+  bool down(const char* button) const;      // held this tick
+  bool pressed(const char* button) const;   // went down this tick
+  void set(const char* button, bool on);
+};
+// Moves the entities of one Script behaviour from commands. `step` runs one tick: on the player's machine (also again
+// when it replays after a correction) and on the server, so it must read nothing but the command and the world (no
+// input, no randomness). `gather` (optional) adds to a command what the actions don't say (the default takes move
+// from the move_* actions, view from the entity's rotation and pitch from Script props "pitch").
+// The engine's "Character" registers one; a game's own player behaviour registers its own to be predicted.
+struct NetMover {
+  std::string behaviour;
+  std::function<void(Scene&, Entity&, Script&, const NetCmd&, float dt)> step;
+  std::function<void(Entity&, Script&, NetCmd&)> gather;
+};
+
+// a remote call or an entity event as it arrives
+struct NetCall {
+  std::string name;
+  int from = 0;               // the peer that sent it (0 = the server)
+  u32 entity = 0;             // entity events: the entity
+  json args;                  // JSON arguments (msgpack on the wire), or
+  std::vector<u8> bin;        // compact binary arguments
+};
+enum class RpcFrom : u8 { Server, AnyPeer, Owner };   // who may call it (Owner: clients, for entities they own)
+struct RpcOptions {
+  RpcFrom from = RpcFrom::AnyPeer;
+  bool reliable = true;       // reliable (ordered with world changes) or unreliable (may be lost; never late)
+  bool callLocal = false;     // a call to everyone also runs here
+  float perSecond = 120;      // server: calls per second a client may make (more are dropped)
+};
+using RpcFn = std::function<void(const NetCall&)>;
+
+// lag compensation: what a rewound ray hit
+struct NetRewindHit {
+  u32 entity = 0;             // 0 = the static world (terrain, static grids) or nothing
+  dvec3 pos{0};
+  vec3 normal{0};
+  double dist = 0;
+  double at = 0;              // the server time it was evaluated at
 };
 // NetObject, the net.* commands, the Network editor panel and the network's per-frame hook (one call in Engine::init)
 void registerNetComponents();
@@ -63,6 +129,43 @@ std::vector<NetPlayer> players();
 json status();
 std::vector<LanGame> lanGames();                 // starts listening on first use; games heard in the last 5 s
 void poll(int waitMs = 0);                       // service the network now (the dedicated server waits in here)
+
+// commands and movement
+void registerMover(NetMover m);                  // replaces one for the same behaviour; dropped with its module
+const NetMover* moverFor(const std::string& behaviour);
+bool movesFromCommands(const Entity& e);         // the network drives its movement (the behaviour should only look)
+void setServerMovement(bool on);                 // server-authoritative movement (default) or client (+ speed check)
+std::vector<std::string>& commandButtons();      // action names; bit i of NetCmd::buttons (max 32)
+int buttonBit(const std::string& action);        // -1 if not a command button
+double tickRate();                               // the command tick (Hz)
+
+// interest management (server): a filter over the default (distance, owner, radius < 0 = always):
+// return 1 = this client always gets it, -1 = never, 0 = the default rule
+void setVisibility(std::function<int(const Entity&, int peer)> fn);
+
+// lag compensation (server). The ray (origin, dir in the active physics frame) is tested against where replicated
+// characters (capsules), bodies (their shapes) and vehicles (chassis boxes) were when `peer` acted, and against the
+// static world as it is now. ignore: an entity (and its children) not to hit, e.g. the shooter.
+bool rewindRaycast(int peer, dvec3 origin, dvec3 dir, double maxDist, NetRewindHit& hit, u32 ignore = 0);
+bool rewindRaycastAt(double serverT, dvec3 origin, dvec3 dir, double maxDist, NetRewindHit& hit, u32 ignore = 0);
+double viewTime(int peer);                       // the server time `peer` last saw (now, for the server itself)
+bool rewoundPose(u32 entity, double serverT, dvec3& pos, dquat& rot);   // where it was then (parent frame)
+double serverTime();                             // the server's clock (on a client: its estimate)
+
+// RPCs: string-keyed, usable from C++ now and from scripting later. target: 0 = the server, a peer id, or
+// RPC_ALL / RPC_OTHERS. A server calling the server, or a call with callLocal, runs here directly.
+constexpr int RPC_ALL = -1, RPC_OTHERS = -2;
+void rpcRegister(const std::string& name, RpcFn fn, RpcOptions o = {});   // dropped with its module
+void rpcUnregister(const std::string& name);
+bool rpc(int target, const std::string& name, const json& args = json::object(), u32 entity = 0);
+bool rpcBinary(int target, const std::string& name, const std::vector<u8>& args, u32 entity = 0);
+// Entity events: delivered to the entity's Behaviour::netEvent on every machine that has the entity (the sender
+// too). Clients may send events for entities they own (or any, for names opened with eventOptions).
+bool sendEvent(u32 entity, const std::string& name, const json& args = json::object(), bool reliable = true);
+void eventOptions(const std::string& name, RpcOptions o);
+
+// net.sim: added round-trip lag (ms), jitter (ms) and loss (0..1) on this machine's traffic
+void simulate(double lagMs, double jitterMs, double loss);
 }  // namespace net
 
 int runServer();            // the dedicated server's loop (net_server.cpp): fixed tick, stdin console; exit code

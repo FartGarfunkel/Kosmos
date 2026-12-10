@@ -145,6 +145,8 @@ const char* msgName(u8 t) {
     case S_PLAYERS: return "PLAYERS";
     case S_KICK: return "KICK";
     case S_CORRECT: return "CORRECT";
+    case C_CMDS: return "CMDS";
+    case C_RPC: case S_RPC: return "RPC";
   }
   return "?";
 }

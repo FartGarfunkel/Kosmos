@@ -38,8 +38,8 @@
 
 namespace kosmos {
 
-void NetObject::update(Scene&, double) {
-  if (entity) net::entityFrame(*entity);
+void NetObject::update(Scene&, double dt) {
+  if (entity) net::entityFrame(*entity, dt);
 }
 
 namespace net {
@@ -63,21 +63,64 @@ static Peer* peerOf(ENetPeer* e) {
     if (p.peer == e) return &p;
   return nullptr;
 }
+// ---- net.sim: packets wait (lag, jitter) or are lost on the way out and on the way in. Reliable channels keep their
+//      order, and a "lost" reliable packet arrives a resend later (ENet below would send it again); unreliable ones
+//      may come out of order or not at all. ENet's own pings don't see any of it: the RTT we show is measured on our
+//      packets (the snapshot echoes the client's clock).
+static bool g_noSim = false;   // (goodbyes while leaving go at once)
+static Rng& simRng() {
+  static Rng r((u64)(nowSeconds() * 1e6));
+  return r;
+}
+static bool simHold(ENetPeer* p, int ch, bool in, const u8* d, size_t n) {
+  NetSim& sm = S().sim;
+  if (!sm.on() || g_noSim) return false;
+  bool reliable = ch != CH_MOVE && ch != CH_UNREL;
+  double delay = sm.lag * 0.5e-3 + (sm.jitter > 0 ? simRng().range(-0.5, 0.5) * sm.jitter * 1e-3 : 0.0);
+  if (sm.loss > 0 && simRng().uniform() < sm.loss) {
+    if (!reliable) {
+      sm.dropped++;
+      return true;
+    }
+    delay += std::max(0.05, sm.lag * 1e-3 * 1.5);   // (a resend)
+  }
+  double at = nowSeconds() + std::max(0.0, delay);
+  if (reliable) {
+    double& last = sm.lastAt[(u64)(uintptr_t)p * 16 + (u64)ch * 2 + (in ? 1 : 0)];
+    at = std::max(at, last);
+    last = at;
+  }
+  auto it = sm.q.end();
+  while (it != sm.q.begin() && std::prev(it)->at > at) --it;
+  sm.q.insert(it, NetSim::Pkt{at, p, ch, in, std::vector<u8>(d, d + n)});
+  sm.delayed++;
+  return true;
+}
+static void rawSend(ENetPeer* p, int ch, const u8* d, size_t n) {
+  ENetPacket* pk = enet_packet_create(d, n, packetFlags(ch, n));
+  if (enet_peer_send(p, (u8)ch, pk) < 0) enet_packet_destroy(pk);
+}
 void sendTo(ENetPeer* p, int ch, const Writer& w) {
   if (!p || w.b.empty()) return;
-  ENetPacket* pk = enet_packet_create(w.b.data(), w.b.size(), packetFlags(ch, w.b.size()));
-  if (enet_peer_send(p, (u8)ch, pk) < 0) enet_packet_destroy(pk);
   S().msgsOut++;
+  S().appOut += w.b.size();
   if (Peer* pp = peerOf(p)) pp->bytesOut += w.b.size();
+  if (!simHold(p, ch, false, w.b.data(), w.b.size())) rawSend(p, ch, w.b.data(), w.b.size());
 }
 void toServer(int ch, const Writer& w) { sendTo(S().server, ch, w); }
 void broadcast(int ch, const Writer& w, int exceptPeer) {
+  if (S().sim.on() && !g_noSim) {
+    for (auto& p : S().peers)
+      if (p.state == 2 && p.id != exceptPeer) sendTo(p.peer, ch, w);
+    return;
+  }
   ENetPacket* pk = nullptr;
   for (auto& p : S().peers)
     if (p.state == 2 && p.id != exceptPeer) {
       if (!pk) pk = enet_packet_create(w.b.data(), w.b.size(), packetFlags(ch, w.b.size()));
       enet_peer_send(p.peer, (u8)ch, pk);
       p.bytesOut += w.b.size();
+      S().appOut += w.b.size();
       S().msgsOut++;
     }
   if (pk && pk->referenceCount == 0) enet_packet_destroy(pk);
@@ -114,7 +157,7 @@ static std::vector<NetPlayer> buildPlayers() {
   for (auto& [id, e] : sc().entities()) {
     auto* s = e->get<Script>();
     auto* n = e->get<NetObject>();
-    if (!s || s->behaviour != "Player" || !n) continue;
+    if (!s || !isPlayerEntity(*e) || !n) continue;
     if (n->owner == 0 && st.dedicated) continue;   // (a player saved in the scene file, nobody's)
     Peer* pr = peerById(n->owner);
     if (n->owner && !pr) continue;
@@ -184,6 +227,8 @@ static void resetSession() {
   st.tickAcc = st.fieldAcc = 0;
   st.idBase = 1, st.idEnd = 1u << ID_SHIFT, st.idNext = 1;
   st.serverClock = NetClock{};
+  st.sim.q.clear();
+  st.sim.lastAt.clear();
   st.upnp.reset();
   st.lan.reset();
 }
@@ -284,6 +329,7 @@ void leave(const std::string& why) {
   if (st.role == NetRole::Off) return;
   Engine& en = engine();
   bool client = st.role == NetRole::Client, inWorld = st.cstate == 3;
+  g_noSim = true;   // (the goodbyes go now)
   if (st.role == NetRole::Host) {
     Writer w(S_KICK);
     w.str(why == "left" ? "the host closed the game" : why);
@@ -303,6 +349,7 @@ void leave(const std::string& why) {
   }
   replStop();
   resetSession();
+  g_noSim = false;
   if (client) {   // this machine's own scene comes back
     if (inWorld && en.playing()) en.stop();
     if (st.restore) {
@@ -379,7 +426,10 @@ static void onServerPacket(Peer& p, const u8* data, size_t size) {
     chatLine(p.name, text);
     return;
   }
-  if (p.state == 2) onClientMessage(p, type, r);
+  if (p.state != 2) return;
+  if (type == C_CMDS) onCommands(p, r);
+  else if (type == C_RPC) onRpc(&p, r);
+  else onClientMessage(p, type, r);
 }
 
 static void onClientPacket(const u8* data, size_t size) {
@@ -413,6 +463,8 @@ static void onClientPacket(const u8* data, size_t size) {
       st.spawnPos.x = r.f64(), st.spawnPos.y = r.f64(), st.spawnPos.z = r.f64();
       st.sessionName = r.str();
       st.dedicated = r.u8_() != 0;
+      st.tickRate = r.f32();
+      st.serverMove = r.u8_() != 0;
       if (!r.ok) return;
       st.serverClock.heard(serverT, nowSeconds());
       st.cstate = 2;
@@ -442,14 +494,50 @@ static void onClientPacket(const u8* data, size_t size) {
       if (r.ok) chatLine(from, text);
       return;
     }
+    case S_RPC:
+      if (st.cstate == 3) onRpc(nullptr, r);
+      return;
     default:
       if (type == S_SNAP) st.snapBytes = st.snapBytes * 0.95 + (double)size * 0.05;
       onServerMessage(type, r);
   }
 }
 
+// a packet for the game (now, or when net.sim lets it through)
+static void dispatch(ENetPeer* from, const u8* data, size_t size) {
+  State& st = S();
+  if (!size) return;
+  st.msgsIn++;
+  st.appIn += size;
+  try {
+    if (st.role == NetRole::Host) {
+      if (Peer* p = peerOf(from)) onServerPacket(*p, data, size);
+    } else if (st.role == NetRole::Client && from == st.server) onClientPacket(data, size);
+  } catch (std::exception& e) {   // (a malformed message is dropped, never the game)
+    KWARN("net: bad %s from %s: %s", msgName(data[0]), peerAddress(from).c_str(), e.what());
+  }
+}
+void simPump() {
+  State& st = S();
+  NetSim& sm = st.sim;
+  double now = nowSeconds();
+  while (!sm.q.empty() && sm.q.front().at <= now && st.role != NetRole::Off) {
+    NetSim::Pkt pk = std::move(sm.q.front());
+    sm.q.pop_front();
+    bool alive = st.role == NetRole::Host ? peerOf(pk.peer) != nullptr : pk.peer == st.server;
+    if (!alive) continue;
+    if (pk.in) dispatch(pk.peer, pk.data.data(), pk.data.size());
+    else rawSend(pk.peer, pk.ch, pk.data.data(), pk.data.size());
+  }
+}
+
 static void handle(ENetEvent& ev) {
   State& st = S();
+  if (ev.type == ENET_EVENT_TYPE_RECEIVE) {
+    if (!simHold(ev.peer, ev.channelID, true, ev.packet->data, ev.packet->dataLength)) dispatch(ev.peer, ev.packet->data, ev.packet->dataLength);
+    enet_packet_destroy(ev.packet);
+    return;
+  }
   if (st.role == NetRole::Host) {
     if (ev.type == ENET_EVENT_TYPE_CONNECT) {
       int id = 1;
@@ -465,14 +553,6 @@ static void handle(ENetEvent& ev) {
       p.name = "?";
       steady(ev.peer);
       st.peers.push_back(p);
-    } else if (ev.type == ENET_EVENT_TYPE_RECEIVE) {
-      try {
-        if (Peer* p = peerOf(ev.peer); p && ev.packet->dataLength > 0) onServerPacket(*p, ev.packet->data, ev.packet->dataLength);
-      } catch (std::exception& e) {   // (a malformed message is dropped, never the game)
-        KWARN("net: bad %s from %s: %s", msgName(ev.packet->data[0]), peerAddress(ev.peer).c_str(), e.what());
-      }
-      st.msgsIn++;
-      enet_packet_destroy(ev.packet);
     } else if (ev.type == ENET_EVENT_TYPE_DISCONNECT) {
       Peer* p = peerOf(ev.peer);
       if (!p) return;
@@ -494,14 +574,6 @@ static void handle(ENetEvent& ev) {
     toServer(CH_EVENT, w);
     st.cstate = 1;
     KLOG("net: connected to %s, saying hello", st.address.c_str());
-  } else if (ev.type == ENET_EVENT_TYPE_RECEIVE) {
-    try {
-      if (ev.packet->dataLength > 0) onClientPacket(ev.packet->data, ev.packet->dataLength);
-    } catch (std::exception& e) {
-      KWARN("net: bad %s from the server: %s", msgName(ev.packet->data[0]), e.what());
-    }
-    st.msgsIn++;
-    if (ev.packet) enet_packet_destroy(ev.packet);
   } else if (ev.type == ENET_EVENT_TYPE_DISCONNECT) {
     std::string why = st.cstate == 0 ? "could not reach " + st.address : "the connection to the server was lost";
     if (st.lastError.empty()) st.lastError = why;
@@ -526,6 +598,39 @@ void poll(int waitMs) {
 }
 
 // ---- the per-frame hook -----------------------------------------------------------------------------------------------
+static double popcount32(u32 v) {
+  double n = 0;
+  for (; v; v &= v - 1) n++;
+  return n;
+}
+static void sampleGraph(double now) {
+  State& st = S();
+  auto& g = st.graph;
+  if (now < g.nextAt) return;
+  g.nextAt = now + 0.1;
+  int i = g.at++ % State::Graph::N;
+  float rtt = 0, loss = 0, scope = 0;
+  if (isServer()) {
+    int n = 0;
+    for (auto& p : st.peers)
+      if (p.state == 2) rtt += p.rtt, loss += (float)p.loss, scope += (float)p.inScope, n++;
+    if (n) rtt /= (float)n, loss /= (float)n, scope /= (float)n;
+  } else {
+    rtt = st.rtt;
+    loss = st.lastSnap > 33 ? (float)(1.0 - popcount32(st.snapBits) / 32.0) : 0.f;
+    scope = (float)replicatedCount();
+  }
+  float corr = 0, err = 0;
+  predictGraph(corr, err);
+  g.rtt[i] = rtt;
+  g.up[i] = (float)(st.appOutRate / 1024.0);
+  g.down[i] = (float)(st.appInRate / 1024.0);
+  g.loss[i] = loss * 100.f;
+  g.corr[i] = corr;
+  g.err[i] = err;
+  g.scope[i] = scope;
+}
+
 static void frame(double dt) {
   State& st = S();
   if (st.role == NetRole::Off) {
@@ -533,6 +638,7 @@ static void frame(double dt) {
     return;
   }
   Engine& en = engine();
+  simPump();
   poll(0);
   if (st.role == NetRole::Off) return;
   double now = nowSeconds();
@@ -544,6 +650,10 @@ static void frame(double dt) {
     }
     if (st.cstate == 3 && !en.playing()) return leave("stopped playing");
   }
+  if (isServer()) {
+    stressFrame();          // (net.stress test entities)
+    historyRecord(now);     // lag compensation: where everything is now
+  } else predictAfterUpdate(dt);   // our predicted players: drawn where predicted; their commands go out
   st.tickAcc += dt;
   st.fieldAcc += dt;
   double step = 1.0 / std::clamp(st.rate, 1.0, 120.0);
@@ -555,8 +665,9 @@ static void frame(double dt) {
       serverTick(now, fieldsDue);
       updatePlayers(now);
     } else clientTick(now, fieldsDue);
-    if (st.host) enet_host_flush(st.host);
   }
+  simPump();
+  if (st.host) enet_host_flush(st.host);
   if (isServer() && st.lan)
     st.lan->announce({{"kosmos", 1}, {"name", st.sessionName}, {"host", st.name}, {"port", st.port}, {"players", (int)st.playerList.size()},
                       {"max", MAX_PEERS - 1}, {"proto", PROTO}, {"version", KOSMOS_VERSION}, {"dedicated", st.dedicated}});
@@ -568,23 +679,65 @@ static void frame(double dt) {
     st.upRate = st.host->totalSentData / span;
     st.downRate = st.host->totalReceivedData / span;
     st.host->totalSentData = st.host->totalReceivedData = 0;
+    st.appOutRate = (double)(st.appOut - st.lastAppOut) / span;
+    st.appInRate = (double)(st.appIn - st.lastAppIn) / span;
+    st.lastAppOut = st.appOut, st.lastAppIn = st.appIn;
+    for (auto& p : st.peers) {
+      p.outRate = (double)(p.bytesOut - p.lastOut) / span;
+      p.inRate = (double)(p.bytesIn - p.lastIn) / span;
+      p.lastOut = p.bytesOut, p.lastIn = p.bytesIn;
+      u64 got = p.snapsGot - p.lastGot, lost = p.snapsLost - p.lastLost;
+      p.loss = got + lost ? (double)lost / (double)(got + lost) : 0.0;
+      p.lastGot = p.snapsGot, p.lastLost = p.snapsLost;
+    }
     st.statAt = now;
   }
+  sampleGraph(now);
 }
+
+double serverTime() {
+  State& st = S();
+  if (st.role == NetRole::Client && st.serverClock.known) return nowSeconds() + st.serverClock.off;
+  return nowSeconds();
+}
+void simulate(double lagMs, double jitterMs, double loss) {
+  NetSim& sm = S().sim;
+  sm.lag = std::clamp(lagMs, 0.0, 5000.0);
+  sm.jitter = std::clamp(jitterMs, 0.0, 5000.0);
+  sm.loss = std::clamp(loss, 0.0, 1.0);
+  if (!sm.on()) {   // what waits goes now
+    g_noSim = true;
+    for (auto& pk : sm.q) {
+      bool alive = S().role == NetRole::Host ? peerOf(pk.peer) != nullptr : pk.peer == S().server;
+      if (!alive) continue;
+      if (pk.in) dispatch(pk.peer, pk.data.data(), pk.data.size());
+      else rawSend(pk.peer, pk.ch, pk.data.data(), pk.data.size());
+    }
+    sm.q.clear();
+    g_noSim = false;
+  }
+  KLOG("net: simulating %.0f ms lag (round trip), %.0f ms jitter, %.1f%% loss", sm.lag, sm.jitter, sm.loss * 100.0);
+}
+void setVisibility(std::function<int(const Entity&, int)> fn) { S().visibility = std::move(fn); }
 
 json status() {
   State& st = S();
   static const char* roles[] = {"off", "host", "client"};
   json j = {{"role", roles[(int)st.role]}, {"name", st.name}};
   if (!st.lastError.empty()) j["lastError"] = st.lastError;
+  if (st.sim.on()) j["sim"] = {{"lagMs", st.sim.lag}, {"jitterMs", st.sim.jitter}, {"loss", st.sim.loss}, {"dropped", st.sim.dropped}};
   if (st.role == NetRole::Off) return j;
   j["session"] = st.sessionName;
   j["peer"] = st.me;
   j["dedicated"] = st.dedicated;
   j["port"] = st.port;
-  j["tickHz"] = st.rate;
+  j["snapshotHz"] = st.rate;
+  j["tickHz"] = st.tickRate;
+  j["movement"] = st.serverMove ? "server" : "client";
   j["upKBs"] = st.upRate / 1024.0;
   j["downKBs"] = st.downRate / 1024.0;
+  j["appUpKBs"] = st.appOutRate / 1024.0;
+  j["appDownKBs"] = st.appInRate / 1024.0;
   j["replicated"] = replicatedCount();
   j["interpDelayMs"] = meanDelay() * 1000.0;
   j["snapBytes"] = st.snapBytes;
@@ -593,22 +746,33 @@ json status() {
   j["corrections"] = st.corrections;
   j["rejected"] = st.rejected;
   j["messages"] = {{"in", st.msgsIn}, {"out", st.msgsOut}};
+  j["predict"] = predictStatus();
   json pl = json::array();
   for (auto& p : players()) pl.push_back({{"name", p.name}, {"peer", p.peer}, {"local", p.local}, {"entity", p.entity}, {"pingMs", p.ping}});
   j["players"] = pl;
   if (st.role == NetRole::Host) {
+    j["bandwidthKBs"] = st.bandwidth / 1024.0;
+    j["serverTickMs"] = st.tickMs;
+    j["serverTickMsMax"] = st.tickMsMax;
+    j["scopeMs"] = st.scopeMs;
+    j["entities"] = (int)sc().entities().size();
     json peers = json::array();
     for (auto& p : st.peers)
-      peers.push_back({{"id", p.id}, {"name", p.name}, {"address", p.address}, {"state", p.state}, {"rttMs", p.peer->roundTripTime},
-                       {"loss", p.peer->packetLoss / (double)ENET_PEER_PACKET_LOSS_SCALE}, {"bytesOut", p.bytesOut}, {"bytesIn", p.bytesIn},
-                       {"ack", p.ack}, {"violations", p.violations}});
+      peers.push_back({{"id", p.id}, {"name", p.name}, {"address", p.address}, {"state", p.state}, {"rttMs", p.rtt},
+                       {"enetRttMs", p.peer->roundTripTime}, {"loss", p.loss}, {"outKBs", p.outRate / 1024.0}, {"inKBs", p.inRate / 1024.0},
+                       {"bytesOut", p.bytesOut}, {"bytesIn", p.bytesIn}, {"scope", scopeStatus(p)}, {"ack", p.ack},
+                       {"commands", {{"in", p.cmdsIn}, {"late", p.cmdsLate}, {"waited", p.cmdsDropped}}}, {"viewLagMs", (nowSeconds() - p.viewT) * 1000.0},
+                       {"violations", p.violations}});
     j["peers"] = peers;
   } else {
     static const char* cs[] = {"connecting", "hello", "loading", "in the world"};
     j["state"] = cs[std::clamp(st.cstate, 0, 3)];
     j["server"] = st.address;
-    if (st.server) j["rttMs"] = st.server->roundTripTime, j["loss"] = st.server->packetLoss / (double)ENET_PEER_PACKET_LOSS_SCALE;
+    j["rttMs"] = st.rtt;
+    if (st.server) j["enetRttMs"] = st.server->roundTripTime;
+    j["snapshotLoss"] = st.lastSnap > 33 ? 1.0 - popcount32(st.snapBits) / 32.0 : 0.0;
     j["lastSnapshot"] = st.lastSnap;
+    j["decodeFails"] = st.decodeFails;
     j["idRange"] = {st.idBase, st.idEnd};
   }
   return j;
@@ -674,11 +838,28 @@ static void registerNetCommands() {
     }
     return json("said");
   });
-  registerCommand("net.set", "net.set rate|fields|radius|maxspeed|reach <value>: tick Hz, field Hz, interest m, max m/s (0 off), edit reach m", [](auto& a) {
+  registerCommand("net.set", "net.set <setting> <value>: rate (snapshot Hz), tick (command Hz), movement server|client, redundancy (commands "
+                  "per packet), bandwidth (KB/s per client), radius (interest m), hysteresis, fields (Hz), maxspeed (m/s, client movement), reach (m)",
+                  [](auto& a) {
     State& st = S();
-    if (a.size() < 3) return json{{"rate", st.rate}, {"fields", st.fieldRate}, {"radius", st.radius}, {"maxspeed", st.maxSpeed}, {"reach", st.reach}};
+    if (a.size() < 3)
+      return json{{"rate", st.rate}, {"tick", st.tickRate}, {"movement", st.serverMove ? "server" : "client"}, {"redundancy", st.redundancy},
+                  {"bandwidth", st.bandwidth / 1024.0}, {"radius", st.radius}, {"hysteresis", st.hysteresis}, {"fields", st.fieldRate},
+                  {"maxspeed", st.maxSpeed}, {"reach", st.reach}};
+    if (a[1] == "movement") {
+      if (a[2] != "server" && a[2] != "client") return fail("net.set movement server|client");
+      setServerMovement(a[2] == "server");
+      if (isServer()) rpc(RPC_ALL, "net.config", {{"tick", st.tickRate}, {"movement", a[2]}});
+      return json("ok");
+    }
     double v = std::stod(a[2]);
     if (a[1] == "rate") st.rate = std::clamp(v, 1.0, 120.0);
+    else if (a[1] == "tick") {
+      st.tickRate = std::clamp(v, 10.0, 240.0);
+      if (isServer()) rpc(RPC_ALL, "net.config", {{"tick", st.tickRate}, {"movement", st.serverMove ? "server" : "client"}});
+    } else if (a[1] == "redundancy") st.redundancy = std::clamp((int)v, 1, 32);
+    else if (a[1] == "bandwidth") st.bandwidth = std::clamp(v, 1.0, 1e6) * 1024.0;
+    else if (a[1] == "hysteresis") st.hysteresis = std::clamp(v, 1.0, 4.0);
     else if (a[1] == "fields") st.fieldRate = std::clamp(v, 0.5, 60.0);
     else if (a[1] == "radius") st.radius = v;
     else if (a[1] == "maxspeed") st.maxSpeed = v;
@@ -686,90 +867,19 @@ static void registerNetCommands() {
     else return fail("unknown setting");
     return json("ok");
   });
-}
-
-// ---- the Network panel ------------------------------------------------------------------------------------------------
-static void panel() {
-  State& st = S();
-  static int port = NET_DEFAULT_PORT;
-  static bool upnp = false;
-  static std::string addr = "127.0.0.1";
-  static std::string lanAddr;
-  static double lanAddrAt = -100;
-  ImGui::SetNextItemWidth(180);
-  if (ImGui::InputText("Your name", &st.name)) settings()["playerName"] = st.name;
-  if (!st.lastError.empty()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", st.lastError.c_str());
-  if (st.role == NetRole::Off) {
-    ImGui::SeparatorText("Host");
-    ImGui::SetNextItemWidth(120);
-    ImGui::InputInt("UDP port", &port);
-    ImGui::SameLine();
-    ImGui::Checkbox("Ask the router (UPnP)", &upnp);
-    if (ImGui::Button("Host this scene", ImVec2(-1, 0))) host(port, upnp, false);
-    ImGui::SeparatorText("Join");
-    ImGui::SetNextItemWidth(-80);
-    ImGui::InputText("##addr", &addr);
-    ImGui::SameLine();
-    if (ImGui::Button("Join", ImVec2(-1, 0))) join(addr);
-    ImGui::SeparatorText("On this network");
-    auto games = lanGames();
-    if (games.empty()) ImGui::TextDisabled("(listening for games...)");
-    for (auto& g : games) {
-      ImGui::PushID((g.address + std::to_string(g.port)).c_str());
-      if (ImGui::SmallButton("Join")) join(strf("%s:%d", g.address.c_str(), g.port));
-      ImGui::SameLine();
-      ImGui::Text("%s  (%s, %d players%s)  %s:%d", g.name.c_str(), g.host.c_str(), g.players, g.dedicated ? ", server" : "", g.address.c_str(), g.port);
-      ImGui::PopID();
+  registerCommand("net.sim", "net.sim <lag ms> [jitter ms] [loss %]: a bad network on this machine (round-trip lag, both ways); net.sim 0 = off",
+                  [](auto& a) {
+    if (a.size() < 2) {
+      NetSim& sm = S().sim;
+      return json{{"lagMs", sm.lag}, {"jitterMs", sm.jitter}, {"loss", sm.loss}, {"dropped", sm.dropped}, {"delayed", sm.delayed}, {"waiting", sm.q.size()}};
     }
-    return;
-  }
-  if (st.role == NetRole::Host) {
-    if (nowSeconds() - lanAddrAt > 10) lanAddr = localAddress(), lanAddrAt = nowSeconds();
-    ImGui::Text("Hosting '%s' on UDP %d", st.sessionName.c_str(), st.port);
-    if (!lanAddr.empty()) ImGui::TextDisabled("others on this network join %s:%d", lanAddr.c_str(), st.port);
-  } else {
-    static const char* cs[] = {"connecting to", "saying hello to", "loading the world from", "playing on"};
-    ImGui::Text("%s %s  (peer %d)", cs[std::clamp(st.cstate, 0, 3)], st.address.c_str(), st.me);
-    if (st.server) ImGui::Text("ping %u ms, loss %.1f%%", st.server->roundTripTime, 100.0 * st.server->packetLoss / (double)ENET_PEER_PACKET_LOSS_SCALE);
-  }
-  if (ImGui::Button(isServer() ? "Stop hosting" : "Leave", ImVec2(-1, 0))) {
-    leave();
-    return;
-  }
-  ImGui::SeparatorText("Players");
-  if (ImGui::BeginTable("players", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-    for (auto& p : players()) {
-      ImGui::TableNextRow();
-      ImGui::TableNextColumn();
-      ImGui::TextUnformatted(p.name.c_str());
-      ImGui::TableNextColumn();
-      ImGui::Text(p.peer ? "peer %d" : "server", p.peer);
-      ImGui::TableNextColumn();
-      ImGui::Text("%.0f ms", p.ping);
-      ImGui::TableNextColumn();
-      if (isServer() && p.peer && p.local == 0) {
-        ImGui::PushID(p.peer);
-        if (ImGui::SmallButton("Kick")) kick(std::to_string(p.peer));
-        ImGui::PopID();
-      }
-    }
-    ImGui::EndTable();
-  }
-  ImGui::SeparatorText("Traffic");
-  ImGui::Text("up %.1f KB/s   down %.1f KB/s   tick %.0f Hz", st.upRate / 1024.0, st.downRate / 1024.0, st.rate);
-  ImGui::Text("replicated entities %d   snapshot ~%.0f B, %.1f changed", replicatedCount(), st.snapBytes, st.snapEnts);
-  ImGui::Text("interpolation delay %.0f ms   edits in %llu / out %llu", meanDelay() * 1000.0, (unsigned long long)st.editsIn, (unsigned long long)st.editsOut);
-  if (st.corrections || st.rejected) ImGui::Text("corrections %llu   rejected %llu", (unsigned long long)st.corrections, (unsigned long long)st.rejected);
-  if (!st.chat.empty()) {
-    ImGui::SeparatorText("Chat");
-    for (size_t i = st.chat.size() > 8 ? st.chat.size() - 8 : 0; i < st.chat.size(); i++) ImGui::TextWrapped("%s", st.chat[i].c_str());
-  }
-  static std::string say;
-  ImGui::SetNextItemWidth(-1);
-  if (ImGui::InputText("##say", &say, ImGuiInputTextFlags_EnterReturnsTrue) && !say.empty()) {
-    runCommand("net.say " + say);
-    say.clear();
-  }
+    simulate(std::stod(a[1]), a.size() > 2 ? std::stod(a[2]) : 0.0, a.size() > 3 ? std::stod(a[3]) / 100.0 : 0.0);
+    return json("ok");
+  });
+  registerPredictCommands();
+  registerLagCommands();
+  registerRpcCommands();
+  registerScopeCommands();
 }
 
 }  // namespace net
@@ -781,10 +891,12 @@ void registerNetComponents() {
   t.fields = {KFIELD(NetObject, owner, FieldType::Int, 0, net::MAX_PEERS - 1, "the machine that simulates it: 0 = the server"),
               KFIELD(NetObject, transform, FieldType::Bool, 0, 0, "stream its transform when it moves"),
               KFIELD(NetObject, fields, FieldType::Bool, 0, 0, "send its components' field changes"),
-              KFIELD(NetObject, radius, FieldType::Float, -1, 5000, "interest radius (m): 0 = the session's, < 0 = always")};
+              KFIELD(NetObject, radius, FieldType::Float, -1, 5000, "interest radius (m): 0 = the session's, < 0 = always"),
+              KFIELD(NetObject, priority, FieldType::Float, 0, 1, "how much clients care (0 = automatic: players and vehicles 0.75)"),
+              KFIELD(NetObject, ownerOnly, FieldType::Bool, 0, 0, "only its owner (and the server) gets it")};
   registerComponentType(t);
   net::registerNetCommands();
-  editorAddPanel("Network", net::panel);
+  editorAddPanel("Network", net::drawPanel);
   Engine& en = engine();
   net::S().name = settings().value("playerName", std::string("Player"));
   for (size_t i = 1; i + 1 < en.args.size(); i++)
