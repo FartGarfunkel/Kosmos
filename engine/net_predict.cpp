@@ -126,6 +126,7 @@ void predictStart() {
   g_stats = Stats{};
   g_stats.since = nowSeconds();
 }
+void predictForget(u32 entity) { g_srv.erase(entity); }
 void predictStop() {   // characters we drove by hand go back to physics stepping them
   for (auto& [id, p] : g_pred)
     if (Character* c = engine().character(id, false)) c->manual = false;
@@ -400,8 +401,8 @@ void writePredAcks(Peer& p, Writer& w) {
     body.var(id);
     body.var(sv.lastSeq);
     body.var(e->parent);
-    for (int k = 0; k < 3; k++) body.svar(std::llround(pos[k] * 1000.0));
-    for (int k = 0; k < 3; k++) body.svar(std::lround(v[k] * 1000.f));
+    body.f64(pos.x), body.f64(pos.y), body.f64(pos.z);   // (exact: millimetres would feed back as errors through replays)
+    body.f32(v.x), body.f32(v.y), body.f32(v.z);
     n++;
   }
   w.var(n);
@@ -417,8 +418,8 @@ void readPredAcks(Reader& r) {
     u32 id = (u32)r.var(), seq = (u32)r.var(), parent = (u32)r.var();
     dvec3 pos;
     vec3 vel;
-    for (int k = 0; k < 3; k++) pos[k] = (double)r.svar() * 0.001;
-    for (int k = 0; k < 3; k++) vel[k] = (float)r.svar() * 0.001f;
+    pos.x = r.f64(), pos.y = r.f64(), pos.z = r.f64();
+    vel.x = r.f32(), vel.y = r.f32(), vel.z = r.f32();
     if (!r.ok) return;
     auto it = g_pred.find(id);
     Entity* e = sc().get(id);
@@ -440,7 +441,7 @@ void readPredAcks(Reader& r) {
     g_stats.recent.push_back({now, (float)err});
     while (!g_stats.recent.empty() && now - g_stats.recent.front().first > 5) g_stats.recent.pop_front();
     bool reparent = parent != e->parent && sc().get(parent);
-    if (err < 0.002 && !reparent) continue;   // (the server agrees, within the wire's millimetres)
+    if (err < st.tolerance && !reparent) continue;   // (the server agrees, near enough: no replay)
     // rewind to the server's state and replay what it has not run yet
     Script* s = e->get<Script>();
     const NetMover* m = moverOf(*e);
@@ -481,7 +482,7 @@ void readPredAcks(Reader& r) {
 json predictStatus() {
   State& st = S();
   double now = nowSeconds();
-  json j = {{"movement", st.serverMove ? "server" : "client"}, {"tickHz", st.tickRate}, {"redundancy", st.redundancy}};
+  json j = {{"movement", st.serverMove ? "server" : "client"}, {"tickHz", st.tickRate}, {"redundancy", st.redundancy}, {"toleranceMm", st.tolerance * 1000.0}};
   if (st.role == NetRole::Client) {
     double recentSum = 0, recentMax = 0;
     int c1 = 0;
@@ -490,7 +491,7 @@ json predictStatus() {
       errs.push_back(e);
       recentSum += e;
       recentMax = std::max(recentMax, (double)e);
-      if (now - t <= 1.0) c1 += e >= 0.002f;
+      if (now - t <= 1.0) c1 += e >= (float)st.tolerance;
     }
     std::sort(errs.begin(), errs.end());
     double span = std::max(1e-3, now - g_stats.since);
@@ -524,7 +525,7 @@ void predictGraph(float& corrPerSec, float& errMm) {
   int c = 0;
   double s = 0, n = 0;
   for (auto& [t, e] : g_stats.recent)
-    if (now - t <= 1.0) c += e >= 0.002f, s += e, n++;
+    if (now - t <= 1.0) c += e >= (float)S().tolerance, s += e, n++;
   corrPerSec = (float)c;
   errMm = n ? (float)(s / n * 1000.0) : 0.f;
 }

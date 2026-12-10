@@ -31,9 +31,6 @@ struct RpcReg {
 };
 static std::unordered_map<u32, RpcReg> g_rpcs;
 static std::unordered_map<std::string, RpcOptions> g_eventOpts;
-struct Bucket {
-  double tokens = 0, at = 0;
-};
 static std::unordered_map<u64, Bucket> g_buckets;   // (peer, hash) -> calls allowed
 struct Seen {
   double t;
@@ -105,8 +102,10 @@ static void writeBody(Writer& w, u8 kind, u32 hash, const std::string& name, u32
     w.blob(json::to_msgpack(*args));
   } else w.u8_(0);
 }
-static bool readArgs(Reader& r, json& args, std::vector<u8>& bin) {
+static bool readArgs(Reader& r, json& args, std::vector<u8>& bin, bool fromClient) {
   u8 k = r.u8_();
+  size_t n = (size_t)Reader(r).var();
+  if (fromClient && n > 64 * 1024) return false;   // (a client's arguments: at most 64 KB)
   if (k == 1) {
     args = json::from_msgpack(r.blob(), true, false);
     if (args.is_discarded()) return false;
@@ -116,14 +115,7 @@ static bool readArgs(Reader& r, json& args, std::vector<u8>& bin) {
 }
 
 static bool allowed(int peer, u32 hash, float perSecond) {   // a token bucket per client and name
-  auto& b = g_buckets[(u64)peer << 32 | hash];
-  double now = nowSeconds();
-  if (b.at == 0) b.tokens = perSecond;
-  b.tokens = std::min<double>(perSecond, b.tokens + (now - b.at) * perSecond);
-  b.at = now;
-  if (b.tokens < 1) return false;
-  b.tokens -= 1;
-  return true;
+  return g_buckets[(u64)peer << 32 | hash].take(perSecond, std::max(1.f, perSecond));
 }
 
 // server: send to the clients that have this entity (and are in the world)
@@ -210,7 +202,10 @@ void onRpc(Peer* from, Reader& r) {
   u32 entity = (u32)r.var();
   json args;
   std::vector<u8> bin;
-  if (!readArgs(r, args, bin) || !r.ok) return;
+  if (!readArgs(r, args, bin, from != nullptr) || !r.ok) {
+    if (from) st.rejected++;
+    return;
+  }
   if (!from) {   // client: from the server (which checked the sender)
     if (kind == 1) deliverEvent(NetCall{name, sender, entity, args, bin});
     else if (const RpcReg* reg = findRpc(h)) callLocal(*reg, sender, entity, args, bin);
@@ -256,6 +251,27 @@ void onRpc(Peer* from, Reader& r) {
 }
 
 // ---- built-in calls and test commands ---------------------------------------------------------------------------------
+// console arguments: JSON, or key=value words (numbers and true/false understood; the console strips quotes)
+static json argsFrom(const std::vector<std::string>& a, size_t from) {
+  if (a.size() <= from) return json::object();
+  std::string all;
+  for (size_t i = from; i < a.size(); i++) all += (i > from ? " " : "") + a[i];
+  json j = json::parse(all, nullptr, false);
+  if (!j.is_discarded() && j.is_object()) return j;
+  j = json::object();
+  for (size_t i = from; i < a.size(); i++) {
+    auto eq = a[i].find('=');
+    if (eq == std::string::npos) {
+      j["text"] = j.value("text", std::string()) + (j.contains("text") ? " " : "") + a[i];
+      continue;
+    }
+    std::string k = a[i].substr(0, eq), v = a[i].substr(eq + 1);
+    json pv = json::parse(v, nullptr, false);
+    j[k] = pv.is_discarded() ? json(v) : pv;
+  }
+  return j;
+}
+
 void registerRpcCommands() {
   rpcRegister("net.config", [](const NetCall& c) {   // the server's tick and movement mode changed
     if (S().role != NetRole::Client) return;
@@ -281,22 +297,19 @@ void registerRpcCommands() {
     for (int i = 0; i < n; i++) rpc(0, "net.echo", {{"t", nowSeconds()}, {"i", i}});
     return g_echo;
   });
-  registerCommand("net.rpc", "net.rpc <target: 0 server|peer|all|others> <name> [json args] [entity]: call a registered RPC", [](auto& a) -> json {
+  registerCommand("net.rpc", "net.rpc <target: 0 server|peer|all|others> <name> [args: JSON or key=value...]: call a registered RPC", [](auto& a) -> json {
     if (a.size() < 3) {
       json names = json::array();
       for (auto& [h, r] : g_rpcs) names.push_back(r.name);
       return json{{"registered", names}};
     }
     int target = a[1] == "all" ? RPC_ALL : a[1] == "others" ? RPC_OTHERS : std::stoi(a[1]);
-    json args = a.size() > 3 ? json::parse(a[3], nullptr, false) : json::object();
-    if (args.is_discarded()) return json{{"error", "args must be JSON"}};
-    return json{{"sent", rpc(target, a[2], args, a.size() > 4 ? (u32)std::stoul(a[4]) : 0u)}};
+    return json{{"sent", rpc(target, a[2], argsFrom(a, 3))}};
   });
-  registerCommand("net.event", "net.event <entity> <name> [json args]: an entity event (Behaviour::netEvent everywhere the entity is)", [](auto& a) -> json {
-    if (a.size() < 3) return json{{"error", "net.event <entity> <name> [json]"}};
-    json args = a.size() > 3 ? json::parse(a[3], nullptr, false) : json::object();
-    if (args.is_discarded()) return json{{"error", "args must be JSON"}};
-    return json{{"sent", sendEvent((u32)std::stoul(a[1]), a[2], args)}};
+  registerCommand("net.event", "net.event <entity> <name> [args: JSON or key=value...]: an entity event (Behaviour::netEvent everywhere the "
+                  "entity is)", [](auto& a) -> json {
+    if (a.size() < 3) return json{{"error", "net.event <entity> <name> [args]"}};
+    return json{{"sent", sendEvent((u32)std::stoul(a[1]), a[2], argsFrom(a, 3))}};
   });
   registerCommand("net.events", "the last entity events delivered on this machine", [](auto&) {
     json r = json::array();

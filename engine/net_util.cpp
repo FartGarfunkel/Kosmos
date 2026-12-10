@@ -2,10 +2,7 @@
 // interpolation (NetInterp, ported from DokuQuest's sim/net_interp.cpp), LAN announcements (DokuQuest's net/lan) and
 // router port mapping over UPnP (DokuQuest's net/portmap, miniupnpc), the machine's home-network address.
 #include <enet/enet.h>
-#include <miniupnpc.h>
 #include <miniz.h>
-#include <upnpcommands.h>
-#include <upnperrors.h>
 
 #include <algorithm>
 #include <fstream>
@@ -50,19 +47,19 @@ std::vector<u8> pack(const std::vector<u8>& raw) {
   out.resize(4 + n);
   return out;
 }
-bool unpack(const std::vector<u8>& packed, std::vector<u8>& raw) {
+bool unpack(const std::vector<u8>& packed, std::vector<u8>& raw, size_t maxRaw) {
   if (packed.size() < 4) return false;
   u32 size;
   memcpy(&size, packed.data(), 4);
-  if (size > (256u << 20)) return false;
+  if (size > maxRaw) return false;   // (a client's message may not grow past CLIENT_INFLATE_MAX)
   raw.resize(size);
   mz_ulong n = size;
   return mz_uncompress(raw.data(), &n, packed.data() + 4, (mz_ulong)packed.size() - 4) == MZ_OK && n == size;
 }
 std::vector<u8> packJson(const json& j) { return pack(json::to_msgpack(j)); }
-bool unpackJson(const std::vector<u8>& packed, json& j) {
+bool unpackJson(const std::vector<u8>& packed, json& j, size_t maxRaw) {
   std::vector<u8> raw;
-  if (!unpack(packed, raw)) return false;
+  if (!unpack(packed, raw, maxRaw)) return false;
   j = json::from_msgpack(raw, true, false);
   return !j.is_discarded();
 }
@@ -127,6 +124,16 @@ bool sameEdit(const SdfEdit& a, const SdfEdit& b) {
          a.center == b.center && a.normal == b.normal && a.author == b.author;
 }
 
+const char* byeText(u32 code) {
+  switch (code) {
+    case BYE_NORMAL: return "left";
+    case BYE_KICKED: return "kicked";
+    case BYE_CLOSED: return "the server closed";
+    case BYE_REFUSED: return "refused";
+    case BYE_TAKEN_OVER: return "the same player joined again (taken over)";
+  }
+  return "connection lost (timed out)";
+}
 const char* msgName(u8 t) {
   switch (t) {
     case C_HELLO: return "HELLO";
@@ -147,6 +154,7 @@ const char* msgName(u8 t) {
     case S_CORRECT: return "CORRECT";
     case C_CMDS: return "CMDS";
     case C_RPC: case S_RPC: return "RPC";
+    case S_TLOG: return "TLOG";
   }
   return "?";
 }
@@ -365,6 +373,8 @@ void LanBeacon::poll() {
     g.version = o.value("version", "");
     g.players = o.value("players", 0);
     g.maxPlayers = o.value("max", 0);
+    g.password = o.value("password", false);
+    g.motd = o.value("motd", std::string()).substr(0, 200);
     g.proto = o.value("proto", 0);
     g.dedicated = o.value("dedicated", false);
     g.seenAt = nowSeconds();
@@ -381,158 +391,6 @@ void LanBeacon::poll() {
   }
   double now = nowSeconds();
   std::erase_if(found, [&](const LanGame& g) { return now - g.seenAt > 5; });
-}
-
-std::string localAddress() {
-  // a UDP "connect" sends nothing: it only picks the route, and the socket's own address is then this machine's
-  if (!enetUp()) return "";
-  std::string out;
-  ENetSocket s = enet_socket_create(ENET_SOCKET_TYPE_DATAGRAM);
-  if (s != ENET_SOCKET_NULL) {
-    ENetAddress a, me;
-    enet_address_set_host_ip(&a, "8.8.8.8");
-    a.port = 53;
-    if (enet_socket_connect(s, &a) == 0 && enet_socket_get_address(s, &me) == 0) {
-      char ip[64];
-      enet_address_get_host_ip(&me, ip, sizeof ip);
-      out = ip;
-    }
-    enet_socket_destroy(s);
-  }
-  enetDown();
-  return out == "0.0.0.0" ? "" : out;
-}
-
-// ---- UPnP: ask the home router to forward the port (on a thread of its own; taken back when hosting stops) ----------
-struct PortMapper::Shared {
-  std::atomic<bool> running{true};
-  std::mutex mu;
-  std::vector<std::string> log;
-};
-
-static std::string gatewayIPv4() {
-#ifndef _WIN32
-  std::ifstream f("/proc/net/route");
-  std::string line;
-  std::getline(f, line);
-  while (std::getline(f, line)) {
-    std::istringstream is(line);
-    std::string ifc, dest, gw;
-    is >> ifc >> dest >> gw;
-    if (dest == "00000000" && gw.size() == 8) {
-      in_addr a{};
-      a.s_addr = (u32)std::stoul(gw, nullptr, 16);
-      char b[32];
-      inet_ntop(AF_INET, &a, b, sizeof b);
-      return b;
-    }
-  }
-#endif
-  std::string me = localAddress();   // most home networks: the router is .1
-  size_t k = me.rfind('.');
-  return k == std::string::npos ? std::string() : me.substr(0, k) + ".1";
-}
-
-// asked straight at the router: some Wi-Fi networks never deliver the search everyone hears, but the router answers
-// one sent to it. Returns its description's URL ("" if no answer).
-static std::string askGatewayDirect(const std::string& gw) {
-#ifdef _WIN32
-  (void)gw;
-  return "";
-#else
-  if (gw.empty()) return "";
-  int s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-  if (s < 0) return "";
-  timeval tv{2, 500000};
-  setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-  sockaddr_in to{};
-  to.sin_family = AF_INET;
-  to.sin_port = htons(1900);
-  inet_pton(AF_INET, gw.c_str(), &to.sin_addr);
-  std::string out;
-  for (const char* st : {"urn:schemas-upnp-org:device:InternetGatewayDevice:1", "urn:schemas-upnp-org:device:InternetGatewayDevice:2"}) {
-    std::string msg = std::string("M-SEARCH * HTTP/1.1\r\nHOST: ") + gw + ":1900\r\nST: " + st + "\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\n\r\n";
-    ::sendto(s, msg.data(), msg.size(), 0, (sockaddr*)&to, sizeof to);
-    char buf[2048];
-    int n = (int)::recvfrom(s, buf, sizeof buf - 1, 0, nullptr, nullptr);
-    if (n <= 0) continue;
-    buf[n] = 0;
-    std::string r = buf, low = r;
-    for (auto& c : low) c = (char)std::tolower((unsigned char)c);
-    size_t at = low.find("\nlocation:");
-    if (at == std::string::npos) continue;
-    size_t b = at + 10;
-    while (b < r.size() && (r[b] == ' ' || r[b] == ':')) b++;
-    size_t e = r.find_first_of("\r\n", b);
-    out = r.substr(b, e == std::string::npos ? std::string::npos : e - b);
-    if (!out.empty()) break;
-  }
-  ::close(s);
-  return out;
-#endif
-}
-
-static void portMapRun(std::shared_ptr<PortMapper::Shared> S, int port) {
-  auto say = [&](const std::string& l) {
-    std::lock_guard lk(S->mu);
-    S->log.push_back(l);
-  };
-  auto on = [&] { return S->running.load(); };
-  int err = 0;
-  UPNPUrls urls{};
-  IGDdatas data{};
-  char lan[64] = "", wan[64] = "";
-  int igd = UPNP_NO_IGD;
-  if (UPNPDev* devs = upnpDiscover(2000, nullptr, nullptr, UPNP_LOCAL_PORT_ANY, 0, 2, &err)) {
-    igd = UPNP_GetValidIGD(devs, &urls, &data, lan, sizeof lan, wan, sizeof wan);
-    freeUPNPDevlist(devs);
-    if (igd == UPNP_UNKNOWN_DEVICE) FreeUPNPUrls(&urls), igd = UPNP_NO_IGD;   // another machine's UPnP, not a router
-  }
-  if (igd == UPNP_NO_IGD && on()) {
-    std::string gw = gatewayIPv4(), url = askGatewayDirect(gw);
-    if (!url.empty() && UPNP_GetIGDFromUrl(url.c_str(), &urls, &data, lan, sizeof lan) > 0) {
-      igd = UPNP_CONNECTED_IGD;
-      UPNP_GetExternalIPAddress(urls.controlURL, data.first.servicetype, wan);
-    }
-  }
-  if (igd == UPNP_NO_IGD) {
-    say("UPnP: no router that takes port requests was found; forward UDP port " + std::to_string(port) + " by hand for players outside");
-    return;
-  }
-  if (igd == UPNP_PRIVATEIP_IGD)
-    say(std::string("UPnP: the router's own internet address is private (") + wan + "): another router in front, or carrier-grade NAT");
-  std::string ps = std::to_string(port);
-  bool mapped = false;
-  auto add = [&](bool quiet) {
-    int r = UPNP_AddPortMapping(urls.controlURL, data.first.servicetype, ps.c_str(), ps.c_str(), lan, "Kosmos", "UDP", nullptr, "3600");
-    if (r == 725) r = UPNP_AddPortMapping(urls.controlURL, data.first.servicetype, ps.c_str(), ps.c_str(), lan, "Kosmos", "UDP", nullptr, "0");
-    mapped = mapped || r == UPNPCOMMAND_SUCCESS;
-    if (!quiet) say(r == UPNPCOMMAND_SUCCESS ? "UPnP: the router forwards UDP " + ps + " to " + lan + " (internet address " + wan + ")"
-                                             : std::string("UPnP: the router refused UDP ") + ps + ": " + strupnperror(r));
-  };
-  if (on()) add(false);
-  double renew = nowSeconds() + 1800;
-  while (on()) {   // kept while hosting: renewed every half hour
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    if (nowSeconds() > renew) add(true), renew = nowSeconds() + 1800;
-  }
-  if (mapped) UPNP_DeletePortMapping(urls.controlURL, data.first.servicetype, ps.c_str(), "UDP", nullptr);
-  FreeUPNPUrls(&urls);
-}
-
-void PortMapper::start(int port) {
-  stop();
-  sh = std::make_shared<Shared>();
-  std::thread([s = sh, port] { portMapRun(s, port); }).detach();
-}
-void PortMapper::stop() {
-  if (sh) sh->running = false;   // the thread takes the mapping back by itself (nobody waits for the router)
-  sh.reset();
-}
-std::vector<std::string> PortMapper::takeLog() {
-  if (!sh) return {};
-  std::lock_guard lk(sh->mu);
-  return std::exchange(sh->log, {});
 }
 
 }  // namespace kosmos::net

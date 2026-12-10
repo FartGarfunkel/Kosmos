@@ -494,9 +494,11 @@ static void peerPass(Peer& p, Tick& T, double now) {
     if (i < 0) continue;
     GEnt& ge = T.ents[(size_t)i];
     live += g.state == 1;
-    if (ge.n->owner == p.id) continue;
-    bool need = false;
-    if (g.state == 0) {
+    bool own = ge.n->owner == p.id, need = false;
+    if (own && g.state == 1) {   // its own: only what the server changed in its fields (never transforms or spawns)
+      auto rit = st.reps.find(id);
+      need = ge.n->fields && rit != st.reps.end() && rit->second.ver > g.fieldVer;
+    } else if (g.state == 0) {
       Entity* par = sc().get(ge.e->parent);
       if (par && par->get<NetObject>()) {   // a NetObject parent not there yet: it comes with the parent
         auto pit = p.ghosts.find(par->id);
@@ -537,13 +539,14 @@ static void peerPass(Peer& p, Tick& T, double now) {
     if (ge.n->fields && rit != st.reps.end() && rit->second.ver > g.fieldVer) {
       Writer w(S_PATCH);
       w.var(c.id);
+      w.var(p.patchSeq);   // (its own changes up to this one are in: older news must not undo newer ones of its own)
       if (writeGhostFields(w, rit->second, g.fieldVer, p.id)) {
         sendTo(p.peer, CH_WORLD, w);
         p.credit -= (double)w.b.size();
       }
       g.fieldVer = rit->second.ver;
     }
-    if (ge.xform) {
+    if (ge.xform && ge.n->owner != p.id) {
       const QState& s = T.state(c.i);
       if (!g.hasSent || g.sentSeq == 0 || !s.samePos(g.sent) || !s.sameRot(g.sent) || s.parent != g.sent.parent) p.credit -= (double)out.add(c.id, g, s);
     }

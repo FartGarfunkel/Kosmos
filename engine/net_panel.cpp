@@ -44,11 +44,33 @@ static void netGraph() {
   ImGui::PopID();
 }
 
+static void connectionLog() {
+  auto log = routerLog();
+  if (log.empty()) return;
+  if (ImGui::TreeNodeEx("Connection log", ImGuiTreeNodeFlags_DefaultOpen)) {
+    for (auto& l : log) ImGui::TextWrapped("%s", l.c_str());
+    ImGui::TreePop();
+  }
+}
+
+static void firewallHelp(int port) {
+  if (!firewalldRunning()) return;
+  ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "The firewall (firewalld) keeps other computers out until port %d is opened:", port);
+  std::string cmd = firewallCommand(port);
+  ImGui::TextWrapped("%s", cmd.c_str());
+  if (ImGui::SmallButton("Copy")) ImGui::SetClipboardText(cmd.c_str());
+  ImGui::SameLine();
+  if (ImGui::SmallButton("Open the firewall (asks for your password)")) firewallOpen(port);
+}
+
 void drawPanel() {
   State& st = S();
-  static int port = NET_DEFAULT_PORT;
-  static bool upnp = false;
-  static std::string addr = "127.0.0.1";
+  static HostOptions ho;
+  static JoinOptions jo = [] {
+    JoinOptions o;
+    o.address = "127.0.0.1";
+    return o;
+  }();
   static std::string lanAddr;
   static double lanAddrAt = -100;
   ImGui::SetNextItemWidth(180);
@@ -57,33 +79,64 @@ void drawPanel() {
   if (st.role == NetRole::Off) {
     ImGui::SeparatorText("Host");
     ImGui::SetNextItemWidth(120);
-    ImGui::InputInt("UDP port", &port);
+    ImGui::InputInt("Port (UDP and TCP)", &ho.port);
+    ImGui::Checkbox("Ask the router to let friends in (UPnP)", &ho.upnp);
     ImGui::SameLine();
-    ImGui::Checkbox("Ask the router (UPnP)", &upnp);
-    if (ImGui::Button("Host this scene", ImVec2(-1, 0))) host(port, upnp, false);
+    ImGui::Checkbox("TCP too", &ho.tcp);
+    ImGui::SetNextItemWidth(160);
+    ImGui::InputText("Password", &ho.password, ImGuiInputTextFlags_Password);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(80);
+    ImGui::InputInt("Max players", &ho.maxPlayers);
+    ho.maxPlayers = std::clamp(ho.maxPlayers, 1, MAX_PEERS - 1);
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputTextWithHint("##motd", "Message of the day", &ho.motd);
+    if (ImGui::Button("Host this scene", ImVec2(-1, 0))) host(ho);
+    firewallHelp(ho.port);
+    if (std::string v = vpnAdvice(ho.port); !v.empty()) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "%s", v.c_str());
     ImGui::SeparatorText("Join");
     ImGui::SetNextItemWidth(-80);
-    ImGui::InputText("##addr", &addr);
+    ImGui::InputText("##addr", &jo.address);
     ImGui::SameLine();
-    if (ImGui::Button("Join", ImVec2(-1, 0))) join(addr);
+    if (ImGui::Button("Join", ImVec2(-1, 0))) join(jo);
+    ImGui::SetNextItemWidth(160);
+    ImGui::InputText("Server password", &jo.password, ImGuiInputTextFlags_Password);
+    ImGui::SameLine();
+    ImGui::Checkbox("TCP only", &jo.tcpOnly);
+    ImGui::SameLine();
+    ImGui::Checkbox("(test: UDP lost)", &jo.testUdpLost);
     ImGui::SeparatorText("On this network");
     auto games = lanGames();
     if (games.empty()) ImGui::TextDisabled("(listening for games...)");
     for (auto& g : games) {
       ImGui::PushID((g.address + std::to_string(g.port)).c_str());
-      if (ImGui::SmallButton("Join")) join(strf("%s:%d", g.address.c_str(), g.port));
+      if (ImGui::SmallButton("Join")) {
+        JoinOptions o = jo;
+        o.address = strf("%s:%d", g.address.c_str(), g.port);
+        join(o);
+      }
       ImGui::SameLine();
-      ImGui::Text("%s  (%s, %d players%s)  %s:%d", g.name.c_str(), g.host.c_str(), g.players, g.dedicated ? ", server" : "", g.address.c_str(), g.port);
+      ImGui::Text("%s%s  (%s, %d/%d players%s)  %s:%d", g.password ? "[locked] " : "", g.name.c_str(), g.host.c_str(), g.players, g.maxPlayers,
+                  g.dedicated ? ", server" : "", g.address.c_str(), g.port);
+      if (!g.motd.empty()) ImGui::TextDisabled("   %s", g.motd.c_str());
       ImGui::PopID();
     }
+    connectionLog();
   } else {
     if (st.role == NetRole::Host) {
       if (nowSeconds() - lanAddrAt > 10) lanAddr = localAddress(), lanAddrAt = nowSeconds();
-      ImGui::Text("Hosting '%s' on UDP %d", st.sessionName.c_str(), st.port);
+      ImGui::Text("Hosting '%s' on port %d (UDP%s)%s", st.sessionName.c_str(), st.port, st.tcp ? " and TCP" : "", st.hostOpts.password.empty() ? "" : ", password");
       if (!lanAddr.empty()) ImGui::TextDisabled("others on this network join %s:%d", lanAddr.c_str(), st.port);
+      firewallHelp(st.port);
+      connectionLog();
     } else {
+      JoinProgress jp = joinProgress();
+      if (st.cstate < 3 || (jp.total > 0 && jp.done < jp.total)) {
+        ImGui::ProgressBar(jp.fraction, ImVec2(-1, 0), jp.text.c_str());
+        connectionLog();
+      }
       static const char* cs[] = {"connecting to", "saying hello to", "loading the world from", "playing on"};
-      ImGui::Text("%s %s  (peer %d)", cs[std::clamp(st.cstate, 0, 3)], st.address.c_str(), st.me);
+      ImGui::Text("%s %s  (peer %d%s)", cs[std::clamp(st.cstate, 0, 3)], st.address.c_str(), st.me, jp.overTcp ? ", over TCP" : "");
       ImGui::Text("RTT %.0f ms (ENet %u ms)", st.rtt, st.server ? st.server->roundTripTime : 0u);
     }
     if (ImGui::Button(isServer() ? "Stop hosting" : "Leave", ImVec2(-1, 0))) {

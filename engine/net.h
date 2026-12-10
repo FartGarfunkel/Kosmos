@@ -82,7 +82,7 @@ struct NetCall {
 };
 enum class RpcFrom : u8 { Server, AnyPeer, Owner };   // who may call it (Owner: clients, for entities they own)
 struct RpcOptions {
-  RpcFrom from = RpcFrom::AnyPeer;
+  RpcFrom from = RpcFrom::Server;   // clients may call it only when opted in: AnyPeer, or Owner (with an entity of theirs)
   bool reliable = true;       // reliable (ordered with world changes) or unreliable (may be lost; never late)
   bool callLocal = false;     // a call to everyone also runs here
   float perSecond = 120;      // server: calls per second a client may make (more are dropped)
@@ -111,15 +111,48 @@ struct NetPlayer {          // a player in the session
 };
 
 struct LanGame {            // a game heard on the local network
-  std::string address, name, host, version;
+  std::string address, name, host, version, motd;
   int port = 0, players = 0, maxPlayers = 0, proto = 0;
-  bool dedicated = false;
+  bool dedicated = false, password = false;
   double seenAt = 0;
 };
 
+// hosting: the router is asked to forward the port (TCP and UDP) unless upnp is off; the TCP relay listens on the same
+// port; a taken port moves up to 9 ports on. Password, message of the day and max players are announced over LAN.
+struct HostOptions {
+  int port = NET_DEFAULT_PORT;
+  bool upnp = true;                // ask the router (UPnP IGD; IPv6 pinholes too)
+  bool tcp = true;                 // also listen for TCP on the port (players whose network drops incoming UDP)
+  bool dedicated = false;
+  std::string password, motd;      // empty: none
+  int maxPlayers = 16;
+};
+// joining: UDP first; TCP alongside after tcpAfter seconds (the first to answer is kept, UDP when both do)
+struct JoinOptions {
+  std::string address;             // "host", "host:port", "kosmos://host:port"
+  std::string password;
+  double timeout = 15;             // seconds to reach the host
+  double quiet = 25, cap = 300;    // once it answers: give up after this long without a word / in all (big worlds)
+  double tcpAfter = 1.5;           // < 0: never
+  bool tcpOnly = false;            // tests: straight over TCP
+  bool testUdpLost = false;        // tests: the UDP attempt goes nowhere (a network that drops UDP from outside)
+};
+struct JoinProgress {
+  int stage = 0;                   // 0 not joining, 1 reaching the host, 2 saying hello, 3 the world, 4 in (terrain may still stream)
+  double done = 0, total = 0;      // bytes of the world (then of the terrain logs) received / expected
+  float fraction = 0;              // 0..1
+  bool overTcp = false;
+  std::string text;                // "Downloading the world: 1.2 MB of 4.0 MB"
+};
+
 namespace net {
-bool host(int port = NET_DEFAULT_PORT, bool upnp = false, bool dedicated = false);   // starts play if needed
-bool join(const std::string& address);           // "host", "host:port", "[v6addr]:port"
+bool host(int port = NET_DEFAULT_PORT, bool upnp = true, bool dedicated = false);   // starts play if needed
+bool host(const HostOptions& o);
+HostOptions& hostOptions();                      // the session's (password, motd, max players: changeable while hosting)
+bool join(const std::string& address);           // "host", "host:port"
+bool join(const JoinOptions& o);
+JoinProgress joinProgress();                     // for a joining screen (game UI) and the Network panel
+std::vector<std::string> routerLog();            // what the router, the relay and the network checks said
 void leave(const std::string& why = "left");
 bool kick(const std::string& who, const std::string& reason = "kicked by the host");   // peer id or player name
 NetRole role();
@@ -166,6 +199,25 @@ void eventOptions(const std::string& name, RpcOptions o);
 
 // net.sim: added round-trip lag (ms), jitter (ms) and loss (0..1) on this machine's traffic
 void simulate(double lagMs, double jitterMs, double loss);
+
+// ---- authority (server): what clients may do beyond their own entities ----
+// Clients may create entities whose components are all in this list (players always; default: Script, NetObject,
+// RigidBody, Grid, MeshRenderer, Light, AudioSource, PrefabLink), at most `spawnCap` live per client.
+std::vector<std::string>& clientSpawnable();
+void setSpawnFilter(std::function<bool(int peer, const json& entity)> fn);   // final say on a client's spawn
+// May this client change this component of an entity it does not own? (default: never)
+void setPatchFilter(std::function<bool(int peer, const Entity& e, const std::string& component)> fn);
+
+// ---- player records (server): each player's saved state, by name, tied to their install's identity key ----
+// Kept when they leave (and every 30 s), handed back when they come back: their machine spawns them where they were,
+// with their Script props, and game hooks restore the rest. Saved in user()/netplayers/<world>.json; playerRecords()
+// / setPlayerRecords() let a world save carry them instead.
+using PlayerSaveFn = std::function<void(const Entity& player, json& record)>;   // server: add game data to the record
+using PlayerLoadFn = std::function<void(Entity& player, const json& record)>;   // the player's machine: restore it
+void addPlayerRecordHook(const std::string& name, PlayerSaveFn save, PlayerLoadFn load);   // dropped with its module
+json playerRecords();
+void setPlayerRecords(const json& all);
+json playerRecord(const std::string& name);
 }  // namespace net
 
 int runServer();            // the dedicated server's loop (net_server.cpp): fixed tick, stdin console; exit code

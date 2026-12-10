@@ -30,7 +30,23 @@ enum Msg : u8 {
   C_CMDS = 10, C_RPC = 11,
   // server -> client
   S_REFUSE = 32, S_WELCOME = 33, S_SCENE = 34, S_SNAP = 35, S_SPAWN = 36, S_DESTROY = 37, S_PATCH = 38, S_TEDIT = 39,
-  S_VEDIT = 40, S_TSYNC = 41, S_PLAYERS = 42, S_CHAT = 43, S_KICK = 44, S_CORRECT = 45, S_RPC = 46,
+  S_VEDIT = 40, S_TSYNC = 41, S_PLAYERS = 42, S_CHAT = 43, S_KICK = 44, S_CORRECT = 45, S_RPC = 46, S_TLOG = 47,
+};
+// disconnect reasons (ENet's disconnect data), logged on both sides (DokuQuest protocol.h Bye)
+enum Bye : u32 { BYE_NORMAL = 0, BYE_KICKED = 4000, BYE_CLOSED = 4001, BYE_REFUSED = 4002, BYE_TAKEN_OVER = 4003 };
+const char* byeText(u32 code);
+constexpr size_t CLIENT_INFLATE_MAX = 1u << 20;   // what a client's compressed message may grow to (1 MB)
+struct Bucket {                         // a token bucket: `rate` a second, up to `burst` at once
+  double tokens = -1, at = 0;
+  bool take(double rate, double burst, double n = 1) {
+    double now = nowSeconds();
+    if (tokens < 0) tokens = burst;
+    tokens = std::min(burst, tokens + (now - at) * rate);
+    at = now;
+    if (tokens < n) return false;
+    tokens -= n;
+    return true;
+  }
 };
 const char* msgName(u8 t);
 
@@ -111,9 +127,9 @@ struct Reader {
 
 // deflate / inflate (miniz) with the raw size in front
 std::vector<u8> pack(const std::vector<u8>& raw);
-bool unpack(const std::vector<u8>& packed, std::vector<u8>& raw);
+bool unpack(const std::vector<u8>& packed, std::vector<u8>& raw, size_t maxRaw = 512u << 20);
 std::vector<u8> packJson(const json& j);   // msgpack, then deflate
-bool unpackJson(const std::vector<u8>& packed, json& j);
+bool unpackJson(const std::vector<u8>& packed, json& j, size_t maxRaw = 512u << 20);
 
 // ---- transforms on the wire: millimetres (parent frame) and a quaternion in 1/32767 ----------------------------------
 struct QState {
@@ -217,6 +233,16 @@ struct Peer {                           // server: one connected machine
   u64 recsOut = 0;
   int violations = 0;
   double joinedAt = 0;
+  // who it is, and what it may do
+  std::string idHash, realAddress, recordKey;   // identity (hash of its key), its real address (TCP relay), its record
+  Bucket chat, edits, voxels, spawns, rpcs;
+  u64 floodBytes = 0, floodMsgs = 0;    // this second
+  double floodAt = 0;
+  int floodSeconds = 0;                 // seconds in a row over the limits
+  int spawned = 0;                      // live entities it made (not players)
+  u32 resume = 0;                       // a player entity it takes back (it reconnected)
+  double motdAt = -1;
+  u32 patchSeq = 0;                     // its last field patch the server took in
 };
 
 // net.sim: lag, jitter and loss on this machine's packets, both ways (half the lag each way)
@@ -227,6 +253,53 @@ struct NetSim {
   std::unordered_map<u64, double> lastAt;   // (peer, channel, direction) -> last release (reliable channels keep order)
   u64 dropped = 0, delayed = 0;
   bool on() const { return lag > 0 || jitter > 0 || loss > 0; }
+};
+
+// the connection kit (net_connect.cpp, from DokuQuest's net/: tcp_relay, lan, portmap, client, server_host)
+struct TcpRelayServer {                 // the host also listens for TCP on its own port; each connection is bridged to
+  ~TcpRelayServer() { stop(); }         // the ENet server through a loopback UDP socket (the player's real address kept)
+  bool start(int tcpPort, int gamePort);
+  void stop();
+  std::vector<std::string> takeLog();
+  std::string realAddress(int loopPort);   // the real address of the player whose packets come from 127.0.0.1:loopPort
+  bool dual = false;                    // takes IPv6 as well as IPv4
+ private:
+  void run();
+  std::thread th;
+  std::atomic<bool> running{false};
+  intptr_t listener = -1;
+  int game = 0;
+  std::mutex mu;
+  std::vector<std::string> log;
+  std::unordered_map<int, std::string> real;
+};
+struct TcpRelayClient {                 // a joining game's UDP socket on 127.0.0.1 whose packets go over one TCP connection
+  ~TcpRelayClient() { stop(); }
+  bool start(const std::string& host, int port);
+  int localPort() const { return local; }
+  void stop();
+  bool failed() const { return dead; }
+ private:
+  void run(std::string host, int port);
+  std::thread th;
+  std::atomic<bool> running{false}, dead{false};
+  intptr_t udp = -1;
+  int local = 0;
+  std::vector<std::string> targets;
+};
+// joining (net.cpp): a UDP attempt, a TCP one alongside after a moment, patient timeouts, progress
+struct JoinState {
+  JoinOptions opts;
+  std::string hostName;
+  int port = 0;
+  _ENetHost* host2 = nullptr;           // the TCP attempt's own connection while both are tried
+  _ENetPeer* peer2 = nullptr;
+  std::unique_ptr<TcpRelayClient> tcp;
+  bool triedTcp = false, overTcp = false, udpNowhere = false;
+  double heardAt = 0;
+  u64 worldBytes = 0, worldGot = 0;     // the world download (S_SCENE pieces)
+  std::vector<u8> worldBuf;
+  u64 logBytes = 0, logGot = 0;         // terrain edit logs streaming after the world
 };
 
 struct LanBeacon;
@@ -264,6 +337,7 @@ struct State {
   double tickRate = 60;                 // command tick (Hz): input commands, prediction, server-side movement
   bool serverMove = true;               // movers run on the server from commands (else: client-authoritative + speed check)
   int redundancy = 4;                   // commands per packet (the newest and the ones before it)
+  double tolerance = 0.01;              // m: a predicted place this near the server's needs no replay
   double bandwidth = 64 * 1024;         // bytes/s per client (interest management budget)
   double hysteresis = 1.25;             // in scope within radius, out beyond radius * this
   double tickAcc = 0, fieldAcc = 0;
@@ -273,6 +347,16 @@ struct State {
   u32 fieldVersion = 0;                 // server: field change counter
   std::function<int(const Entity&, int)> visibility;   // server: game filter (net::setVisibility)
   NetSim sim;
+  HostOptions hostOpts;
+  std::unique_ptr<TcpRelayServer> tcp;  // server: the TCP relay
+  JoinState join;                       // client: the join in progress
+  u32 resumeEntity = 0;                 // client: the server kept our player (we reconnected): take it back
+  json record;                          // client: our player's saved record from the server
+  u32 patchSeq = 0;                     // client: field patches sent
+  std::unordered_map<u64, u32> patchPending;   // client: (entity, component/field) -> the patch seq that changed it
+  // server: players who dropped, kept for a while to come back to (identity hash -> entity, until)
+  struct Kept { u32 entity = 0; double until = 0; std::string name; };
+  std::unordered_map<std::string, Kept> kept;
   // stats
   double statAt = 0, upRate = 0, downRate = 0, snapBytes = 0, snapEnts = 0;
   u64 msgsIn = 0, msgsOut = 0, editsIn = 0, editsOut = 0, corrections = 0, rejected = 0;
@@ -311,14 +395,14 @@ void sendWorld(Peer& p);
 bool loadWorld(Reader& r);
 void onClientMessage(Peer& p, u8 type, Reader& r);    // server: C_* world messages
 void onServerMessage(u8 type, Reader& r);             // client: S_* world messages
-void peerGone(Peer& p);                               // server: its players go, its other entities pass to the server
+void peerGone(Peer& p, bool keep);                    // server: its players go (or wait, keep: it dropped), the rest to the server
 void entityFrame(Entity& e, double dt);               // NetObject::update: remote entities follow the network
 bool ownsHere(const Entity& e);
 int replicatedCount();
 double meanDelay();
 Entity* loadEntityJson(const json& je);               // one entity from the wire, in place by id
 void rebase(Entity& e, Rep& rep);                     // its components as they are now = the baseline
-bool applyPatch(Reader& r, Entity& e, Rep& rep);
+bool applyPatch(Reader& r, Entity& e, Rep& rep, const std::function<bool(const std::string&, int)>& skip = nullptr);
 void destroyHere(u32 id);                             // the entity and everything under it, without telling anyone
 QState stateOf(Entity& e, const NetObject& n);        // server: its transform as clients get it
 
@@ -349,6 +433,19 @@ json predictStatus();
 void predictGraph(float& corrPerSec, float& errMm);
 void registerPredictCommands();
 
+void predictForget(u32 entity);                       // server: a new owner starts its command numbers afresh
+
+// players (net_players.cpp): records, identity claims, reconnect
+void loadPlayerRecords();
+void savePlayerRecords();
+std::string claimRecord(Peer& p);                     // "" or why the name isn't theirs; finds a player kept for it
+json recordFor(const Peer& p);
+bool keepOrDropPlayer(const Peer& p, Entity& e, bool keep);   // true: kept for a reconnect (not destroyed)
+void resumePlayer(Peer& p);                           // its kept player goes back to it
+void playerRecordsFrame(double now);
+void applyRecordHere(Entity& e, const json& r);       // the player's own machine
+void registerPlayerCommands();
+
 // lag compensation (net_lagcomp.cpp)
 void historyRecord(double now);                       // server: once a frame, after the world moved
 void historyClear();
@@ -377,8 +474,24 @@ struct PortMapper {
   std::vector<std::string> takeLog();
   ~PortMapper() { stop(); }
 };
-std::string localAddress();             // this machine on the home network ("" if none)
+std::string localAddress();             // this machine on the home network ("" if none; not a VPN's address)
 bool enetUp();
 void enetDown();
+
+int knockIntercept(_ENetHost* h, struct _ENetEvent* e);     // server: "Heard from X"
+int hairpinIntercept(_ENetHost* h, struct _ENetEvent* e);   // client: the host's answer from another address
+bool privateAddress(const std::string& ip);
+std::string vpnOn();                    // the VPN's name, or ""
+std::string vpnAdvice(int port);
+std::string internetAddress6();
+bool firewalldRunning();
+std::string firewallCommand(int port);
+void firewallOpen(int port);            // through pkexec (Linux) or one UAC prompt (Windows); the result goes to the log
+bool firewallAllowSelf(std::string* err);   // Windows only
+std::string identityKey();              // this install's secret (user()/identity.key)
+std::string identityHash(const std::string& key);
+void connLog(const std::string& line);  // the connection log (Network panel + engine log)
+void connLogClear();
+
 
 }  // namespace kosmos::net
