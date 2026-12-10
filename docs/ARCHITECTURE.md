@@ -413,6 +413,39 @@ Update this file when a design decision changes.
 - Possible seam where the aerial-perspective volume hands over to per-pixel marching on dense-atmosphere planets:
   seen once, not reproduced.
 
+## 9u. Feel: motion, cameras, surfaces, vehicles (merged 2026-12-09)
+- Drawn poses are interpolated between physics steps: camera jerk at 144 Hz went from 9.05 to 0.077 m/s RMS.
+- DokuQuest movement on Jolt's capsule:
+  - acceleration, coyote 0.13 s, jump buffer 0.14 s, jump by height, early release;
+  - crouch/crawl with shape swap and ceiling checks, edge guard;
+  - ladders, swimming via `kit::waterAt`, platform carry;
+  - Stats speed and jump, a landed event for fall damage.
+  It runs only in fixed steps from the command, so the netcode replays it exactly (0 replays at 150 ms).
+- CameraRig: first person, shoulder, orbit with a sphere-cast arm (Godot), chase with lag and speed curves, cockpit.
+  Shake, FOV kick, bob and landing dip are player settings.
+- Physics surfaces per voxel material (friction, restitution, tyre grip, foot traction, speed, sound tag) on terrain
+  triangles; feel events (footsteps, landings, impacts, skids).
+- Vehicles:
+  - wheel casts ignore characters and debris; flip upright; trailer hitch;
+  - hovercraft (Torque3D) and a VTOL flyer;
+  - network driving: the server owns the car, the client predicts and blends (mm-level errors at 150 ms).
+- Gravity falls linearly to zero inside planets; Coriolis applies to bodies over 40 m/s.
+
+## 9v. Terrain rendering v3 (merged 2026-12-09)
+- Visible chunks are collected once per view (shared by the shadow cascades), with horizon culling against the
+  planet's core and near-to-far sorting.
+- Arena: 64 MB pages with free lists; 16-byte packed vertices and 16-bit indices, packed on workers. One
+  multi-draw-indirect per planet and page, with per-chunk data in an SSBO. Draw calls per view went from ~1,500 to 2-6.
+- No geometry shader. A TERRAIN variant of voxel.glsl blends up to 8 materials:
+  - textured triplanar layers (GPU-painted or `data/textures/terrain/`), with anti-tiling, dual scaling, macro
+    variation and height blends;
+  - or the procedural look, now from a 3D noise texture.
+- LOD cross-fades: per-node presence plus per-octant values, with the coarsest node always present.
+- Shadow caching: cascade boxes tied to the planet frame, terrain depth kept until it must change, staggered
+  updates; a 12-tap Vogel + IGN filter.
+- Upload budget shared by all planets (3 ms per frame); per-frame whole-octree loops removed.
+- Flying at 300 m/s, frames over 16.7 ms: flat world 76% → 1.4%; planet 91% → 15-33% (LOD selection spikes left).
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular

@@ -21,6 +21,20 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-09 (night, 12): feel and terrain rendering v3 merged; /tmp incident
+- Merged feel (§9u) and terrain rendering v3 (§9v).
+- Checked after merging:
+  - `feel.test all` passes on the merged build;
+  - a flat world with textured terrain: 33/33 shaders compiled, 26 terrain draws, 1.1 ms GPU per view (was ~3 ms);
+  - meshed and ray-marched voxel grids look identical.
+- **/tmp filled up** (24 GB tmpfs): a ui_test instance of mine never exited after `quit`. When main was rebuilt, it
+  could no longer load the new game module and retried every frame, each time leaving a 4 MB copy in `hot/`: 4,540
+  copies, 13 GB. Other agents' builds and screenshots failed for a while.
+  - Fixed: a failed module load removes its copy and isn't retried until the file changes; stale copies are cleaned
+    at startup; a 15 s shutdown watchdog.
+  - The hang after "quit" itself wasn't reproduced.
+- Two agents saw a horizontal haze cut-off at the horizon on planets (the aerial-perspective handover in main): to fix.
+
 ## 2026-12-09 (night, 11): lighting v3 merged
 - Merged lighting v3 (§9t). Fixed while merging:
   - The voxel agent's ray-march shader predates the sky light: it now uses `skyIrradiance`/`skySpecular` and writes
