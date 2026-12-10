@@ -492,6 +492,7 @@ void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
         if (!d.joints) restBase[m] = it.jointBase;
         // last frame's palette for motion vectors (animated and near enough for it to show; else the current one)
         const mat4* prev = src;
+        if (d.joints && it.visible) f.movingModels = true;   // (animated: motion blur runs)
         if (d.joints && d.entity && it.visible && glm::length(it.c) < 80.0f) {
           auto& pp = S.prevPal[d.entity];
           size_t n = (size_t)m->jointCount;
@@ -801,6 +802,7 @@ void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
           e.curRS = RS, e.curT = T, e.frame = I.frameNo;
         }
         RS = e.prevRS, T = e.prevT;
+        if (!f.movingModels && (glm::distance2(e.prevT, e.curT) > 1e-8 || e.prevRS != e.curRS)) f.movingModels = true;
       }
       mat4 P(RS);
       P[3] = vec4(vec3(T - f.prevCamPos), 1.0f);

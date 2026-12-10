@@ -23,6 +23,9 @@ struct Camera {
   float nearZ = 0.05f;
   bool ortho = false;              // orthographic (2D): sees orthoHeight metres top to bottom, +-orthoDepth along the view
   float orthoHeight = 10.0f, orthoDepth = 1000.0f;
+  // (polishB) lens: depth of field when focusDistance != 0 (< 0: focus on the middle of the view; render_dof.cpp),
+  // f-stop (0: the render settings'), motion blur scale (0: none)
+  float focusDistance = 0, fStop = 0, motionBlur = 1;
   dvec3 forward() const { return rot * dvec3(0, 0, -1); }
   dvec3 right() const { return rot * dvec3(1, 0, 0); }
   dvec3 up() const { return rot * dvec3(0, 1, 0); }
@@ -188,6 +191,11 @@ struct RenderSettings {
   bool modelLods = true;         // models draw simplified levels by their size on screen (assets_lod.cpp), cross-faded
   float lodBias = 1.0f;          // > 1: simpler levels sooner (cheaper), < 1: later
   bool impostors = true;         // far models (a few pixels across) as octahedral impostor cards
+  bool motionBlur = true;        // along each pixel's motion (needs TAA); presets: High and Ultra
+  float motionBlurShutter = 0.5f;   // fraction of a frame the "shutter" is open
+  bool dof = true;               // depth of field for cameras with a focus distance; presets: High and Ultra
+  float dofFocus = 0;            // the focus for cameras without their own (0: none, < 0: the middle of the view)
+  float dofFStop = 2.8f;
   bool reflectionProbes = true;  // ReflectionProbe boxes reflect their own surroundings (render_probes.cpp)
   int probeRes = 128;            // their cubemaps' size
   bool occlusionCulling = true;  // skip models and terrain chunks hidden behind what earlier frames drew (render_occlusion.cpp)

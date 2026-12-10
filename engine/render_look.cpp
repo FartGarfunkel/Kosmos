@@ -232,6 +232,8 @@ void applyQualityPreset(RenderSettings& rs, int level) {
   rs.contactShadows = level >= 2;
   rs.sunRays = level >= 1;
   rs.lensFlare = level >= 3;
+  rs.motionBlur = level >= 2;   // (polishB) motion blur and depth of field: off below High
+  rs.dof = level >= 2;
   rs.galaxyStars = true;
   rs.nebula = true;
   rs.globes = true;
@@ -430,8 +432,10 @@ void lightingInit(Renderer::Impl& I) {
   occlusionInit(I);
   impostorInit(I);
   probesInit(I);
+  dofInit(I);
 }
 void lightingShutdown(Renderer::Impl& I) {
+  dofShutdown(I);
   probesShutdown(I);
   impostorShutdown(I);
   occlusionShutdown(I);

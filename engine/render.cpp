@@ -644,6 +644,7 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   spaceDrawRings(I, f);                // planets' rings (render_space.cpp)
   vfxAfterPost(I, f, stats);           // clouds and weather haze, particles, rain and snow (into hdrTex)
   taaResolve(I, f, stats);             // temporal anti-aliasing of hdrTex (render_taa.cpp)
+  dofMotionBlurRun(I, f, stats);       // motion blur + depth of field (render_dof.cpp)
   postRun(I, f, stats);
   if (&vt != &vtOut) taaUpscale(I, f, vtOut);   // FSR1 EASU + RCAS into the real view (render_taa.cpp)
   for (auto& fn : viewPasses_) fn(ViewPass{&vtOut, &cam, &sc, &rs, VPview, aspect});   // 2D and other late passes

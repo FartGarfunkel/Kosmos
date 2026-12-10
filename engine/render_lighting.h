@@ -91,6 +91,12 @@ bool occlusionHidden(const FrameCtx& f, vec3 centerRel, float radius);   // a ba
 void occlusionBuild(Renderer::Impl& I, FrameCtx& f);       // after the opaque pass: this frame's map, read back later
 json occlusionStats();
 
+// ---- render_dof.cpp: motion blur + depth of field after TAA ---------------------------------------------------------
+void dofInit(Renderer::Impl& I);
+void dofShutdown(Renderer::Impl& I);
+void dofMotionBlurRun(Renderer::Impl& I, FrameCtx& f, RenderStats& st);
+GLuint taaMotionTex(const FrameCtx& f);   // render_taa.cpp: this frame's resolved per-pixel motion (0 without TAA)
+
 // ---- render_probes.cpp: reflection probes (box-projected cubemaps; skylight.glsl skySpecularAt) ----------------------
 void probesInit(Renderer::Impl& I);
 void probesShutdown(Renderer::Impl& I);

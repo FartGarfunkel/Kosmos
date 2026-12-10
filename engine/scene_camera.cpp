@@ -32,6 +32,9 @@ struct ViewCamera : Component {
   int width = 512, height = 288;
   float rate = 30;             // pictures per second (0: every frame)
   bool mirror = false;         // left and right swapped (a mirror's picture)
+  // lens (polishB, render_dof.cpp): depth of field when focusDistance != 0 (-1: the middle of the view), its f-stop,
+  // motion blur scale
+  float focusDistance = 0, fStop = 2.8f, motionBlur = 1;
 };
 
 static dquat viewRotation(const Scene& sc, const Entity& e, const WorldXf& w, const ViewCamera& c) {
@@ -68,6 +71,7 @@ static void applyTo(const Scene& sc, const Entity& e, const ViewCamera& c, Camer
   cam.nearZ = std::max(0.001f, c.nearClip);
   cam.ortho = c.orthographic;
   cam.orthoHeight = std::max(0.01f, c.orthoHeight);
+  cam.focusDistance = c.focusDistance, cam.fStop = c.fStop, cam.motionBlur = c.motionBlur;
 }
 
 bool sceneCameraActive(int player) { return engine().playing() && cameraFor(engine().scene, player) != 0; }
@@ -169,7 +173,10 @@ void registerSceneCamera() {
               inGroup(KFIELD(ViewCamera, width, FieldType::Int, 16, 4096, "pixels"), "Render to texture"),
               inGroup(KFIELD(ViewCamera, height, FieldType::Int, 16, 4096, "pixels"), "Render to texture"),
               inGroup(KFIELD(ViewCamera, rate, FieldType::Float, 0, 120, "pictures per second (0: every frame)"), "Render to texture"),
-              inGroup(KFIELD(ViewCamera, mirror, FieldType::Bool, 0, 0, "swap left and right (a mirror)"), "Render to texture")};
+              inGroup(KFIELD(ViewCamera, mirror, FieldType::Bool, 0, 0, "swap left and right (a mirror)"), "Render to texture"),
+              inGroup(KFIELD(ViewCamera, focusDistance, FieldType::Float, -1, 10000, "depth of field: metres in focus (0: none, -1: whatever is in the middle)"), "Lens"),
+              inGroup(KFIELD(ViewCamera, fStop, FieldType::Float, 0.5f, 32, "aperture: smaller = shallower focus"), "Lens"),
+              inGroup(KFIELD(ViewCamera, motionBlur, FieldType::Float, 0, 4, "motion blur (x the render settings' shutter; 0: none)"), "Lens")};
   registerComponentType(t);
 
   engine().addUpdateHook([](double) {   // after the players' rigs (lateUpdate) and before drawing

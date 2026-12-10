@@ -122,6 +122,18 @@ json lightShadowStats();                // render_pbr.cpp
 void registerRenderTests();
 void registerRenderTests() {
   renderTargetsRegisterCommands();
+  registerCommand("render.lens", "render.lens [dof off|auto|<metres>] [fstop <n>] [blur on|off] [shutter <0-1>]: depth of field + motion blur for cameras without their own",
+                  [](auto& a) {
+                    auto& rs = engine().rs;
+                    for (size_t i = 1; i + 1 < a.size(); i += 2) {
+                      if (a[i] == "dof") rs.dofFocus = a[i + 1] == "off" ? 0.0f : a[i + 1] == "auto" ? -1.0f : std::stof(a[i + 1]);
+                      else if (a[i] == "fstop") rs.dofFStop = std::stof(a[i + 1]);
+                      else if (a[i] == "blur") rs.motionBlur = a[i + 1] == "on" || a[i + 1] == "1";
+                      else if (a[i] == "shutter") rs.motionBlurShutter = std::stof(a[i + 1]);
+                    }
+                    return json{{"dof", rs.dof}, {"dofFocus", rs.dofFocus}, {"fstop", rs.dofFStop}, {"motionBlur", rs.motionBlur},
+                                {"shutter", rs.motionBlurShutter}, {"quality", rs.quality}};
+                  });
   registerCommand("render.lightshadows", "render.lightshadows [cache on|off] [atlas <px>] [max <n>]: point/spot light shadow atlas (tiles drawn / kept)",
                   [](auto& a) {
                     auto& rs = engine().rs;

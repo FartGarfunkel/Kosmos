@@ -155,6 +155,7 @@ struct FrameCtx {
   mat4 frameReproj{1};             // camera-relative now -> previous camera-relative through the ground's frame
   float frameDt = 0;               // scene seconds since this view's previous frame (wind sway motion)
   bool motion = false;             // motion vectors are written this frame
+  bool movingModels = false;       // (polishB) a drawn model moved or animated since last frame (motion blur, render_dof.cpp)
   u64 frameNo = 0;                 // Renderer frames (endFrame), for per-entity previous transforms
 };
 

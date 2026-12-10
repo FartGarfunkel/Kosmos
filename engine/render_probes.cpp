@@ -102,7 +102,7 @@ void captureFace(ProbeRec& r, const FrameScene& fs, const RenderSettings& rs0) {
   auto& P = *gP;
   RenderSettings rs = rs0;
   rs.taa = false, rs.renderScale = 1, rs.dynamicResolution = false, rs.occlusionCulling = false, rs.lightShadowMax = 0;
-  rs.contactShadows = false, rs.bloom = false, rs.sunRays = false, rs.lensFlare = false;
+  rs.contactShadows = false, rs.bloom = false, rs.sunRays = false, rs.lensFlare = false, rs.dof = false, rs.motionBlur = false;
   Camera cam;
   cam.pos = r.capPos;
   vec3 c = faceDir(P.face, 0, 0);
