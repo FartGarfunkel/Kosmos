@@ -266,6 +266,23 @@ void Engine::registerCommands() {
     editorPushUndo("add component");
     return json{{"ok", engine().scene.addComponent(e, a[2]) != nullptr}};
   });
+  // (parity1) tags
+  registerCommand("ent.tag", "ent.tag <entity> [tag...] [-tag...]: add tags (-tag removes one); no tags: list them", [](auto& a) {
+    Entity* e = a.size() > 1 ? entArg(a[1]) : nullptr;
+    if (!e) return fail("ent.tag <entity> [tag...] [-tag...]");
+    if (a.size() > 2) editorPushUndo("tags");
+    for (size_t i = 2; i < a.size(); i++)
+      if (a[i].size() > 1 && a[i][0] == '-') e->removeTag(a[i].substr(1));
+      else e->addTag(a[i]);
+    if (a.size() > 2) engine().scene.revision++;
+    return json{{"id", e->id}, {"tags", e->tags}};
+  });
+  registerCommand("ent.tagged", "ent.tagged <tag>: the entities with that tag", [](auto& a) {
+    if (a.size() < 2) return fail("ent.tagged <tag>");
+    json r = json::array();
+    for (u32 id : engine().scene.findTagged(a[1])) r.push_back({{"id", id}, {"name", engine().scene.get(id)->name}});
+    return r;
+  });
   registerCommand("prefab.save", "prefab.save <entity> [name]: save it (and its children) as a prefab", [](auto& a) {
     Entity* e = a.size() > 1 ? entArg(a[1]) : nullptr;
     if (!e) return fail("no such entity");

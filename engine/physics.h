@@ -28,6 +28,13 @@ ShapePtr makeMeshShape(const MeshData& m);   // uses the solid part (no skirts).
 ShapePtr makeBoxShape(vec3 halfExtents);
 ShapePtr makeSphereShape(float radius);
 ShapePtr makeCapsuleShape(float halfHeight, float radius);
+ShapePtr makeCylinderShape(float halfHeight, float radius);   // round in XZ, along Y (physics_shapes.cpp)
+// triangle soup (static and kinematic bodies only; Jolt does not collide dynamic meshes with meshes). Thread-safe.
+ShapePtr makeTriangleShape(const std::vector<vec3>& verts, const std::vector<u32>& idx);
+ShapePtr makeConvexHullShape(const std::vector<vec3>& points);   // null if the points are flat or too few
+// convex decomposition: the triangles' connected pieces, then greedy plane cuts (the cut that most shrinks the hulls'
+// volume) until there are maxHulls or no cut helps; one hull returned as is, more as a compound. Thread-safe.
+ShapePtr makeConvexHullsShape(const std::vector<vec3>& verts, const std::vector<u32>& idx, int maxHulls, int* hullCount = nullptr);
 ShapePtr makeGridShape(const VoxelGrid& g, vec3* centerOfMass = nullptr);   // compound of the grid's greedy boxes
 ShapePtr makeBoxesShape(const std::vector<VoxelGrid::Box>& boxes, float voxel);   // boxes in voxel units. Thread-safe.
 // parts placed as they are (their own coordinates); one part is returned as is. Thread-safe.
@@ -56,6 +63,7 @@ struct BodyDesc {
                             // Static sensors are made kinematic so they also see sleeping bodies and characters.
   float gravityScale = 1;   // multiplies gravityAt for this body (0 = floats)
   float maxSpeed = 500;     // m/s Jolt holds it under (ships and things in space need far more: setMaxSpeed)
+  bool continuous = false;  // continuous collision (Jolt LinearCast): fast small bodies do not tunnel through thin walls
 };
 struct RayHit {             // also the result of shape casts and overlaps
   BodyId body = NO_BODY;
