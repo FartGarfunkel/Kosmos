@@ -55,6 +55,27 @@ static json stateJson(Entity* e) {
   return r;
 }
 
+// anim.watch: in play mode the first player's camera looks at an entity (checking animation, ragdolls, IK in play)
+static struct {
+  u32 entity = 0;
+  double dist = 3, height = 1, angle = 0;
+} W;
+static void watchHook(double) {
+  Engine& en = engine();
+  if (!W.entity || !en.playing() || en.players.empty()) return;
+  Scene& sc = en.scene;
+  Entity* e = sc.get(W.entity);
+  if (!e) return W.entity = 0, void();
+  WorldXf xf = sc.world(e);
+  dvec3 up = animUpAt(sc, *e, xf);
+  dvec3 ax = glm::normalize(glm::cross(up, std::abs(up.y) < 0.9 ? dvec3(0, 1, 0) : dvec3(1, 0, 0))), ay = glm::cross(up, ax);
+  double a = glm::radians(W.angle);
+  dvec3 pos = xf.pos + (ax * std::cos(a) + ay * std::sin(a)) * W.dist + up * W.height;
+  dvec3 target = xf.pos + up * 0.3;
+  en.players[0].cam.pos = pos;
+  en.players[0].cam.rot = glm::quatLookAt(glm::normalize(target - pos), up);
+}
+
 // ---- commands -------------------------------------------------------------------------------------------------------
 static void registerAnimCommands() {
   registerCommand("anim.graph", "anim.graph <entity> <path.animgraph.json|none> [off|apply|velocity]: drive the entity's Animator with a graph (root motion mode)", [](auto& a) {
@@ -117,10 +138,11 @@ static void registerAnimCommands() {
     if (a.size() > 2 && a[2] == "clear") in->history.clear();
     return r;
   });
-  registerCommand("anim.ragdoll", "anim.ragdoll <entity> [on|off|toggle] [ix iy iz] [blendBack s]: ragdoll (play mode); impulse in N s (frame space)", [](auto& a) {
+  registerCommand("anim.ragdoll", "anim.ragdoll <entity> [on|off|toggle|info] [ix iy iz] [blendBack s]: ragdoll (play mode); impulse in N s (frame space)", [](auto& a) {
     Entity* e = a.size() > 1 ? entityArg(a[1]) : nullptr;
     if (!e || !e->get<Animator>()) return fail("anim.ragdoll <entity with an Animator> [on|off|toggle] [ix iy iz]");
     std::string mode = a.size() > 2 ? a[2] : "toggle";
+    if (mode == "info") return animRagdollInfo(e->id);
     bool on = mode == "on" ? true : mode == "off" ? false : !animRagdollActive(e->id);
     vec3 imp(0);
     if (a.size() > 5) imp = vec3(std::stof(a[3]), std::stof(a[4]), std::stof(a[5]));
@@ -181,7 +203,7 @@ static void registerAnimCommands() {
       r.push_back({{"i", i}, {"name", m->nodes[i].name}, {"parent", m->nodes[i].parent}, {"y", m->nodes[i].global[3].y}});
     return r;
   });
-  registerCommand("anim.pose", "anim.pose <entity> <bone...>: world position of bones as drawn now, and their height over the ground below", [](auto& a) {
+  registerCommand("anim.pose", "anim.pose <entity> <bone...>: world position of bones as drawn now, and their height over the terrain below", [](auto& a) {
     Entity* e = a.size() > 2 ? entityArg(a[1]) : nullptr;
     Animator* an = e ? e->get<Animator>() : nullptr;
     if (!an || !an->valid || !an->inst) return fail("anim.pose <animated entity> <bone...>");
@@ -197,7 +219,7 @@ static void registerAnimCommands() {
       dvec3 w = xf.toWorld(dvec3(vec3(an->nodes[nd][3]) * e->scale));
       dvec3 hit, n;
       json b{{"world", {w.x, w.y, w.z}}};
-      if (animGroundRay(sc, frame, w + up * 2.0, -up, 6.0, hit, n)) b["aboveGround"] = glm::dot(w - hit, up);
+      if (animGroundRay(sc, frame, w + up * 2.0, -up, 6.0, hit, n, false)) b["aboveGround"] = glm::dot(w - hit, up);   // the terrain
       r[an->inst->sk.model->nodes[nd].name] = b;
     }
     return r;
@@ -212,6 +234,16 @@ static void registerAnimCommands() {
     if (s < 0) return fail("no such state");
     in->preview = true, in->previewLayer = layer, in->previewState = s, in->previewTime = a.size() > 3 ? std::stof(a[3]) : 0.0f;
     return json("ok");
+  });
+  registerCommand("anim.watch", "anim.watch <entity|off> [distance m] [height m] [angle deg]: in play mode, the first player's camera looks at the entity", [](auto& a) {
+    if (a.size() > 1 && a[1] == "off") return W.entity = 0, json("off");
+    Entity* e = a.size() > 1 ? entityArg(a[1]) : nullptr;
+    if (!e) return fail("anim.watch <entity|off> [distance] [height] [angle]");
+    W.entity = e->id;
+    W.dist = a.size() > 2 ? std::stod(a[2]) : 3.0;
+    W.height = a.size() > 3 ? std::stod(a[3]) : 1.0;
+    W.angle = a.size() > 4 ? std::stod(a[4]) : 0.0;
+    return json{{"watching", e->id}};
   });
   registerCommand("anim.stats", "animation cost: animated characters, graphs, IK, ragdolls, ms per frame, CPU microseconds per character", [](auto&) {
     AnimStats s = animStats();
@@ -920,6 +952,7 @@ void registerAnimEditor() {
   }
   registerAnimCommands();
   editorAddPanel("Animation", panelAnimation);
+  engine().addUpdateHook(watchHook);
 }
 
 }  // namespace kosmos

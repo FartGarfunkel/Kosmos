@@ -1183,6 +1183,7 @@ AnimStats animStats() { return g_stats; }
 
 static void animFrame(double dt) {
   Scene& sc = engine().scene;
+  if ((engine().playing() && engine().paused) || sc.paused) dt = 0;   // a paused game holds its poses
   double t0 = nowSeconds();
   hotReloadGraphs();
   ragdollFrame(sc);   // activations, removals, the entity following its ragdoll (main thread)

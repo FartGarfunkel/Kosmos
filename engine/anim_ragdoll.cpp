@@ -449,6 +449,35 @@ bool animRagdoll(u32 entity, bool on, vec3 impulse, float blendBack) {
   if (!on && blendBack >= 0) rc->rt->blendOverride = blendBack;
   return true;
 }
+json animRagdollInfo(u32 entity) {
+  Scene& sc = engine().scene;
+  Entity* e = sc.get(entity);
+  Ragdoll* rc = e ? e->get<Ragdoll>() : nullptr;
+  if (!rc || !rc->rt) return json{{"error", "no ragdoll"}};
+  RagdollRt& rt = *rc->rt;
+  static const char* st[] = {"off", "active", "blending"};
+  json r{{"state", st[(int)rt.st]}, {"id", rt.id}, {"frame", rt.frame}};
+  std::vector<dvec3> bp;
+  std::vector<dquat> br;
+  bool have = rt.id != NO_RAGDOLL && physics().ragdollPose(rt.id, bp, br);
+  const Model* m = e->get<Animator>() ? animModel(*e) : nullptr;
+  json parts = json::array();
+  for (size_t i = 0; i < rt.parts.size(); i++) {
+    auto& P = rt.parts[i];
+    json pj{{"bone", m && P.node < (int)m->nodes.size() ? m->nodes[P.node].name : std::to_string(P.node)}, {"parent", P.parent},
+            {"radius", P.radius * P.js * rt.scale.x}, {"half", P.half * P.js * rt.scale.x}, {"mass", P.mass}};
+    if (have && i < bp.size()) {
+      BodyId b = physics().ragdollBody(rt.id, (int)i);
+      vec3 v = physics().velocity(b);
+      pj["pos"] = {bp[i].x, bp[i].y, bp[i].z};
+      pj["vel"] = {v.x, v.y, v.z};
+      pj["awake"] = physics().isActive(b);
+    }
+    parts.push_back(pj);
+  }
+  r["parts"] = parts;
+  return r;
+}
 bool animRagdollActive(u32 entity) {
   Entity* e = engine().scene.get(entity);
   Ragdoll* rc = e ? e->get<Ragdoll>() : nullptr;

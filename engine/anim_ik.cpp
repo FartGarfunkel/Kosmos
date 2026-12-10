@@ -21,10 +21,10 @@ dvec3 animUpAt(const Scene& sc, const Entity& e, const WorldXf& xf) {
   return frame ? glm::normalize(sc.world(frame).rot * dvec3(0, 1, 0)) : dvec3(0, 1, 0);
 }
 
-bool animGroundRay(const Scene& sc, u32 frame, dvec3 oW, dvec3 dW, double maxDist, dvec3& hitW, dvec3& nW) {
+bool animGroundRay(const Scene& sc, u32 frame, dvec3 oW, dvec3 dW, double maxDist, dvec3& hitW, dvec3& nW, bool usePhysics) {
   WorldXf fx = sc.world(frame);
   dvec3 o = fx.toLocal(oW), d = glm::inverse(fx.rot) * dW;
-  if (sc.playing && physics().ready() && frame == sc.activeFrame) {   // colliders: terrain near players, props, grids
+  if (usePhysics && sc.playing && physics().ready() && frame == sc.activeFrame) {   // colliders: terrain near players, props, grids
     RayHit h;
     QueryFilter f;
     f.layers = layerBit(PhysLayer::Static) | layerBit(PhysLayer::Dynamic) | layerBit(PhysLayer::Vehicle);
