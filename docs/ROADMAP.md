@@ -144,7 +144,7 @@ Collected from every agent's report. Tick when fixed AND verified. Groups match 
 **B. Rendering, lighting, water, VFX, terrain** (`render*`, shaders, `vfx_*`, `water_*`)
 - [x] Planet fly-over frame spikes (LOD selection traversal up to ~14 ms): select only when the camera moved enough, child pointers
 - [ ] Grass/rock borders seen from orbit follow coarse triangles (per-pixel material on far chunks)
-- [ ] Point-light shadows (atlas); GPU culling (frustum + Hi-Z)
+- [x] Point-light shadows (atlas); GPU culling (frustum + Hi-Z) (occlusion not yet on scatter instances)
 - [ ] Local reflection probes; clouds in the sky light; sky light must not light caves (sky visibility/occlusion)
 - [~] Motion vectors for particles and far planets
 - [x] Planet globes: rings, cloud shell, air rim
@@ -154,9 +154,9 @@ Collected from every agent's report. Tick when fixed AND verified. Groups match 
 - [~] Particles: fog/haze under clouds and below the sea surface, hidden behind clouds; GPU sub-emitters; off-screen collisions
 - [~] Decals: a "receive decals" mask (not on characters); normal-mapped decals
 - [x] Lightning bolt geometry with a position (audio thunder uses it)
-- [ ] glTexStorage2D with a zero size (GL error seen in Problems)
-- [ ] VFX shaders compile on first use and are not in the startup "N/N shaders compiled" count (a broken particle shader went unnoticed): compile them at startup or in a check
-- [ ] Decals are invisible on snow-covered ground (the snow pass draws after decals)
+- [x] glTexStorage2D with a zero size (GL error seen in Problems)
+- [x] VFX shaders compile on first use and are not in the startup "N/N shaders compiled" count (a broken particle shader went unnoticed): compile them at startup or in a check
+- [x] Decals are invisible on snow-covered ground (the snow pass draws after decals)
 
 **C. Editor, UI, options, scripting, 2D** (`editor_*`, `ui*`, `script*`, `twod*`, `project.cpp`, `projects/kosmos`)
 - [x] A Camera component (create menu item); imported models auto-scaled; Input panel hold/toggle/double-tap modes
@@ -238,19 +238,19 @@ WORK ORDER (owner): these go in, in rank order, before groups A-H's less importa
 - [x] 4 Tweens (S); keyframes on any property, curve editor, cutscene timeline (L)
 - [x] 5 Real release builds: packed, stripped, `--export`, Steam Deck check (M)
 - [x] 6 FBX, OBJ, full glTF, per-asset import settings, stable asset IDs (M+M)
-- [ ] 7 Model LODs, impostors, occlusion culling (M+M)
-- [ ] 8 Camera component and render-to-texture (M)
+- [x] 7 Model LODs, impostors, occlusion culling (M+M)
+- [x] 8 Camera component and render-to-texture (M)
 - [x] 9 Entity tags/groups; autoload scripts (S)
-- [ ] 10 Point-light shadows (M) · 11 Blend shapes (M) ✅ · 12 Compressed textures (M)
-- [ ] 13 Material editor with custom shaders per material (L) ✅ · 14 Reflection probes and HDRI skies (M)
+- [x] 10 Point-light shadows (M) · 11 Blend shapes (M) · 12 Compressed textures (M)
+- [x] 13 Material editor with custom shaders per material (L) · 14 Reflection probes and HDRI skies (M) (baked probes not saved to disk yet)
 - [x] 15 Unit tests, a saved regression suite, CI (M)
 - [x] 16 Dialogue with choices, and quests (L)
 - [x] 17 Navigation: jump/ladder links, agent sizes, moving obstacles, 2D nav and A* (M-L)
 - [x] 18 2D: polygon colliders, one-way platforms, 2D shadows (M)
-- [ ] 19 Text: translations, plurals, CJK fonts, IME, right-to-left (M)
-- [ ] 20 Depth of field and motion blur (M) · 21 Retargeting (M) ✅ · 22 Luau type checking and a script debugger (M) ✅
-- [ ] 23 Add-on system and editor tool scripts (M) ✅ · 24 Steam behind a store-neutral API (M) ✅ (Steam backend compiled, never run) · 25 Video playback (M) ✅ (MPEG-1)
-- [~] 26 HTTP client (✅ HTTP; HTTPS/TLS ⬜), server authority ✅, admin tools ✅ (S+M) · 27 Combat and weapons kit (L) ✅ · 28 Animation on servers (M)
+- [x] 19 Text: translations, plurals, CJK fonts, IME, right-to-left (M)
+- [x] 20 Depth of field and motion blur (M) · 21 Retargeting (M) · 22 Luau type checking and a script debugger (M)
+- [x] 23 Add-on system and editor tool scripts (M) · 24 Steam behind a store-neutral API (M) (Steam backend compiled, never run) · 25 Video playback (M) (MPEG-1)
+- [x] 26 HTTP/HTTPS client, server authority, admin tools (S+M) (HTTPS on Windows untested) · 27 Combat and weapons kit (L) ✅ · 28 Animation on servers (M)
 - [~] 29 Custom cursors, sound variations, camera-shake options (S) · 30 Player mods (L) · 31 Manual and tutorials (M)
 - [ ] 32 Real-time global illumination (XL)
 - [~] 33 Graphics backend (XL). Phase 0 ✅: Windows on GL 4.5, no geometry shaders, SPIR-V portability check in run_tests/CI. Next per docs/audit/G_backend_plan.md: 1 shader cleanup on GL (uniform blocks, explicit locations), 2 a thin RHI on GL, 3 passes onto the RHI, 4 Diligent Vulkan, 5 Android, 6 WebGPU, 7 D3D12

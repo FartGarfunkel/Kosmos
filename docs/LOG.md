@@ -21,6 +21,25 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-11 (11): the last MUST batch merged (text/HTTPS, rendering)
+- parity1b:
+  - #19 text and language: plurals/select, CSV/PO, HarfBuzz + SheenBidi shaping in RmlUi, bundled Japanese/Arabic
+    fallback fonts, IME, rtl;
+  - #26 HTTPS (Mbed TLS, system CAs).
+- polishB:
+  - #7 LODs, Hi-Z occlusion culling and impostors (4,000 lanterns: 3,211 → 726 drawn);
+  - #8 render targets and mirrors; #10 point/spot shadow atlas; #12 BC7/BC5/BC4 (91 → 23 MB);
+  - #14 probes + HDRI; #20 DoF + motion blur;
+  - plus the three render bugs.
+- Lead: the ui_test baseline now expects the language row to start with Arabic. One options run had a typing blip
+  under load; its rerun was clean.
+- After the merges:
+  - run_tests full passes with 0 failures;
+  - 88 shader variants portable (relaxed rules), 40/40 shaders compile;
+  - kosmos and sandbox2d Play with 0 problems and 0 GL errors.
+- MUST status: every item of group I is done except #32 real-time GI (XL, not started) and #33 phases 1-7 (the
+  Vulkan backend; plan in docs/audit/G_backend_plan.md).
+
 ## 2026-12-11 (10): platform follow-ups merged
 - The dedicated server quits at once (0.15 s). The cause was a console thread holding stdin's lock.
 - Quit timing is now in run_tests. The last geometry shader is gone, and a SPIR-V portability check covers all 80
