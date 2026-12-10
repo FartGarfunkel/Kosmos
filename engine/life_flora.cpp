@@ -1126,7 +1126,7 @@ void buildMushroom(Builder& b, const FloraSpecies& s, bool lo) {
     std::vector<float> R = {rs * 1.3f, rs, rs * 0.9f};
     b.tube(P, R, lo ? 4 : 7, stem, WMAT_COLOR);
     // the cap: rings from the rim up to the crown, and the gills under it
-    int ring = lo ? 6 : 12, rows = lo ? 2 : 5;
+    int ring = lo ? 6 : H < 1 ? 8 : 12, rows = lo ? 2 : H < 1 ? 3 : 5;   // small ones: fewer facets
     u32 i0 = b.m.base();
     for (int j = 0; j <= rows; j++) {
       float f = float(j) / rows, ang = f * 1.5708f;
@@ -1151,7 +1151,7 @@ void buildMushroom(Builder& b, const FloraSpecies& s, bool lo) {
     }
     for (int q = 0; q < ring; q++) b.m.tri(c, c + 2 + q, c + 1 + q);
     if (spots && !lo)
-      for (int q = 0; q < 7; q++) {
+      for (int q = 0; q < (H < 1 ? 3 : 7); q++) {
         float t = (float)pr.range(0, TAU), f = (float)pr.range(0.2, 0.8), ang = f * 1.5708f;
         vec3 p = top + vec3(std::cos(t) * cr * std::cos(ang), cr * capShape * std::sin(ang) - cr * 0.06f, std::sin(t) * cr * std::cos(ang));
         b.ellipsoid(p, vec3(cr * 0.09f, cr * 0.04f, cr * 0.09f), 0, c4(vec3(0.95f, 0.93f, 0.88f)), WMAT_COLOR);
