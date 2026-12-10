@@ -190,6 +190,8 @@ build/bin/kosmos --game                 # the game alone (what "Run in window" /
   (a project's file only lists what it changes). The space template and projects/kosmos wear it.
 - Kits are server-owned on client players: client scripts can't give, heal or apply effects unless the game allows it
   (`kit::allowClientOps`). Network protocol is version 4.
+- The engine is published at https://github.com/FartGarfunkel/Kosmos (public, all rights reserved: LICENSE). `git push`
+  only when the owner says so; never force-push. Before a push: no bought assets, no personal data, no keys.
 - Bought asset packs (heyheythere PSX packs in `../Project-Kosmos/assets/`, later the Stylized kits) are licensed for
   use in games but NOT redistributable: never copy their files (models, textures, scripts) into this repo, engine
   templates, sample projects or example mods. They belong to the game, Project-Kosmos (`../Project-Kosmos/`). Test

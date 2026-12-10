@@ -1,11 +1,64 @@
 # Kosmos
 
-A game engine with a live editor, and the space-sandbox game being built in it. The game has:
-- smooth voxel planets you can see from orbit and walk on, with no cubes and no loading screens
-- Astroneer-style terrain tools
-- cube building from 2.5 cm to 1 m voxels
-- Jolt physics
-- real orbits and an endless galaxy
+A custom C++ game engine with a live editor, built for huge worlds: smooth voxel planets you can fly to from orbit and
+land on, a procedural galaxy, real orbits, weather, physics and multiplayer, with no loading screens. It is made to
+run many kinds of games (space sandbox, driving, voxel shooter, RPG, online worlds, 2D), and AI agents can edit the
+open editor live alongside you.
+
+> **Status:** in active development. Linux and Windows. The art in the screenshots is test content and placeholders.
+> **Licence:** all rights reserved for now (see [LICENSE](LICENSE)): the source is public to view, not to reuse.
+
+| | |
+|---|---|
+| ![The editor](docs/screenshots/editor.jpg) The editor: hierarchy, inspector, live prefabs | ![A planet from space](docs/screenshots/planet-from-space.jpg) A planet from orbit, on a spacewalk |
+| ![Vehicle damage](docs/screenshots/vehicle-damage.jpg) Soft-body style vehicle damage after a 60 km/h crash | ![Vehicle editor](docs/screenshots/vehicle-editor.jpg) The vehicle panel: parts, crumple zones, damage |
+| ![GI in a cave](docs/screenshots/gi-cave.jpg) Real-time bounced light in a dug cave (off, on, indirect, probes) | ![GI in a room](docs/screenshots/gi-room.jpg) Colour bleeding and a moving sun |
+| ![Ship hull](docs/screenshots/ship-hull-in-starlight.jpg) Standing on a ship's hull in space | ![Planet terrain](docs/screenshots/planet-terrain.jpg) Procedural planet terrain |
+
+## Features
+
+**Worlds**
+- Smooth voxel planets (and flat endless worlds, cube worlds, 2.5 cm building grids), digging and building, caves,
+  ores; a procedural galaxy where every star is a real system with orbiting planets and moons.
+- Double-precision positions and a floating origin; streaming with readiness holds instead of loading screens;
+  continuous world saves (region files, journal, edit baking).
+- Seamless flight from the ground to orbit to another planet; ships you walk around inside while they fly; jetpack,
+  zero-G and mag boots.
+- One shared environment: wind field, simulated weather (fronts, storms, seasons), snow and ice, rivers, waterfalls,
+  an FFT ocean and a shallow-water fluid.
+- Procedural flora and creatures, spline roads and rivers, scatter.
+
+**Rendering** (OpenGL 4.5; Vulkan planned)
+- PBR, clustered forward+, cascaded and point/spot shadows, real-time global illumination (voxel cascades + probes),
+  reflection probes, HDRI and LDR skies, atmosphere, volumetric clouds, TAA/FSR1, GTAO, depth of field, motion blur.
+- Model LODs, impostors and occlusion culling; compressed textures; GPU particles with sub-emitters, decals,
+  lightning; retro looks (PS1, flat, toon) and per-material custom shaders.
+
+**Physics and simulation**
+- Jolt physics: characters, vehicles (cars, trucks, tanks, hover, flyers), joints, ragdolls, buoyancy, colliders
+  from models; soft bodies (cloth, flags, ropes, jelly); vehicle damage (mesh dents or a node-beam lattice) with
+  28 parts to break, repair and swap; voxel destruction and structural collapse. Box2D for 2D.
+
+**Animation, AI and gameplay**
+- State machines, blend spaces, IK, root motion, retargeting, blend shapes, spring bones, ragdolls, a timeline
+  editor for cutscenes.
+- Navmesh with jump/ladder links and agent sizes, behaviour trees, perception.
+- Gameplay kits: health, inventory, items, crafting, stats and dice, dialogue and quests, melee combat and weapons,
+  modular characters with a customiser.
+
+**Multiplayer**
+- Client-server with prediction, lag compensation, interest management, server-owned gameplay state, dedicated
+  servers, admin tools, NAT traversal, split-screen.
+
+**Editor and tools**
+- Docking editor: hierarchy, inspector, gizmos, undo, live prefabs (overrides, nesting, variants), play in editor,
+  material and particle editors, animation and timeline panels, profiler, problems panel.
+- Scripting: C++ game modules hot-reloaded while the editor runs, and Luau scripts with type checking and a
+  debugger; add-ons and player mods.
+- Import: glTF, FBX, OBJ, MagicaVoxel; whole asset packs in one step; video playback.
+- Game UI (RmlUi) with a ready-made game shell: title, options, saves, achievements, mods, translations
+  (incl. right-to-left and CJK), full controller support.
+- A live HTTP API and MCP server, so AI agents can drive the open editor while you watch.
 
 ## Build
 ```
@@ -93,3 +146,7 @@ Changes reach your open editor in three ways:
 - Rebuilt engine code makes the editor restart itself into the same session, in about 1-2 seconds.
 
 See [AGENTS.md](AGENTS.md) and [docs/](docs/README.md).
+
+## Licence
+All rights reserved (see [LICENSE](LICENSE)). The third-party libraries in `third_party/` keep their own licences
+(listed in [third_party/VERSIONS.md](third_party/VERSIONS.md) and [third_party/NOTICES.md](third_party/NOTICES.md)).

@@ -1,0 +1,15 @@
+Kosmos game engine
+Copyright (c) 2026 FartGarfunkel. All rights reserved.
+
+This repository is public so that the source can be viewed and is backed up. No licence is granted:
+you may not copy, modify, distribute, sublicense, sell or otherwise use this software or any part of
+it, in source or binary form, without written permission from the copyright holder. Viewing the
+source on GitHub is permitted.
+
+Third-party components keep their own licences, which apply to those components:
+- third_party/: each library's licence file, listed in third_party/VERSIONS.md; code ported into
+  the engine is credited in third_party/NOTICES.md and in the file it was ported into.
+- data/samples/: the Khronos glTF sample models, CC0 or CC-BY 4.0 (see data/samples/README.md).
+- assets/fonts/: SIL Open Font License or Apache-2.0 (licence files beside the fonts).
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
