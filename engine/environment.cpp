@@ -509,6 +509,7 @@ static json vecJ(dvec3 v) { return json::array({v.x, v.y, v.z}); }
 void registerEnvironment() {
   registerClimate();
   registerAccum();
+  registerSprings();
   engine().addUpdateHook([](double dt) {
     KPROFILE("environment");
     buildSnapshot(dt);

@@ -11,6 +11,7 @@
 namespace kosmos {
 
 struct WeatherZone;   // vfx_internal.h
+void registerSprings();   // anim_spring.cpp (SpringBones: hair and tails in the wind), registered with the environment
 
 // ---- the Climate component (env_climate.cpp) ------------------------------------------------------------------------
 enum class ForceWeather : u8 { Auto, Clear, Rain, Snow, Storm, Dust };
