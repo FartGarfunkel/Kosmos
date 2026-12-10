@@ -209,10 +209,10 @@ void envUpdate(double dt) {
     estName = rockH > (8 - horizOpen) * 0.5f ? "outdoors" : "forest";
   }
   if (E.smoothEnc > 0.3f) {
-    int encl = meanD < 5 ? 4 : meanD < 14 ? 3 : 2;   // room, hall, cave
+    int encl = meanD < 1.8f ? 5 : meanD < 5 ? 4 : meanD < 14 ? 3 : 2;   // a cab or cockpit, a room, a hall, a cave
     if (rockN > hits * 0.6f && meanD >= 3) encl = 2;  // rock all round: a cave, whatever its size
     Preset in = kPresets[encl];
-    in.roomSize = encl == 2 ? std::clamp(0.5f + meanD / 18.f, 0.5f, 0.95f) : std::clamp(0.35f + meanD / 25.f, 0.35f, 0.95f);   // rock rings longer
+    if (encl != 5) in.roomSize = encl == 2 ? std::clamp(0.5f + meanD / 18.f, 0.5f, 0.95f) : std::clamp(0.35f + meanD / 25.f, 0.35f, 0.95f);   // rock rings longer
     in.predelayMs = std::clamp(meanD / 343.f * 1000.f, 3.f, 60.f);
     lerpPreset(est, in, smooth(0.3f, 0.8f, E.smoothEnc));
     if (E.smoothEnc > 0.55f) estName = kPresets[encl].name;

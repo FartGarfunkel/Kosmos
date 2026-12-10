@@ -269,6 +269,7 @@ struct AdaptiveMusic : Component {
   float intensity = 0;          // read-only: what it drives
   std::string state;            // read-only: explore / combat / danger
   void update(Scene&, double dt) override;
+  void onRemove(Scene&) override;
 };
 
 void registerAudioComponents();   // Engine::init: components, commands, the editor panel, the device

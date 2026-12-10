@@ -548,8 +548,10 @@ std::string placeMood(const Scene& sc) {
 }
 }  // namespace
 
+void AdaptiveMusic::onRemove(Scene&) { g_adaptive.erase(this); }
 void AdaptiveMusic::update(Scene& sc, double) {
-  if (!A || !sc.playing || !entity || !entity->enabled) return;
+  if (!sc.playing) { g_adaptive.erase(this); intensity = 0; state.clear(); return; }   // each play starts afresh
+  if (!A || !entity || !entity->enabled) return;
   AdaptiveRt& R = g_adaptive[this];
   const double now = engine().time;
   const u32 player = kit::playerEntity(0);
