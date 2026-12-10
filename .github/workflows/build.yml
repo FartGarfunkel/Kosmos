@@ -1,9 +1,9 @@
 # Kosmos CI: the Linux build (+ the self-tests that run without a GPU) and the Windows cross build (MinGW-w64), on every
 # push and pull request. Artifacts: the Windows binaries, and a stripped, packed Windows export of the sandbox project.
 name: build
+# Manual only for now (Actions > build > Run workflow): it has not been run on GitHub yet. Add push/pull_request back
+# once it passes there.
 on:
-  push:
-  pull_request:
   workflow_dispatch:
 
 jobs:
