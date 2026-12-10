@@ -234,18 +234,19 @@ void shadeWater(int i, vec3 p, vec3 up, vec3 lp, vec3 rd, float tHit, vec3 sunDi
 // the sea with FFT waves, past the near-field mesh: the still plane / sphere with the waves' normals and foam (fading
 // with distance), the same light as the mesh (water_common.glsl)
 void oceanWaves(int i, vec3 rd, inout float sceneT, inout vec3 col) {
-  if (wNear.w < 0.0) return;   // (under the still level: the mesh round the camera and the underwater fog do it)
+  if (wWind.w > 0.0) return;   // (under the waves: the mesh round the camera and the underwater fog do it)
+  float camH = max(wNear.w, 0.02);   // (in a trough under the still level: the far sea as from just above it)
   vec3 up, P;
   float t;
   if (wSea.x < 1.5) {
     up = wRot1.xyz;
     float dn = dot(rd, up);
     if (dn > -1e-6) return;
-    t = wNear.w / -dn;
+    t = camH / -dn;
   } else {
     vec2 h = raySphere(vec3(0.0), rd, wCenter.xyz, wSea.y);
-    if (h.x > h.y || h.x < 0.0) return;
-    t = h.x;
+    if (h.x > h.y || h.y < 0.0) return;
+    t = h.x > 0.0 ? h.x : h.y;   // (from a trough under the still sphere: where the ray comes out of it)
     up = normalize(rd * t - wCenter.xyz);
   }
   if (t > sceneT) return;

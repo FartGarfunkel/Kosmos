@@ -168,6 +168,9 @@ void main() {
   vec3 rd = P / dist;
   vec3 up = normalize(fi.up);
   bool below = dot(rd, up) > 0.0;   // the camera looks at the surface from under it
+#if !defined(RIVER) && !defined(BOX) && !defined(FIELD)
+  below = wWind.w > 0.0;   // (the sea: whether the camera is under the waves where it is, not the still level)
+#endif
   vec3 L = uSunDirF.xyz;
   vec3 waterCol = wColor.rgb, absorb = wAbsorb.rgb;
   float clarity = wColor.w;
