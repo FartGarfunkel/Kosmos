@@ -12,6 +12,7 @@
 // The flood-fill idea follows godot_voxel's floating chunks (edition/floating_chunks.cpp, MIT, Zylann) and
 // pyspades' falling blocks; the racing search and union-find are written for Kosmos grids.
 #include <algorithm>
+#include <functional>
 
 #include "net.h"
 #include "voxel_grid.h"
@@ -131,7 +132,9 @@ SplitResult voxelSplit(Scene& s, Entity& e, Grid& g, std::vector<ivec3> seeds) {
     if (!anc.terrain) anc.mode = GridAnchor::Base;
   }
 
-  // the racing searches
+  // the racing searches (solid: which voxels count; the structural pass leaves thin necks out)
+  auto search = [&](const std::vector<ivec3>& seedsIn, const std::function<bool(ivec3)>& solid, std::vector<Island>& islands, bool& noneHeld) {
+  const std::vector<ivec3>& seeds = seedsIn;
   const int n = (int)seeds.size();
   std::vector<int> parent(n), groupSize(n, 0);
   std::vector<u8> anchored(n, 0);
@@ -142,7 +145,6 @@ SplitResult voxelSplit(Scene& s, Entity& e, Grid& g, std::vector<ivec3> seeds) {
     return i;
   };
   Labels labels;
-  VoxelAccess acc(g.grid);
   for (int i = 0; i < n; i++) {
     u16 l = labels.get(seeds[i]);
     if (l) {   // a seed another seed already reached
@@ -215,7 +217,7 @@ SplitResult voxelSplit(Scene& s, Entity& e, Grid& g, std::vector<ivec3> seeds) {
         }
         for (auto& d : ORDER) {
           ivec3 q = p + d;
-          if (!acc.get(q)) continue;
+          if (!solid(q)) continue;
           u16 l = labels.get(q);
           if (!l) {
             labels.set(q, (u16)(i + 1));
@@ -235,12 +237,11 @@ SplitResult voxelSplit(Scene& s, Entity& e, Grid& g, std::vector<ivec3> seeds) {
       if (total > budget) out = true;
     }
   }
-  res.visited = total;
+  res.visited += total;
 
   // islands: groups that ended without an anchor
   std::vector<int> rootOf(n);
   for (int i = 0; i < n; i++) rootOf[i] = find(i);
-  std::vector<Island> islands;
   {
     std::unordered_map<int, int> idx;
     for (int i = 0; i < n; i++) {
@@ -260,11 +261,64 @@ SplitResult voxelSplit(Scene& s, Entity& e, Grid& g, std::vector<ivec3> seeds) {
     if (a.voxels.size() != b.voxels.size()) return a.voxels.size() > b.voxels.size();
     return keyLess(a.first, b.first);
   });
-  // a grid with nothing left holding it: on an anchorless grid every group ended (the pieces are all small): the
-  // largest stays. On an anchored grid with no anchor left the largest also stays, and the grid itself starts to fall.
-  bool noneHeld = true;
+  noneHeld = true;
   for (int i = 0; i < n; i++)
     if (anchored[rootOf[i]]) noneHeld = false;
+  };
+  VoxelAccess acc(g.grid);
+  std::vector<Island> islands;
+  bool noneHeld = true;
+  search(seeds, [&](ivec3 q) { return acc.get(q) != 0; }, islands, noneHeld);
+  // structural support: what hangs on by a thin neck (voxels with at most two solid faces: a column or a beam one voxel
+  // thick) and weighs more than the neck holds breaks off with it. The same search, thin voxels left out.
+  if (g.support > 0 && !noneHeld) {
+    static const ivec3 N6[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    auto thin = [&](ivec3 q) {
+      int k = 0;
+      for (auto& d : N6) k += acc.get(q + d) != 0;
+      return k <= 2;
+    };
+    std::vector<ivec3> strong;   // seeds that are not thin, and the non-thin neighbours of thin seeds
+    for (ivec3 p : seeds) {
+      if (!acc.get(p)) continue;
+      if (!thin(p)) strong.push_back(p);
+      else
+        for (auto& d : N6)
+          if (acc.get(p + d) && !thin(p + d)) strong.push_back(p + d);
+    }
+    std::sort(strong.begin(), strong.end(), keyLess);
+    strong.erase(std::unique(strong.begin(), strong.end()), strong.end());
+    std::vector<ivec3> inIsl;   // (voxels already falling)
+    for (auto& isl : islands) inIsl.insert(inIsl.end(), isl.voxels.begin(), isl.voxels.end());
+    std::sort(inIsl.begin(), inIsl.end(), keyLess);
+    auto falling = [&](ivec3 q) { return std::binary_search(inIsl.begin(), inIsl.end(), q, keyLess); };
+    std::erase_if(strong, falling);
+    std::vector<Island> weak;
+    bool weakNone = true;
+    if (!strong.empty()) search(strong, [&](ivec3 q) { return acc.get(q) != 0 && !thin(q) && !falling(q); }, weak, weakNone);
+    if (weakNone && !weak.empty()) weak.erase(weak.begin());   // (the largest stays when nothing strong holds)
+    for (auto& w : weak) {
+      std::vector<ivec3> neck;   // thin voxels touching it
+      for (ivec3 p : w.voxels)
+        for (auto& d : N6)
+          if (acc.get(p + d) && thin(p + d)) neck.push_back(p + d);
+      std::sort(neck.begin(), neck.end(), keyLess);
+      neck.erase(std::unique(neck.begin(), neck.end()), neck.end());
+      if (neck.empty() || (double)w.voxels.size() <= (double)neck.size() * g.support) continue;   // the neck holds it
+      w.voxels.insert(w.voxels.end(), neck.begin(), neck.end());   // (it snaps: the neck goes with it)
+      std::sort(w.voxels.begin(), w.voxels.end(), keyLess);
+      w.voxels.erase(std::unique(w.voxels.begin(), w.voxels.end()), w.voxels.end());
+      w.first = w.voxels.front();
+      res.snapped++;
+      islands.push_back(std::move(w));
+    }
+    std::sort(islands.begin(), islands.end(), [](const Island& a, const Island& b) {
+      if (a.voxels.size() != b.voxels.size()) return a.voxels.size() > b.voxels.size();
+      return keyLess(a.first, b.first);
+    });
+  }
+  // a grid with nothing left holding it: on an anchorless grid every group ended (the pieces are all small): the
+  // largest stays. On an anchored grid with no anchor left the largest also stays, and the grid itself starts to fall.
   if (noneHeld && !islands.empty()) {
     islands.erase(islands.begin());
     if (g.physicsMode == GridPhysics::Static) {
