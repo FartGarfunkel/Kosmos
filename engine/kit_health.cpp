@@ -138,6 +138,7 @@ float damage(Scene& sc, u32 target, DamageInfo& d) {
   d.dealt = 0;
   Entity* e = sc.get(target);
   if (!e || d.amount <= 0) return 0;
+  if (routeOp(sc, target, damageOp(d))) return 0;   // another machine owns it: it applies the damage
   Health* h = e->get<Health>();
   if (!h) {   // no health: only pushed
     knockback(sc, *e, nullptr, d);
@@ -200,6 +201,7 @@ float heal(Scene& sc, u32 target, float amount, u32 source) {
   Entity* e = sc.get(target);
   Health* h = e ? e->get<Health>() : nullptr;
   if (!h || h->dead || amount <= 0) return 0;
+  if (routeOp(sc, target, json{{"op", "heal"}, {"amount", amount}, {"source", source}})) return 0;
   float before = h->current;
   h->current = std::min(h->max, h->current + amount);
   float got = h->current - before;
@@ -213,6 +215,7 @@ void kill(Scene& sc, u32 target, u32 source, const std::string& type) {
   Entity* e = sc.get(target);
   Health* h = e ? e->get<Health>() : nullptr;
   if (!h || h->dead) return;
+  if (routeOp(sc, target, json{{"op", "kill"}, {"source", source}, {"type", type}})) return;
   DamageInfo d;
   d.source = source;
   d.type = type;
@@ -223,6 +226,7 @@ void revive(Scene& sc, u32 target, float fraction) {
   Entity* e = sc.get(target);
   Health* h = e ? e->get<Health>() : nullptr;
   if (!h) return;
+  if (routeOp(sc, target, json{{"op", "revive"}, {"fraction", fraction}})) return;
   bool was = h->dead;
   h->dead = false;
   h->deadFor = 0;
@@ -233,6 +237,9 @@ void revive(Scene& sc, u32 target, float fraction) {
 }
 
 int explode(Scene& sc, dvec3 w, const ExplodeOpts& o) {
+  if (toServer(json{{"op", "explode"}, {"pos", vecJson(w)}, {"radius", o.radius}, {"damage", o.damage}, {"impulse", o.impulse}, {"dig", o.dig},
+                    {"source", o.source}, {"type", o.type}}))
+    return 0;   // the server blows it up (terrain edits, everyone's damage)
   float R = std::max(0.1f, o.radius);
   WorldXf fx = frameXf(sc);
   dvec3 local = fx.toLocal(w), up = upAt(sc, w);
@@ -365,7 +372,7 @@ void healthFrame(Scene& sc, double dt) {
   std::vector<u32> gone;
   for (auto& [id, e] : sc.entities()) {
     Health* h = e->get<Health>();
-    if (!h || !e->enabled) continue;
+    if (!h || !e->enabled || !ownsHere(sc, id)) continue;
     if (!homes().count(id)) homes()[id] = e->pos;
     if (hasStat(sc, id, "maxHealth")) {
       float m = std::max(1.0f, statOr(sc, id, "maxHealth", h->max));

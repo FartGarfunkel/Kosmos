@@ -403,6 +403,7 @@ void equipmentStats(Scene& sc, Entity& e) {
 namespace items {
 int give(Scene& sc, u32 e, const std::string& id, int n, bool dropRest) {
   if (n <= 0 || id.empty()) return 0;
+  if (routeOp(sc, e, json{{"op", "give"}, {"stack", ItemStack(id, n).toJson()}})) return n;
   if (!def(id)) KWARN("items: '%s' is not in the item database (given anyway)", id.c_str());
   Inventory* inv = invOf(sc, e);
   ItemStack s(id, n);
@@ -511,6 +512,7 @@ bool unequip(Scene& sc, u32 ent, const std::string& slotName) {
 }
 u32 spawnPickup(Scene& sc, const ItemStack& s, dvec3 w, vec3 vel) {
   if (s.empty()) return 0;
+  if (toServer(json{{"op", "spawnPickup"}, {"stack", s.toJson()}, {"pos", vecJson(w)}, {"vel", vecJson(vel)}})) return 0;   // the server makes world items
   const ItemDef* d = def(s.id);
   Entity* p = sc.create(d ? d->name : s.id, sc.activeFrame);
   p->pos = toFrame(sc, w);
@@ -556,6 +558,18 @@ bool pickUp(Scene& sc, u32 collector, u32 pickup) {
   ItemPickup* ip = p ? p->get<ItemPickup>() : nullptr;
   Inventory* inv = invOf(sc, collector);
   if (!ip || !inv) return false;
+  if (!ownsHere(sc, pickup)) {   // the server's item: ask for it (once a second while it is still there)
+    static std::unordered_map<u32, double> asked;
+    double& t = asked[pickup];
+    if (engine().time - t > 1.0) t = engine().time, routeOp(sc, pickup, json{{"op", "pickup"}, {"collector", collector}});
+    return true;
+  }
+  if (!ownsHere(sc, collector)) {   // someone else's inventory: the item goes to its owner, the pickup goes here
+    ItemStack s = ip->stack();
+    sc.destroy(pickup);
+    routeOp(sc, collector, json{{"op", "give"}, {"stack", s.toJson()}});
+    return true;
+  }
   ItemStack s = ip->stack();
   int before = s.n;
   int left = add(*inv, s);
@@ -705,7 +719,7 @@ void itemsFrame(Scene& sc, double dt) {
   for (auto& [id, e] : sc.entities())
     if (ItemPickup* ip = e->get<ItemPickup>()) {
       ip->age += (float)dt;
-      if (ip->despawn > 0 && ip->age >= ip->despawn) gone.push_back(id);
+      if (ip->despawn > 0 && ip->age >= ip->despawn && ownsHere(sc, id)) gone.push_back(id);
       else pickups.push_back(id);
     }
   for (u32 id : gone) sc.destroy(id);
@@ -724,7 +738,7 @@ void itemsFrame(Scene& sc, double dt) {
   if (pickups.empty()) return;
   for (auto& [id, e] : sc.entities()) {
     Inventory* inv = e->get<Inventory>();
-    if (!inv || !inv->autoPickup || !e->enabled) continue;
+    if (!inv || !inv->autoPickup || !e->enabled || !ownsHere(sc, id)) continue;
     if (Health* h = e->get<Health>(); h && h->dead) continue;
     dvec3 c = kit::actorCenter(sc, *e);
     for (u32 pid : pickups) {
@@ -800,17 +814,29 @@ void registerItems() {
     Entity* c = engine().scene.get(g_ui[e.player].container);
     return c ? c->get<Inventory>() : nullptr;
   };
+  // (a container another machine owns: the request goes there and the items come back as a "give")
   ui::onEvent("inv_take", [=](const ui::Event& e) {   // container slot -> the player's inventory
     Inventory *c = container(e), *inv = playerInv(e);
-    if (c && inv) items::transfer(*c, argInt(e, 0, selectedOf(e.player, "container")), *inv);
+    if (!c || !inv) return;
+    int slot = argInt(e, 0, selectedOf(e.player, "container"));
+    if (!routeOp(engine().scene, c->entity->id, json{{"op", "take"}, {"slot", slot}, {"to", inv->entity->id}})) items::transfer(*c, slot, *inv);
   });
   ui::onEvent("inv_put", [=](const ui::Event& e) {    // the player's slot -> the container
     Inventory *c = container(e), *inv = playerInv(e);
-    if (c && inv) items::transfer(*inv, argInt(e, 0, selectedOf(e.player, "inventory")), *c);
+    if (!c || !inv) return;
+    int slot = argInt(e, 0, selectedOf(e.player, "inventory"));
+    if (ownsHere(engine().scene, c->entity->id)) items::transfer(*inv, slot, *c);
+    else if (slot >= 0 && slot < (int)inv->slots.size() && !inv->slots[slot].empty()) {
+      ItemStack s = inv->slots[slot];
+      inv->slots[slot].clear();
+      inv->changed();
+      routeOp(engine().scene, c->entity->id, json{{"op", "give"}, {"stack", s.toJson()}});
+    }
   });
   ui::onEvent("inv_takeall", [=](const ui::Event& e) {
     Inventory *c = container(e), *inv = playerInv(e);
-    if (c && inv) items::transferAll(*c, *inv);
+    if (!c || !inv) return;
+    if (!routeOp(engine().scene, c->entity->id, json{{"op", "takeall"}, {"to", inv->entity->id}})) items::transferAll(*c, *inv);
   });
   ui::onEvent("craft", [](const ui::Event& e) {
     if (e.args.empty()) return;

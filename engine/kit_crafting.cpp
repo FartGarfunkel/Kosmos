@@ -202,7 +202,7 @@ void update(Scene& sc, double dt) {
   std::vector<std::pair<u32, std::string>> done;
   for (auto& [id, e] : sc.entities()) {
     Inventory* inv = e->get<Inventory>();
-    if (!inv || inv->crafting.empty()) continue;
+    if (!inv || inv->crafting.empty() || !ownsHere(sc, id)) continue;
     json& job = inv->crafting[0];
     float left = job.value("left", 0.0f) - (float)dt;
     if (left > 0) {

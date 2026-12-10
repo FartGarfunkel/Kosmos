@@ -11,7 +11,6 @@
 #include "graphics.h"
 #include "kit_internal.h"
 #include "nav.h"
-#include "net.h"
 #include "savegame.h"
 #include "ui.h"
 
@@ -77,7 +76,6 @@ dvec3 upAt(const Scene& sc, dvec3 w) {
   return glm::length(g) > 1e-6 ? -glm::normalize(fx.rot * g) : fx.rot * dvec3(0, 1, 0);
 }
 bool playing() { return engine().playing() && !engine().paused; }
-bool authority() { return !net::inSession() || net::role() != NetRole::Client; }
 bool kbmFor(int pad) { return pad < 0 && engine().gameInput; }
 std::vector<PlayerView> localPlayers() {
   std::vector<PlayerView> v;
@@ -591,6 +589,7 @@ void registerKits() {
   registerPerception();
   registerBrains();
   registerKitLua();
+  registerKitNet();
   Engine& en = engine();
   en.addUpdateHook([](double dt) {
     Engine& E = engine();
@@ -607,18 +606,17 @@ void registerKits() {
     auto& fl = kit::floats();
     for (auto& f : fl) f.t += (float)dt;
     std::erase_if(fl, [](auto& f) { return f.t >= f.life; });
+    // (in a network session each machine simulates the entities it owns: kit_net.cpp)
     double step = E.paused || !sc.playing ? 0.0 : dt;
-    // in a network session the host simulates (health, effects, pickups, crafting, AI); clients show and ask
-    double sim = authority() ? step : 0.0;
     if (sc.playing) setupPlayers(sc);
-    stats::update(sc, sim);
-    healthFrame(sc, sim);
-    itemsFrame(sc, sim);
-    crafting::update(sc, sim);
+    stats::update(sc, step);
+    healthFrame(sc, step);
+    itemsFrame(sc, step);
+    crafting::update(sc, step);
     interactFrame(sc, step);
     waterFrame(sc, step);
-    perceptionFrame(sc, sim);
-    brainsFrame(sc, sim);
+    perceptionFrame(sc, step);
+    brainsFrame(sc, step);
     itemsUi(sc);
   });
   en.addHud([](LocalPlayer& p, ivec4 r) { drawFloats(p, r); });

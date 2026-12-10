@@ -261,6 +261,7 @@ bool applyEffect(Scene& sc, u32 target, const std::string& id, float secs, int l
     KWARN("effects: no effect '%s' (data/effects)", id.c_str());
     return false;
   }
+  if (routeOp(sc, target, json{{"op", "effect"}, {"id", id}, {"secs", secs}, {"level", level}, {"source", source}})) return true;
   Entity* e = sc.get(target);
   if (!e) return false;
   if (Health* h = e->get<Health>(); h && h->dead) return false;
@@ -323,7 +324,7 @@ void update(Scene& sc, double dt) {
   std::vector<std::pair<u32, std::string>> ended;
   for (auto& [id, e] : sc.entities()) {
     Stats* s = e->get<Stats>();
-    if (!s || !e->enabled) continue;
+    if (!s || !e->enabled || !ownsHere(sc, id)) continue;
     bool dead = e->get<Health>() && e->get<Health>()->dead;
     size_t n = s->mods.size();
     for (auto& m : s->mods)   // timed modifiers count down (secs -1 = until removed)

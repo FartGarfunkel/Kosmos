@@ -163,7 +163,7 @@ void perceptionFrame(Scene& sc, double dt) {
   const std::vector<u32>& actors = frameLists(sc).actors;
   for (auto& [id, e] : sc.entities()) {
     Perception* p = e->get<Perception>();
-    if (!p || !e->enabled) continue;
+    if (!p || !e->enabled || !ownsHere(sc, id)) continue;
     if (Health* h = e->get<Health>(); h && h->dead) {
       p->known.clear();
       p->target = 0;

@@ -31,7 +31,6 @@ inline dvec3 toFrame(const Scene& sc, dvec3 w) { return frameXf(sc).toLocal(w); 
 inline dvec3 fromFrame(const Scene& sc, dvec3 f) { return frameXf(sc).toWorld(f); }
 dvec3 upAt(const Scene& sc, dvec3 worldPos);           // gravity "up" (terrain up, else -World gravity)
 bool playing();                                        // the game runs this frame (play, not paused)
-bool authority();                                      // this machine simulates gameplay (offline, or the host)
 
 // local players: entity, view
 struct PlayerView { int index = 0, pad = -1; u32 entity = 0; dvec3 eye{0}; dvec3 fwd{0, 0, -1}; };
@@ -56,6 +55,12 @@ void registerWater();
 void registerPerception();
 void registerBrains();
 void registerKitLua();
+void registerKitNet();                                  // kit_net.cpp: the "kits.op" RPC
+// network sessions: changes are made by the machine that owns the entity (kit_net.cpp)
+bool ownsHere(Scene& sc, u32 entity);                   // offline: always
+bool routeOp(Scene& sc, u32 target, const json& op);    // true: sent to the owner (the caller stops there)
+bool toServer(const json& op);                          // true: a client sent a server-only op to the server
+json damageOp(const DamageInfo& d);
 void interactFrame(Scene& sc, double dt);
 void healthFrame(Scene& sc, double dt);
 void itemsFrame(Scene& sc, double dt);

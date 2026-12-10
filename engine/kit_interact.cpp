@@ -119,12 +119,20 @@ bool interact(Scene& sc, u32 user, u32 target, bool force, std::string* why) {
     if (!it->needs.empty() && items::count(sc, user, it->needs) <= 0)
       return no("needs " + (it->needs[0] == '#' ? it->needs.substr(1) : items::name(it->needs)));
   }
+  int lp = localPlayerOf(user);
+  if (!ownsHere(sc, target)) {   // the server's object: it runs the interaction; screens open here
+    if (it && it->consume && !it->needs.empty()) items::take(sc, user, it->needs, 1);
+    if (it) it->lastUsed = engine().time;
+    routeOp(sc, target, json{{"op", "interact"}, {"user", user}});
+    if (t->get<CraftingStation>() && lp >= 0) items::openCrafting(lp, target);
+    else if (t->get<Inventory>() && !t->get<Health>() && !t->get<ItemPickup>() && lp >= 0) items::openContainer(lp, target);
+    return true;
+  }
   if (it) {
-    if (it->consume && !it->needs.empty()) items::take(sc, user, it->needs, 1);
+    if (it->consume && !it->needs.empty() && ownsHere(sc, user)) items::take(sc, user, it->needs, 1);
     it->uses++;
     it->lastUsed = engine().time;
   }
-  int lp = localPlayerOf(user);
   send(sc, "interact", target, user, json{{"action", it ? it->action : std::string("interact")}, {"player", lp}});
   // built-in reactions
   t = sc.get(target);
