@@ -535,7 +535,7 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
     compileEverything();
   }
   // render scale / dynamic resolution: the 3D image goes into a smaller internal view, upscaled at the end (render_taa.cpp)
-  ViewTarget& vt = taaRenderTarget(I, vtOut, rs, stats.gpuMs);
+  ViewTarget& vt = taaRenderTarget(I, vtOut, rs, stats.gpuMs, cam);
   if (materials().version() != I.matVersion) uploadMaterials(I);
   RenderStats last = stats;
   stats = RenderStats{};
