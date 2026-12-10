@@ -95,6 +95,7 @@ struct EditList {
 // detail an edit reaches is baked, so the edit can leave the log and coarse levels still show it.
 u64 terrainNodeKey(bool plane, int level, ivec3 c);   // the octree node key (planes: +-33,000 km)
 u64 newBakedLineage();
+u64 bakedRegionOf(int level, ivec3 c);   // the region (8^3 level-0 chunks) a chunk's corner is in: files, network requests
 struct BakedChunk {
   u64 id = 0;                // unique per bake (decode cache key)
   u64 seq = 0;               // the edits before this are in it
@@ -130,6 +131,9 @@ struct BakedLayer {
     return b && !b->stub ? b : nullptr;
   }
   size_t stubs = 0;           // how many are not here yet
+  // what it holds, without the ground: a joining client makes stubs of it and asks the server for regions as it needs them
+  std::vector<u8> keyList() const;
+  static std::shared_ptr<BakedLayer> fromKeyList(const u8* d, size_t n, u64 lineage, u64 seq, bool plane, float voxel);
   bool edited(dvec3 p) const;                 // inside a 4-voxel cell some baked edit reached
   bool density(dvec3 p, float& d) const;      // from the LOD0 chunk holding p (false: not baked there)
   bool material(dvec3 p, u8& m) const;

@@ -10,6 +10,8 @@
 #include <algorithm>
 
 #include "net_internal.h"
+#include "streaming.h"
+#include "terrain_edits.h"
 
 namespace kosmos::net {
 
@@ -334,10 +336,10 @@ static void applyCells(u32 id, const Cells& cells) {   // somebody else's: not j
 }
 
 // ---- terrain: the edit log in the server's order ---------------------------------------------------------------------
-static void sendLog(_ENetPeer* to, u32 id, Terrain& t) {
+static void sendLog(_ENetPeer* to, u32 id, Terrain& t) {   // the live log (older edits are baked): one KED1 blob
   Writer w(S_TSYNC);
   w.var(id);
-  w.blob(packJson(t.rt->editsToJson()));
+  w.blob(t.rt->logBlob(t.rt->editBase()));
   if (to) sendTo(to, CH_WORLD, w);
   else broadcast(CH_WORLD, w);
 }
@@ -403,8 +405,9 @@ static void onEdit(u32 id, u32 index, u8 author, u32 seq, const SdfEdit& e) {
   bool overlap = false;
   for (auto& [s, p] : ts.pending) overlap |= glm::distance(p.center, e.center) < (double)(p.reach() + e.reach());
   if (!overlap) t->rt->edit(e);   // (edits that don't touch commute: appending is the same terrain)
-  else {   // it must come before our pending edits: rebuild the log in the server's order
-    std::vector<SdfEdit> all = t->rt->editsFrom(0);
+  else {   // it must come before our pending edits: rebuild the (live part of the) log in the server's order
+    u64 base = t->rt->editBase();
+    std::vector<SdfEdit> all = t->rt->editsFrom((int)base);
     for (auto it = ts.pending.rbegin(); it != ts.pending.rend(); ++it)
       for (size_t i = all.size(); i-- > 0;)
         if (sameEdit(all[i], it->second)) {
@@ -413,9 +416,7 @@ static void onEdit(u32 id, u32 index, u8 author, u32 seq, const SdfEdit& e) {
         }
     all.push_back(e);
     for (auto& [s, p] : ts.pending) all.push_back(p);
-    json j = json::array();
-    for (auto& x : all) j.push_back(x.toJson());
-    t->rt->editsFromJson(j);
+    t->rt->loadLog(all, base, t->rt->baked());
   }
   ts.known = t->rt->editCount();
 }
@@ -553,30 +554,39 @@ void sendWorld(Peer& p) {
   sendTo(p.peer, CH_WORLD, w);
   // the world without the replicated entities (they come by scope, nearest first) and without the terrain edit logs
   // (they stream after it, so the player is in at once), in pieces: the client shows how much has come
-  json scene = sceneForJoin();
-  std::vector<std::pair<u32, json>> logs;
+  // (baked terrain goes as the list of its chunks: the client asks for regions as its terrain wants them, C_TBAKE)
+  json scene;
+  {
+    SaveScope net(SaveFor::Net);
+    scene = sceneForJoin();
+  }
+  std::vector<u32> logs;
   if (scene.contains("entities"))
     for (auto& je : scene["entities"])
-      if (je.contains("components") && je["components"].contains("Terrain") && je["components"]["Terrain"].contains("edits")) {
-        logs.push_back({je.value("id", 0u), je["components"]["Terrain"]["edits"]});
-        je["components"]["Terrain"].erase("edits");
+      if (je.contains("components") && je["components"].contains("Terrain")) {
+        json& tj = je["components"]["Terrain"];
+        if (tj.contains("edits") || tj.contains("editLog")) logs.push_back(je.value("id", 0u));
+        tj.erase("edits");
+        tj.erase("editLog");
       }
   std::vector<u8> blob = packJson(scene);
   constexpr size_t PIECE = 32 * 1024;
   u64 logBytes = 0;
   std::vector<Writer> logMsgs;
-  for (auto& [tid, edits] : logs) {
-    if (!edits.is_array()) continue;
-    for (size_t at = 0; at < edits.size(); at += 512) {
-      json part = json::array();
-      for (size_t k = at; k < std::min(edits.size(), at + 512); k++) part.push_back(edits[k]);
-      Writer t(S_TLOG);
-      t.var(tid);
-      t.var(at);
-      t.var(edits.size());
-      t.blob(packJson(part));
-      logBytes += t.b.size();
-      logMsgs.push_back(std::move(t));
+  for (u32 tid : logs) {   // the live edits, 1024 records (32 KB) a piece: [terrain][first sequence][end][KED1]
+    Terrain* t = terrainOf(tid);
+    if (!t) continue;
+    u64 base = t->rt->editBase(), end = (u64)t->rt->editCount();
+    std::vector<SdfEdit> edits = t->rt->editsFrom((int)base);
+    for (size_t at = 0; at < edits.size(); at += 1024) {
+      std::vector<SdfEdit> part(edits.begin() + (long)at, edits.begin() + (long)std::min(edits.size(), at + 1024));
+      Writer w(S_TLOG);
+      w.var(tid);
+      w.var(base + at);
+      w.var(end);
+      w.blob(packEditBlob(part, base + at));
+      logBytes += w.b.size();
+      logMsgs.push_back(std::move(w));
     }
   }
   for (size_t at = 0; at < blob.size() || at == 0; at += PIECE) {
@@ -676,10 +686,79 @@ void serverTick(double now, bool fieldsDue) {
   // machines that just said hello get the world now: after this tick's news, so nothing arrives twice
   for (auto& p : st.peers)
     if (p.state == 1) sendWorld(p);
+  serveRegionAsks();
   scopeTick(now);   // spawns, despawns, field patches and snapshots per client, under its budget
   double ms = (nowSeconds() - t0) * 1000.0;
   st.tickMs = st.tickMs * 0.9 + ms * 0.1;
   st.tickMsMax = std::max(st.tickMsMax * 0.995, ms);
+}
+
+// ---- baked terrain regions on request ---------------------------------------------------------------------------------
+// A client's terrain wants a chunk it knows only as a stub (its stubs came with the scene): it asks for that chunk's
+// region (8^3 level-0 chunks a side, coarser levels by their corner); the server answers once every chunk of it is in
+// its own memory (a region still in its world store's files is fetched first), in messages of about 64 KB.
+static std::unordered_map<u32, std::unordered_set<u64>> g_asked;   // client: (terrain -> regions asked for)
+static u64 g_regionsIn = 0, g_regionBytesIn = 0, g_regionsOut = 0, g_regionBytesOut = 0;
+
+void serveRegionAsks() {
+  State& st = S();
+  std::unordered_map<u32, std::unordered_map<u64, std::vector<std::shared_ptr<const BakedChunk>>>> index;   // per tick
+  for (auto& p : st.peers) {
+    if (p.state != 2 || p.regionAsks.empty()) continue;
+    std::vector<std::pair<u32, u64>> keep;
+    for (auto& [tid, region] : p.regionAsks) {
+      Terrain* t = terrainOf(tid);
+      auto L = t ? t->rt->baked() : nullptr;
+      if (!L) continue;
+      auto& idx = index[tid];
+      if (idx.empty())
+        for (auto& [k, b] : L->chunks) idx[bakedRegionOf(b->level, b->c)].push_back(b);
+      auto it = idx.find(region);
+      if (it == idx.end()) continue;
+      bool all = true;
+      for (auto& b : it->second)
+        if (b->stub) {
+          all = false;
+          if (t->rt->onMissing) t->rt->onMissing(b->level, b->c);   // (our world store reads it; asked again next tick)
+        }
+      if (!all) {
+        keep.push_back({tid, region});
+        continue;
+      }
+      size_t at = 0;
+      while (at < it->second.size()) {
+        Writer w(S_TBAKED);
+        w.var(tid);
+        size_t n = 0, bytes = 0, start = at;
+        while (at < it->second.size() && (n == 0 || bytes + it->second[at]->blob.size() < 64 * 1024)) bytes += it->second[at++]->blob.size(), n++;
+        w.var(n);
+        for (size_t i = start; i < at; i++) w.blob(it->second[i]->blob);
+        g_regionBytesOut += w.b.size();
+        sendTo(p.peer, CH_WORLD, w);
+      }
+      g_regionsOut++;
+    }
+    p.regionAsks = std::move(keep);
+  }
+}
+
+static void askRegion(u32 terrain, int level, ivec3 c) {   // client: once per region
+  u64 r = bakedRegionOf(level, c);
+  if (!g_asked[terrain].insert(r).second) return;
+  Writer w(C_TBAKE);
+  w.var(terrain);
+  w.var(r);
+  toServer(CH_WORLD, w);
+}
+static void watchStubs(u32 id, Terrain& t) {   // client: this terrain's missing baked chunks come from the server
+  t.rt->onMissing = [id](int level, ivec3 c) {
+    if (S().role == NetRole::Client) askRegion(id, level, c);
+  };
+}
+json regionStats() {
+  size_t asked = 0;
+  for (auto& [t, s] : g_asked) asked += s.size();
+  return {{"regionsAsked", asked}, {"regionsIn", g_regionsIn}, {"regionBytesIn", g_regionBytesIn}, {"regionsOut", g_regionsOut}, {"regionBytesOut", g_regionBytesOut}};
 }
 
 // ---- authority: what a client may make and change -------------------------------------------------------------------
@@ -893,6 +972,16 @@ void onClientMessage(Peer& p, u8 type, Reader& r) {
       if (Terrain* t = terrainOf(id)) sendLog(p.peer, id, *t);
       break;
     }
+    case C_TBAKE: {   // baked ground it needs: [terrain][region] (answered by serveRegionAsks)
+      u32 id = (u32)r.var();
+      u64 region = r.var();
+      if (!r.ok || !terrainOf(id) || p.regionAsks.size() > 4096 || !p.regions.take(200, 2000)) {
+        st.rejected++;
+        return;
+      }
+      p.regionAsks.push_back({id, region});
+      break;
+    }
     case C_VEDIT: {
       u32 id;
       Cells cells;
@@ -943,6 +1032,9 @@ bool loadWorld(Reader& r) {   // S_SCENE pieces: [total][offset][terrain log byt
   en.scene.load(j);
   en.scene.path.clear();   // (saving must not write the server's world over a file of ours)
   en.scene.nextId = st.idNext;
+  g_asked.clear();
+  for (auto& [id, e] : en.scene.entities())
+    if (Terrain* t = e->get<Terrain>(); t && t->rt) watchStubs(id, *t);
   replStart();
   en.spawnPlanet = st.spawnPlanet;
   en.play();   // (it may pick another machine's player for us: ours are made below)
@@ -960,6 +1052,7 @@ bool loadWorld(Reader& r) {   // S_SCENE pieces: [total][offset][terrain log byt
     if (st.hasSpawnPos && e->parent == st.spawnPlanet) e->pos = i ? spotNear(e->parent, st.spawnPos, (int)i + 4) : st.spawnPos;
     else e->pos = spotNear(e->parent, e->pos, st.me + (int)i * 8);
     if (i == 0 && st.record.is_object()) applyRecordHere(*e, st.record);   // where we were last time, with what we had
+    streaming::hold(lp.entity, "join");   // nobody falls before the ground (and its baked regions) under them is in
   }
   st.cstate = 3;
   KLOG("net: in the world: %d entities, our player %u", (int)sc().entities().size(), en.players.empty() ? 0u : en.players[0].entity);
@@ -1058,7 +1151,10 @@ void onServerMessage(u8 type, Reader& r) {
         if (Character* c = en.character(e->id, true)) c->setPosition(e->pos), c->setVelocity(vec3(0));
         KLOG("net: we have our player back (%u)", e->id);
       }
-      if (Terrain* t = e->get<Terrain>(); t && t->rt) st.terrains[e->id].known = st.terrains[e->id].confirmed = t->rt->editCount();
+      if (Terrain* t = e->get<Terrain>(); t && t->rt) {
+        st.terrains[e->id].known = st.terrains[e->id].confirmed = t->rt->editCount();
+        watchStubs(e->id, *t);
+      }
       attachJournals();
       break;
     }
@@ -1081,19 +1177,35 @@ void onServerMessage(u8 type, Reader& r) {
       });
       break;
     }
-    case S_TLOG: {   // a piece of a terrain's edit log, streaming after the world: [terrain][first index][total][edits]
+    case S_TLOG: {   // a piece of a terrain's live edit log, streaming after the world: [terrain][first seq][end][KED1]
       u32 id = (u32)r.var();
       u64 at = r.var(), total = r.var();
       std::vector<u8> blob = r.blob();
       st.join.logGot += blob.size() + 8;
-      json part;
+      std::vector<SdfEdit> part;
       Terrain* t = terrainOf(id);
-      if (!t || !unpackJson(blob, part) || !part.is_array()) break;
+      if (!t || !unpackEditBlob(blob.data(), blob.size(), part)) break;
       TerrainSync& ts = st.terrains[id];
-      if ((int)at != t->rt->editCount()) break;   // (out of step: the next live edit asks for the whole log)
-      for (auto& je : part) t->rt->edit(SdfEdit::fromJson(je));
+      if (at != (u64)t->rt->editCount()) break;   // (out of step: the next live edit asks for the whole log)
+      for (auto& e : part) t->rt->edit(e);
       ts.known = ts.confirmed = t->rt->editCount();
-      if (at + part.size() >= total) KLOG("net: %s's %llu terrain changes are in", s.get(id)->name.c_str(), (unsigned long long)total);
+      if (at + part.size() >= total)
+        KLOG("net: %s's terrain changes are in (%llu live, %llu baked before them)", s.get(id)->name.c_str(),
+             (unsigned long long)(total - t->rt->editBase()), (unsigned long long)t->rt->editBase());
+      break;
+    }
+    case S_TBAKED: {   // baked ground we asked for: [terrain][n][KBC1 blobs]
+      u32 id = (u32)r.var();
+      u64 n = r.var();
+      Terrain* t = terrainOf(id);
+      std::vector<std::shared_ptr<const BakedChunk>> got;
+      for (u64 i = 0; i < n && i < 4096 && r.ok; i++) {
+        std::vector<u8> b = r.blob();
+        g_regionBytesIn += b.size();
+        if (auto c = decodeBakedBlob(b.data(), b.size())) got.push_back(c);
+      }
+      if (t && r.ok) t->rt->addBaked(got);
+      g_regionsIn++;
       break;
     }
     case S_TEDIT: {
@@ -1104,12 +1216,22 @@ void onServerMessage(u8 type, Reader& r) {
       if (r.ok) onEdit(id, index, author, seq, e);
       break;
     }
-    case S_TSYNC: {
+    case S_TSYNC: {   // the server's live log (KED1 from its base): ours is rebuilt in its order
       u32 id = (u32)r.var();
-      json j;
+      std::vector<u8> blob = r.blob();
       Terrain* t = terrainOf(id);
-      if (!unpackJson(r.blob(), j) || !t) return;
-      t->rt->editsFromJson(j);
+      std::vector<SdfEdit> srv;
+      u64 sFirst = 0;
+      if (!t || !unpackEditBlob(blob.data(), blob.size(), srv, &sFirst)) return;
+      u64 base = t->rt->editBase();
+      std::vector<SdfEdit> all;
+      if (sFirst > base) {   // the server baked some of what we hold as edits: ours up to where its own begin
+        all = t->rt->editsFrom((int)base);
+        if (all.size() < sFirst - base) KWARN("net: %s's log has a gap (%llu edits we never had)", s.get(id)->name.c_str(), (unsigned long long)(sFirst - base - all.size()));
+        all.resize(std::min<size_t>(all.size(), sFirst - base));
+      }
+      for (u64 q = std::max(sFirst, base); q - sFirst < srv.size(); q++) all.push_back(srv[q - sFirst]);
+      t->rt->loadLog(all, base, t->rt->baked());
       TerrainSync& ts = st.terrains[id];
       ts.pending.clear();
       ts.known = ts.confirmed = t->rt->editCount();

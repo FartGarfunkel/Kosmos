@@ -226,11 +226,7 @@ bool readRegion(const std::string& path, std::vector<RegionEntry>& out, bool blo
 }
 
 // region of a chunk: its corner in level-0 chunks, 8 a side
-u64 regionOf(int level, ivec3 c) {
-  i64 x = (i64)c.x * (1ll << level), y = (i64)c.y * (1ll << level), z = (i64)c.z * (1ll << level);
-  auto m = [](i64 v) { return u64(u32(i32(v >> 3)) & 0x1fffff); };
-  return (m(x) << 42) | (m(y) << 21) | m(z);
-}
+u64 regionOf(int level, ivec3 c) { return bakedRegionOf(level, c); }
 ivec3 regionCoords(u64 r) {
   auto sx = [](u64 v) { return (int)(i64(v << 43) >> 43); };
   return ivec3(sx(r >> 42), sx((r >> 21) & 0x1fffff), sx(r & 0x1fffff));

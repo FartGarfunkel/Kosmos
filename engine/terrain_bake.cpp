@@ -411,6 +411,38 @@ bool PlanetTerrain::bakeWait(double timeout) {
   return !bakePass_;
 }
 
+u64 bakedRegionOf(int level, ivec3 c) {
+  i64 x = (i64)c.x * (1ll << level), y = (i64)c.y * (1ll << level), z = (i64)c.z * (1ll << level);
+  auto m = [](i64 v) { return u64(u32(i32(v >> 3)) & 0x1fffff); };
+  return (m(x) << 42) | (m(y) << 21) | m(z);
+}
+
+// [i32 x, y, z][u8 level][u8 flags: 1 surface] per chunk
+std::vector<u8> BakedLayer::keyList() const {
+  std::vector<u8> out;
+  out.reserve(chunks.size() * 14);
+  for (auto& [k, b] : chunks) {
+    size_t at = out.size();
+    out.resize(at + 14);
+    w32(out.data() + at, (u32)b->c.x), w32(out.data() + at + 4, (u32)b->c.y), w32(out.data() + at + 8, (u32)b->c.z);
+    out[at + 12] = (u8)b->level, out[at + 13] = b->surface ? 1 : 0;
+  }
+  return out;
+}
+std::shared_ptr<BakedLayer> BakedLayer::fromKeyList(const u8* d, size_t n, u64 lineage, u64 seq, bool plane, float voxel) {
+  auto l = std::make_shared<BakedLayer>();
+  l->lineage = lineage, l->seq = seq, l->plane = plane, l->voxel = voxel;
+  for (size_t at = 0; at + 14 <= n; at += 14) {
+    auto b = std::make_shared<BakedChunk>();
+    b->stub = true;
+    b->c = ivec3((i32)r32(d + at), (i32)r32(d + at + 4), (i32)r32(d + at + 8));
+    b->level = d[at + 12], b->surface = d[at + 13] & 1, b->seq = seq, b->voxel = voxel * float(1 << b->level);
+    l->chunks[terrainNodeKey(plane, b->level, b->c)] = b;
+  }
+  l->stubs = l->chunks.size();
+  return l;
+}
+
 u64 newBakedLineage() {
   static std::atomic<u64> n{1};
   return hash64((u64)(nowSeconds() * 1e9) ^ (n++ << 40));

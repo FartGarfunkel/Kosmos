@@ -12,7 +12,8 @@ struct _ENetPeer;
 
 namespace kosmos::net {
 
-constexpr u16 PROTO = 2;            // bump when an older peer could no longer understand a newer one
+constexpr u16 PROTO = 3;            // bump when an older peer could no longer understand a newer one (3: 32-byte edits,
+                                    // binary terrain logs, baked terrain regions on request)
 constexpr int CHANNELS = 4;
 constexpr int CH_WORLD = 0;         // reliable, ordered: everything that changes the scene (and the scene itself)
 constexpr int CH_EVENT = 1;         // reliable, its own order: hello, players, chat, kicks, corrections
@@ -27,10 +28,10 @@ constexpr size_t SNAP_MTU = 1150;   // a snapshot packet is cut here (no fragmen
 enum Msg : u8 {
   // client -> server
   C_HELLO = 1, C_STATE = 2, C_SPAWN = 3, C_DESTROY = 4, C_PATCH = 5, C_TEDIT = 6, C_VEDIT = 7, C_CHAT = 8, C_TSYNC = 9,
-  C_CMDS = 10, C_RPC = 11,
+  C_CMDS = 10, C_RPC = 11, C_TBAKE = 12,
   // server -> client
   S_REFUSE = 32, S_WELCOME = 33, S_SCENE = 34, S_SNAP = 35, S_SPAWN = 36, S_DESTROY = 37, S_PATCH = 38, S_TEDIT = 39,
-  S_VEDIT = 40, S_TSYNC = 41, S_PLAYERS = 42, S_CHAT = 43, S_KICK = 44, S_CORRECT = 45, S_RPC = 46, S_TLOG = 47,
+  S_VEDIT = 40, S_TSYNC = 41, S_PLAYERS = 42, S_CHAT = 43, S_KICK = 44, S_CORRECT = 45, S_RPC = 46, S_TLOG = 47, S_TBAKED = 48,
 };
 // disconnect reasons (ENet's disconnect data), logged on both sides (DokuQuest protocol.h Bye)
 // disconnect codes. 0 is what ENet reports when a peer stops answering (a timeout: the line dropped), so a goodbye must
@@ -238,7 +239,8 @@ struct Peer {                           // server: one connected machine
   double joinedAt = 0;
   // who it is, and what it may do
   std::string idHash, realAddress, recordKey;   // identity (hash of its key), its real address (TCP relay), its record
-  Bucket chat, edits, voxels, spawns, rpcs;
+  Bucket chat, edits, voxels, spawns, rpcs, regions;
+  std::vector<std::pair<u32, u64>> regionAsks;   // (terrain, region) baked ground it asked for that is still on our disk
   u64 floodBytes = 0, floodMsgs = 0;    // this second
   double floodAt = 0;
   int floodSeconds = 0;                 // seconds in a row over the limits
@@ -418,6 +420,8 @@ void onAcks(Peer& p, u32 ack, u32 bits);              // server: which snapshot 
 void onSnapshot(Reader& r);                           // client: S_SNAP
 void writeAcks(Writer& w);                            // client: [newest snapshot][32 bits before it]
 json sceneForJoin();                                  // the scene a joining client gets: the world without the ghosts
+void serveRegionAsks();                               // server tick: baked terrain regions clients asked for (net_repl.cpp)
+json regionStats();
 json scopeStatus(const Peer& p);
 void stressFrame();                                   // net.stress: move the test entities (server, every frame)
 void registerScopeCommands();

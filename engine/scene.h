@@ -257,7 +257,8 @@ void dropModuleBehaviours(int module);
 // What a Scene::save() is for. File (the default): everything goes into the JSON. Memory: snapshots this process keeps
 // (undo, play/stop): big immutable data (baked terrain) is kept by reference. Store: a world store writes the scene and
 // keeps baked chunks in its own region files. Set it round a save with SaveScope.
-enum class SaveFor : u8 { File, Memory, Store };
+// Net: a joining client's copy; baked terrain goes as a list of what exists, the client asks for regions as it needs them.
+enum class SaveFor : u8 { File, Memory, Store, Net };
 SaveFor saveFor();
 struct SaveScope {
   SaveFor prev;

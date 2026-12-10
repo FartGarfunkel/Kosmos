@@ -219,6 +219,12 @@ void Terrain::save(json& j) const {
   j["bakedSeq"] = std::to_string(layer->seq);
   if (saveFor() == SaveFor::Store && storeSave && storeSave(*this, j)) return;
   if (saveFor() == SaveFor::Memory) return void(j["bakedRef"] = layerRef(layer));
+  j["bakedPlane"] = layer->plane;
+  j["bakedVoxel"] = layer->voxel;
+  if (saveFor() == SaveFor::Net) {   // the keys only (stubs on the client; regions come when it asks: net_repl.cpp)
+    std::vector<u8> keys = layer->keyList();
+    return void(j["netBaked"] = base64Encode(keys.data(), keys.size()));
+  }
   json a = json::array();
   size_t stubs = 0;
   for (auto& [k, b] : layer->chunks)
@@ -226,8 +232,6 @@ void Terrain::save(json& j) const {
     else a.push_back(base64Encode(b->blob.data(), b->blob.size()));
   if (stubs) KWARN("terrain: %zu baked chunks of '%s' are not loaded and are not in this save", stubs, entity ? entity->name.c_str() : "?");
   j["baked"] = std::move(a);
-  j["bakedPlane"] = layer->plane;
-  j["bakedVoxel"] = layer->voxel;
 }
 
 void Terrain::load(Scene&, const json& j) {
@@ -240,7 +244,7 @@ void Terrain::load(Scene&, const json& j) {
   } else if (j.contains("edits") && j["edits"].is_array()) {
     edits.reserve(j["edits"].size());
     for (auto& e : j["edits"]) edits.push_back(SdfEdit::fromJson(e));
-  } else if (!j.contains("baked") && !j.contains("bakedRef") && !j.contains("store"))
+  } else if (!j.contains("baked") && !j.contains("bakedRef") && !j.contains("store") && !j.contains("netBaked"))
     return;   // (a component patch without the log: keep it)
   std::shared_ptr<const BakedLayer> layer;
   auto cur = rt->baked();
@@ -250,6 +254,11 @@ void Terrain::load(Scene&, const json& j) {
   else if (j.contains("bakedRef")) {
     layer = layerFromRef(j.value("bakedRef", std::string()));
     if (!layer) KERR("terrain: a memory snapshot's baked ground is gone (%s)", entity ? entity->name.c_str() : "?");
+  } else if (j.contains("netBaked") && j["netBaked"].is_string()) {   // a server's: stubs, fetched region by region
+    std::vector<u8> keys = base64Decode(j["netBaked"].get_ref<const std::string&>());
+    layer = BakedLayer::fromKeyList(keys.data(), keys.size(), lineage ? lineage : newGuid(), seq, j.value("bakedPlane", p.shape == TerrainShape::Plane),
+                                    j.value("bakedVoxel", p.voxel));
+    if (!j.contains("editLog") && !j.contains("edits")) first = seq;   // (the log's tail comes after the scene: TLOG)
   } else if (j.contains("store")) {   // the world store has the baked ground and the newest live edits (its journal)
     if (!(storeLoad && storeLoad(*this, j, edits, first, layer))) KERR("terrain: no world store holds the ground of '%s'", entity ? entity->name.c_str() : "?");
   } else if (j.contains("baked") && j["baked"].is_array()) {

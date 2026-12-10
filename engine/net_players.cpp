@@ -164,6 +164,7 @@ void applyRecordHere(Entity& e, const json& r) {
 }
 
 void registerPlayerCommands() {
+  registerCommand("net.regions", "net.regions: baked terrain regions asked for, sent and received (join streaming)", [](auto&) { return regionStats(); });
   registerCommand("net.players", "net.players [save]: the server's player records (save: write them now)", [](auto& a) -> json {
     if (a.size() > 1 && a[1] == "save") savePlayerRecords();
     json r = players::all();
