@@ -104,7 +104,9 @@ key Escape 6
 ok "Escape: the engine's pause menu" "$(focus)" "pause.rml#resume"
 $K shot "$SP/7_pause.png" >/dev/null
 $K ui.click save >/dev/null; $K wait 6 >/dev/null; $K ui.click "slot_+new" >/dev/null; $K wait 30 >/dev/null
-ok "saved with a thumbnail" "$($K save.list | python3 -c "import json,sys; d=json.load(sys.stdin); print(len(d)>0 and d[0]['thumb']!='')")" "True"
+# (the thumbnail is written on a job after the pause menu's frame: under load it can take a few seconds)
+thumb=False; for i in $(seq 1 20); do thumb=$($K save.list | python3 -c "import json,sys; d=json.load(sys.stdin); print(len(d)>0 and d[0]['thumb']!='')"); [ "$thumb" = True ] && break; $K wait 30 >/dev/null; done
+ok "saved with a thumbnail" "$thumb" "True"
 key Escape 6
 $K ui.click load >/dev/null; $K wait 10 >/dev/null; $K shot "$SP/7b_load.png" >/dev/null; key Escape 6
 $K ui.click multiplayer >/dev/null; $K wait 5 >/dev/null
