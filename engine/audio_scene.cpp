@@ -1,20 +1,19 @@
 // audio_scene.cpp: the audio side of the scene and the tools: components (AudioSource, AudioListener, AmbienceBed,
-// MusicZone), the audio.* console commands, the editor's "Audio" panel, and registerAudioComponents() (Engine::init).
+// MusicZone; ReverbZone is audio_env.cpp's, AdaptiveMusic audio_game.cpp's), the audio.* console commands, the editor's
+// "Audio" panel, and registerAudioComponents() (Engine::init).
 #include <imgui.h>
 
 #include <algorithm>
 #include <unordered_set>
 
 #include "app.h"
-#include "audio.h"
-#include "music.h"
-#include "synth.h"
+#include "audio_internal.h"
 
 namespace kosmos {
 
 namespace {
 std::unordered_set<AudioSource*> g_sources;   // every AudioSource alive (Scene::update skips disabled entities)
-struct ZoneVote { std::string mood; u64 seed = 0; float fade = 3.5f; int priority = -1000000; bool any = false; };
+struct ZoneVote { std::string mood; u64 seed = 0; float fade = 3.5f; int priority = -1000000; bool any = false; u8 sync = 0; };
 ZoneVote g_zone;               // this frame's music zones
 std::string g_zoneMusic;       // what the zones started (so they stop it when the listener leaves them all)
 bool sceneLive() { return engine().scene.playing || audio::previewInEditor(); }
@@ -97,8 +96,9 @@ void AmbienceBed::update(Scene&, double) {
 void MusicZone::update(Scene&, double) {
   if (!engine().scene.playing || !entity) return;
   if (radius > 0 && listenerDistance(entity) > radius) return;
-  if (priority > g_zone.priority || !g_zone.any) g_zone = {mood, seed, fade, priority, true};
+  if (priority > g_zone.priority || !g_zone.any) g_zone = {mood, seed, fade, priority, true, sync};
 }
+std::string aud::zoneMood() { return g_zoneMusic; }
 
 static void sceneAudio(double dt) {
   // sources on disabled entities (not updated by the scene) stop; a source's entity gone stops it (onRemove)
@@ -107,7 +107,7 @@ static void sceneAudio(double dt) {
   // the zones' music: the winning zone's mood; none left -> what they started stops
   if (g_zone.any) {   // (on a change of zone only: music asked for by hand inside a zone stays until the next)
     if (g_zone.mood != g_zoneMusic) {
-      if (audio::musicNow() != g_zone.mood) audio::music(g_zone.mood, (u32)g_zone.seed, g_zone.fade);
+      if (audio::musicNow() != g_zone.mood) audio::music(g_zone.mood, (u32)g_zone.seed, g_zone.fade, (MusicSync)std::min<u8>(g_zone.sync, 3));
       g_zoneMusic = g_zone.mood;
     }
   } else if (!g_zoneMusic.empty()) {
@@ -178,17 +178,54 @@ static void registerAudioCommands() {
     audio::setBusMute(audioBusOf(a[1]), on);
     return json{{a[1], on ? "muted" : "on"}};
   });
-  registerCommand("audio.music", "audio.music <mood|style|file|off> [seed] [fade s]: procedural music for a mood (audio.list moods / styles), or a music file", [](const std::vector<std::string>& a) -> json {
-    if (a.size() < 2) return json{{"music", audio::musicNow()}, {"status", audio::status()["music"]}};
+  auto syncOf = [](const std::string& s) { return s == "beat" ? MusicSync::Beat : s == "bar" ? MusicSync::Bar : s == "end" ? MusicSync::End : MusicSync::Now; };
+  registerCommand("audio.music", "audio.music <mood|style|file[@bpm]|off> [seed] [fade s] [now|beat|bar|end]: procedural music for a mood (audio.list moods / styles), or a music file; the change on the next beat/bar/end", [syncOf](const std::vector<std::string>& a) -> json {
+    if (a.size() < 2) return json{{"music", audio::musicNow()}, {"info", audio::musicInfo()}};
     u32 seed = a.size() >= 3 ? (u32)std::strtoul(a[2].c_str(), nullptr, 10) : 0;
     float fade = a.size() >= 4 ? std::strtof(a[3].c_str(), nullptr) : 3.5f;
-    audio::music(a[1], seed, fade);
+    audio::music(a[1], seed, fade, a.size() >= 5 ? syncOf(a[4]) : MusicSync::Now);
     if (a[1] != "off" && audio::musicNow() != a[1]) return json{{"error", "no such mood, style or file: " + a[1]}};
-    return json{{"music", audio::musicNow()}, {"style", audio::status()["music"]["style"]}};
+    return json{{"music", audio::musicNow()}, {"info", audio::musicInfo()}};
   });
-  registerCommand("audio.stinger", "audio.stinger fanfare: a short piece over the music", [](const std::vector<std::string>& a) -> json {
-    audio::musicStinger(a.size() >= 2 ? a[1] : "fanfare");
-    return "ok";
+  registerCommand("audio.stinger", "audio.stinger <fanfare|victory|defeat|danger|discovery|combat|file> [now|beat|bar]: a short piece over the music, in its key", [syncOf](const std::vector<std::string>& a) -> json {
+    audio::musicStinger(a.size() >= 2 ? a[1] : "fanfare", a.size() >= 3 ? syncOf(a[2]) : MusicSync::Beat);
+    return json{{"info", audio::musicInfo()}};
+  });
+  registerCommand("audio.intensity", "audio.intensity [0..1]: the music's intensity (layers: drive from 0.2, combat from 0.55)", [](const std::vector<std::string>& a) -> json {
+    if (a.size() >= 2) audio::musicIntensity(std::strtof(a[1].c_str(), nullptr));
+    return json{{"intensity", audio::musicIntensity()}, {"info", audio::musicInfo()}};
+  });
+  registerCommand("audio.stems", "audio.stems <bpm> <file>[:from] ...: stems of one piece in sync, faded in by intensity (from 0..1)", [](const std::vector<std::string>& a) -> json {
+    if (a.size() < 3) return json{{"error", "audio.stems <bpm> <file>[:from] ..."}};
+    std::vector<std::string> files;
+    std::vector<float> from;
+    for (size_t i = 2; i < a.size(); i++) {
+      size_t c = a[i].rfind(':');
+      bool num = c != std::string::npos && c + 1 < a[i].size() && (std::isdigit((unsigned char)a[i][c + 1]) || a[i][c + 1] == '.');
+      files.push_back(num ? a[i].substr(0, c) : a[i]);
+      from.push_back(num ? std::strtof(a[i].c_str() + c + 1, nullptr) : (float)(i - 2) / (a.size() - 2));
+    }
+    audio::musicStems(files, from, std::strtof(a[1].c_str(), nullptr), 1);
+    return json{{"info", audio::musicInfo()}};
+  });
+  registerCommand("audio.fx", "audio.fx [<bus> [add <type> [k=v..] | set <slot> <param> <v> | bypass <slot> on|off | remove <slot> | clear | save | types]]: effects per bus (Godot's)", [](const std::vector<std::string>& a) -> json {
+    if (a.size() < 2) return audio::busFxSave();
+    if (a[1] == "types") return audio::fxTypes();
+    if (a[1] == "save") return json{{"saved", audio::busFxSaveFile()}};
+    AudioBus b = audioBusOf(a[1]);
+    if (audioBusName(b) != a[1]) return json{{"error", "buses: master music sfx ambience voice ui"}};
+    if (a.size() >= 4 && a[2] == "add") {
+      json params = json::object();
+      for (size_t i = 4; i < a.size(); i++) { size_t eq = a[i].find('='); if (eq != std::string::npos) params[a[i].substr(0, eq)] = std::strtof(a[i].c_str() + eq + 1, nullptr); }
+      int slot = audio::busFxAdd(b, a[3], params);
+      if (slot < 0) return json{{"error", "unknown type or the bus is full (audio.fx types)"}};
+      return json{{"slot", slot}, {"fx", audio::busFx(b)}};
+    }
+    if (a.size() >= 6 && a[2] == "set" && !audio::busFxSet(b, std::atoi(a[3].c_str()), a[4], std::strtof(a[5].c_str(), nullptr))) return json{{"error", "no such slot or param"}};
+    if (a.size() >= 5 && a[2] == "bypass") audio::busFxBypass(b, std::atoi(a[3].c_str()), a[4] == "on" || a[4] == "1");
+    if (a.size() >= 4 && a[2] == "remove") audio::busFxRemove(b, std::atoi(a[3].c_str()));
+    if (a.size() >= 3 && a[2] == "clear") audio::busFxClear(b);
+    return audio::busFx(b);
   });
   registerCommand("audio.bed", "audio.bed <preset|off> [level]: a live ambience bed (audio.list beds)", [](const std::vector<std::string>& a) -> json {
     if (a.size() < 2) return json{{"bed", audio::status()["bed"]}, {"presets", snd::bedPresetNames()}};
@@ -298,11 +335,19 @@ void drawPanel() {
   if (ImGui::CollapsingHeader("Music", ImGuiTreeNodeFlags_DefaultOpen)) {
     json& m = st["music"];
     std::string asked = m["asked"], style = m["style"];
+    json mi = audio::musicInfo();
     if (!asked.empty()) {
       double t = m["t"].get<double>(), len = m["length"].get<double>();
       ImGui::Text("%s -> %s  (seed %u)", asked.c_str(), style.empty() ? "between pieces" : style.c_str(), m["seed"].get<u32>());
       ImGui::ProgressBar(len > 0 ? (float)(t / len) : 0, ImVec2(-1, 0), strf("%.0f / %.0f s", t, len).c_str());
+      if (mi.contains("bpm")) ImGui::TextDisabled("%.0f bpm, bar %d", mi["bpm"].get<double>(), mi.value("barIndex", 0));
     } else ImGui::TextDisabled("no music");
+    static int sync = 2;
+    float inten = audio::musicIntensity();
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.6f);
+    if (ImGui::SliderFloat("intensity", &inten, 0, 1)) audio::musicIntensity(inten);
+    ImGui::SetNextItemWidth(120);
+    ImGui::Combo("change on", &sync, "now\0beat\0bar\0end of piece\0");
     ImGui::Checkbox("styles", &P.styles);
     ImGui::SameLine();
     const auto& list = P.styles ? P.styleNames : P.moods;
@@ -315,12 +360,17 @@ void drawPanel() {
     }
     ImGui::SetNextItemWidth(120);
     ImGui::InputInt("seed (0 random)", &P.seed);
-    if (ImGui::Button("Play") && !list.empty()) audio::music(list[P.moodIdx], (u32)std::max(0, P.seed));
+    if (ImGui::Button("Play") && !list.empty()) audio::music(list[P.moodIdx], (u32)std::max(0, P.seed), 3.5f, (MusicSync)sync);
     ImGui::SameLine();
     if (ImGui::Button("Stop##music")) audio::music("");
-    ImGui::SameLine();
-    if (ImGui::Button("Fanfare")) audio::musicStinger("fanfare");
+    for (auto& n : snd::stingerNames()) {
+      ImGui::SameLine();
+      if (ImGui::SmallButton(n.c_str())) audio::musicStinger(n, MusicSync::Beat);
+    }
   }
+  if (ImGui::CollapsingHeader("Acoustics")) aud::envDrawPanel();
+  if (ImGui::CollapsingHeader("Effects")) aud::fxDrawPanel();
+  if (ImGui::CollapsingHeader("Game sound")) aud::gameDrawPanel();
   if (ImGui::CollapsingHeader("Ambience bed")) {
     const auto& beds = snd::bedPresetNames();
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.5f);
@@ -424,9 +474,13 @@ void registerAudioComponents() {
                 KFIELD(MusicZone, radius, FieldType::Float, 0, 100000, "metres; 0 everywhere"),
                 KFIELD(MusicZone, priority, FieldType::Int),
                 KFIELD(MusicZone, seed, FieldType::U64, 0, 0, "0: a new piece each time"),
-                KFIELD(MusicZone, fade, FieldType::Float, 0, 20, "crossfade seconds")};
+                KFIELD(MusicZone, fade, FieldType::Float, 0, 20, "crossfade seconds"),
+                enumField(KFIELD(MusicZone, sync, FieldType::Enum), {"Now", "Beat", "Bar", "End"})};
     registerComponentType(t);
   }
+  aud::registerAudioEnv();
+  aud::registerAudioGame();
+  aud::registerAudioTests();
   registerAudioCommands();
   editorAddPanel("Audio", drawPanel);
   audio::start();

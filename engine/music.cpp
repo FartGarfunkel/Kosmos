@@ -28,7 +28,7 @@ const char* musicInsName(int i) { return i >= 0 && i < MI_COUNT ? kInsNames[i] :
 // One note: up to 6 oscillators (each with its frequency ramp, detune, vibrato and gain ramp) into an optional filter (or
 // the choir's three vowel bands), a gain ramp, and an optional burst of filtered noise beside it.
 struct MV {
-  int deck = 0;
+  int deck = 0, layer = 0;
   double t0 = 0, end = 0;
   struct O { Osc o; Param f; float cents = 0, mul = 1, vibRate = 0; Param vib; bool hasVib = false; Param pg; bool hasPg = false; double stop = 1e9; } o[6];
   int no = 0;
@@ -49,6 +49,10 @@ struct MusicSynth::Impl {
   std::vector<MusicCmd> waiting;
   std::vector<MV> voices;
   float deck[NDECK] = {1, 0, 1, 0}, deckT[NDECK] = {1, 0, 1, 0}, deckStep[NDECK] = {}, deckHeard[NDECK] = {1, 0, 1, 0};
+  float lay[NLAYER] = {1, 1, 0, 0}, layT[NLAYER] = {1, 1, 0, 0}, layStep[NLAYER] = {};
+  MusicCmd pending[32];   // deck changes asked for a later time (a cut on the bar)
+  int npending = 0;
+  void deckCmd(const MusicCmd& c);
   Biquad tone;
   Reverb verb;
   float comp = 1, wet = 0.5f, wetT = 0.5f, width = 0.4f, widthT = 0.4f;
@@ -69,23 +73,35 @@ MusicSynth::MusicSynth() : m(std::make_unique<Impl>()) {
 MusicSynth::~MusicSynth() = default;
 int MusicSynth::voices() const { return m->count.load(std::memory_order_relaxed); }
 
+void MusicSynth::Impl::deckCmd(const MusicCmd& c) {
+  int b = std::clamp((int)c.deck, 0, NDECK - 1);
+  deckT[b] = c.a;
+  if (c.b <= 0) { deck[b] = c.a; deckStep[b] = 0; deckHeard[b] = deckCurve(c.a); }
+  else deckStep[b] = std::abs(c.a - deck[b]) / (c.b * SR);
+}
 void MusicSynth::command(const MusicCmd& c) {
   if (c.t == MusicCmd::Note) { if (m->waiting.size() < 2000) m->waiting.push_back(c); }
   else if (c.t == MusicCmd::Hall) { m->wetT = std::clamp(c.a, 0.f, 1.2f); m->widthT = std::clamp(c.b, 0.f, 1.f); }
   else if (c.t == MusicCmd::Deck) {
-    int b = std::clamp((int)c.deck, 0, NDECK - 1);
-    m->deckT[b] = c.a;
-    if (c.b <= 0) { m->deck[b] = c.a; m->deckStep[b] = 0; m->deckHeard[b] = deckCurve(c.a); }
-    else m->deckStep[b] = std::abs(c.a - m->deck[b]) / (c.b * SR);
+    if (c.at > 0 && m->npending < 32) m->pending[m->npending++] = c;
+    else m->deckCmd(c);
   } else if (c.t == MusicCmd::Clear) {
     std::erase_if(m->waiting, [&](const MusicCmd& n) { return n.deck == c.deck; });
     std::erase_if(m->voices, [&](const MV& v) { return v.deck == c.deck; });
+    for (int i = 0; i < m->npending;) if (m->pending[i].deck == c.deck) m->pending[i] = m->pending[--m->npending]; else i++;
+  } else if (c.t == MusicCmd::ClearAfter) {   // the notes of a deck from a time on (a piece cut on the bar)
+    std::erase_if(m->waiting, [&](const MusicCmd& n) { return n.deck == c.deck && n.at >= c.at - 0.001; });
+  } else if (c.t == MusicCmd::Layer) {
+    int l = std::clamp((int)c.layer, 0, NLAYER - 1);
+    m->layT[l] = std::clamp(c.a, 0.f, 1.f);
+    m->layStep[l] = c.b <= 0 ? 1.f : std::abs(m->layT[l] - m->lay[l]) / (c.b * SR);
   }
 }
 
 void MusicSynth::Impl::build(const MusicCmd& c, MV& v) {
   double mm = c.a, d = c.b, vel = c.c, f = hz(mm);
   v.deck = c.deck;
+  v.layer = std::min<int>(c.layer, NLAYER - 1);
   v.t0 = c.at;
   v.nr = Rng(++seed * 2654435761u);
   auto osc = [&](int type, double fr, double stop, float cents = 0, float mul = 1) -> MV::O& {
@@ -387,9 +403,19 @@ void MusicSynth::Impl::build(const MusicCmd& c, MV& v) {
 void MusicSynth::render(float* out, int n, double t0) {
   Impl& s = *m;
   double t1 = t0 + (double)n / SR;
-  for (size_t i = 0; i < s.waiting.size();) {   // start the notes whose time has come
+  for (int i = 0; i < s.npending;) {   // deck changes whose time has come
+    if (s.pending[i].at < t1) { s.deckCmd(s.pending[i]); s.pending[i] = s.pending[--s.npending]; }
+    else i++;
+  }
+  for (int l = 0; l < NLAYER; l++)   // the intensity layers ease (once a block: they move over a second or more)
+    if (s.lay[l] != s.layT[l]) {
+      const float st = s.layStep[l] * n;
+      s.lay[l] = s.lay[l] < s.layT[l] ? std::min(s.layT[l], s.lay[l] + st) : std::max(s.layT[l], s.lay[l] - st);
+    }
+  for (size_t i = 0; i < s.waiting.size();) {   // start the notes whose time has come (not on a silent layer)
     if (s.waiting[i].at < t1) {
-      if (s.voices.size() < 160) {
+      const int ly = std::min<int>(s.waiting[i].layer, NLAYER - 1);
+      if (s.voices.size() < 160 && (s.lay[ly] > 0.01f || s.layT[ly] > 0.01f)) {
         s.voices.emplace_back();
         s.build(s.waiting[i], s.voices.back());
         if (s.voices.back().end <= 0) s.voices.pop_back();
@@ -402,6 +428,7 @@ void MusicSynth::render(float* out, int n, double t0) {
   constexpr int BLK = 16;
   for (auto& v : s.voices) {
     std::vector<float>& dst = s.mono[std::clamp(v.deck, 0, NDECK - 1)];
+    const float lg = s.lay[std::clamp(v.layer, 0, NLAYER - 1)];
     for (int b0 = 0; b0 < n; b0 += BLK) {
       int b1 = std::min(n, b0 + BLK);
       double ta = t0 + (double)b0 / SR - v.t0, tb = t0 + (double)b1 / SR - v.t0;
@@ -437,9 +464,9 @@ void MusicSynth::render(float* out, int n, double t0) {
         }
         if (v.filt == 1) x = v.bq.run(x);
         else if (v.filt == 2) x = (v.fm[0].run(x) + v.fm[1].run(x) * 0.5f + v.fm[2].run(x) * 0.25f) * 3;
-        float y = x * g;
+        float y = x * g * lg;
         g += gstep;
-        if (v.noise && t < v.nEnd) y += v.nb.run(v.nr.pm()) * na;
+        if (v.noise && t < v.nEnd) y += v.nb.run(v.nr.pm()) * na * lg;
         na += nstep;
         dst[i] += y;
       }
@@ -635,9 +662,29 @@ struct Composer {
   Composer(const Mood& m, u32 seed) : r(seed), M(m) {}
   template <class T> T pick(const std::vector<T>& a) { return a[std::min(a.size() - 1, (size_t)std::floor(r() * a.size()))]; }
   int deg(int d, int oct = 0) { int o = (int)std::floor(d / 7.0); return root + mode[((d % 7) + 7) % 7] + 12 * (o + oct); }
+  int layerNow = -1;   // >= 0: the layer of the notes added now
   void add(double bt, const std::string& ins, double m, double d, double v) {
     if (ins.empty() || ins == "none") return;
-    notes.push_back({bt * beat, (u8)musicInsOf(ins), (u8)0, (float)m, (float)(d * beat), (float)v});
+    const u8 l = layerNow >= 0 ? (u8)layerNow : (ins == "bell" || ins == "celesta" || ins == "musicbox") ? 1 : 0;
+    notes.push_back({bt * beat, (u8)musicInsOf(ins), (u8)0, (float)m, (float)(d * beat), (float)v, l});
+  }
+  // the intensity layers over one bar (T0 in beats, ch the chord): silent until setIntensity brings them in
+  void intensity(double T0, int ch, int bar) {
+    layerNow = 2;   // drive: drums and a pulsing bass
+    add(T0, "taiko", 36, 0.3, 0.42);
+    add(T0 + 2.5, "taiko", 36, 0.3, 0.28);
+    for (double x : {1.0, 1.5, 3.0, 3.5}) add(T0 + x, "hand", x == 1.0 || x == 3.0 ? 48 : 72, 0.2, 0.3);
+    for (int i = 0; i < 8; i++) add(T0 + i * 0.5, "shaker", 0, 0.08, i % 2 ? 0.3 : 0.18);
+    for (double x : {0.0, 1.5, 2.0, 3.5}) add(T0 + x, "ubass", deg(ch, -2), 0.45, 0.55);
+    layerNow = 3;   // combat: a string ostinato, brass, timpani, snare
+    for (int i = 0; i < 8; i++) add(T0 + i * 0.5, "strings", deg(ch, -1) + (i % 4 == 3 ? 7 : 0), 0.42, i % 4 == 0 ? 0.75 : 0.55);
+    if (bar % 2 == 0) for (int k : {0, 2, 4}) add(T0, "brass", deg(ch + k), 1.2, 0.6);
+    else for (int k : {0, 2, 4}) add(T0 + 2.5, "brass", deg(ch + k), 0.4, 0.45);
+    add(T0, "timpani", deg(0, -2), 0.4, 0.6);
+    if (bar % 4 == 3) for (int i = 0; i < 8; i++) add(T0 + 3 + i * 0.125, "timpani", deg(0, -2), 0.1, 0.25 + i * 0.06);
+    for (double x : {1.0, 3.0}) add(T0 + x, "snare", 60, 0.1, 0.38);
+    if (bar % 8 == 0) add(T0, "cymbal", 0, 1.5, 0.45);
+    layerNow = -1;
   }
   void start() {
     mode = modes().at(pick(M.modes));
@@ -682,6 +729,7 @@ struct Composer {
         bool last = S.end && b == S.bars - 1;
         int ch = last ? 0 : pc;
         double barT = t + b * 4;
+        if (!last) intensity(barT, ch, bar);
         if (bar % 2 == 0 || last) for (int k : {0, 2, 4}) add(barT, "pad", deg(ch + k, -1), last ? 6 : 8, 0.7 + r() * 0.3);
         if (bar == 0) { add(barT, "piano", deg(ch), 2, 0.75); add(barT + 1, "piano", deg(ch + 2), 1.5, 0.62); add(barT + 2.5, "piano", deg(ch + 4), 1.5, 0.7); }
         if (M.drone && bar % 4 == 0) add(barT, "drone", root - 12, 16, 0.8);
@@ -729,6 +777,7 @@ struct Composer {
         bool last = S.end && b == S.bars - 1;
         int ch = last ? 0 : P[(b / 2) % P.size()];
         double barT = t + b * 4;
+        if (!last) intensity(barT, ch, bar);
         if (b % 2 == 0 || last) for (int k : {0, 2, 4}) add(barT, padI, deg(ch + k, -1), last ? 6 : 8, 0.65 + r() * 0.25);
         if (M.drone && bar % 4 == 0) add(barT, "drone", root - 12, 16, 0.8);
         layers(si >= 1 && !S.B && !last, si >= 2 && !S.end, S.vary, b, barT, ch, 1.0);
@@ -782,6 +831,7 @@ struct Composer {
         const bool last = S.kind == 5 && b == S.bars - 1;
         const int ch = last ? 0 : P[(b / 2) % P.size()];
         const double T0 = t + b * 4;
+        if (!last) intensity(T0, ch, (int)(T0 / 4));
         const double lvl = S.kind == 0 ? std::min(1.0, 0.4 + b * 0.08) : S.kind == 5 ? std::max(0.25, 1.0 - b * 0.1) : 1.0;
         if (b % 2 == 0 || last) for (int k : {0, 2, 4}) add(T0, pad, deg(ch + k, -1), 8, (0.45 + r() * 0.15) * lvl);
         if (S.kind == 1 || S.kind == 4) for (int i = 0; i < 4; i++) add(T0 + i + 0.5, "ubass", deg(ch, -2), 0.45, 0.75 * lvl);
@@ -830,6 +880,7 @@ struct Composer {
         const bool last = S.kind == 4 && b == S.bars - 1;
         const int ch = last ? 0 : P[(b / 2) % P.size()];
         const double T0 = t + b * 4;
+        if (!last) intensity(T0, ch, (int)(T0 / 4));
         const double lvl = S.kind == 0 ? 0.5 + 0.12 * b : S.kind == 4 ? std::max(0.25, 1.0 - 0.18 * b) : 1.0;
         if (b % 2 == 0 || last) { for (int k : {0, 2, 4}) add(T0, pad, deg(ch + k, -1), 8.5, (0.5 + r() * 0.15) * lvl); add(T0 + 0.5, pad, deg(ch + 8, -1), 7.5, 0.25 * lvl); }
         if (M.drone && bar % 4 == 0) add(T0, "drone", root - 12, 16, 0.7 * lvl);
@@ -913,18 +964,21 @@ static void battleBarNotes(Battle& b, double t0, Rng& r, std::vector<MusicNote>&
   }
   b.bar++;
 }
-std::vector<MusicNote> composeBattle(const std::string& style, u32 seed, int bars) {
+static std::vector<MusicNote> composeBattleEx(const std::string& style, u32 seed, int bars, double* beat, int* root) {
   auto t = mtables();
   auto it = t->styles.find(style.substr(0, style.find(':')));
   Rng r(seed);
   Battle b;
   battleSetup(b, it != t->styles.end() ? &it->second : nullptr, r);
+  if (beat) *beat = 60 / b.bpm;
+  if (root) *root = b.root;
   std::vector<MusicNote> out;
   double tt = 0;
   for (int i = 0; i < bars; i++) { b.hp = i >= bars / 2 ? 0.4f : 1.f; battleBarNotes(b, tt, r, out); tt += 4 * 60 / b.bpm; }
   std::stable_sort(out.begin(), out.end(), [](const MusicNote& a, const MusicNote& c) { return a.t < c.t; });
   return out;
 }
+std::vector<MusicNote> composeBattle(const std::string& style, u32 seed, int bars) { return composeBattleEx(style, seed, bars, nullptr, nullptr); }
 std::vector<MusicNote> composeFanfare(int root) {
   std::vector<MusicNote> o;
   const double beat = 0.5;
@@ -940,7 +994,43 @@ std::vector<MusicNote> composeFanfare(int root) {
   return o;
 }
 
-std::vector<MusicNote> composeMusic(const std::string& styleIn, u32 seed) {
+// stingers in the key of the piece (root), on its beat; deck 2, times in seconds
+const std::vector<std::string>& stingerNames() {
+  static const std::vector<std::string> v = {"fanfare", "victory", "defeat", "danger", "discovery", "combat"};
+  return v;
+}
+std::vector<MusicNote> composeStinger(const std::string& name, int root, double beat) {
+  if (name == "fanfare" || name == "victory") return composeFanfare(root);
+  std::vector<MusicNote> o;
+  beat = std::clamp(beat, 0.3, 1.0);
+  auto note = [&](double k, int ins, double m, double d, double v) { o.push_back({k * beat, (u8)ins, (u8)2, (float)m, (float)d, (float)v}); };
+  if (name == "defeat") {   // a falling minor line over a low drone, a last soft chord
+    const int down[4] = {7, 3, 0, -5};
+    for (int i = 0; i < 4; i++) { note(i, MI_STRINGS, root + down[i], 0.95 * beat, 0.8); note(i, MI_CELLO, root + down[i], 0.95 * beat, 0.5); }
+    for (int s : {0, 3, 7}) note(4, MI_CHOIR, root - 12 + s, 4 * beat, 0.7);
+    note(4, MI_TIMPANI, root - 24, 1, 0.7);
+    note(0, MI_DRONELOW, root - 24, 6 * beat, 0.6);
+  } else if (name == "danger") {   // a low brass cluster, a timpani roll swelling into a hit, a cymbal swell
+    for (int s : {-12, -11, -5}) note(0, MI_BRASS, root + s, 0.8 * beat, 0.85);
+    for (int i = 0; i < 12; i++) note(1 + i * 0.125, MI_TIMPANI, root - 24, 0.12, 0.2 + i * 0.06);
+    note(2.5, MI_TIMPANI, root - 24, 1, 1);
+    note(1, MI_CYMBAL, 0, 1.4 * beat, 0.7);
+    for (int s : {0, 1, 6}) note(2.5, MI_STRINGS, root - 12 + s, 1.5 * beat, 0.7);
+  } else if (name == "discovery") {   // a celesta and harp rising, a bell
+    const int up[6] = {0, 4, 7, 11, 14, 19};
+    for (int i = 0; i < 6; i++) { note(i * 0.25, MI_CELESTA, root + 12 + up[i], 1.5, 0.6); note(i * 0.25 + 0.06, MI_HARP, root + up[i], 1.5, 0.45); }
+    note(1.75, MI_BELL, root + 24, 2, 0.7);
+    for (int s : {0, 4, 7}) note(1.5, MI_PAD, root + s, 4 * beat, 0.5);
+  } else if (name == "combat") {   // taiko hits, a minor brass stab, a cymbal
+    for (double x : {0.0, 0.5, 1.0}) note(x, MI_TAIKO, 36, 0.3, x == 1.0 ? 1 : 0.7);
+    for (int s : {0, 3, 7, 12}) note(1, MI_BRASS, root + s, 0.6 * beat, 0.9);
+    note(1, MI_CYMBAL, 0, 1.2, 0.8);
+    note(1, MI_TIMPANI, root - 24, 0.6, 0.9);
+  }
+  return o;
+}
+
+std::vector<MusicNote> composeMusic(const std::string& styleIn, u32 seed, double* beatOut, int* rootOut) {
   auto t = mtables();
   auto colon = styleIn.find(':');
   std::string k = styleIn.substr(0, colon);
@@ -948,13 +1038,15 @@ std::vector<MusicNote> composeMusic(const std::string& styleIn, u32 seed) {
   if (it == t->styles.end()) it = t->styles.find("day");
   if (it == t->styles.end()) return {};
   Mood M = colon != std::string::npos ? night(it->second) : it->second;
-  if (M.form == "battle") return composeBattle(k, seed, 48);
+  if (M.form == "battle") return composeBattleEx(k, seed, 48, beatOut, rootOut);
   Composer c(M, seed);
   if (M.ambient) c.piece4();
   else if (M.edm) c.piece3();
   else if (M.form == "song" || (M.form.empty() && M.lead.empty() && M.lh.empty() && M.perc.empty() && M.padIns.empty())) c.piece1();
   else c.piece2();
   std::stable_sort(c.notes.begin(), c.notes.end(), [](const MusicNote& a, const MusicNote& b) { return a.t < b.t; });
+  if (beatOut) *beatOut = c.beat;
+  if (rootOut) *rootOut = c.root;
   return c.notes;
 }
 bool musicStyleExists(const std::string& s) { return mtables()->styles.count(s.substr(0, s.find(':'))) > 0; }
@@ -1025,15 +1117,21 @@ struct MusicDirector::Impl {
   bool active = false, playing = false;
   std::vector<MusicNote> notes;
   size_t ni = 0;
-  double start = 0, end = 0, wait = 0;
+  double start = 0, end = 0, wait = 0, lastNote = 0;
+  double beat = 0.5;   // the piece's beat (s); a bar is 4
+  int root = 53;
   int deck = 0;
-  struct Out { std::vector<MusicNote> notes; size_t ni = 0; double start = 0, until = -1; int deck = 3; } out;
+  // the piece going out: still played until `until` (no notes from there on), its deck cleared at `clearAt`
+  struct Out { std::vector<MusicNote> notes; size_t ni = 0; double start = 0, until = -1, clearAt = -1; int deck = 3; } out;
+  struct Pending { bool on = false; std::string mood; u32 seed = 0; float fade = 0; } pending;   // at the piece's end
+  float layerT[NLAYER] = {1, 1, 0, 0};
+  float intensity = 0;
   Rng rng{(u32)(nowSeconds() * 1000) | 1};
 
-  void deckTo(int d, float target, float ramp) { MusicCmd c; c.t = MusicCmd::Deck; c.deck = (u8)d; c.a = target; c.b = ramp; send(c); }
+  void deckTo(int d, float target, float ramp, double at = 0) { MusicCmd c; c.t = MusicCmd::Deck; c.deck = (u8)d; c.a = target; c.b = ramp; c.at = at; send(c); }
   void clearDeck(int d) { MusicCmd c; c.t = MusicCmd::Clear; c.deck = (u8)d; send(c); }
   void note(double at, const MusicNote& n, int d) {
-    MusicCmd c; c.t = MusicCmd::Note; c.at = at; c.ins = n.ins; c.a = n.m; c.b = n.d; c.c = n.v; c.deck = (u8)d; send(c);
+    MusicCmd c; c.t = MusicCmd::Note; c.at = at; c.ins = n.ins; c.a = n.m; c.b = n.d; c.c = n.v; c.deck = (u8)d; c.layer = n.layer; send(c);
   }
   void schedule() {
     const double now = clock(), horizon = now + 2.5;
@@ -1042,43 +1140,60 @@ struct MusicDirector::Impl {
   void finishOut() {
     if (out.until < 0) return;
     clearDeck(out.deck);
-    out.notes.clear(); out.ni = 0; out.until = -1;
+    out.notes.clear(); out.ni = 0; out.until = -1; out.clearAt = -1;
   }
   void scheduleOut() {
     if (out.until < 0) return;
     const double now = clock();
-    if (now > out.until + 0.1) { finishOut(); return; }
+    if (now > out.clearAt + 0.1) { finishOut(); return; }
     while (out.ni < out.notes.size() && out.start + out.notes[out.ni].t < std::min(now + 2.5, out.until)) {
       auto& n = out.notes[out.ni++];
       note(std::max(now + 0.02, out.start + n.t), n, out.deck);
     }
   }
-  // the piece playing goes out over `secs` on its deck (still played while it fades), the other deck is free: never cut
-  void fadeOut(double secs) {
+  // the piece playing goes out: from `at` (0 now) over `secs` on its deck; notes from `at` on are dropped; the other
+  // deck is free. Never a cut mid-note: what sounds at `at` rings out under the fade.
+  void fadeOut(double secs, double at = 0) {
     if (!playing) return;
     finishOut();
-    out.notes.swap(notes); out.ni = ni; out.start = start; out.deck = deck; out.until = clock() + secs;
-    deckTo(deck, 0, (float)std::max(0.05, secs));
+    const double from = at > 0 ? at : clock();
+    out.notes.swap(notes); out.ni = ni; out.start = start; out.deck = deck;
+    out.until = at > 0 ? at : from + secs;
+    out.clearAt = from + std::max(0.05, secs);
+    if (at > 0) { MusicCmd c; c.t = MusicCmd::ClearAfter; c.deck = (u8)deck; c.at = at; send(c); }
+    deckTo(deck, 0, (float)std::max(0.05, secs), at);
     deck = deck == 0 ? 3 : 0;
     notes.clear(); ni = 0; playing = false;
   }
-  void startPiece(float fadeIn) {
+  void startPiece(float fadeIn, double at = 0) {
     Rng pr(hashCombine(seedBase, (u64)pieceN) & 0xffffffffu);
     styleNow = musicPickStyle(moodAsked, pr());
     if (styleNow.empty()) { KWARN("music: no mood or style '%s' (audio.list moods)", moodAsked.c_str()); active = false; return; }
     seedNow = (u32)(hashCombine(seedBase, (u64)pieceN * 7919 + 1) & 0xffffffffu) | 1;
-    notes = composeMusic(styleNow, seedNow);
+    notes = composeMusic(styleNow, seedNow, &beat, &root);
     float wet = 0.5f, width = 0.4f;
     musicStyleHall(styleNow, wet, width);
     MusicCmd h; h.t = MusicCmd::Hall; h.a = wet; h.b = width; send(h);
-    if (fadeIn > 0) { deckTo(deck, 0, 0); deckTo(deck, 1, fadeIn); }
+    if (at > 0) deckTo(deck, 1, 0);   // a cut on the beat: in at once (nothing sounds on this deck before `at`)
+    else if (fadeIn > 0) { deckTo(deck, 0, 0); deckTo(deck, 1, fadeIn); }
     else deckTo(deck, 1, 0);
     ni = 0;
-    start = clock() + 0.3;
-    end = start + (notes.empty() ? 1 : notes.back().t + 6);
+    start = at > 0 ? at : clock() + 0.3;
+    lastNote = notes.empty() ? 0 : notes.back().t;
+    end = start + (notes.empty() ? 1 : lastNote + 6);
     playing = true;
-    KLOG("music: %s -> %s (seed %u, %d notes, %.0f s)", moodAsked.c_str(), styleNow.c_str(), seedNow, (int)notes.size(), end - start);
+    KLOG("music: %s -> %s (seed %u, %d notes, %.0f s, %.0f bpm%s)", moodAsked.c_str(), styleNow.c_str(), seedNow, (int)notes.size(), end - start,
+         60 / beat, at > 0 ? ", on the bar" : "");
     schedule();
+  }
+  void layers() {
+    auto sm = [](float a, float b, float x) { float t = std::clamp((x - a) / (b - a), 0.f, 1.f); return t * t * (3 - 2 * t); };
+    const float want[NLAYER] = {1, 1 - 0.85f * sm(0.55f, 0.85f, intensity), sm(0.2f, 0.5f, intensity), sm(0.55f, 0.85f, intensity)};
+    for (int l = 0; l < NLAYER; l++)
+      if (std::abs(want[l] - layerT[l]) > 0.01f) {
+        layerT[l] = want[l];
+        MusicCmd c; c.t = MusicCmd::Layer; c.layer = (u8)l; c.a = want[l]; c.b = 1.2f; send(c);
+      }
   }
 };
 
@@ -1087,33 +1202,87 @@ MusicDirector::MusicDirector(Send send, std::function<double()> clock) : m(std::
   m->clock = std::move(clock);
 }
 MusicDirector::~MusicDirector() = default;
-void MusicDirector::play(const std::string& mood, u32 seed, float fade) {
+double MusicDirector::nextBoundary(int kind, double after) const {
+  const Impl& d = *m;
+  if (!d.playing) return 0;
+  if (kind >= 3) return std::max(after, d.start + d.lastNote);
+  const double len = kind == 1 ? d.beat : 4 * d.beat;
+  return d.start + std::max(0.0, std::ceil((after - d.start) / len - 1e-9)) * len;
+}
+void MusicDirector::play(const std::string& mood, u32 seed, float fade, int sync) {
   if (mood.empty() || mood == "off") { stop(fade); return; }
   Impl& d = *m;
+  d.pending.on = false;
+  if (sync >= 3 && d.playing) {   // when the piece ends (the next starts without the usual breath)
+    d.pending = {true, mood, seed, fade};
+    return;
+  }
+  const double at = sync >= 1 && d.playing ? nextBoundary(sync, d.clock() + 0.15) : 0;
   d.moodAsked = mood;
   d.seedBase = seed ? seed : (u32)(d.rng() * 4e9f) | 1;
   d.pieceN = 0;
   d.active = true;
   bool was = d.playing;
-  d.fadeOut(fade);
-  d.startPiece(was ? fade : std::min(fade, 1.5f));
+  if (at > 0) {
+    d.fadeOut(std::min<double>(fade, 2 * d.beat), at);   // the old piece rings out over about two beats
+    d.startPiece(0, at);
+  } else {
+    d.fadeOut(fade);
+    d.startPiece(was ? fade : std::min(fade, 1.5f));
+  }
 }
-void MusicDirector::stop(float fade) {
+void MusicDirector::stop(float fade, double at) {
   m->active = false;
-  m->fadeOut(fade);
+  m->pending.on = false;
+  m->fadeOut(fade, at);
 }
-void MusicDirector::stinger(const std::string& name) {
-  if (name != "fanfare") return;
-  const double at = m->clock() + 0.15;
-  m->deckTo(2, 1, 0);
-  for (auto& n : composeFanfare(53)) m->note(at + n.t, n, 2);
+void MusicDirector::stinger(const std::string& name, int sync) {
+  Impl& d = *m;
+  auto notes = composeStinger(name, d.playing ? d.root + (d.root < 48 ? 12 : 0) : 53, d.playing ? d.beat : 0.5);
+  if (notes.empty()) { KWARN("music: no stinger '%s' (fanfare victory defeat danger discovery combat)", name.c_str()); return; }
+  const double now = d.clock() + 0.15;
+  const double at = sync >= 1 && d.playing ? nextBoundary(std::min(sync, 2), now) : now;
+  d.deckTo(2, 1, 0);
+  for (auto& n : notes) d.note(at + n.t, n, 2);
+}
+void MusicDirector::setIntensity(float x) {
+  m->intensity = std::clamp(x, 0.f, 1.f);
+  m->layers();
+}
+json MusicDirector::info() const {
+  const Impl& d = *m;
+  const double now = d.clock();
+  json j = {{"mood", d.active ? d.moodAsked : ""}, {"style", d.playing ? d.styleNow : ""}, {"playing", d.playing}, {"intensity", d.intensity},
+            {"layers", std::vector<float>(d.layerT, d.layerT + NLAYER)}};
+  if (d.playing) {
+    j["bpm"] = 60 / d.beat;
+    j["beat"] = d.beat;
+    j["bar"] = 4 * d.beat;
+    j["position"] = now - d.start;
+    j["barIndex"] = (int)std::floor((now - d.start) / (4 * d.beat));
+    j["nextBar"] = nextBoundary(2, now);
+    j["nextBeat"] = nextBoundary(1, now);
+    j["start"] = d.start;
+    j["root"] = d.root;
+  }
+  if (d.pending.on) j["pending"] = d.pending.mood;
+  return j;
 }
 void MusicDirector::update(double dt) {
   Impl& d = *m;
   d.scheduleOut();
   if (d.playing) {
     d.schedule();
-    if (d.clock() > d.end) {   // a piece over: the next for the mood after a breath
+    if (d.pending.on && d.clock() > d.start + d.lastNote - 0.2) {   // the piece's last chord: the next mood starts on it
+      Impl::Pending p = d.pending;
+      d.pending.on = false;
+      d.moodAsked = p.mood;
+      d.seedBase = p.seed ? p.seed : (u32)(d.rng() * 4e9f) | 1;
+      d.pieceN = 0;
+      const double at = d.start + d.lastNote;
+      d.fadeOut(std::max(1.0f, p.fade), at);
+      d.startPiece(0, std::max(at, d.clock() + 0.05));
+    } else if (d.clock() > d.end) {   // a piece over: the next for the mood after a breath
       d.playing = false;
       d.pieceN++;
       d.wait = gapMin + d.rng() * std::max(0.f, gapMax - gapMin);
