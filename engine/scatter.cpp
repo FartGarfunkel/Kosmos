@@ -20,6 +20,7 @@
 #include "assets.h"
 #include "environment.h"
 #include "world.h"
+#include "worldgen.h"
 
 namespace kosmos {
 
@@ -313,6 +314,10 @@ struct LayerParams {   // what a placement job needs from the component (a copy)
   bool randomYaw = true;
   vec3 tint{1};
   u64 matMask = 0;   // 0 = any
+  int biome = -1;    // (worldgen)
+  bool cave = false;
+  vec2 caveDepth{8, 120};
+  std::shared_ptr<const std::unordered_set<u64>> hidden;
 };
 
 struct TileResult {
@@ -320,6 +325,7 @@ struct TileResult {
   u32 version = 0;
   dvec3 origin{0};
   std::vector<WInstance> inst;
+  std::vector<u64> ids;   // stable instance ids (worldgen: promotion to entities)
   vec3 bmin{0}, bmax{0};
   double ms = 0;
   int candidates = 0;
@@ -383,6 +389,15 @@ void placeTile(const LayerParams& L, const TerrainField& F, const TileGeom& g, T
   }
   bool shaped = false;
   for (auto& s : F.shapers()) shaped |= s->touches(lo, hi);
+  // (worldgen) a biome's layer: nothing to do in tiles where its biome is nowhere (9 probes)
+  if (L.biome >= 0 && gen.hasBiomes()) {
+    bool any = false;
+    for (int j = 0; j < 9 && !any; j++) {
+      BiomeHit h = gen.biome(g.point(0.05 + 0.45 * (j % 3), 0.05 + 0.45 * (j / 3)));
+      any = h.biome == L.biome || h.second == L.biome;
+    }
+    if (!any) return;
+  }
   FastNoiseLite noise;
   if (L.noiseScale > 0) {
     noise.SetSeed((int)(hashCombine(P.seed, L.seed) % 1000003));
@@ -406,18 +421,46 @@ void placeTile(const LayerParams& L, const TerrainField& F, const TileGeom& g, T
       float nv = noise.GetNoise(nq.x, nq.y, nq.z) - L.noiseThreshold;
       if (L.noiseFalloff <= 0 ? nv <= 0 : (nv < 0 || rNoise > sq(nv / L.noiseFalloff))) continue;
     }
+    u64 iid = hashCombine(tileSeed, (u64)k * 2 + 1);
+    if (L.hidden && L.hidden->count(iid)) continue;   // (worldgen) promoted to an entity
+    if (L.biome >= 0 && !L.cave) {
+      BiomeHit h = gen.biome(q);
+      if (h.biome != L.biome && h.second != L.biome) continue;
+    }
     dvec3 p;
-    if (!snapToGround(gen, q, up, p)) continue;
-    double alt = gen.altitude(p);
-    if (L.aboveWater && P.ocean && alt < P.seaLevel + 0.2) continue;
-    if (altF.discard((float)alt, rAlt)) continue;
+    if (L.cave) {   // (worldgen) cave floors: scan down the column for air over rock, pick one of the floors
+      double h0 = plane ? gen.heightAt(q) : gen.height(up);
+      dvec3 floors[8];
+      int nf = 0;
+      double stepD = 2.0;
+      float prev = gen.density(q + up * (h0 - L.caveDepth.x), nullptr);
+      for (double dd = L.caveDepth.x + stepD; dd <= L.caveDepth.y && nf < 8; dd += stepD) {
+        float cur = gen.density(q + up * (h0 - dd), nullptr);
+        if (prev > 0 && cur <= 0) {
+          double a = dd - stepD, b = dd;   // a: air, b: rock
+          for (int it = 0; it < 6; it++) {
+            double m = (a + b) * 0.5;
+            (gen.density(q + up * (h0 - m), nullptr) > 0 ? a : b) = m;
+          }
+          floors[nf++] = q + up * (h0 - (a + b) * 0.5);
+        }
+        prev = cur;
+      }
+      if (!nf) continue;
+      p = floors[std::min(nf - 1, int(rKeep * nf))];
+    } else {
+      if (!snapToGround(gen, q, up, p)) continue;
+      double alt = gen.altitude(p);
+      if (L.aboveWater && P.ocean && alt < P.seaLevel + 0.2) continue;
+      if (altF.discard((float)alt, rAlt)) continue;
+    }
     const double e = 0.2;
     float d0 = gen.density(p, nullptr);
     dvec3 nrm(gen.density(p + dvec3(e, 0, 0), nullptr) - d0, gen.density(p + dvec3(0, e, 0), nullptr) - d0, gen.density(p + dvec3(0, 0, e), nullptr) - d0);
     nrm = glm::length(nrm) > 1e-9 ? glm::normalize(nrm) : up;
     float slope = (float)glm::degrees(std::acos(std::clamp(glm::dot(nrm, up), -1.0, 1.0)));
     if (slopeF.discard(slope, rSlope)) continue;
-    if (L.matMask) {
+    if (L.matMask && !L.cave) {
       u8 m = gen.materialAt(p - up * 0.05, nullptr);
       if (!(L.matMask & (1ULL << (m & 63)))) continue;
     }
@@ -437,6 +480,7 @@ void placeTile(const LayerParams& L, const TerrainField& F, const TileGeom& g, T
     vec3 hue = L.tint * vec3(v, v * (1.0f + (rFade - 0.5f) * L.colorVariation * 0.6f), v);
     wi.tint = vec4(hue, rFade);
     r.inst.push_back(wi);
+    r.ids.push_back(iid);
     r.bmin = glm::min(r.bmin, rel);
     r.bmax = glm::max(r.bmax, rel);
   }
@@ -452,6 +496,7 @@ struct ScatterRt {
     u32 gpu = 0;
     u32 count = 0;
     std::vector<WInstance> inst;   // kept for colliders
+    std::vector<u64> ids;          // (worldgen) stable instance ids
     vec3 center{0};
     float radius = 0;
     bool ready = false, queued = false;
@@ -630,6 +675,31 @@ void scatterInvalidate(u32 terrainEntity, dvec3 lo, dvec3 hi) {
   }
 }
 
+void scatterNear(const Scatter& s, dvec3 local, double radius, std::vector<ScatterInstance>& out) {
+  if (!s.rt) return;
+  const ScatterRt& R = *s.rt;
+  for (auto& [k, t] : R.tiles) {
+    if (!t.ready || glm::distance(t.origin, local) > radius + R.T * 1.5) continue;
+    for (u32 i = 0; i < t.count && i < t.ids.size(); i++) {
+      const WInstance& wi = t.inst[i];
+      dvec3 p = t.origin + dvec3(vec3(wi.posScale));
+      if (glm::distance(p, local) > radius) continue;
+      out.push_back({t.ids[i], p, quat(wi.rot.w, wi.rot.x, wi.rot.y, wi.rot.z), wi.posScale.w, vec3(wi.tint)});
+    }
+  }
+}
+double scatterGenMs(const Scatter& s) { return s.rt ? s.rt->genMs : 0.0; }
+void scatterRefresh(Scatter& s, dvec3 lo, dvec3 hi) {
+  if (!s.rt) return;
+  ScatterRt& r = *s.rt;
+  for (auto& [k, t] : r.tiles) {
+    double ext = r.plane ? r.T : r.T * 1.5;
+    if (t.origin.x + ext < lo.x || t.origin.x - ext > hi.x || t.origin.z + ext < lo.z || t.origin.z - ext > hi.z) continue;
+    if (!r.plane && (t.origin.y + ext < lo.y || t.origin.y - ext > hi.y)) continue;
+    t.version = ++r.version;
+  }
+}
+
 void Scatter::update(Scene& sc, double) {
   if (!rt) onAdd(sc);
   ScatterRt& R = *rt;
@@ -655,10 +725,11 @@ void Scatter::update(Scene& sc, double) {
   while (T < want) T *= 2;
   // settings that change every tile: start over
   std::string pj = P.toJson().dump();
-  std::string key = pj + strf("|%g|%d", T, (int)kind) + (kind == ScatterKind::Flora ? "|" + species : "");
+  std::string key = pj + strf("|%g|%d|%d|%d", T, (int)kind, biome, (int)cave) + (kind == ScatterKind::Flora ? "|" + species : "");
   LayerParams lp;
   lp.kind = kind, lp.seed = seed, lp.density = std::max(0.0f, density);
-  if (kind == ScatterKind::Flora) lp.species = species, lp.keep = speciesProvider().keep;
+  if (kind == ScatterKind::Flora) lp.species = species, lp.keep = niche ? speciesProvider().keep : nullptr;
+  lp.biome = biome, lp.cave = cave, lp.caveDepth = caveDepth, lp.hidden = hidden;
   lp.minSlope = minSlope, lp.maxSlope = maxSlope, lp.slopeFalloff = slopeFalloff;
   lp.minAlt = minAltitude, lp.maxAlt = maxAltitude, lp.altFalloff = altitudeFalloff, lp.aboveWater = aboveWater;
   lp.noiseScale = noiseScale, lp.noiseThreshold = noiseThreshold, lp.noiseFalloff = noiseFalloff;
@@ -747,6 +818,7 @@ void Scatter::update(Scene& sc, double) {
       if (r.version < t.built) continue;
       R.freeTile(t);
       t.inst = std::move(r.inst);
+      t.ids = std::move(r.ids);
       t.count = (u32)t.inst.size();
       if (gpu && t.count) t.gpu = wrCreateInstances(t.inst.data(), t.inst.size());
       t.center = t.count ? (r.bmin + r.bmax) * 0.5f : vec3(0);
@@ -969,6 +1041,7 @@ static void scatterSource(const Camera& cam, std::vector<WBatch>& out) {
       b.windDir = vec3(R.xf.rot * glm::normalize(wdir));
       b.up = vec3(R.xf.rot * up);
       b.wind = s->wind;
+      b.swayHeight = s->swayHeight;
       if (s->wind > 0) {   // the environment's wind field at this tile (the shader samples the field near the camera)
         dvec3 at = R.xf.toWorld(t.origin + dvec3(t.center) + up * 2.0);
         dvec3 m = env::windMeanAt(at);

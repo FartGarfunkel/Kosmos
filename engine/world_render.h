@@ -72,6 +72,7 @@ struct WBatch {
   float radius = 1e9f;
   float fadeStart = 1e9f, fadeEnd = 1e9f;   // metres from the camera: instances thin out between, gone after
   float wind = 0;                  // sway strength (0 = still)
+  float swayHeight = 0;            // glTF models: the height (model metres) that sways fully (0 = 6 m: trees)
   vec3 windDir{1, 0, 0};           // world direction the wind pushes (in the ground's plane)
   vec4 windMean{0, 0, 0, -1};      // the environment's mean wind here (env::windMeanAt: xyz m/s world, w gustiness): the
                                    // shader takes the wind field (env_wind.glsl) from it; w < 0: windDir and WindSettings

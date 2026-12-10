@@ -110,7 +110,7 @@ void setBatchUniforms(Shader& S, const WBatch& b, const Camera& cam, double time
   // wind's speed then); legacy batches keep the global setting
   S.set("uWind", vec4(b.windDir, b.windMean.w >= 0 ? b.wind : b.wind * wd.strength));
   S.set("uWindMean", b.windMean);
-  S.set("uWind2", vec4((float)std::fmod(time, 3600.0), wd.speed, wd.gust, 0));
+  S.set("uWind2", vec4((float)std::fmod(time, 3600.0), wd.speed, wd.gust, b.swayHeight));
   S.set("uUp", b.up);
   S.set("uPhaseOrigin", b.phaseOrigin);
   S.set("uDepthPull", b.depthPull);

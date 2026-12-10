@@ -292,7 +292,7 @@ static void uploadMaterials(Renderer::Impl& I) {
     const Material& m = M[i];
     ub.c[i] = vec4(m.color, m.roughness);
     ub.c2[i] = vec4(m.color2, m.emissive);
-    ub.p[i] = vec4(m.noiseScale, m.ore ? 1.f : 0.f, m.planetTint ? 1.f : 0.f, m.hardness);
+    ub.p[i] = vec4(m.noiseScale, m.ore ? 1.f : 0.f, m.planetTint ? 1.f : m.ground ? 1.f + m.ground : 0.f, m.hardness);   // z: 1 planet tint, 2..6 biome ground (kind + 1)
   }
   glNamedBufferSubData(I.matUbo, 0, sizeof ub, &ub);
   I.matVersion = M.version();

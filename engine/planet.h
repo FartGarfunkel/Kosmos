@@ -30,7 +30,9 @@ enum class TerrainStyle : u8 { Smooth, Blocks, Sharp };
 // field read as 1. "Upgrade terrain" (terrain.upgrade) bakes every edit first, then takes the new version: only ground
 // never edited (never baked) comes out of the new generator.
 //   1: the generator of 2026-12 (continents, ridged mountains, hills, 3D warp, spaghetti caves, 4 ores)
-constexpr int CURRENT_GEN_VERSION = 1;
+//   2: (worldgen) data-driven biomes (ground materials, shape tweaks), strata, ores by depth/tier/biome, caverns,
+//      structures carved into the field (worldgen.h)
+constexpr int CURRENT_GEN_VERSION = 2;
 
 struct PlanetParams {
   int genVersion = CURRENT_GEN_VERSION;
@@ -55,6 +57,10 @@ struct PlanetParams {
   float snowLine = 170;          // metres above the radius
   float soilDepth = 1.6f;
   float lodDistance = 4.0f;      // a node splits when the camera is closer than this many node sizes
+  // (worldgen, generator 2+) biomes, ores and structures come from worldgen.h's data
+  std::string biomes;            // which biomes: "" all, "none" off (the old look), or a comma list of names
+  int tier = 1;                  // ore/structure tier (Starbound-style: the home world 1, farther worlds higher)
+  float caverns = 0.4f;          // 0 none .. 1 many big caverns (tunnels: `caves`)
   // palette (the shader paints soil/grass/rock/sand/snow from these; ores use their own material colours)
   vec3 grassColor{0.30f, 0.42f, 0.16f}, soilColor{0.36f, 0.26f, 0.16f}, rockColor{0.42f, 0.40f, 0.38f};
   vec3 sandColor{0.76f, 0.68f, 0.48f}, snowColor{0.92f, 0.94f, 0.97f};
@@ -106,6 +112,8 @@ struct EditList;     // ordered edit log + spatial index + shapers + baked chunk
 struct BakedLayer;   // per-chunk fields the old edits were baked into (terrain_edits.h)
 struct BakedChunk;
 
+struct BiomeHit;
+struct WgPlaced;
 class PlanetGen {
  public:
   explicit PlanetGen(const PlanetParams& p);
@@ -119,6 +127,11 @@ class PlanetGen {
   // full density at one point (base + detail + caves + edits): raycasts, spawning, tools
   float density(dvec3 p, const EditList* edits) const;
   u8 materialAt(dvec3 p, const EditList* edits) const;
+  // (worldgen) biomes, structures (worldgen_gen.cpp); hasBiomes false on generator 1 or with biomes "none"
+  bool hasBiomes() const { return (bool)wg_; }
+  BiomeHit biome(dvec3 p) const;
+  void structuresIn(dvec3 lo, dvec3 hi, std::vector<WgPlaced>& out) const;   // placed structures whose boxes meet the box
+  u64 dataVersion() const;
   // fill a chunk's samples. origin = position of sample (0,0,0). Returns false if the chunk is uniform (nothing to mesh;
   // the samples are then only filled when `always`). A baked chunk (edits->baked) is read instead of generated.
   bool fillChunk(VoxelSamples& s, dvec3 origin, float voxel, const EditList* edits, bool always = false) const;
@@ -126,7 +139,17 @@ class PlanetGen {
   struct Noise;
   PlanetParams p_;
   std::unique_ptr<Noise> n_;
-  float baseField(dvec3 p, float* oreOut, float* soilOut, float voxel = 0) const;
+  struct Wg;                                // worldgen state (worldgen_gen.cpp); null = generator 1 behaviour
+  std::shared_ptr<Wg> wg_;
+  struct WgSample { int b0 = -1, b1 = -1; float blend = 0; int ore = -1; float oreScore = -1, carve = 0; };
+  void wgInit();
+  float wgHeight(dvec3 q, float c, float land, float mountain, float hills, BiomeHit* bh, bool pads) const;
+  float wgCarve(dvec3 p, float d, float voxel, const std::vector<WgPlaced>* st) const;
+  float wgRooms(dvec3 p, float d, const std::vector<WgPlaced>& st) const;
+  void wgOre(dvec3 p, float depth, int biome, WgSample& s) const;
+  u8 wgMaterial(dvec3 p, float d, const WgSample& s, float voxel) const;
+  float baseField(dvec3 p, float* oreOut, float* soilOut, float voxel = 0, WgSample* ws = nullptr, const std::vector<WgPlaced>* st = nullptr) const;
+  float heightBiome(dvec3 q, BiomeHit* bh, bool pads = true) const;
   float detail(dvec3 p) const;
   u8 pickMaterial(dvec3 p, float d, float ore, int oreType, float voxel = 0) const;
   int oreTypeAt(dvec3 p) const;
@@ -193,6 +216,7 @@ class PlanetTerrain {
   void collect(std::vector<TerrainDraw>& out) const;   // the chunk set to draw this frame (no holes during LOD changes)
   // queries (planet-local)
   float density(dvec3 p) const;
+  u8 materialAt(dvec3 p) const;                  // the material at p (edits included); in air: the ground just under it
   bool raycast(dvec3 origin, dvec3 dir, double maxDist, dvec3& hit, dvec3* normal = nullptr) const;
   double surfaceRadius(dvec3 dir) const;         // radius of the ground along a direction (searches the real field)
   dvec3 upAt(dvec3 p) const { return params_.shape == TerrainShape::Plane ? dvec3(0, 1, 0) : glm::normalize(p); }
