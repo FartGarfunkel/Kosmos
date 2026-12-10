@@ -290,7 +290,9 @@ SplitResult voxelSplit(Scene& s, Entity& e, Grid& g, std::vector<ivec3> seeds) {
   // nor a voxel edit to send: each piece goes out as a spawned entity (its voxels in the compact binary format) that
   // names the grid and place it came from, and clients cut it out of their copy themselves (Grid::update)
   auto journal = g.grid.journal;
+  auto opJournal = g.grid.opJournal;
   g.grid.journal.reset();
+  g.grid.opJournal.reset();
   int made = 0;
   for (size_t k = 0; k < islands.size(); k++) {
     auto& isl = islands[k];
@@ -346,6 +348,7 @@ SplitResult voxelSplit(Scene& s, Entity& e, Grid& g, std::vector<ivec3> seeds) {
   }
   g.grid.trackRemovals = track;
   g.grid.journal = journal;
+  g.grid.opJournal = opJournal;
   if (g.rt) g.rt->blast = 0;
   res.ms = (nowSeconds() - t0) * 1000;
   if (g.rt) g.rt->lastSplitMs = res.ms;

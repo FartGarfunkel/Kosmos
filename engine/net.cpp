@@ -1113,7 +1113,7 @@ json status() {
   j["interpDelayMs"] = meanDelay() * 1000.0;
   j["snapBytes"] = st.snapBytes;
   j["snapEntities"] = st.snapEnts;
-  j["edits"] = {{"in", st.editsIn}, {"out", st.editsOut}};
+  j["edits"] = {{"in", st.editsIn}, {"out", st.editsOut}, {"voxelOpsIn", st.voxelOpsIn}, {"voxelOpsOut", st.voxelOpsOut}};
   j["corrections"] = st.corrections;
   j["rejected"] = st.rejected;
   j["messages"] = {{"in", st.msgsIn}, {"out", st.msgsOut}};
