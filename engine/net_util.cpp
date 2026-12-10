@@ -126,13 +126,16 @@ bool sameEdit(const SdfEdit& a, const SdfEdit& b) {
 
 const char* byeText(u32 code) {
   switch (code) {
+    case BYE_TIMEOUT: return "timed out: the line dropped or the game stopped answering";
     case BYE_NORMAL: return "left";
+    case BYE_FULL: return "the server is full";
     case BYE_KICKED: return "kicked";
     case BYE_CLOSED: return "the server closed";
     case BYE_REFUSED: return "refused";
     case BYE_TAKEN_OVER: return "the same player joined again (taken over)";
   }
-  return "connection lost (timed out)";
+  if ((code & 0xffff0000u) == BYE_VERSION) return "a different version of the game";
+  return "connection lost";
 }
 const char* msgName(u8 t) {
   switch (t) {

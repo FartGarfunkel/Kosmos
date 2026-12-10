@@ -51,8 +51,8 @@ static Scene& sc() { return engine().scene; }
 
 // ---- transport --------------------------------------------------------------------------------------------------------
 static u32 packetFlags(int ch, size_t size) {
-  if (ch != CH_MOVE) return ENET_PACKET_FLAG_RELIABLE;
-  return size > 1200 ? ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT : 0;   // (a big snapshot must not turn reliable)
+  if (ch != CH_MOVE && ch != CH_UNREL) return ENET_PACKET_FLAG_RELIABLE;
+  return size > 1172 ? ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT : 0;   // (ENet fragments past MTU 1200 - 28: must not turn reliable)
 }
 Peer* peerById(int id) {
   for (auto& p : S().peers)
@@ -380,7 +380,8 @@ static void startTcpTry() {
   }
   enet_peer_timeout(js.peer2, 0, 10000, 30000);
   js.tcp = std::move(r);
-  connLog(strf("No answer over UDP yet: trying %s:%d over TCP as well", js.hostName.c_str(), js.port));
+  if (nowSeconds() - st.startedAt > 0.5) st.startedAt = nowSeconds();   // (its own 15 s, as DokuQuest)
+  connLog(strf("Trying %s:%d over TCP as well (the first to answer is kept, UDP if both do)", js.hostName.c_str(), js.port));
 }
 
 bool join(const JoinOptions& o) {
@@ -405,6 +406,13 @@ bool join(const JoinOptions& o) {
   h->intercept = hairpinIntercept;
   ENetAddress a;
   bool udpNowhere = enet_address_set_host(&a, hostName.c_str()) != 0;   // (an IPv6 address or name: TCP can reach it)
+  if (udpNowhere && !hostResolves(hostName)) {
+    enet_host_destroy(h);
+    enetDown();
+    st.lastError = "Could not find " + hostName + ": check the name (and that this computer is online)";
+    connLog(st.lastError);
+    return false;
+  }
   a.port = (u16)port;
   if (o.testUdpLost || o.tcpOnly || udpNowhere) {   // (UDP goes nowhere: the discard port)
     enet_address_set_host_ip(&a, "127.0.0.1");
@@ -496,9 +504,11 @@ static std::string noAnswerAdvice() {
   if (privateAddress(js.hostName))
     return "No answer from " + js.hostName + ". That's an address inside the host's home: it only works on the host's own network. From mobile data or "
            "another house, join by the host's internet address (the host's Network panel shows what the router said)";
+  std::string vpn = vpnOn();
   return std::string("No answer from ") + st.address + (js.triedTcp ? " over UDP or TCP" : "") +
-         ". On the internet the host's router must forward that port (TCP and UDP) to the host's computer (the host's Network panel says whether "
-         "the router did it by itself), and the host's firewall must let it in";
+         ". Check the address and the port. On the internet the host's router must forward that port (TCP and UDP) to the host's computer (the "
+         "host's Network panel says whether the router did it by itself), and the host's firewall must let it in" +
+         (vpn.empty() ? std::string(".") : ". A VPN is on here (" + vpn + "): it can keep you from reaching computers on your home network; turn it off to play together.");
 }
 
 JoinProgress joinProgress() {
@@ -539,7 +549,7 @@ void leave(const std::string& why) {
     }
     for (auto& p : std::vector<Peer>(st.peers)) peerGone(p, false);   // their players leave with them (we may play on alone)
     savePlayerRecords();
-  } else if (st.server) enet_peer_disconnect(st.server, BYE_NORMAL);
+  } else if (st.server) enet_peer_disconnect_later(st.server, BYE_NORMAL);
   dropTcpTry();
   if (st.host) {   // a moment for the goodbyes to go out
     ENetEvent ev;
@@ -608,6 +618,7 @@ static void refuse(Peer& p, const std::string& why) {
   enet_peer_disconnect_later(p.peer, BYE_REFUSED);
   p.state = -1;
   KWARN("net: refused %s (%s): %s", p.address.c_str(), p.name.c_str(), why.c_str());
+  connLog("Turned away " + p.name + " (" + p.address + "): " + why);
 }
 static void onHello(Peer& p, Reader& r) {
   State& st = S();
@@ -642,7 +653,7 @@ static void onHello(Peer& p, Reader& r) {
   if (playing >= o.maxPlayers) return refuse(*me, strf("The server is full (%d players). Try again in a while.", o.maxPlayers));
   if (lowerName(me->name) == lowerName(st.name) && !st.dedicated) me->name = uniqueName(me->name);   // (the host's own name)
   me->state = 1;   // the world goes out on the next tick
-  KLOG("net: %s joined from %s (peer %d%s)", me->name.c_str(), me->address.c_str(), me->id, me->resume ? ", taking its player back" : "");
+  connLog(strf("%s joined from %s (peer %d%s)", me->name.c_str(), me->address.c_str(), me->id, me->resume ? ", taking its player back" : ""));
 }
 
 static bool flooding(Peer& p, size_t size) {   // more than 1 MB or 3000 messages a second for 5 s in a row: kicked
@@ -809,7 +820,14 @@ static void handle(ENetEvent& ev) {
       int id = 1;
       while (peerById(id) && id < MAX_PEERS) id++;
       if (id >= MAX_PEERS || ev.data != PROTO) {
-        enet_peer_disconnect(ev.peer, BYE_REFUSED);
+        std::string from = peerAddress(ev.peer);
+        if (ev.data != PROTO) {
+          connLog(strf("Turned away %s: a different version of the game (network protocol %u; this one speaks %u)", from.c_str(), (unsigned)ev.data, (unsigned)PROTO));
+          enet_peer_disconnect(ev.peer, BYE_VERSION + PROTO);
+        } else {
+          connLog("Turned away " + from + ": the server is full");
+          enet_peer_disconnect(ev.peer, BYE_FULL);
+        }
         return;
       }
       Peer p;
@@ -828,11 +846,13 @@ static void handle(ENetEvent& ev) {
     } else if (ev.type == ENET_EVENT_TYPE_DISCONNECT) {
       Peer* p = peerOf(ev.peer);
       if (!p) return;
+      bool dropped = ev.data == BYE_TIMEOUT;
       if (p->state > 0)
-        KLOG("net: %s left (%s, after %.0f s, code %u)", p->name.c_str(), byeText(ev.data), nowSeconds() - p->joinedAt, (unsigned)ev.data);
+        connLog(strf("%s %s (after %.0f s, code %u)%s", p->name.c_str(), dropped ? "dropped: their game stopped answering or the line went" : "left",
+                     nowSeconds() - p->joinedAt, (unsigned)ev.data, dropped && p->state == 2 ? ": kept 60 s for them to come back" : ""));
       Peer gone = *p;
       std::erase_if(st.peers, [&](const Peer& x) { return x.peer == ev.peer; });
-      peerGone(gone, ev.data != BYE_NORMAL && gone.state == 2);   // dropped (not left): kept a while to come back to
+      peerGone(gone, dropped && gone.state == 2);   // dropped (not left): kept a while to come back to
     }
     return;
   }
@@ -847,9 +867,16 @@ static void handle(ENetEvent& ev) {
     sayHello();
     KLOG("net: connected to %s, saying hello", st.address.c_str());
   } else if (ev.type == ENET_EVENT_TYPE_DISCONNECT) {
-    std::string why = st.cstate == 0 ? noAnswerAdvice()
-                      : st.cstate < 3 ? "The host closed the connection while sending the world"
-                                      : strf("The connection to the server was lost (%s)", byeText(ev.data));
+    u32 code = ev.data;
+    std::string why = (code & 0xffff0000u) == BYE_VERSION
+                          ? strf("The host is playing a different version of the game (network protocol %u; this one speaks %u). Update so you both have the same one.",
+                                 code & 0xffffu, (unsigned)PROTO)
+                      : code == BYE_FULL                 ? "The server is full. Try again in a while."
+                      : st.cstate == 0                   ? noAnswerAdvice()
+                      : st.cstate < 3 && code == BYE_TIMEOUT ? "The host stopped answering while sending the world"
+                      : st.cstate < 3                    ? strf("The host closed the connection while sending the world (%s)", byeText(code))
+                      : code == BYE_TIMEOUT              ? "Lost the connection to the host (it stopped answering, or the line dropped)"
+                                                         : strf("The connection to the server ended (%s)", byeText(code));
     if (st.lastError.empty()) st.lastError = why;
     st.server = nullptr;
     leave(why);
@@ -1118,11 +1145,15 @@ static void registerNetCommands() {
     return json{{"stage", p.stage}, {"done", p.done}, {"total", p.total}, {"fraction", p.fraction}, {"overTcp", p.overTcp}, {"text", p.text},
                 {"log", routerLog()}};
   });
-  registerCommand("net.firewall", "net.firewall [open]: is a firewall in the way (the exact command), open: open the port (asks for the password)", [](auto& a) {
+  registerCommand("net.firewall", "net.firewall [open|address]: is a firewall in the way (the exact command); open: open the port (asks for the password); address: find this home's internet address (asks api.ipify.org)", [](auto& a) {
     int port = S().role == NetRole::Host ? S().port : S().hostOpts.port;
     if (a.size() > 1 && a[1] == "open") {
       firewallOpen(port);
       return json("asked (see net.progress log)");
+    }
+    if (a.size() > 1 && a[1] == "address") {   // (an outside service: only when asked)
+      findPublicAddress();
+      return json("asked (the answer goes to the connection log: net.progress)");
     }
     return json{{"firewalld", firewalldRunning()}, {"command", firewallCommand(port)}, {"vpn", vpnOn()}, {"advice", vpnAdvice(port)},
                 {"lan", localAddress()}, {"ipv6", internetAddress6()}};
@@ -1265,6 +1296,7 @@ void registerNetComponents() {
         saveJson(f, j);
       }
     }
+    if (st.upnp) st.upnp->stop(true);   // at exit only: wait for the router's forwards to be taken back
     net::leave("shutting down");
   });
 }

@@ -509,6 +509,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
     S.set("uSelected", md.entity && md.entity == sc.selected ? 1.0f : 0.0f);
     drawMesh(md.mesh, false);
   }
+  voxelDrawGrids(I, f, stats);         // building grids (voxel_render.cpp)
   pbrDrawModels(I, f, stats, false);   // glTF models, opaque and alpha-tested
   worldDraw(I, f, stats);              // foliage, rocks, roads, rivers (render_world.cpp)
   vfxAfterOpaque(I, f, stats);         // decals, wet ground / snow cover / cloud shadows, particle simulation

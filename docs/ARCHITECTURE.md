@@ -293,6 +293,20 @@ Update this file when a design decision changes.
   - voxel edits checked for reach and rate;
   - a 1 MB inflate cap, chat and flood limits, numbered patches.
 - The world downloads in 32 KB pieces with progress; replicated entities arrive by scope, nearest first.
+- Checked line by line against the owner's known-good DokuQuest v1.0.0-alpha.42 (`docs/audit/D2_net_vs_alpha42.md`;
+  its portmap, TCP relay and LAN code are byte-identical to what was ported). Fixed after that review:
+  - Reconnect: a real drop (ENet code 0) now keeps the player 60 s; a goodbye is never 0 (`BYE_NORMAL` = 4004).
+  - Version and full-server refusals say why.
+  - An unknown host name fails at once.
+  - TCP races UDP from the start, as alpha.42 does, and the TCP attempt gets its own 15 s.
+  - "Unreliable" channels really are unreliable, and fragment at 1172 B.
+  - Stopping hosting never waits for the router (only exit does).
+  - Joins, leaves, drops and refusals go to the connection log; the connection log has a mutex.
+  - The joiner gets a VPN hint.
+  - The firewall commands also open the LAN discovery port.
+  - Windows firewall button, run on a worker.
+  - "Find my internet address" (api.ipify.org, only on click).
+  - A client's goodbye no longer drops its queued data.
 - Test runs set KOSMOS_NO_UPNP so they never touch the real router (one early test did forward a port on the
   owner's router; it was removed, and a later read-only check of the router showed no forwards left).
 
@@ -310,6 +324,66 @@ Update this file when a design decision changes.
   - atmosphere haze applied by distance; cloud shadows.
 - Decals (entity or a 2048 ring for gameplay) and trails.
 - Costs: 1M particles 1.3 ms GPU; clouds 0.1-0.5 ms.
+
+## 9q. Voxels v2 (merged 2026-12-09)
+- Storage:
+  - 16³ chunks, either uniform, packed (1/2/4-bit palette indices) or dense while being edited; repacked 2 s after the
+    last edit;
+  - KVX1 binary (local palettes + deflate) as `vbin` in scenes, saves and the network; the old `voxels` JSON still
+    loads.
+- Meshing and physics:
+  - 32³ mesh chunks re-meshed on jobs only where dirty, drawn from one buffer with a merged multi-draw;
+  - physics as a compound of per-chunk box/triangle parts swapped in on a job.
+- Destruction:
+  - deterministic connectivity searches from the removed voxels' neighbours toward anchors (Base, Terrain or None);
+  - pieces become dynamic Grids; tiny ones become debris;
+  - clients cut the same pieces from the spawn message.
+- Micro-voxels: ray-marched bricks (8³ bricks, a region map, a 4-level DDA). They write reversed-Z depth, are lit
+  like terrain, and have a shadow variant. Auto mode applies at ≤5 cm voxels and ≥2M voxels.
+- Sharp style:
+  - terrain: dual contouring with a QEF (from BinaryMeshFitting, MIT);
+  - grids: a face-normal mesher;
+  - crease triangles are flat-shaded.
+- 20×20×5 m at 2.5 cm (25M voxels): 7.9 MB RAM, 75 KB on disk; an edit shows the next frame.
+- Grid physics bodies exist only for grids that are direct children of the active frame.
+
+## 9r. Gameplay kits (merged 2026-12-09)
+- Everything the kits do is an event (`kit::send`) delivered to C++ (`kit::on`, `onBehaviour`), to the entity's Luau
+  script as a method, and to Luau listeners.
+- Interaction: the best target per local player by look or proximity, a prompt document that shows the bound
+  key or pad button, press or hold.
+- Health: a damage pipeline (invulnerability → hooks → attacker → resistances → armour → hit zone → knockback)
+  from DokuQuest `combat.cpp`; `explode`, `hitscan`, floating numbers. Death with a Ragdoll present goes limp (the
+  anim kit join); a revive blends back.
+- Items from JSON (hot reload); Inventory/Equipment/pickups/containers; recipes, including shaped patterns and timed
+  crafts. Ported from DokuQuest itemstack/inventory/inv_ops/crafting; bound to the game UI.
+- Stats with sourced modifiers; status effects as data (no hunger); seeded dice (`4d6kh3`, `1d20adv`).
+- Water volumes: buoyancy and drag for bodies; characters float and dive (the controller hook comes with "feel").
+- AI: Perception (sight cone with line of sight, hearing, memory, factions) and Brains on BehaviorTree.CPP 4.11.1.
+  - Game-time Delay/Sleep (patched), a shared tick budget.
+  - Kosmos nodes (MoveTo through NavAgent, Attack, Flee, PlayAnim / SetAnimParam for anim graphs, Say...).
+  - Luau nodes.
+- Multiplayer: changes run on the entity's owner, and other machines ask through the `kits.op` RPC. A client is
+  still authoritative over its own player's health and inventory (to tighten later).
+
+## 9s. Player layer: options, controllers, game shell (merged 2026-12-09)
+- Input v2 (platform.*), keeping the Actions API:
+  - per-action dead zones (Godot's rule), curves and modes (toggle, double-tap, long-press); action sets;
+  - `Actions::look()` with sensitivity, invert and curve;
+  - pads: positional face buttons with Xbox/PlayStation/Nintendo labels, a drift guard, calibration, the
+    SDL_GameControllerDB mappings plus the wizard's; pads drive nothing until touched; slots stay through
+    unplugging.
+- A settings schema (engine + per project) drives the Options screen: pages, search, live apply and reset, and
+  press-to-bind (keyboard/mouse and pad separately) with clash warnings. Values are kept in `settings.json`;
+  rebinding is per project.
+- Controller everywhere:
+  - one pad feeder for ImGui menus;
+  - an on-screen keyboard for RmlUi and ImGui text;
+  - glyph prompts drawn by code;
+  - a pause menu per split-screen player, and players 2-4 can leave.
+- Game shell (RmlUi, overridable per project): title (Continue, New, Load with thumbnails, Multiplayer, Options,
+  Credits from VERSIONS/NOTICES), pause, multiplayer (host, join, LAN, progress). `--release` starts at the title.
+- Accessibility: colour-blind filters (a view hook), text size, captions, toggle instead of hold.
 
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.

@@ -1,0 +1,41 @@
+<rml>
+<head>
+  <title>Multiplayer</title>
+  <link type="text/rcss" href="@ui/theme.rcss"/>
+  <link type="text/rcss" href="@ui/shell/shell.rcss"/>
+</head>
+<!-- Host, join by address (A on a text box opens the on-screen keyboard), games on the local network, join progress
+     (engine/net.h). Model: mp = {name, address, role, status, progress, joining, lan: [{name, address, players, max}]}. -->
+<body data-model="game" capture="true" onback="close" controller="multiplayer">
+  <div class="shade-all"></div>
+  <div class="frame fade-in">
+    <div class="frame-head"><div class="frame-title">[[shell.multiplayer]]</div></div>
+    <div class="frame-body">
+      <div class="field-row"><span class="lbl">[[opt.player_name]]</span><input type="text" id="mp_name" maxlength="24" data-value="mp.name"/></div>
+      <div class="field-row">
+        <span class="lbl">[[shell.host_game]]</span>
+        <button id="mp_host" class="inline" data-if="mp.role == 'off'" onclick="shell host">[[shell.host]]</button>
+        <button id="mp_leave" class="inline danger" data-if="mp.role != 'off'" onclick="shell disconnect">[[shell.disconnect]]</button>
+      </div>
+      <div class="field-row">
+        <span class="lbl">[[shell.address]]</span>
+        <input type="text" id="mp_address" maxlength="64" data-value="mp.address"/>
+        <button id="mp_join" class="inline" data-if="mp.role == 'off'" onclick="shell join">[[shell.join]]</button>
+      </div>
+      <div class="field-row"><span class="lbl">[[shell.password]]</span><input type="password" id="mp_password" maxlength="32" data-value="mp.password"/></div>
+      <div class="status" data-class-warn="mp.failed" data-if="mp.status != ''">{{ mp.status }}</div>
+      <div class="progress-line" data-if="mp.joining"><div class="fill" data-style-width="mp.progress + '%'"></div></div>
+      <h3>[[shell.lan]]</h3>
+      <div class="mid" data-if="mp.lanEmpty">[[shell.lan_none]]</div>
+      <button class="lan-row" data-for="g : mp.lan" data-event-click="emit('shell', 'join', g.address)">
+        <span class="n">{{ g.name }}<span class="m" data-if="g.locked"> · [[shell.locked]]</span><span class="m" data-if="g.motd != ''"> · {{ g.motd }}</span></span>
+        <span class="m">{{ g.players }} / {{ g.max }} · {{ g.address }}</span>
+      </button>
+    </div>
+    <div class="frame-foot">
+      <div class="tip">[[shell.mp_tip]]</div>
+      <div class="keys"><glyph action="ui_confirm"/> [[ui.select]] &nbsp; <glyph action="ui_back"/> [[ui.back]]</div>
+    </div>
+  </div>
+</body>
+</rml>

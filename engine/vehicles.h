@@ -18,5 +18,6 @@ void exitVehicle(Scene& sc, Entity& car, Script& s, dvec3* where = nullptr);
 dvec3 vehicleUp(Scene& sc, const Entity& e);
 int localIndexOf(u32 playerEntity);   // the local player driving as this entity, -1 if remote
 void registerVehicleNet();
+bool vehicleNetEnter(Entity& car, Entity& player, int peer);   // server: a client's player gets in (checks reach)
 
 }  // namespace kosmos

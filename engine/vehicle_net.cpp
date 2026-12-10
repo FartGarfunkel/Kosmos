@@ -192,16 +192,7 @@ void setOwner(Entity& e, int peer) {
 void onEnter(const NetCall& c) {
   Entity* car = carArg(c.args);
   Entity* pe = sc().get(c.args.value("player", 0u));
-  if (!car || !pe || ownerOf(*pe) != c.from || !pe->enabled) return;
-  Script* s = car->get<Script>();
-  if (s->props.value("driver", 0u) || ownerOf(*car) != 0) return;
-  vec3 half = car->get<Vehicle>() ? car->get<Vehicle>()->d.halfSize : vec3(2);
-  if (pe->parent != car->parent || glm::distance(pe->pos, car->pos) > glm::length(half) + 4.0) return;
-  enterVehicle(sc(), *car, *s, *pe, -1);
-  setOwner(*car, c.from);
-  g_nd.erase(car->id);
-  net::rpc(c.from, "vehicle.entered", json{{"car", car->id}, {"player", pe->id}});
-  KLOG("net: peer %d drives %s", c.from, car->name.c_str());
+  if (car && pe) vehicleNetEnter(*car, *pe, c.from);
 }
 // the client: in we are (the car becomes ours to drive)
 void onEntered(const NetCall& c) {
@@ -287,6 +278,20 @@ void frame(double) {
 }
 
 }  // namespace
+
+bool vehicleNetEnter(Entity& car, Entity& pe, int peer) {
+  Script* s = car.get<Script>();
+  if (!s || s->behaviour != "Car" || !drivable(car) || peer <= 0 || ownerOf(pe) != peer || !pe.enabled) return false;
+  if (s->props.value("driver", 0u) || ownerOf(car) != 0) return false;
+  vec3 half = car.get<Vehicle>() ? car.get<Vehicle>()->d.halfSize : vec3(2);
+  if (pe.parent != car.parent || glm::distance(pe.pos, car.pos) > glm::length(half) + 4.0) return false;
+  enterVehicle(sc(), car, *s, pe, -1);
+  setOwner(car, peer);
+  g_nd.erase(car.id);
+  net::rpc(peer, "vehicle.entered", json{{"car", car.id}, {"player", pe.id}});
+  KLOG("net: peer %d drives %s", peer, car.name.c_str());
+  return true;
+}
 
 void registerVehicleNet() {
   net::registerMover({"Car", moverStep, moverGather, moverSample, moverReconcile});

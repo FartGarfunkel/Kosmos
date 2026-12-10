@@ -7,12 +7,15 @@
 #include "physics_components.h"
 #include "graphics.h"
 #include "nav.h"
+#include "options.h"
 #include "savegame.h"
 #include "script.h"
 #include "twod.h"
 #include "ui.h"
 #include "vfx.h"
 #include "world.h"
+#include "voxel_grid.h"
+#include "kits.h"
 
 #include <SDL.h>
 #include <glad/gl.h>
@@ -155,6 +158,8 @@ bool Engine::init(int argc, char** argv) {
   registerUi();                   // ui.h: game UI (RmlUi documents: HUD, menus, world-space panels), UIDocument, ui.*, UI panel
   registerWorldBuilding();        // world.h: Scatter, Spline, RoadGenerator, floating origin, terrain.heightmap
   registerAnimation();            // anim.h: anim graphs (state machines, blend spaces, events, root motion), IK, ragdolls, Animation panel
+  registerVoxelTools();   // voxel_grid.h: voxel.* commands, the Voxels panel, destruction and debris each frame
+  registerKits();                 // kits.h: interaction, health/damage, items/crafting, stats/effects/dice, water, AI (after scripting and UI)
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));
@@ -525,7 +530,8 @@ void Engine::play() {
   if (playing()) return;
   impl->playSnapshot = scene.save();
   impl->playReturn = mode;
-  physics().clear();
+  resetPlayWorld();   // (not just physics().clear(): game mode steps the world while stopped, and the characters and
+                      // body ids made then would dangle: a crash in characterUpdate, props stuck at the origin)
   scene.playing = true;
   paused = false;
   if (players.empty()) addLocalPlayer(-1);
@@ -932,6 +938,7 @@ void Engine::frameOnce() {
   std::erase_if(impl->inject, [](auto& in) { return in.frames < -1; });
   ImGui_ImplOpenGL3_NewFrame();
   ImGui_ImplSDL2_NewFrame();
+  ui::imguiPadInput(impl->gameMenu);   // pads reach ImGui menus from one place only (ui_imgui.cpp)
   ImGui::NewFrame();
   input.uiWantsKeyboard = ImGui::GetIO().WantCaptureKeyboard;
   input.uiWantsMouse = ImGui::GetIO().WantCaptureMouse;
@@ -975,12 +982,14 @@ void Engine::frameOnce() {
   if (mode == Mode::Editor) {
     editorFrame();
   } else {
-    // Start: on player 1's pad (or any claimed pad) the menu; on another, unclaimed pad a new split-screen player
+    // Escape / Start open the game shell's pause menu (the UI takes them first: ui_input.cpp); what reaches here: Start on
+    // an unclaimed pad adds a split-screen player, and without the shell (no RmlUi, a missing document) the ImGui menu
     bool menu = input.pressed(SDL_SCANCODE_ESCAPE);
     for (int i = 0; i < (int)input.pads.size(); i++) {
       if (!input.pads[i].pressed(PAD_START)) continue;
       bool claimed = input.claimedPads >> i & 1;
-      if (claimed || input.sharedPad < 0 || input.sharedPad == i || players.size() >= 4 || impl->gameMenu) menu = true;
+      if (claimed || input.sharedPad < 0 || input.sharedPad == i || impl->gameMenu) menu = true;
+      else if (players.size() >= 4 || ui::capturing(0)) continue;   // (no joining while the title or a menu is up)
       else {
         LocalPlayer& lp = addLocalPlayer(i);
         lp.entity = spawnPlayer(lp.index);
@@ -1013,17 +1022,20 @@ void Engine::frameOnce() {
     glViewport(0, 0, ws.x, ws.y);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
+    float scale = options::resolutionScale();   // Options > Graphics: views drawn smaller, blitted up; the UI stays crisp
     for (auto& p : players) {
-      p.view.resize(ivec2(p.rect.z, p.rect.w));
+      p.view.resize(glm::max(ivec2(vec2(p.rect.z, p.rect.w) * scale + 0.5f), ivec2(16)));
       renderer().render(p.view, p.cam, fs, rs);
       drawViewHooks(p.view, p.cam, &p);   // world-space and player UI (ui.cpp)
       renderer().blitToScreen(p.view, ws, p.rect);
+      ui::drawScaledUi(p, p.rect);
     }
     drawGameUi();
   }
 
   // UI on top
   KPROFILE_BEGIN(profUi, "UI draw");
+  ui::imguiOverlay();   // the pad's first highlight in ImGui menus, on-screen keyboards
   ImGui::Render();
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glViewport(0, 0, ws.x, ws.y);

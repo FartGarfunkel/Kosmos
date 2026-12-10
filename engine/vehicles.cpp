@@ -2,7 +2,7 @@
 // HoverCraft; Flyer):
 //   walk up to one and press vehicle_toggle (F / pad Y) to get in; throttle and brake (W/S, the triggers; S brakes while
 //   rolling forward, then reverses), steer (A/D, the left stick; speed-sensitive, eased), handbrake (Space / pad B).
-//   Flyers climb with jump or RB and sink with crouch or LB. Hold vehicle_flip (R / D-pad left) to put it back on its
+//   Flyers climb with vehicle_up (Space / RB) and sink with vehicle_down (Ctrl / LB). Hold vehicle_flip (R / D-pad left) to put it back on its
 //   wheels. toggle_view (V / pad Back) switches chase and cockpit cameras (CameraRig); the mouse / right stick orbit the
 //   chase camera, which swings back behind when you drive. Pads get response curves (settings steerCurve, triggerCurve).
 //   The player rides along (disabled) and gets out on the driver's side.
@@ -14,6 +14,7 @@
 #include <algorithm>
 
 #include "camera_rig.h"
+#include "kits.h"
 #include "kosmos.h"
 #include "net.h"
 #include "vehicles.h"
@@ -113,8 +114,35 @@ std::unordered_map<u32, CarRt>& carRt() {
   return m;
 }
 
-void carStart(Scene&, Entity&, Script& s) {
+// the kits' interaction prompt ("[F] Drive"), on the same button as vehicle_toggle
+void addDrivePrompt(Scene& sc, Entity& e) {
+  if (e.get<Interactable>() || !drivable(e)) return;
+  Interactable* it = sc.add<Interactable>(&e);
+  it->prompt = "Drive";
+  it->action = "vehicle_toggle";
+  it->range = 3.5f;
+  it->offset = vec3(0, 0.3f, 0);
+}
+
+void carStart(Scene& sc, Entity& e, Script& s) {
   if (!s.props.contains("driver")) s.props["driver"] = 0;
+  addDrivePrompt(sc, e);
+}
+
+// kits: someone used the car's Interactable: in they get (on a client the server hands the car over)
+void carInteract(Scene& sc, Entity& car, Script& s, const kit::Event& ev) {
+  Engine& en = engine();
+  if (s.props.value("driver", 0u) || en.frame == g_toggleFrame || !drivable(car)) return;
+  Entity* pe = sc.get(ev.other);
+  if (!pe || !pe->enabled) return;
+  int local = localIndexOf(pe->id);
+  if (net::role() == NetRole::Client) {
+    if (local >= 0) net::rpc(0, "vehicle.enter", json{{"car", car.id}, {"player", pe->id}});
+    return;
+  }
+  if (local >= 0) enterVehicle(sc, car, s, *pe, local);
+  else if (net::role() == NetRole::Host)
+    if (auto* no = pe->get<NetObject>()) vehicleNetEnter(car, *pe, no->owner);   // a client's player, interacting here
 }
 void carStop(Scene&, Entity& e, Script&) { carRt().erase(e.id); }
 
@@ -270,7 +298,8 @@ void hud(LocalPlayer& lp, ivec4 r) {
     Entity* pe = sc.get(lp.entity);
     Character* ch = pe && pe->enabled ? en.character(pe->id, false) : nullptr;
     Entity* near = ch ? nearestCar(sc, ch->position(), pe->parent, 6.0) : nullptr;
-    if (near && near->get<Script>() && near->get<Script>()->behaviour == "Car" && !near->get<Script>()->props.value("driver", 0u)) {
+    bool kitPrompt = near && near->get<Interactable>() && near->get<Interactable>()->enabled;   // (the kits draw "[F] Drive")
+    if (near && !kitPrompt && near->get<Script>() && near->get<Script>()->behaviour == "Car" && !near->get<Script>()->props.value("driver", 0u)) {
       std::string t = strf("%s  drive the %s", lp.pad >= 0 ? "Y" : "F", near->name.c_str());
       ImVec2 ts = ImGui::CalcTextSize(t.c_str());
       ImVec2 p(r.x + r.z * 0.5f - ts.x * 0.5f, r.y + r.w * 0.5f + 40);
@@ -305,7 +334,7 @@ void hud(LocalPlayer& lp, ivec4 r) {
     f.ignore = driveBody(*car);
     double alt = physics().raycast(car->pos, vec3(-up), 2000, hit, f) ? hit.dist : -1;
     dl->AddText(ImVec2(a.x + 14, a.y + 62), white, alt >= 0 ? strf("altitude %.1f m", alt).c_str() : "altitude: high");
-    help = car->get<Flyer>() ? (lp.pad >= 0 ? "RT/LT fly  stick turn  A/RB climb  RS/LB sink  Y get out" : "W/S fly  A/D turn  Space climb  Ctrl sink  F get out")
+    help = car->get<Flyer>() ? (lp.pad >= 0 ? "RT/LT fly  stick turn  RB climb  LB sink  Y get out" : "W/S fly  A/D turn  Space climb  Ctrl sink  F get out")
                              : (lp.pad >= 0 ? "RT/LT thrust  stick steer  B brake  Y get out" : "W/S thrust  A/D steer  Space brake  F get out");
   }
   ImVec2 hs = ImGui::CalcTextSize(help.c_str());
@@ -333,7 +362,7 @@ int localIndexOf(u32 player) {
 }
 
 // driving through input actions (data/input.json: throttle, brake, steer_left/right, handbrake, vehicle_toggle,
-// vehicle_flip, toggle_view; flyers: jump/next_tool up, crouch/prev_tool down), so it can be rebound and player 1 drives
+// vehicle_flip, toggle_view; flyers: vehicle_up / vehicle_down), so it can be rebound and player 1 drives
 // with the keyboard or their gamepad. Pads: a response curve on the stick (fine control near the middle) and triggers.
 DriveInput readDrive(Engine& en, const LocalPlayer& lp) {
   DriveInput d;
@@ -347,13 +376,11 @@ DriveInput readDrive(Engine& en, const LocalPlayer& lp) {
   d.brake = shapeCurve(std::clamp(A.value("brake", in, pad, kbm), 0.0f, 1.0f), tc);
   d.steer = shapeCurve(std::clamp(A.axis("steer_left", "steer_right", in, pad, kbm), -1.0f, 1.0f), sc);
   d.handbrake = std::clamp(A.value("handbrake", in, pad, kbm), 0.0f, 1.0f);
-  d.lift = (A.down("jump", in, pad, kbm) || A.down("next_tool", in, pad, kbm) ? 1.0f : 0.0f) -
-           (A.down("crouch", in, pad, kbm) || A.down("prev_tool", in, pad, kbm) ? 1.0f : 0.0f);
+  d.lift = A.axis("vehicle_down", "vehicle_up", in, pad, kbm);   // flyers
   d.toggle = A.pressed("vehicle_toggle", in, pad, kbm);
   d.flip = A.down("vehicle_flip", in, pad, kbm);
   d.view = A.pressed("toggle_view", in, pad, kbm);
-  d.look = vec2(A.axis("look_left", "look_right", in, pad, kbm), A.axis("look_up", "look_down", in, pad, kbm)) * (float)en.dt * 2.6f;
-  if (pad < 0 && kbm) d.look += in.mouseDelta * settings().value("mouseSensitivity", 0.12f) * 0.0174533f;
+  d.look = A.look(in, pad, kbm, (float)en.dt);   // the player's look settings (Options)
   d.lookHeld = glm::length(d.look) > 1e-5f;
   return d;
 }
@@ -443,6 +470,7 @@ void kosmos::registerVehicleBehaviours(Engine* en) {
                      checkpointContact, nullptr});
   en->addHud(hud);
   registerVehicleNet();
+  kit::onBehaviour("Car", "interact", carInteract);
   registerCommand("vehicle.spawn", "vehicle.spawn [car|truck|bike|tank|trailer|hover|flyer] [player entity]: a vehicle in front of the player (or the editor camera)", [](auto& a) {
     Engine& en = engine();
     Scene& sc = en.scene;
@@ -501,6 +529,7 @@ void kosmos::registerVehicleBehaviours(Engine* en) {
       Script* s = sc.add<Script>(ce);
       s->behaviour = "Car";
       s->props["driver"] = 0;
+      addDrivePrompt(sc, *ce);
     }
     return json{{"id", ce->id}, {"name", ce->name}, {"pos", {ce->pos.x, ce->pos.y, ce->pos.z}}, {"ground", ground}};
   });

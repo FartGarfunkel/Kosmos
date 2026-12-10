@@ -552,6 +552,7 @@ void watchObstacles(Scene& sc, u32 frame, FrameState& fs, double now) {
     if (g && (g->physicsMode != GridPhysics::Static || g->grid.count() == 0)) g = nullptr;
     if (rb && rb->motion == Motion::Dynamic) rb = nullptr;
     if ((!g && !rb) || !e->enabled || navFrameOf(id) != frame || id == frame) continue;
+    if (e->parent != frame) continue;   // (a box carried by an agent or a player is not ground: only things standing in the world)
     WorldXf ex = sc.world(e.get());
     dvec3 pos = fx.toLocal(ex.pos);
     dquat rot = glm::normalize(ifr * ex.rot);

@@ -261,19 +261,19 @@ void CharacterImpl::substep(float dt) {
     Vec3 Lh = L - up * L.Dot(up);
     float fwdAmt = Lh.LengthSq() > 1e-6f ? nh.Dot(Lh.Normalized()) : 0.0f;   // m/s along the look's heading
     float tgtUp;
-    if (in.jump) tgtUp = prm.swimUp;
-    else if (in.crouch) tgtUp = -prm.swimDown;
+    bool upHeld = in.jump || in.swimUp, downHeld = in.crouch || in.swimDown;
+    // treading water: the head held out at the waterline, bobbing gently (DokuQuest: not popping out and splashing back)
+    float tread = std::clamp(((float)w.depth - prm.floatDepth) * 5.0f, -2.0f, 2.5f) + std::sin(st.swimPhase * 1.6f) * 0.3f;
+    if (upHeld) tgtUp = st.underwater ? prm.swimUp : tread;
+    else if (downHeld) tgtUp = -prm.swimDown;
     else if (st.underwater && std::abs(fwdAmt) > 0.3f) tgtUp = fwdAmt * L.Dot(up) / std::max(0.2f, Lh.Length());
-    else {
-      tgtUp = std::clamp(((float)w.depth - prm.floatDepth) * 5.0f, -2.0f, 2.5f) + std::sin(st.swimPhase * 1.6f) * 0.3f;
-      if (st.underwater) tgtUp = std::min(tgtUp, 0.8f);   // rising gently from below
-    }
+    else tgtUp = st.underwater ? std::min(tread, 0.8f) : tread;   // (rising gently from below)
     // a wall at the surface: jump hops out (onto the bank, the pool's edge)
     bool wall = false;
     for (auto& c : cv->GetActiveContacts())
       if (c.mHadCollision && std::abs(c.mSurfaceNormal.Dot(up)) < 0.4f) wall = true;
     float nUp = vUp + (tgtUp - vUp) * std::min(1.0f, 5.0f * dt);
-    if (in.jump && wall && eyeDepth < 0.4f) nUp = std::max(nUp, 4.6f);
+    if (upHeld && wall && eyeDepth < 0.4f) nUp = std::max(nUp, 4.6f);
     Vec3 flow = toJ(w.flow);
     flow -= up * flow.Dot(up);
     nv = nh + (flow - horiz) * std::min(1.0f, 0.8f * dt) + up * nUp;

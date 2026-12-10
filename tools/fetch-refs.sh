@@ -23,6 +23,8 @@ REPOS=(
   "scatter|https://github.com/HungryProton/scatter|"
   "ocean_waves|https://github.com/2Retr0/GodotOceanWaves|"
   "xegtao|https://github.com/GameTechDev/XeGTAO|Source/Rendering/Shaders LICENSE README.md"
+  # the owner's DokuQuest at v1.0.0-alpha.42 (known-good netcode, before the space overhaul; checked out by tag below)
+  "dokuquest-a42|https://github.com/FartGarfunkel/DokuQuest-Rewrite|src/net src/server src/client src/launcher src/common CLAUDE.md doc"
   # voxel techniques (owner's links, 2026-12-09)
   "cubiquity|https://github.com/DavidWilliams81/cubiquity|src docs README.md"
   "binarymeshfitting|https://github.com/Lin20/BinaryMeshFitting|"
@@ -41,6 +43,7 @@ fetch() {
     git -C "$dir" sparse-checkout set --no-cone $(for p in $paths; do echo "/$p"; done)
     git -C "$dir" checkout -q || { echo "FAILED checkout $name"; return; }
   fi
+  [ "$name" = dokuquest-a42 ] && git -C "$dir" checkout -q v1.0.0-alpha.42
   echo "got $name ($(du -sh "$dir" | cut -f1), $(git -C "$dir" log -1 --format=%h' '%cs))"
 }
 

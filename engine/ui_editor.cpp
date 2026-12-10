@@ -192,7 +192,9 @@ static void registerVirtualPads() {
         if (a.size() > 3 && a[3] == axes[i]) ax = i;
       if (ax < 0 || a.size() < 5) return fail("input.vpad <n> axis LX|LY|RX|RY|LT|RT <-1..1> [frames]");
       int frames = a.size() > 5 ? std::stoi(a[5]) : 3;
-      SDL_JoystickSetVirtualAxis(p.js, ax, (Sint16)std::clamp(std::stof(a[4]) * 32767.0f, -32768.0f, 32767.0f));
+      float v = std::stof(a[4]);
+      if (ax >= 4) v = std::clamp(v, 0.0f, 1.0f) * 2 - 1;   // triggers: 0..1 is the joystick's whole range (they rest at its minimum)
+      SDL_JoystickSetVirtualAxis(p.js, ax, (Sint16)std::clamp(v * 32767.0f, -32768.0f, 32767.0f));
       p.holds.push_back({true, ax, frames});
       return json{{"axis", a[3]}, {"frames", frames}, {"_deferFrames", frames + 2}};
     }
@@ -211,7 +213,7 @@ static void registerVirtualPads() {
       if (!p.js) continue;
       for (auto& h : p.holds)
         if (--h.frames <= 0) {
-          if (h.axis) SDL_JoystickSetVirtualAxis(p.js, h.idx, 0);
+          if (h.axis) SDL_JoystickSetVirtualAxis(p.js, h.idx, h.idx >= 4 ? -32768 : 0);
           else SDL_JoystickSetVirtualButton(p.js, h.idx, 0);
         }
       std::erase_if(p.holds, [](auto& h) { return h.frames <= 0; });

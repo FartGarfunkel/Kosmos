@@ -1,0 +1,15 @@
+<rml>
+<head>
+  <title>Overlay</title>
+  <link type="text/rcss" href="@ui/theme.rcss"/>
+  <link type="text/rcss" href="@ui/shell/shell.rcss"/>
+</head>
+<!-- Every player's overlay while playing (engine/ui_shell.cpp): captions / subtitles (ui::caption; Options >
+     Accessibility: on/off, size, background) and notices (ui::notify: controllers connected, saved...). No input. -->
+<body data-model="game" style="pointer-events: none;">
+  <div class="toasts"><div class="toast" data-for="t : overlay.toasts">{{ t.text }}</div></div>
+  <div class="captions" data-attr-class="'captions ' + overlay.size">
+    <div data-for="c : overlay.captions"><span class="caption" data-style-background-color="overlay.bg"><span class="who" data-if="c.speaker != ''">{{ c.speaker }}: </span>{{ c.text }}</span></div>
+  </div>
+</body>
+</rml>

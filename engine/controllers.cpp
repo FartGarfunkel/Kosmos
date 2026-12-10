@@ -8,6 +8,9 @@
 //   crawlHeight, eye, crouchEye, crawlEye, accel, airAccel, waterAccel, jumpHeight, jumpCutGravity, fallGravity,
 //   coyoteTime, jumpBuffer, maxFall, stepHeight, maxSlope, edgeGuard, floatDepth, swimUp, swimDown, mass, strength);
 //   jump (old: a fixed jump speed in m/s instead of jumpHeight); local (which local player drives it).
+// Kits: Stats "speed" and "jump" scale the speeds and the jump height (a base is the walking speed in m/s / the jump
+// height in m; modifiers alone scale the props); a dead Health takes no input; each landing sends kit event "landed"
+// {speed} (fall damage); the water it swims in is kit::waterAt (WaterVolume boxes, the sea), swim_up / swim_down.
 // A project replaces it by registering its own behaviour named "Player" (the space game does).
 // Movement is one command per step (characterStep): offline it runs every frame and the physics steps it at its fixed
 // rate; online the network runs it at its fixed tick on the player's machine (prediction) and on the server
@@ -18,6 +21,7 @@
 #include "audio.h"
 #include "camera_rig.h"
 #include "graphics.h"
+#include "kits.h"
 #include "net.h"
 #include "physics_components.h"
 
@@ -56,12 +60,30 @@ CharacterParams characterParamsFrom(const json& p) {
   return c;
 }
 
+// a Stats stat as a scale of `ref`: a base is the value itself (m/s, m), modifiers alone scale ref
+static float statScale(const Stats& st, const char* stat, float ref) {
+  if (!st.has(stat) || ref <= 0) return 1;
+  if (st.baseOf(stat, -1e30f) > -1e29f) return std::max(0.0f, st.value(stat, ref)) / ref;
+  Stats tmp = st;
+  tmp.setBase(stat, ref);
+  return std::max(0.0f, tmp.value(stat, ref)) / ref;
+}
+
 // one step of walking from a command (orientation, move, buttons); reads nothing but the command and the character
 static void characterStep(Scene&, Entity& e, Script& s, const NetCmd& c, float dt) {
   Character* ch = engine().character(e.id);
   if (!ch) return;
-  ch->setParams(characterParamsFrom(s.props));
-  ch->jumpSpeed = s.props.contains("jump") && s.props["jump"].is_number() ? s.props["jump"].get<float>() : 0.0f;
+  CharacterParams prm = characterParamsFrom(s.props);
+  float speedK = 1, jumpK = 1;
+  if (const Stats* st = e.get<Stats>()) {   // (replicated, so the server and the predicting client scale alike)
+    speedK = statScale(*st, "speed", (float)s.props.value("speed", 4.3));
+    jumpK = statScale(*st, "jump", prm.jumpHeight);
+    prm.jumpHeight *= jumpK;
+  }
+  ch->setParams(prm);
+  ch->jumpSpeed = s.props.contains("jump") && s.props["jump"].is_number() ? s.props["jump"].get<float>() * std::sqrt(jumpK) : 0.0f;
+  const Health* hp = e.get<Health>();
+  bool dead = hp && hp->dead;
   dvec3 up = dvec3(ch->up());
   dquat q = glm::normalize(c.view);
   q = glm::normalize(fromTo(q * dvec3(0, 1, 0), up) * q);
@@ -77,12 +99,16 @@ static void characterStep(Scene&, Entity& e, Script& s, const NetCmd& c, float d
                  : run                         ? s.props.value("runSpeed", 5.7)
                                                : s.props.value("speed", 4.3);
   CharacterInput in;
-  in.move = vec3((fwd * (double)move.y + right * (double)move.x) * speed);
   in.look = vec3(q * glm::angleAxis((double)c.pitch, dvec3(1, 0, 0)) * dvec3(0, 0, -1));
-  in.jump = c.down("jump");
-  in.jumpPressed = c.pressed("jump");
-  in.crouch = c.down("crouch");
-  in.crawl = c.pressed("crawl");
+  if (!dead) {   // (the dead don't walk: they fall where they are)
+    in.move = vec3((fwd * (double)move.y + right * (double)move.x) * speed * (double)speedK);
+    in.jump = c.down("jump");
+    in.jumpPressed = c.pressed("jump");
+    in.crouch = c.down("crouch");
+    in.crawl = c.pressed("crawl");
+    in.swimUp = c.down("swim_up");
+    in.swimDown = c.down("swim_down");
+  }
   ch->setInput(in);
   if (ch->manual) ch->simulate(dt);
   e.pos = ch->position();
@@ -121,9 +147,8 @@ static void characterUpdate(Scene& sc, Entity& e, Script& s, double dt) {
   if (dt > 0 && !en.paused) {   // keyboard/mouse only when they belong to the game (gameInput), gamepads always
     bool kbm = en.gameInput;
     move = vec2(A.axis("move_left", "move_right", in, lp.pad, kbm), A.axis("move_back", "move_forward", in, lp.pad, kbm));
-    look = vec2(A.axis("look_left", "look_right", in, lp.pad, kbm), A.axis("look_up", "look_down", in, lp.pad, kbm)) * (float)dt * 2.6f;
-    if (lp.pad < 0 && kbm) look += glm::clamp(in.mouseDelta, vec2(-150), vec2(150)) * settings().value("mouseSensitivity", 0.12f) * 0.0174533f;
-    for (const char* b : {"jump", "run", "crouch", "crawl"}) c.set(b, A.down(b, in, lp.pad, kbm) || A.pressed(b, in, lp.pad, kbm));
+    look = A.look(in, lp.pad, kbm, (float)dt);   // sticks + mouse with the player's sensitivity, curve and invert (Options)
+    for (const char* b : {"jump", "run", "crouch", "crawl", "swim_up", "swim_down"}) c.set(b, A.down(b, in, lp.pad, kbm) || A.pressed(b, in, lp.pad, kbm));
     held = c.buttons;
     toggleView = A.pressed("toggle_view", in, lp.pad, kbm);
   }
@@ -178,6 +203,7 @@ static void characterLate(Scene& sc, Entity& e, Script& s, double dt) {
   float landed = 0;
   if (F.init && st.landings != F.landings) {
     landed = st.landSpeed;
+    kit::send(sc, "landed", e.id, 0, json{{"speed", landed}});   // fall damage (Health.fallDamage), sounds, dust
     if (landed > 2.5f) {
       FeelEvent ev;
       ev.kind = "land";
@@ -250,7 +276,25 @@ static void characterLate(Scene& sc, Entity& e, Script& s, double dt) {
 
 static void characterStop(Scene&, Entity& e, Script&) { feel().erase(e.id); }
 
+// the water characters swim in: the kits' WaterVolume boxes and the frame's sea (kit::waterAt), in frame space
+static bool kitWater(dvec3 p, WaterSample& o) {
+  Scene& sc = engine().scene;
+  WorldXf fx = sc.activeFrame ? sc.world(sc.activeFrame) : WorldXf{};
+  WaterQuery q = kit::waterAt(sc, fx.toWorld(p));
+  if (q.depth < -1e20) return false;   // no water anywhere
+  if (Entity* ve = q.volume ? sc.get(q.volume) : nullptr)
+    if (WaterVolume* v = ve->get<WaterVolume>(); v && !v->affectCharacters) return false;
+  dquat toF = glm::inverse(fx.rot);
+  o.in = q.inWater;
+  o.depth = q.depth;
+  o.up = vec3(toF * q.up);
+  o.flow = vec3(toF * dvec3(q.flow));
+  o.density = q.density;
+  return true;
+}
+
 void registerBuiltinBehaviours() {
+  physics().waterQuery = kitWater;
   registerBehaviour({"Character",
                      "Built-in player: walk, run (Shift), crouch (Ctrl), crawl (C), jump, swim, ladders; V = camera view; gamepad. "
                      "Works on planets and flat worlds. Tuning in props (see controllers.cpp).",

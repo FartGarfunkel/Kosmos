@@ -1,0 +1,30 @@
+<rml>
+<head>
+  <title>Pause</title>
+  <link type="text/rcss" href="@ui/theme.rcss"/>
+  <link type="text/rcss" href="@ui/shell/shell.rcss"/>
+</head>
+<!-- The engine's pause menu (Escape / Start; each split-screen player has their own). onmenu: Start closes it too. -->
+<body data-model="game" capture="true" pause="true" onback="resume" onmenu="resume" controller="pause">
+  <div class="shade-left"></div>
+  <div class="title-block fade-in">
+    <div class="game-name">[[ui.paused]]</div>
+    <div class="game-line"></div>
+    <div class="shell-menu">
+      <button id="resume" autofocus="true" onclick="resume">[[ui.resume]]</button>
+      <button id="save" data-if="shell.canSave &amp;&amp; shell.player == 0" onclick="shell open save">[[shell.save]]</button>
+      <button id="load" data-if="!shell.session &amp;&amp; shell.player == 0" onclick="shell open load">[[shell.load]]</button>
+      <button id="options" onclick="shell open options">[[shell.options]]</button>
+      <button id="multiplayer" data-if="shell.player == 0" onclick="shell open multiplayer">[[shell.multiplayer]]</button>
+      <div class="sep"></div>
+      <button id="leave" class="danger" data-if="shell.canLeave" onclick="shell leave">[[shell.leave]]</button>
+      <button id="totitle" class="danger" data-if="!shell.canLeave &amp;&amp; !shell.editor" onclick="shell totitle">[[shell.to_title]]</button>
+      <button id="quit" class="danger" data-if="!shell.canLeave" onclick="quit">
+        <span data-if="shell.editor">[[shell.stop]]</span><span data-if="!shell.editor">[[shell.quit]]</span></button>
+    </div>
+  </div>
+  <div class="foot-right">
+    <glyph action="ui_confirm"/> [[ui.select]] &nbsp; <glyph action="ui_back"/> [[ui.back]]
+  </div>
+</body>
+</rml>

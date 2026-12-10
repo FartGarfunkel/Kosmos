@@ -3,6 +3,7 @@
       <link type="text/rcss" href="theme.rcss"/>      (from projects/<p>/ui/: the project's copy wins, else this one)
       <link type="text/rcss" href="@engine/theme.rcss"/>  (always this one)
   Sizes are in dp: 1dp = 1 pixel at 1080 lines (the UI scales with the view; settings gameUiScale / uiScaleMode).
+  Font sizes are em of the body's 20dp, so the player's text size (Options > Accessibility) scales them.
   Gamepads: buttons, inputs and .slot get `nav: auto` (D-pad/stick walk them) and `tab-index: auto` (Enter/A clicks).
   Keyboard/pad focus shows through :focus-visible, the mouse through :hover.
 */
@@ -28,13 +29,13 @@ body {
   height: 100%;
   nav: auto;
 }
-h1 { font-size: 40dp; font-weight: bold; margin-bottom: 16dp; color: #ffffff; letter-spacing: 1dp; }
-h2 { font-size: 28dp; font-weight: bold; margin-bottom: 12dp; color: #f2f6fa; }
-h3 { font-size: 22dp; font-weight: bold; margin-bottom: 8dp; color: #cfe3f2; }
+h1 { font-size: 2em; font-weight: bold; margin-bottom: 16dp; color: #ffffff; letter-spacing: 1dp; }
+h2 { font-size: 1.4em; font-weight: bold; margin-bottom: 12dp; color: #f2f6fa; }
+h3 { font-size: 1.1em; font-weight: bold; margin-bottom: 8dp; color: #cfe3f2; }
 p { margin-bottom: 10dp; line-height: 1.35em; }
 hr { height: 1dp; background-color: #ffffff22; margin: 12dp 0; }
 .dim { color: #9fb0c2; }
-.small { font-size: 16dp; }
+.small { font-size: 0.8em; }
 .center { text-align: center; }
 .right { text-align: right; }
 .accent { color: #5fd4ff; }
@@ -60,7 +61,7 @@ hr { height: 1dp; background-color: #ffffff22; margin: 12dp 0; }
 }
 .panel.glass { background-color: #0e162299; }
 .panel .title {
-  font-size: 30dp;
+  font-size: 1.5em;
   font-weight: bold;
   color: #ffffff;
   margin-bottom: 18dp;
@@ -79,7 +80,7 @@ button, .button {
   margin: 6dp 0;
   min-width: 200dp;
   text-align: center;
-  font-size: 22dp;
+  font-size: 1.1em;
   color: #e6edf5;
   background-color: #1a2636;
   border: 1dp #2d3d52;
@@ -103,7 +104,7 @@ button.danger:focus-visible, button.danger:hover { background-color: #6b2630; bo
 .menu { display: flex; flex-direction: column; align-items: stretch; width: 340dp; }
 
 /* hint line: "A Select   B Back" with key caps */
-.hints { font-size: 16dp; color: #9fb0c2; margin-top: 18dp; text-align: center; }
+.hints { font-size: 0.8em; color: #9fb0c2; margin-top: 18dp; text-align: center; }
 .key {
   display: inline-block;
   min-width: 18dp;
@@ -134,7 +135,7 @@ button.danger:focus-visible, button.danger:hover { background-color: #6b2630; bo
 .bar.health .fill { decorator: horizontal-gradient(#e5484d #ff8a73); }
 .bar.stamina .fill { decorator: horizontal-gradient(#f0b429 #ffe08a); }
 .bar.mana .fill { decorator: horizontal-gradient(#3d7bff #7fb2ff); }
-.bar .label { position: absolute; left: 8dp; right: 8dp; top: -2dp; font-size: 14dp; font-weight: bold; color: #ffffffe0; }
+.bar .label { position: absolute; left: 8dp; right: 8dp; top: -2dp; font-size: 0.7em; font-weight: bold; color: #ffffffe0; }
 progress { display: block; height: 14dp; background-color: #0b1119c0; border-radius: 7dp; }
 progress fill { decorator: horizontal-gradient(#3ddc84 #7cf0b0); border-radius: 7dp; }
 
@@ -207,8 +208,8 @@ scrollbarhorizontal sliderarrowdec, scrollbarhorizontal sliderarrowinc { width: 
 .slot:hover { border-color: #5fd4ff80; }
 .slot:focus-visible, .slot.selected { border-color: #5fd4ff; background-color: #173247; transform: scale(1.06); }
 .slot .icon { display: block; margin: 10dp auto 0 auto; width: 48dp; height: 48dp; border-radius: 8dp; }
-.slot .count { position: absolute; right: 7dp; bottom: 4dp; font-size: 16dp; font-weight: bold; color: #ffffff; font-effect: outline(1dp #000c); }
-.slot .name { position: absolute; left: 0; right: 0; bottom: 3dp; font-size: 12dp; color: #cfe3f2; }
+.slot .count { position: absolute; right: 7dp; bottom: 4dp; font-size: 0.8em; font-weight: bold; color: #ffffff; font-effect: outline(1dp #000c); }
+.slot .name { position: absolute; left: 0; right: 0; bottom: 3dp; font-size: 0.6em; color: #cfe3f2; }
 .slot.empty { background-color: #0b111966; }
 .rarity-common { border-color: #5b6878; }
 .rarity-rare { border-color: #4d8dff; }
@@ -216,7 +217,7 @@ scrollbarhorizontal sliderarrowdec, scrollbarhorizontal sliderarrowinc { width: 
 .rarity-legendary { border-color: #ffb454; }
 
 /* ---- tooltips and toasts ---- */
-.tooltip { background-color: #0e1622f2; border: 1dp #5fd4ff66; border-radius: 8dp; padding: 10dp 14dp; font-size: 17dp; }
+.tooltip { background-color: #0e1622f2; border: 1dp #5fd4ff66; border-radius: 8dp; padding: 10dp 14dp; font-size: 0.85em; }
 .toast {
   background-color: #0e1622e6; border-left: 4dp #5fd4ff; border-radius: 6dp; padding: 10dp 16dp; margin-top: 8dp;
   animation: 0.25s cubic-out 1 toast-in;
@@ -226,3 +227,36 @@ scrollbarhorizontal sliderarrowdec, scrollbarhorizontal sliderarrowinc { width: 
 /* ---- opening animation for menus (add class="fade-in" to a panel) ---- */
 .fade-in { animation: 0.18s cubic-out 1 fade-in; }
 @keyframes fade-in { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: scale(1); } }
+
+/* ---- button prompts: <glyph action="jump"/> (or data-rml="'jump' | glyph") draws the key or pad button the player
+   uses, in the pad's own labels (Xbox / PlayStation / Nintendo; engine/ui_shell.cpp makes the markup) ---- */
+glyph { display: inline-block; vertical-align: middle; }
+.glyph {
+  display: inline-block; vertical-align: middle; box-sizing: border-box;
+  height: 1.5em; min-width: 1.5em; line-height: 1.5em; padding: 0 0.35em; margin: 0 0.15em;
+  font-size: 0.85em; font-weight: bold; text-align: center; color: #ffffff;
+  background-color: #2d3d52; border-radius: 0.3em;
+}
+.glyph img { width: 1.1em; height: 1.1em; vertical-align: -0.15em; image-color: #ffffff; }
+.glyph.key { background-color: #e6edf5; color: #0e1622; border-bottom: 2dp #8a9bb0; }
+.glyph.mouse { background-color: #00000000; padding: 0; }
+.glyph.mouse img { width: 1.5em; height: 1.5em; }
+.glyph.face { width: 1.5em; padding: 0; border-radius: 0.75em; }
+.glyph.face.xbox.south { background-color: #3da850; }
+.glyph.face.xbox.east { background-color: #d63c3c; }
+.glyph.face.xbox.west { background-color: #3478d6; }
+.glyph.face.xbox.north { background-color: #e6b428; color: #1a1400; }
+.glyph.face.nintendo { background-color: #3c4048; }
+.glyph.face.ps { background-color: #1e242e; }
+.glyph.face.ps.cross img { image-color: #7cb2e8; }
+.glyph.face.ps.circle img { image-color: #ff6b6b; }
+.glyph.face.ps.square img { image-color: #e48ad8; }
+.glyph.face.ps.triangle img { image-color: #3ddc97; }
+.glyph.shoulder { border-radius: 0.5em 0.5em 0.2em 0.2em; background-color: #3a4a60; }
+.glyph.shoulder.trigger { border-radius: 0.7em 0.7em 0.2em 0.2em; }
+.glyph.stick { border-radius: 0.75em; background-color: #3a4a60; }
+.glyph.stick img { width: 0.9em; height: 0.9em; }
+.glyph.dpad { background-color: #00000000; padding: 0; }
+.glyph.dpad img { width: 1.5em; height: 1.5em; }
+.glyph.small { font-size: 0.7em; height: 1.9em; line-height: 1.9em; }
+.glyph.none { color: #9fb0c2; background-color: #1a2636; }

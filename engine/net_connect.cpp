@@ -40,6 +40,8 @@
 
 #include <algorithm>
 #include <fstream>
+#include <mutex>
+#include <thread>
 #include <random>
 #include <sstream>
 
@@ -395,10 +397,11 @@ void PortMapper::start(int port) {
   sh = std::make_shared<Shared>();
   std::thread([S = sh, port] { portMapRun(S, port); }).detach();
 }
-void PortMapper::stop() {   // the thread takes back what it added; we wait for it a moment (the program may be closing)
+void PortMapper::stop(bool waitForRouter) {   // the thread takes back what it added (the game never waits, except at exit)
   if (!sh) return;
   sh->running = false;
-  for (double until = nowSeconds() + 3; !sh->done && nowSeconds() < until;) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  if (waitForRouter)
+    for (double until = nowSeconds() + 3; !sh->done && nowSeconds() < until;) std::this_thread::sleep_for(std::chrono::milliseconds(20));
   sh.reset();
 }
 std::vector<std::string> PortMapper::takeLog() {
@@ -807,8 +810,9 @@ int ENET_CALLBACK hairpinIntercept(_ENetHost* h, _ENetEvent*) {
 }
 
 // ---- firewalls ----------------------------------------------------------------------------------------------------------
-std::string firewallCommand(int port) {
-  return strf("sudo firewall-cmd --permanent --add-port=%d/udp --add-port=%d/tcp && sudo firewall-cmd --reload", port, port);
+std::string firewallCommand(int port) {   // the game's port, and the LAN discovery port (finding games on this network)
+  return strf("sudo firewall-cmd --permanent --add-port=%d/udp --add-port=%d/tcp --add-port=%d/udp && sudo firewall-cmd --reload", port, port,
+              NET_DISCOVERY_PORT);
 }
 // firewalld running (openSUSE, Fedora...): incoming game traffic is dropped until the port is opened
 bool firewalldRunning() {
@@ -830,13 +834,16 @@ bool firewalldRunning() {
 // opens the port in firewalld through pkexec (the system's own dialog asks for the password; we never see it)
 void firewallOpen(int port) {
 #ifdef _WIN32
-  std::string err;
-  if (firewallAllowSelf(&err)) connLog("Kosmos is allowed through Windows Firewall now");
-  else connLog("Windows Firewall: " + err);
+  std::thread([] {   // (Windows' question may stay open a while: never on the game's thread)
+    std::string err;
+    if (firewallAllowSelf(&err)) connLog("Kosmos is allowed through Windows Firewall now");
+    else connLog("Windows Firewall: " + err);
+  }).detach();
   (void)port;
 #else
   std::thread([port] {
-    std::string cmd = strf("pkexec sh -c 'firewall-cmd --permanent --add-port=%d/udp --add-port=%d/tcp && firewall-cmd --reload' 2>&1", port, port);
+    std::string cmd = strf("pkexec sh -c 'firewall-cmd --permanent --add-port=%d/udp --add-port=%d/tcp --add-port=%d/udp && firewall-cmd --reload' 2>&1",
+                           port, port, NET_DISCOVERY_PORT);
     FILE* f = popen(cmd.c_str(), "r");
     std::string out;
     if (f) {
@@ -914,12 +921,56 @@ std::string identityHash(const std::string& key) {   // what a server keeps (128
 
 // ---- the connection log: everything the router, the relay and the checks said (the Network panel shows it) ------------
 static std::deque<std::string> g_connLog;
+static std::mutex g_connLogMu;   // (workers write too: the firewall, the public-address lookup)
 void connLog(const std::string& line) {
   KLOG("net: %s", line.c_str());
+  std::lock_guard lk(g_connLogMu);
   g_connLog.push_back(line);
   if (g_connLog.size() > 40) g_connLog.pop_front();
 }
-std::vector<std::string> routerLog() { return {g_connLog.begin(), g_connLog.end()}; }
-void connLogClear() { g_connLog.clear(); }
+std::vector<std::string> routerLog() {
+  std::lock_guard lk(g_connLogMu);
+  return {g_connLog.begin(), g_connLog.end()};
+}
+void connLogClear() {
+  std::lock_guard lk(g_connLogMu);
+  g_connLog.clear();
+}
+
+// ---- names and the public address ------------------------------------------------------------------------------------
+bool hostResolves(const std::string& host) {
+  if (!enetUp()) return false;
+  addrinfo hints{}, *res = nullptr;
+  hints.ai_family = AF_UNSPEC;
+  bool ok = getaddrinfo(host.c_str(), nullptr, &hints, &res) == 0 && res;
+  if (res) freeaddrinfo(res);
+  enetDown();
+  return ok;
+}
+// "Find my internet address" (DokuQuest lan.cpp): an outside service is asked, so only when the player clicks
+void findPublicAddress() {
+  connLog("Asking api.ipify.org for this home's internet address...");
+  std::thread([] {
+#ifdef _WIN32
+    FILE* f = _popen("curl -s -m 6 https://api.ipify.org", "r");
+#else
+    FILE* f = popen("curl -s -m 6 https://api.ipify.org 2>/dev/null", "r");
+#endif
+    std::string out;
+    if (f) {
+      char buf[128];
+      while (fgets(buf, sizeof buf, f)) out += buf;
+#ifdef _WIN32
+      _pclose(f);
+#else
+      pclose(f);
+#endif
+    }
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' ')) out.pop_back();
+    bool looks = !out.empty() && out.size() < 46 && out.find_first_not_of("0123456789abcdefABCDEF.:") == std::string::npos;
+    connLog(looks ? "This home's internet address is " + out + ": friends outside join with it (the router must forward the port)"
+                  : "Could not find the internet address (no answer from api.ipify.org)");
+  }).detach();
+}
 
 }  // namespace kosmos::net

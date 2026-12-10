@@ -526,6 +526,26 @@ void Physics::addTorque(BodyId id, vec3 t) {
 void Physics::addForceAt(BodyId id, vec3 f, dvec3 p) {
   if (impl_ && id != NO_BODY) impl_->bi().AddForce(BodyID(id), toJ(f), toR(p));
 }
+void Physics::addImpulseAt(BodyId id, vec3 i, dvec3 p) {
+  if (impl_ && id != NO_BODY) impl_->bi().AddImpulse(BodyID(id), toJ(i), toR(p));
+}
+void Physics::addAngularImpulse(BodyId id, vec3 i) {
+  if (impl_ && id != NO_BODY) impl_->bi().AddAngularImpulse(BodyID(id), toJ(i));
+}
+bool Physics::buoyancy(BodyId id, dvec3 surf, vec3 up, float density, vec3 flow, float dt, float linDrag, float angDrag) {
+  if (!impl_ || id == NO_BODY || dt <= 0) return false;
+  BodyLockWrite lock(impl_->sys.GetBodyLockInterface(), BodyID(id));
+  if (!lock.Succeeded() || !lock.GetBody().IsDynamic()) return false;
+  Body& b = lock.GetBody();
+  float vol = b.GetShape()->GetVolume();
+  if (vol <= 0) return false;
+  float buoy = density * vol * b.GetMotionProperties()->GetInverseMass();   // water density / body density
+  Vec3 g = toJ(gravityOf(this, toD(b.GetCenterOfMassPosition()))) * b.GetMotionProperties()->GetGravityFactor();
+  if (impl_->vehicleBodies.count(id)) g = toJ(gravityOf(this, toD(b.GetCenterOfMassPosition())));   // (vehicles apply their own gravity)
+  bool in = b.ApplyBuoyancyImpulse(toR(surf), toJ(up).NormalizedOr(Vec3::sAxisY()), buoy, linDrag, angDrag, toJ(flow), g, dt);
+  if (in && !b.IsActive()) impl_->bi().ActivateBody(BodyID(id));
+  return in;
+}
 vec3 Physics::inertiaTimes(BodyId id, vec3 w) const {
   if (!impl_ || id == NO_BODY) return vec3(0);
   BodyLockRead lock(impl_->sys.GetBodyLockInterface(), BodyID(id));
@@ -1101,6 +1121,46 @@ ShapePtr makeSphereShape(float r) {
 ShapePtr makeCapsuleShape(float hh, float r) {
   auto p = std::make_shared<PhysShape>();
   p->s = new CapsuleShape(hh, r);
+  return p;
+}
+ShapePtr makeBoxesShape(const std::vector<VoxelGrid::Box>& boxes, float voxel) {
+  if (boxes.empty()) return nullptr;
+  auto box = [&](const VoxelGrid::Box& b) {
+    vec3 mn = vec3(b.a) * voxel, mx = vec3(b.b + 1) * voxel, h = (mx - mn) * 0.5f;
+    float m = std::min(h.x, std::min(h.y, h.z));
+    return std::pair<Vec3, Ref<Shape>>(toJ((mn + mx) * 0.5f), new BoxShape(toJ(h), std::min(cDefaultConvexRadius, m * 0.5f)));
+  };
+  auto p = std::make_shared<PhysShape>();
+  if (boxes.size() == 1) {
+    auto [c, sh] = box(boxes[0]);
+    p->s = new RotatedTranslatedShape(c, Quat::sIdentity(), sh);
+    return p;
+  }
+  StaticCompoundShapeSettings s;
+  for (auto& b : boxes) {
+    auto [c, sh] = box(b);
+    s.AddShape(c, Quat::sIdentity(), sh);
+  }
+  auto r = s.Create();
+  if (r.HasError()) return nullptr;
+  p->s = r.Get();
+  return p;
+}
+ShapePtr makeCompoundShape(const std::vector<ShapePtr>& parts, vec3* com) {
+  StaticCompoundShapeSettings s;
+  const PhysShape* only = nullptr;
+  int n = 0;
+  for (auto& part : parts)
+    if (part && part->s) s.AddShape(Vec3::sZero(), Quat::sIdentity(), part->s), only = part.get(), n++;
+  if (!n) return nullptr;
+  auto p = std::make_shared<PhysShape>();
+  if (n == 1) p->s = only->s;
+  else {
+    auto r = s.Create();
+    if (r.HasError()) return nullptr;
+    p->s = r.Get();
+  }
+  if (com) *com = toF(p->s->GetCenterOfMass());
   return p;
 }
 ShapePtr makeGridShape(const VoxelGrid& g, vec3* com) {

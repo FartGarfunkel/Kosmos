@@ -25,6 +25,9 @@ ShapePtr makeBoxShape(vec3 halfExtents);
 ShapePtr makeSphereShape(float radius);
 ShapePtr makeCapsuleShape(float halfHeight, float radius);
 ShapePtr makeGridShape(const VoxelGrid& g, vec3* centerOfMass = nullptr);   // compound of the grid's greedy boxes
+ShapePtr makeBoxesShape(const std::vector<VoxelGrid::Box>& boxes, float voxel);   // boxes in voxel units. Thread-safe.
+// parts placed as they are (their own coordinates); one part is returned as is. Thread-safe.
+ShapePtr makeCompoundShape(const std::vector<ShapePtr>& parts, vec3* centerOfMass = nullptr);
 
 // ---- collision layers -----------------------------------------------------------------------------------------------
 // Every body is on one layer; a symmetric mask table says which layers collide (setLayersCollide). Defaults:
@@ -216,6 +219,7 @@ struct CharacterInput {     // one step of what the player wants
   bool jumpPressed = false; // went down this step (from the command, so replays agree)
   bool crouch = false;      // held: the crouched capsule (never stands up into a ceiling), edge guard
   bool crawl = false;       // pressed: prone on / off
+  bool swimUp = false, swimDown = false;   // held in the water (besides jump / crouch)
   float jet = 0;            // upward thrust (m/s^2) while held (jetpack), 0 = none
 };
 enum class Stance : u8 { Stand, Crouch, Crawl };
@@ -340,6 +344,12 @@ class Physics {
   void setAngularVelocity(BodyId id, vec3 w);
   void addTorque(BodyId id, vec3 torque);    // for this step
   void addForceAt(BodyId id, vec3 force, dvec3 point);   // for this step, at a frame-space point
+  void addImpulseAt(BodyId id, vec3 impulse, dvec3 point);   // N s at a frame-space point (knockback, explosions)
+  void addAngularImpulse(BodyId id, vec3 impulse);           // N m s
+  // Jolt's buoyancy for a body in water with a flat surface (surfacePoint, up): lift by the submerged volume, drag
+  // (linear and angular) toward the water's flow. Call once per step while it is in the water (WaterVolume boxes).
+  // false if it is not under the surface at all.
+  bool buoyancy(BodyId id, dvec3 surfacePoint, vec3 up, float density, vec3 flow, float dt, float linearDrag = 0.5f, float angularDrag = 0.05f);
   vec3 inertiaTimes(BodyId id, vec3 w) const;   // I * w (world): torques that turn a body at any mass
   // surfaces: friction, restitution and the sound tag of a whole body (terrain triangles have their own)
   void setBodySurface(BodyId id, int surface);

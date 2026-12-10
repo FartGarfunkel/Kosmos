@@ -1,0 +1,40 @@
+<rml>
+<head>
+  <title>Crafting</title>
+  <link type="text/rcss" href="theme.rcss"/>
+  <style>
+    .wrap { display: flex; justify-content: center; align-items: center; width: 100%; height: 100%; background-color: #050a1266; }
+    #box { width: 900dp; max-width: 96%; }
+    .recipe { display: flex; flex-direction: row; align-items: center; margin: 6dp 0; padding: 8dp 12dp; border-radius: 10dp; background-color: #111a26d9; }
+    .recipe.cannot { opacity: 0.55; }
+    .recipe .name { width: 220dp; font-size: 19dp; font-weight: bold; }
+    .recipe .needs { flex: 1; font-size: 16dp; color: #cfe3f2; }
+    .need.short { color: #ff9a8a; }
+    .swatch { display: inline-block; width: 14dp; height: 14dp; border-radius: 3dp; margin-right: 5dp; }
+    .recipe button { min-width: 120dp; }
+    .queue { margin-top: 12dp; font-size: 16dp; color: #9fb0c2; }
+    .msg { color: #ff9a8a; min-height: 22dp; margin-top: 8dp; }
+  </style>
+</head>
+<!-- Crafting (engine default; a project's ui/crafting.rml replaces it). Bound to "crafting": title, recipes [{id, name,
+     can, time, inputs [{name, n, have, color}], outputs [{name, n, color}]}], queue [{name, pct}], message.
+     The button runs the action "craft <recipe id>". -->
+<body data-model="game" capture="true" onback="close">
+  <div class="wrap">
+    <div id="box" class="panel fade-in">
+      <div class="title">{{ crafting.title }}</div>
+      <div class="recipe" data-for="r, i : crafting.recipes" data-class-cannot="!r.can">
+        <span class="name"><span class="swatch" data-style-background-color="r.outputs[0].color"></span>{{ r.name }}<span data-if="r.outputs[0].n &gt; 1"> x{{ r.outputs[0].n }}</span></span>
+        <span class="needs"><span class="need" data-for="n : r.inputs" data-class-short="n.have &lt; n.n">{{ n.n }} {{ n.name }} ({{ n.have }})   </span><span data-if="r.time &gt; 0" class="dim">{{ r.time }} s</span></span>
+        <button data-attr-id="'craft' + i" data-event-click="emit('craft', r.id)">Craft</button>
+      </div>
+      <div class="queue" data-for="q : crafting.queue">Making {{ q.name }}: {{ q.pct }}%</div>
+      <div class="msg">{{ crafting.message }}</div>
+      <div class="hints">
+        <span data-if="ui.gamepad"><span class="key">A</span>craft<span class="key">B</span>[[ui.close]]</span>
+        <span data-if="!ui.gamepad"><span class="key">Click</span>craft<span class="key">Esc</span>[[ui.close]]</span>
+      </div>
+    </div>
+  </div>
+</body>
+</rml>
