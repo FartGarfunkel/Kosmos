@@ -154,6 +154,8 @@ bool authority(Scene& sc, u32 entity) {
 bool routeOp(Scene& sc, u32 target, const json& op) {
   if (!net::inSession() || net::role() != NetRole::Client) return false;
   if (target && authority(sc, target)) return false;
+  for (const char* k : {"source", "user", "collector", "to"})   // acting as someone else's entity (an NPC's blow seen here):
+    if (u32 id = idOf(op, k); id && ownerOf(sc, id) != (int)net::localPeer()) return true;   // the server does its own
   json o = op;
   if (target) o["target"] = target;
   net::rpc(0, "kits.op", o);

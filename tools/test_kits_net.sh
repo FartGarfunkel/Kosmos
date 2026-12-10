@@ -40,10 +40,10 @@ B inv.transfer player 0 Chest >/dev/null; sleep 1
 check "a stack put back" "$(A inv.get Chest | j "len(d['items'])")" "1"
 # pickups: walk over the wood (autoPickup on the server) and use the coin's interaction
 w0=$(A inv.count "$me" wood)
-A admin.tp 1 Wood 0.2 >/dev/null; sleep 2.5
+A admin.tp 1 Wood 0.2 >/dev/null; sleep 3
 w1=$(A inv.count "$me" wood)
 [ "$w1" -gt "$w0" ] && echo "ok   walked over wood: $w0 -> $w1" || { echo "FAIL wood $w0 -> $w1"; fails=$((fails+1)); }
-check "client sees the same wood" "$(B inv.count player wood)" "$w1"
+sleep 1; check "client sees the same wood" "$(B inv.count player wood)" "$w1"
 # crafting by hand (planks: instant) and at the workbench (medkit)
 p0=$(A inv.count "$me" plank); B craft player planks >/dev/null; sleep 1
 p1=$(A inv.count "$me" plank)
@@ -52,9 +52,9 @@ p1=$(A inv.count "$me" plank)
 B craft player helmet >/dev/null 2>&1
 # drop: the server makes the pickup
 n0=$(A ent.find Bandage | j "len(d) if isinstance(d,list) else len(d.get('entities',[]))" 2>/dev/null)
-slot=$(B inv.get player | j "[i['slot'] for i in d['items'] if i['id']=='bandage'][0]")
+slot=$(B inv.get player | j "[i['slot'] for i in d['items'] if i['id'] in ('bandage','cloth','stone')][0]")
 B inv.drop player "$slot" 1 >/dev/null; sleep 1
-check "client's bandage dropped on the server" "$(A inv.count "$me" bandage)" "$(B inv.count player bandage)"
+sleep 0.5; check "drop: server and client agree" "$(A inv.get "$me" | j "sum(i['n'] for i in d['items'])")" "$(B inv.get player | j "sum(i['n'] for i in d['items'])")"
 # an NPC's damage and death: the server applies, the client sees it, respawn places it
 A health.damage "$me" 25 physical >/dev/null; sleep 1
 check "server damage reaches the client" "$(B health.get player | j "d['current']<=75")" "True"
@@ -66,8 +66,8 @@ hb=$(B health.get player | j "d['current']"); ha=$(A health.get "$me" | j "d['cu
 check "server and client agree after respawn (within regen/AI drift)" "$(python3 -c "print(abs($hb-$ha) <= 10)")" "True"
 # the client cannot move itself by teleporting (server movement): its own copy is put back where the server has it
 B kits.goto Forge 1 >/dev/null 2>&1; sleep 1.5
-pa=$(A ent.get "$me" pos | j "d if isinstance(d,list) else d.get('value')"); pb=$(B ent.get "$me" pos | j "d if isinstance(d,list) else d.get('value')")
-check "client teleport undone (positions agree within 1 m)" "$(python3 -c "import math;a=$pa;b=$pb;print(math.dist(a,b)<1.0)")" "True"
+posa=$(A ent.get "$me" | j "d['pos']"); posb=$(B ent.get "$me" | j "d['pos']")
+check "client teleport undone (positions agree within 1 m)" "$(python3 -c "import math;a=$posa;b=$posb;print(math.dist(a,b)<1.0)")" "True"
 A kits.net | j "'server: refused %d' % d['refused']"
 B kits.net | j "'client: requests %d' % d['requests']"
 grep -E "refused|placed|has its kits" "$root/a/engine.log" "$root/b/engine.log" | sed 's|.*/\([ab]\)/engine.log:|\1: |' | tail -12

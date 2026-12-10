@@ -479,7 +479,10 @@ void replStart() {
   st.fieldVersion = 0;
   for (auto& [id, e] : sc().entities()) {
     st.known.insert(id);
-    if (isServer() && !e->get<NetObject>() && (e->get<RigidBody>() || e->get<Grid>() || e->get<Script>())) ensureNetObject(*e, 0);
+    // (kit entities too: an NPC with a Brain but no body or script was otherwise simulated again on every client)
+    if (isServer() && !e->get<NetObject>() &&
+        (e->get<RigidBody>() || e->get<Grid>() || e->get<Script>() || e->get("Brain") || e->get("Health") || e->get("NavAgent") || e->get("Inventory")))
+      ensureNetObject(*e, 0);
     if (e->get<NetObject>()) rebase(*e, st.reps[id]);
     if (Terrain* t = e->get<Terrain>(); t && t->rt) st.terrains[id].known = st.terrains[id].confirmed = t->rt->editCount();
   }
@@ -1027,6 +1030,9 @@ void onClientMessage(Peer& p, u8 type, Reader& r) {
       int owner = n->owner;
       bool own = owner == p.id;
       Rep& rep = st.reps[id];
+      // what this machine changed since the last field tick is ours (writer 0), not the client's: a server-side change
+      // (its player picked something up) tagged with the client would never be sent back to it
+      if (n->fields) detectChanges(*e, rep, 0);
       Rep scratch;   // applied against a copy: the server's baseline still sees the change, tagged with its writer
       scratch.comps = rep.comps;
       // not its own: only components the game lets it change (setPatchFilter); the rest is read past and dropped.
