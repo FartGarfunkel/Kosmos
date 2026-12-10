@@ -31,7 +31,7 @@ echo "client players: $p1 $p2"
 A health.damage "$p2" 40 >/dev/null; sleep 1
 check "player 2 hurt on the client too (<= 60, as the server)" "$(python3 -c "print($(B health.get player2 | j "d['current']") <= 60.5 and abs($(B health.get player2 | j "d['current']") - $(A health.get "$p2" | j "d['current']")) < 3)")" "True"
 A net.players save >/dev/null
-check "a record for player 2" "$(A net.players | j "len([k for k in d['records'] if k.endswith('__2')])")" "1"
+check "a record for player 2" "$(A net.players | j "len([k for k in d['records'] if k.endswith('+2')])")" "1"
 # a drop: the client's process is killed (no goodbye)
 pkill -9 -f "userdir $root/b " ; sleep 33   # (the server notices the silence after 30 s)
 check "both players kept for a reconnect" "$(A net.players | j "len(d['waiting'])")" "2"

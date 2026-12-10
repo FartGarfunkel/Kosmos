@@ -243,7 +243,7 @@ void place(u32 entity);
 // Kept when they leave (and every 30 s), handed back when they come back: their machine spawns them where they were,
 // with their Script props, and game hooks restore the rest. Saved in user()/netplayers/<world>.json; playerRecords()
 // / setPlayerRecords() let a world save carry them instead. Split-screen players 2-4 of a machine have records of
-// their own ("name__2".."name__4", same identity) and come back after a drop like player 1.
+// their own ("name+2".."name+4", same identity) and come back after a drop like player 1.
 using PlayerSaveFn = std::function<void(const Entity& player, json& record)>;   // server: add game data to the record
 using PlayerLoadFn = std::function<void(Entity& player, const json& record)>;   // the player's machine: restore it
 void addPlayerRecordHook(const std::string& name, PlayerSaveFn save, PlayerLoadFn load);   // dropped with its module

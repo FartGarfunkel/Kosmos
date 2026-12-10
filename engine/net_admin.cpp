@@ -98,6 +98,10 @@ static std::string ban(const std::string& who, const std::string& why) {
   if (!inList(g_bans["names"], who)) g_bans["names"].push_back(low(p ? p->name : who));
   if (!id.empty() && !inList(g_bans["ids"], id)) g_bans["ids"].push_back(id);
   if (p && realIp(*p) != "127.0.0.1" && !inList(g_bans["ips"], realIp(*p))) g_bans["ips"].push_back(realIp(*p));
+  if (!id.empty()) {   // (the name it was banned under -> its identity: pardon by that name finds it)
+    if (!g_bans.contains("byName") || !g_bans["byName"].is_object()) g_bans["byName"] = json::object();
+    g_bans["byName"][low(p ? p->name : who)] = id;
+  }
   if (!why.empty()) {
     g_bans["why"][low(p ? p->name : who)] = why;
     if (!id.empty()) g_bans["why"][id] = why;
@@ -111,6 +115,10 @@ static std::string pardon(const std::string& s) {
   load();
   json rec = playerRecord(s);
   std::string id = rec.is_object() ? rec.value("id", std::string()) : std::string();
+  if (g_bans.contains("byName") && g_bans["byName"].contains(low(s))) {
+    id = g_bans["byName"][low(s)].get<std::string>();
+    g_bans["byName"].erase(low(s));
+  }
   bool had = inList(g_bans["names"], s) || inList(g_bans["ips"], s) || inList(g_bans["ids"], s) || (!id.empty() && inList(g_bans["ids"], id));
   removeFrom(g_bans["names"], s), removeFrom(g_bans["ips"], s), removeFrom(g_bans["ids"], s);
   if (!id.empty()) removeFrom(g_bans["ids"], id), g_bans["why"].erase(id);

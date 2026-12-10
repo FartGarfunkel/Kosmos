@@ -47,7 +47,8 @@ void loadPlayerRecords() {
 static int localOf(const Entity& e) { return e.get<Script>() ? std::clamp(e.get<Script>()->props.value("local", 0), 0, 3) : 0; }
 std::string recordKeyFor(const Peer& p, int local) {
   if (p.recordKey.empty()) return "";
-  return local <= 0 ? p.recordKey : players::keyFor(p.recordKey + "__" + std::to_string(local + 1));   // ("name__2": file-safe)
+  // ("name+2": '+' never comes out of keyFor, so no player's own name can take it)
+  return local <= 0 ? p.recordKey : p.recordKey + "+" + std::to_string(local + 1);
 }
 static std::string keptKey(const std::string& idHash, int local) { return local <= 0 ? idHash : idHash + "#" + std::to_string(local + 1); }
 

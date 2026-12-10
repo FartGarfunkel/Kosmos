@@ -1153,6 +1153,7 @@ static void registerNetCommands() {
     HostOptions o = S().hostOpts;
     o.port = a.size() > 1 && isdigit((unsigned char)a[1][0]) ? std::stoi(a[1]) : NET_DEFAULT_PORT;
     o.dedicated = engine().server;
+    o.lan = true;   // (announced unless this call says nolan: not kept from the last session)
     for (size_t i = 1; i < a.size(); i++) {
       const std::string& w = a[i];
       if (w == "noupnp") o.upnp = false;
