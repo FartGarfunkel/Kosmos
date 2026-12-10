@@ -1,6 +1,8 @@
 {
  "_about": "Personal flight (physics.h SuitParams), ported from the owner's DokuQuest data/space/flight.json: the jetpack where there is gravity (DokuQuest's pushes were over its 28 m/s^2 gravity, so kick and hold are gravity multiples here), and the zero-G thrusters (its suit_jet flight model; blocks were metres there). A project overrides it with projects/<p>/data/flight/suit.json.",
  "jetpack": {
+    "wear": false,
+    "_wear": "off in the engine default so other games don't fly when jump is held in the air; a project turns it on in its own data/flight/suit.json (only the values it changes)",
   "tank": 2.75,
   "minLight": 0.5,
   "kickG": 2.0,

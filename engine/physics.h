@@ -223,7 +223,9 @@ struct LadderSample {
 //     roll; floating, the tank never runs out (it refills faster than the thrusters burn);
 //   - mag boots: a surface under the feet within magReach becomes "down" (magG): walk on hulls, the ship carries you.
 struct SuitParams {
-  bool pack = true;                                  // wears a jetpack (zero-G thrusters come with it)
+  bool pack = false;   // wears a jetpack (zero-G thrusters come with it). Off unless the project turns it on
+                       // (data/flight/suit.json "jetpack": {"wear": true}: the space template and the kosmos project do;
+                       // or the Character's Script prop "jetpack"): holding jump in the air must not fly in other games
   float tank = 2.75f, minLight = 0.5f;               // seconds of burn; what lighting it needs
   float kickG = 2.0f, kickTime = 0.4f;               // ignition kick (x gravity, on top of the push) and how long
   float holdG = 1.21f, climb = 12;                   // the push while held (x gravity), the climb's top speed (m/s)
