@@ -1,0 +1,25 @@
+<rml>
+<head>
+  <title>Controller setup</title>
+  <link type="text/rcss" href="@ui/theme.rcss"/>
+  <link type="text/rcss" href="@ui/shell/shell.rcss"/>
+</head>
+<!-- The controller setup wizard (engine/ui_options.cpp): press each button when asked; the mapping goes to
+     <user>/gamecontrollerdb.txt and works at once. Pads drive nothing while it runs: Skip / Cancel by mouse or keys. -->
+<body data-model="game" capture="true" onback="padsetup cancel" controller="padsetup">
+  <div class="shade-all"></div>
+  <div class="frame small fade-in">
+    <div class="frame-head"><div class="frame-title">[[wiz.title]]</div><span class="dim small">{{ padsetup.step }} / {{ padsetup.total }}</span></div>
+    <div class="frame-body">
+      <div class="big">{{ padsetup.what }}</div>
+      <div class="mid">{{ padsetup.hint }}</div>
+      <div class="progress-line"><div class="fill" data-style-width="padsetup.pct + '%'"></div></div>
+      <div class="mid">{{ padsetup.pad }}</div>
+      <div class="row-buttons">
+        <button id="wz_skip" class="inline" onclick="padsetup skip">[[wiz.skip]]</button>
+        <button id="wz_cancel" class="inline" onclick="padsetup cancel">[[wiz.close]]</button>
+      </div>
+    </div>
+  </div>
+</body>
+</rml>

@@ -132,15 +132,20 @@ void navAction(int player, const std::string& what) {
     f = s->ctx->GetFocusElement();
   }
   using namespace Rml::Input;
+  if (what == "confirm" && f && (f->GetTagName() == "textarea" || (f->GetTagName() == "input" && (f->GetAttribute<Rml::String>("type", "text") == "text" ||
+                                                                                                 f->GetAttribute<Rml::String>("type", "text") == "password")))) {
+    oskOpenRml(player);   // a pad types with the on-screen keyboard
+    return;
+  }
   KeyIdentifier k = what == "up" ? KI_UP : what == "down" ? KI_DOWN : what == "left" ? KI_LEFT : what == "right" ? KI_RIGHT : what == "confirm" ? KI_RETURN : KI_UNKNOWN;
   if (k != KI_UNKNOWN) {
     s->ctx->ProcessKeyDown(k, 0);
     s->ctx->ProcessKeyUp(k, 0);
-  } else if ((what == "next" || what == "prev") && f) f->DispatchEvent(what, Rml::Dictionary(), true, true);
+  } else if ((what == "next" || what == "prev" || what == "reset") && f) f->DispatchEvent(what, Rml::Dictionary(), true, true);
 }
 
 static const char* NAV[][2] = {{"ui_up", "up"}, {"ui_down", "down"}, {"ui_left", "left"}, {"ui_right", "right"}, {"ui_confirm", "confirm"},
-                               {"ui_back", "back"}, {"ui_next", "next"}, {"ui_prev", "prev"}};
+                               {"ui_back", "back"}, {"ui_next", "next"}, {"ui_prev", "prev"}, {"ui_reset", "reset"}};
 
 // ---- the editor's play viewport: where it is on screen (from the editor's ImGui window) -------------------------------
 static bool editorViewport(vec2& min, vec2& size, bool& hovered, bool& focused) {
@@ -264,6 +269,10 @@ void inputHook() {
   if (S().wasPlaying && !playing) onPlayStopped();
   S().wasPlaying = playing;
   syncComponents();
+  S().lastInputPad = in.lastWasPad;   // prompts follow the device used last (menus set it too, below)
+  optionsFrame();                     // settings, wizard, calibration (ui_options.cpp)
+  shellFrame();                       // the game shell, captions, notices (ui_shell.cpp)
+  playing = en.playing();             // (quit to title plays again)
   for (auto& s : S().surfaces)
     if (s->alive) updateBuiltinVars(s.get());
   if (!playing) return;
@@ -288,11 +297,30 @@ void inputHook() {
   // pads as the hardware has them (menu navigation repeats while a direction is held, latched or not)
   static Input padIn;
   static std::vector<std::array<bool, PAD_BUTTONS>> padPrev;
+  padIn.frame = in.frame;
   padIn.pads = in.pads;
   padPrev.resize(in.pads.size());
   for (size_t i = 0; i < in.pads.size(); i++) {
     for (int b = 0; b < PAD_BUTTONS; b++) padIn.pads[i].prev[b] = padPrev[i][b];
     for (int b = 0; b < PAD_BUTTONS; b++) padPrev[i][b] = in.pads[i].btn[b];
+  }
+  // press-to-bind listens: it gets the raw input, nothing else does (ui_options.cpp)
+  if (bindCaptureActive()) {
+    bindCaptureFrame(g_raw.key, g_raw.keyPrev, g_raw.mouse, g_raw.mousePrev, in);
+    for (int k = 0; k < 512; k++)
+      if (g_raw.key[k]) g_raw.keyLatch[k] = true, in.key[k] = in.keyPrev[k] = false;
+    for (int b = 1; b < 8; b++)
+      if (g_raw.mouse[b]) g_raw.mouseLatch[b] = true, in.mouse[b] = in.mousePrev[b] = false;
+    for (size_t i = 0; i < in.pads.size(); i++) {
+      for (int b = 0; b < PAD_BUTTONS; b++)
+        if (in.pads[i].btn[b]) S().padLatch[i][b] = true, in.pads[i].btn[b] = in.pads[i].prev[b] = false;
+      for (float& a : in.pads[i].axis) a = 0;
+    }
+    in.text.clear();
+    in.mouseDelta = vec2(0);
+    in.wheel = 0;
+    in.uiWantsKeyboard = in.uiWantsMouse = true;
+    return;
   }
   // keys and buttons the UI already holds stay hidden from everything below too (a held key must not look pressed again)
   for (int k = 0; k < 512; k++)
@@ -321,13 +349,25 @@ void inputHook() {
   // 1. toggles and Back, per player (keyboard player: keys; others: their pad)
   for (int p = 0; p < nPlayers; p++) {
     int pad = p < (int)en.players.size() ? en.players[p].pad : -1;
-    if (pad < 0 && !kbRoute) continue;
+    if (pad < 0 && !kbRoute) {   // the editor without the viewport focused: player 1's pad may still open the pause menu
+      if (editor && !capBefore[p] && actions().pressed("menu", in, -1, false) && ui::openShell("pause", p)) padUsed[p] = true;
+      continue;
+    }
     bool backHandled = false;
     if (handleToggles(p, pad, backHandled)) (pad < 0 ? keyUsed : padUsed)[p] = true;
+    bool used = false;
+    Doc* top = capBefore[p] ? topCapturing(playerSurface(p, false)) : nullptr;
     if (!backHandled && capBefore[p] && actions().pressed("ui_back", in, pad)) {
-      back(topCapturing(playerSurface(p, false)));
-      (pad < 0 ? keyUsed : padUsed)[p] = true;
+      if (oskIsOpen(p)) oskClose(p);
+      else if (!optionsBack(p)) back(top);
+      used = true;
+    } else if (!backHandled && top && top->el && top->el->HasAttribute("onmenu") && actions().pressed("menu", in, pad)) {
+      runActions(top->el->GetAttribute<Rml::String>("onmenu", ""), top->el, nullptr, top);   // Start closes the pause menu too
+      used = true;
+    } else if (!backHandled && !capBefore[p] && actions().pressed("menu", in, pad, !editor || pad >= 0)) {
+      used = ui::openShell("pause", p) != 0;   // the engine's pause menu (game mode: Escape / Start; editor Play: pads)
     }
+    if (used) (pad < 0 ? keyUsed : padUsed)[p] = true;
   }
 
   // 2. keyboard, text and mouse -> the keyboard player's screen UI
@@ -393,6 +433,12 @@ void inputHook() {
       if (en.players[p].pad == i) owner = p;
     int p = owner >= 0 ? owner : kp;
     if (!ui::capturing(p)) continue;
+    if (oskIsOpen(p)) {   // the on-screen keyboard has this pad
+      S().lastInputPad = true;
+      oskPad(p, padIn.pads[i], in.dt);
+      padUsed[p] = true;
+      continue;
+    }
     for (auto& n : NAV) {
       if (std::string(n[1]) == "back" && owner >= 0) continue;   // handled with the toggles (above)
       float v = actions().value(n[0], padIn, i);
@@ -476,9 +522,9 @@ void inputHook() {
   for (int i = 0; i < (int)in.pads.size(); i++) {   // unjoined pads that navigated the keyboard player's menu
     bool owned = false;
     for (auto& lp : en.players) owned |= lp.pad == i;
-    if (!owned && ui::capturing(kp))
+    if (!owned && (ui::capturing(kp) || capBefore[kp]))   // (Start stays for joining, except on player 1's own pad)
       for (int b = 0; b < PAD_BUTTONS; b++)
-        if (in.pads[i].btn[b] && b != PAD_START) S().padLatch[i][b] = true;
+        if (in.pads[i].btn[b] && (b != PAD_START || i == in.sharedPad)) S().padLatch[i][b] = true;
   }
   for (int k = 0; k < 512; k++)
     if (g_raw.keyLatch[k]) in.key[k] = in.keyPrev[k] = false;

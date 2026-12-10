@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <filesystem>
 
+#include "options.h"
 #include "ui_internal.h"
 
 namespace kosmos {
@@ -26,6 +27,7 @@ static std::string trim(std::string s) {
 // default theme); "@engine/x" is data/ui/x, "@project/x" the project folder; absolute paths stay as they are --------
 static std::string resolvePath(const std::string& p) {
   if (p.rfind("@engine/", 0) == 0) return paths::data("ui/" + p.substr(8));
+  if (p.rfind("@ui/", 0) == 0) return resolvePath("ui/" + p.substr(4));   // the project's ui/ first, else the engine's
   if (p.rfind("@project/", 0) == 0) return paths::projectFile(p.substr(9));
   if (!p.empty() && p[0] == '/') return p;
   if (!paths::project().empty()) {
@@ -344,9 +346,10 @@ static void dispatch(const ui::Event& e, Doc* d) {
   } else if (a == "open" && !e.args.empty()) ui::open(e.args[0], pl);
   else if (a == "toggle" && !e.args.empty()) ui::toggle(e.args[0], pl);
   else if (a == "back") back(d);
-  else if (a == "resume") {
+  else if (a == "resume") {   // this player's pausing menus (every player's when a world panel or code asks)
     std::vector<Doc*> pausing;
-    for (auto& x : S().docs) if (x->visible && x->pause) pausing.push_back(x.get());
+    for (auto& x : S().docs)
+      if (x->visible && x->pause && (e.player < 0 || !x->surf || x->surf->kind != SurfaceKind::Player || x->surf->player == e.player)) pausing.push_back(x.get());
     for (Doc* x : pausing) dismiss(x);
   } else if (a == "quit") S().pending.push_back({"quit", ""});
   else if (a == "lang" && !e.args.empty()) S().pending.push_back({"lang", e.args[0]});
@@ -449,7 +452,10 @@ static json& languageList() {   // [{code, name, current}] for language pickers;
 }
 
 void updateBuiltinVars(Surface* s) {
-  json u = {{"player", s->kind == SurfaceKind::Player ? s->player : -1}, {"gamepad", S().lastInputPad}, {"lang", S().lang},
+  int pl = s->kind == SurfaceKind::Player ? s->player : -1;
+  bool pad = S().lastInputPad || (pl >= 0 && pl < (int)engine().players.size() && engine().players[pl].pad >= 0);
+  json u = {{"player", pl}, {"gamepad", pad}, {"labels", padStyleName(engine().input.padStyle(pl >= 0 && pl < (int)engine().players.size() ? engine().players[pl].pad : -1))},
+            {"lang", S().lang},
             {"languages", languageList()}, {"scale", settings().value("gameUiScale", 1.0f)}, {"playing", engine().playing()}};
   bindVar(s, "ui");
   if (s->vars["ui"] != u) {
@@ -501,6 +507,12 @@ Surface* createSurface(SurfaceKind kind, const std::string& name, ivec2 size) {
     for (size_t i = 1; i < a.size(); i++) args.push_back(a[i].Get<Rml::String>());
     return Rml::Variant(ui::tr(a[0].Get<Rml::String>(), args));
   });
+  s->model.RegisterTransformFunc("glyph", [raw](const Rml::VariantList& a) -> Rml::Variant {   // data-rml="'jump' | glyph(ui.gamepad)"
+    if (a.empty()) return Rml::Variant();
+    int pl = raw->kind == SurfaceKind::Player ? raw->player : 0;
+    bool pad = a.size() > 1 ? a[1].Get<bool>() : (S().lastInputPad || (pl < (int)engine().players.size() && engine().players[pl].pad >= 0));
+    return Rml::Variant(glyphRml(a[0].Get<Rml::String>(), pl, pad));
+  });
   for (auto& [k, v] : S().globals) {
     bindVar(raw, k);
     raw->vars[k] = v;
@@ -541,6 +553,39 @@ Surface* playerSurface(int player, bool create) {
   return s;
 }
 
+// C++ screens (<body controller="options">) and the accessibility text scale (the body's font size; theme sizes are em)
+void registerController(const std::string& name, Controller c) { S().controllers[name] = std::move(c); }
+static void applyTextScale(Doc* d) {
+  if (!d || !d->el) return;
+  if (std::abs(S().textScale - 1.0f) < 1e-3f) d->el->RemoveProperty("font-size");
+  else d->el->SetProperty("font-size", strf("%.2fdp", 20.0f * S().textScale));
+}
+static void attachController(Doc* d) {
+  if (!d || !d->el) return;
+  applyTextScale(d);
+  d->controller = d->el->GetAttribute<Rml::String>("controller", "");
+  if (d->controller.empty()) return;
+  auto it = S().controllers.find(d->controller);
+  if (it == S().controllers.end()) KWARN("ui: %s: no controller '%s'", d->path.c_str(), d->controller.c_str());
+  else if (it->second.attach) it->second.attach(d);
+}
+static void controllerCall(Doc* d, bool show) {
+  if (d->controller.empty()) return;
+  auto it = S().controllers.find(d->controller);
+  if (it == S().controllers.end()) return;
+  auto& fn = show ? it->second.show : it->second.hide;
+  if (fn) fn(d);
+}
+int docPlayer(const Doc* d) { return playerOfDoc(d); }
+void setTextScale(float k) {
+  k = std::clamp(k, 0.5f, 2.5f);
+  if (std::abs(k - S().textScale) < 1e-4f) return;
+  S().textScale = k;
+  for (auto& d : S().docs)
+    if (d->el) applyTextScale(d.get());
+}
+Surface* surfaceOfPlayer(int player) { return playerSurface(player, false); }
+
 Doc* loadDoc(Surface* s, const std::string& path, u32 entity) {
   if (!s || !s->ctx) return nullptr;
   auto d = std::make_unique<Doc>();
@@ -562,14 +607,16 @@ Doc* loadDoc(Surface* s, const std::string& path, u32 entity) {
   raw->capture = raw->el->GetAttribute<Rml::String>("capture", "") == "true";
   raw->pause = raw->el->GetAttribute<Rml::String>("pause", "") == "true";
   raw->el->Hide();
+  attachController(raw);
   return raw;
 }
 
-static void focusFirst(Doc* d) {
+void focusFirstOf(Doc* d) {
   if (!d || !d->el || !d->surf || !d->surf->ctx) return;
   Rml::Element* f = d->surf->ctx->GetFocusElement();
   if (f && f != d->el && f->GetOwnerDocument() == d->el) return;
   Rml::Element* first = d->el->QuerySelector("[autofocus]");
+  if (first && !first->IsVisible(true)) first = nullptr;   // (hidden by data-if)
   if (!first) {   // the first focusable element in document order
     std::vector<Rml::Element*> stack = {d->el};
     while (!stack.empty() && !first) {
@@ -597,6 +644,10 @@ void showDoc(Doc* d, bool show) {
   if (!d || !d->el) return;
   if (show) {
     if (!d->visible) {
+      if (!d->controller.empty()) {
+        controllerCall(d, true);
+        if (d->surf && d->surf->ctx) d->surf->ctx->Update();   // its model applied (data-if) before focus is chosen
+      }
       if (d->capture)
         if (Doc* t = topCapturing(d->surf); t && t != d)
           if (Rml::Element* f = d->surf->ctx->GetFocusElement(); f && f->GetOwnerDocument() == t->el) t->savedFocus = f->GetObserverPtr();
@@ -610,13 +661,14 @@ void showDoc(Doc* d, bool show) {
     }
     d->raised = ++S().raiseCounter;
     d->el->PullToFront();
-    if (d->capture) focusFirst(d);
+    if (d->capture) focusFirstOf(d);
   } else if (d->visible) {
     d->el->Hide();
     d->visible = false;
+    controllerCall(d, false);
     if (Doc* t = topCapturing(d->surf)) {   // the menu underneath gets its focus back
       if (t->savedFocus && t->savedFocus->GetOwnerDocument() == t->el) t->savedFocus->Focus(true);
-      else focusFirst(t);
+      else focusFirstOf(t);
     }
   }
 }
@@ -936,6 +988,7 @@ void reload() {
     d->capture = d->el->GetAttribute<Rml::String>("capture", "") == "true";
     d->pause = d->el->GetAttribute<Rml::String>("pause", "") == "true";
     d->el->Hide();
+    attachController(d);
     if (vis) showDoc(d, true);
   }
   KLOG("ui: reloaded %d document(s)", (int)list.size());
@@ -1060,9 +1113,13 @@ void registerUi() {
     initRmlUi();
     en.addInputHook(inputHook);
     en.addViewHook(viewHook);
+    en.addViewHook(colourFilterHook);   // after the UI: the filter covers the scene and the player's UI
     en.addShutdownHook(shutdownUi);
+    registerGlyphs();
   }
   registerUiEditor();
+  registerOptions();   // options.h: settings schema, Options screen, rebinding, pad wizard (ui_options.cpp)
+  if (!en.server) registerShell();   // the default game shell, captions, notices (ui_shell.cpp)
 }
 
 }  // namespace kosmos
