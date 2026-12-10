@@ -521,8 +521,9 @@ void scatterPreset(Scatter& s, ScatterKind k) {
       s.collider = ScatterCollider::Trunk, s.colliderRadius = 0.32f, s.colliderHeight = 4.5f;
       break;
     case ScatterKind::Rock:
-      s.density = 0.012f, s.maxDistance = 320, s.fadeStart = 0.8f, s.lodDistance = 60, s.castShadows = true, s.wind = 0;
+      s.density = 0.006f, s.maxDistance = 320, s.fadeStart = 0.8f, s.lodDistance = 60, s.castShadows = true, s.wind = 0;
       s.materials = "", s.maxSlope = 60, s.scaleMin = 0.35f, s.scaleMax = 2.2f, s.alignToNormal = 0.8f, s.sink = 0.25f, s.colorVariation = 0.1f;
+      s.noiseScale = 120, s.noiseThreshold = -0.2f, s.noiseFalloff = 0.4f;
       s.collider = ScatterCollider::Sphere, s.colliderRadius = 0.6f;
       break;
     case ScatterKind::Model:
@@ -638,7 +639,7 @@ void Scatter::update(Scene& sc, double) {
   lp.noiseScale = noiseScale, lp.noiseThreshold = noiseThreshold, lp.noiseFalloff = noiseFalloff;
   lp.scaleMin = scaleMin, lp.scaleMax = std::max(scaleMin, scaleMax), lp.align = alignToNormal, lp.sink = sink;
   lp.colorVariation = colorVariation, lp.randomYaw = randomYaw;
-  lp.tint = color * (kind == ScatterKind::Grass ? P.grassColor * 1.6f : kind == ScatterKind::Rock ? P.rockColor * 1.5f : vec3(1));
+  lp.tint = color * (kind == ScatterKind::Grass ? P.grassColor * 1.6f : kind == ScatterKind::Rock ? P.rockColor * 1.1f : vec3(1));
   if (R.matKey != materials) R.matKey = materials, R.matMask = materialMask(materials);
   lp.matMask = R.matMask;
   if (key != R.paramsKey) {

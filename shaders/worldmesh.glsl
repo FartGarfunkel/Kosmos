@@ -143,14 +143,14 @@ vec3 surface(uint m, vec3 base, vec3 lp, vec2 uv, inout vec3 N, out float rough,
     c = mix(c, vec3(0.11, 0.105, 0.10), smoothstep(0.55, 0.8, fbm3(lp * 0.25)) * 0.6);   // worn, patched
     float lanes = floor(fi.color.a * 255.0 + 0.5);
     if (lanes > 0.0) {
-      float u = uv.x, aa = fwidth(u) * 1.2;
-      float edge = smoothstep(0.035 + aa, 0.035, u) * smoothstep(0.012 - aa, 0.012, u) +
-                   smoothstep(0.965 - aa, 0.965, u) * smoothstep(0.988 + aa, 0.988, u);
+      float u = uv.x, aa = max(fwidth(u) * 1.2, 1e-4);
+      // a band [a, b] with soft edges aa wide (smoothstep needs edge0 < edge1)
+      #define BAND(x, a, b) (smoothstep((a) - aa, (a), (x)) * (1.0 - smoothstep((b), (b) + aa, (x))))
+      float edge = BAND(u, 0.012, 0.035) + BAND(u, 0.965, 0.988);
       float dash = 0.0;
       for (float k = 1.0; k < 8.0; k += 1.0) {
         if (k >= lanes) break;
-        float x = abs(u - k / lanes);
-        float line = smoothstep(0.012 + aa, 0.012, x);
+        float line = BAND(u, k / lanes - 0.011, k / lanes + 0.011);
         dash = max(dash, line * step(fract(uv.y / 12.0), 0.45));
       }
       float paint = clamp(edge + dash, 0.0, 1.0) * (0.75 + 0.25 * n2);
@@ -162,7 +162,7 @@ vec3 surface(uint m, vec3 base, vec3 lp, vec2 uv, inout vec3 N, out float rough,
   if (m == M_DIRT) {
     float n = fbm3(lp * 1.3), n2 = vnoise(lp * 7.0);
     vec3 c = mix(vec3(0.30, 0.22, 0.14), vec3(0.42, 0.33, 0.22), n) * (0.85 + 0.3 * n2);
-    float rut = smoothstep(0.08, 0.0, abs(uv.x - 0.3)) + smoothstep(0.08, 0.0, abs(uv.x - 0.7));
+    float rut = (1.0 - smoothstep(0.0, 0.08, abs(uv.x - 0.3))) + (1.0 - smoothstep(0.0, 0.08, abs(uv.x - 0.7)));
     return c * (1.0 - 0.25 * rut);
   }
   if (m == M_GRAVEL) {
@@ -245,7 +245,7 @@ void main() {
   if (dv == 1) col = N * 0.5 + 0.5;
   else if (dv == 6) col = albedo;
   else if (dv == 9) col = cascadeColor(cascade) * (0.25 + 0.75 * sh) * (0.4 + 0.6 * ndl);
-  if (uSelected > 0.5) col = mix(col, vec3(1.0, 0.6, 0.1), 0.25);
+  if (uSelected > 0.5) col += vec3(1.0, 0.6, 0.1) * 0.04 * (0.5 + 0.5 * sin(uWind2.x * 4.0));   // selected: a soft pulse
   outColor = vec4(col, 1.0);
 }
 #endif

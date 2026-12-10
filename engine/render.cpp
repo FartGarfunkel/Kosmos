@@ -345,9 +345,13 @@ void Renderer::endFrame() {
 // ---- rendering ------------------------------------------------------------------------------------------------------
 dvec3 flatAnchor(const PlanetDraw& pd, dvec3 camPos) {
   dvec3 l = glm::inverse(pd.terrainRot) * (camPos - pd.terrainPos);
-  return pd.terrainPos + pd.terrainRot * dvec3(std::floor(l.x / FLAT_WRAP) * FLAT_WRAP, 0, std::floor(l.z / FLAT_WRAP) * FLAT_WRAP);
+  auto snap = [](double v) { return std::floor(v / FLAT_WRAP + 0.5) * FLAT_WRAP; };   // grid lines at +-4 km, not through the origin
+  return pd.terrainPos + pd.terrainRot * dvec3(snap(l.x), 0, snap(l.z));
 }
-static dvec3 wrapFlat(dvec3 o) { return dvec3(o.x - std::floor(o.x / FLAT_WRAP) * FLAT_WRAP, o.y, o.z - std::floor(o.z / FLAT_WRAP) * FLAT_WRAP); }
+static dvec3 wrapFlat(dvec3 o) {
+  auto w = [](double v) { return v - std::floor(v / FLAT_WRAP + 0.5) * FLAT_WRAP; };
+  return dvec3(w(o.x), o.y, w(o.z));
+}
 
 void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, const RenderSettings& rs) {
   if (!impl_) return;

@@ -17,6 +17,7 @@
 
 #include "app.h"
 #include "assets.h"
+#include "physics_components.h"
 #include "world_internal.h"
 
 namespace kosmos {
@@ -1117,6 +1118,44 @@ void registerSplines() {
     if (n < 0) return fail("the spline is not on a terrain");
     return json{{"edits", n}};
   });
+  registerCommand("spline.goto", "spline.goto <entity> [metres]: the editor camera there, looking along the spline; playing: the player, or "
+                                 "the car they drive, on it facing along it",
+                  [](auto& a) {
+                    Engine& en = engine();
+                    Scene& sc = en.scene;
+                    Entity* e = entityArg(sc, a, 1);
+                    Spline* s = e ? e->get<Spline>() : nullptr;
+                    if (!s || !s->rt) return fail("spline.goto <entity> [metres]");
+                    if (s->rt->dirty) rebuild(sc, *s);
+                    if (s->rt->samples.size() < 2) return fail("the spline has no length");
+                    RibbonSample r = ribbonAt(s->rt->samples, a.size() > 2 ? std::stod(a[2]) : 0.0);
+                    WorldXf fx = s->rt->frameXf;
+                    dvec3 up = r.up, fw = glm::normalize(r.tangent - up * glm::dot(r.tangent, up));
+                    if (en.playing() && !en.players.empty()) {
+                      u32 pl = en.players[0].entity;
+                      for (auto& [id, ce] : sc.entities())
+                        if (Script* sc2 = ce->get<Script>(); sc2 && sc2->behaviour == "Car" && pl && sc2->props.value("driver", 0u) == pl)
+                          if (Vehicle* v = ce->get<Vehicle>()) {
+                            dvec3 p = r.pos + up * (double)(v->d.suspMax + v->d.wheelRadius - v->d.wheelY + 0.3f);
+                            dquat q = glm::quatLookAt(fw, up);
+                            ce->pos = p, ce->rot = q;
+                            if (v->body != NO_BODY) physics().setTransform(v->body, p, q), physics().setVelocity(v->body, vec3(0));
+                            return json{{"car", id}, {"pos", {p.x, p.y, p.z}}};
+                          }
+                      if (Character* c = en.character(pl, false)) {
+                        c->setPosition(r.pos + up * 1.2);
+                        c->setVelocity(vec3(0));
+                        if (Entity* pe = sc.get(pl)) pe->pos = r.pos + up * 1.2;
+                        return json{{"player", pl}};
+                      }
+                    }
+                    en.editorCam.pos = fx.toWorld(r.pos + up * 5.0 - fw * 14.0);
+                    en.editorCam.rot = glm::quatLookAt(glm::normalize(fx.rot * (fw * 30.0 - up * 5.0)), fx.rot * up);
+                    if (Entity* te = sc.get(s->rt->frame))
+                      for (auto& [id, sp] : sc.entities())
+                        if (sp->get<SpawnPoint>() && sp->parent == te->id) sp->pos = r.pos + fw * 4.0;   // play starts here
+                    return json{{"pos", {r.pos.x, r.pos.y, r.pos.z}}};
+                  });
   registerCommand("spline.list", "spline.list: splines with their length, points and pieces", [](auto&) {
     json out = json::array();
     for (Spline* s : splines())
