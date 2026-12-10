@@ -279,3 +279,4 @@ Assignment plan (2026-12-10 night; each agent stabilises its written work first,
 - [ ] A retro PS1 look (per project or camera): vertex snapping, affine texture warp, colour depth + dithering, low internal resolution with crisp upscale, distance fog; and a flat/toon option for the stylized kits
 - [ ] Modular characters: clothing/hair/parts skinned to one skeleton, colour tint masks, blend-shape sliders, sockets for held items and tool heads; a character customiser kit (the parts themselves are game content)
 - [ ] Retargeting the packs' humanoid animation library onto our characters (uses #21) verified with a real pack
+- [ ] Restyle tool (`import.restyle <src> --match <ref>`): the Stylized low-poly kits made to match the PSX packs (palette from the PSX textures, dithering, PS1 grain by material class, 64-128 px, nearest filtering, optional decimation); originals untouched; side-by-side previews; then run over all 17 kits once downloaded and tune by eye
