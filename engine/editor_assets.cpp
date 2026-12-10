@@ -6,6 +6,7 @@
 // themselves. One thumbnail renders per frame; models that are still loading are retried.
 #include <glad/gl.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <imgui_stdlib.h>
 
 #include <algorithm>
@@ -488,11 +489,12 @@ void openDoc(const std::string& path) {
 }
 // open at a line (Problems panel): the cursor goes there and the line is selected
 static std::string g_gotoPath;
-static int g_gotoLine = 0;
+static int g_gotoLine = 0, g_gotoFrames = 0;
 void openDocAt(const std::string& path, int line, int col) {
   openDoc(path);
   g_gotoPath = line > 0 ? path : "";
   g_gotoLine = line;
+  g_gotoFrames = 30;   // (it gives up if the text box never becomes active)
   (void)col;
 }
 static int gotoCallback(ImGuiInputTextCallbackData* d) {
@@ -576,9 +578,15 @@ void panelCode() {
             ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "  line %d", g_gotoLine);
           }
           ImGui::PushFont(en.monoFont);
-          if (jump) ImGui::SetKeyboardFocusHere();
+          if (jump)   // scroll the line into view now; the cursor and selection follow once the box is active
+            ImGui::SetNextWindowScroll(ImVec2(0, std::max(0, g_gotoLine - 6) * ImGui::GetTextLineHeightWithSpacing()));
+          ImGuiID textId = ImGui::GetID("##text");
           ImGui::InputTextMultiline("##text", &d.text, ImGui::GetContentRegionAvail(), ImGuiInputTextFlags_AllowTabInput | ImGuiInputTextFlags_CallbackAlways,
                                     gotoCallback);
+          if (jump && !ImGui::IsItemActive()) {
+            ImGui::ActivateItemByID(textId);
+            if (--g_gotoFrames <= 0) g_gotoPath.clear();
+          }
           if (ImGui::IsItemFocused() && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S)) saveDoc(d);
           ImGui::PopFont();
           ImGui::EndTabItem();
