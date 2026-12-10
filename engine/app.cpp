@@ -25,6 +25,7 @@
 #include "ui.h"
 #include "vfx.h"
 #include "world.h"
+#include "worldgen.h"
 #include "voxel_grid.h"
 #include "kits.h"
 #include "softbody.h"
@@ -189,6 +190,7 @@ bool Engine::init(int argc, char** argv) {
   registerTwoD();                 // twod.h: sprites, tilemaps, 2D camera/lights/physics (Box2D), platformer, 2D editor
   registerUi();                   // ui.h: game UI (RmlUi documents: HUD, menus, world-space panels), UIDocument, ui.*, UI panel
   registerWorldBuilding();        // world.h: Scatter, Spline, RoadGenerator, floating origin, terrain.heightmap
+  registerWorldgen();             // worldgen.h: biomes, strata, ores, caverns, structures, choppable trees
   registerAnimation();            // anim.h: anim graphs (state machines, blend spaces, events, root motion), IK, ragdolls, Animation panel
   registerVoxelTools();   // voxel_grid.h: voxel.* commands, the Voxels panel, destruction and debris each frame
   registerKits();                 // kits.h: interaction, health/damage, items/crafting, stats/effects/dice, water, AI (after scripting and UI)

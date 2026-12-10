@@ -10,6 +10,7 @@
 #include "physics_components.h"
 #include "mods.h"
 #include "script_internal.h"
+#include "worldgen.h"
 
 namespace kosmos::lua {
 
@@ -477,6 +478,28 @@ static int t_density(lua_State* L) {
   lua_pushnumber(L, t && t->rt ? t->rt->density(S().world(e).toLocal(w)) : 1.0);
   return 1;
 }
+// (worldgen) terrain.materialAt(pos) -> name, isOre; terrain.biomeAt / world.biomeAt(pos) -> {name, second, blend,
+// temperature, humidity} or nil
+static int t_materialAt(lua_State* L) {
+  dvec3 w = checkVec(L, 1);
+  Entity* e = terrainAt(w);
+  Terrain* t = e ? e->get<Terrain>() : nullptr;
+  if (!t || !t->rt) return lua_pushnil(L), 1;
+  u8 m = t->rt->materialAt(S().world(e).toLocal(w));
+  lua_pushstring(L, materials()[m].name.c_str());
+  lua_pushboolean(L, materials()[m].ore);
+  return 2;
+}
+static int t_biomeAt(lua_State* L) {
+  dvec3 w = checkVec(L, 1);
+  Entity* e = terrainAt(w);
+  Terrain* t = e ? e->get<Terrain>() : nullptr;
+  if (!t || !t->rt) return lua_pushnil(L), 1;
+  json j = worldgenBiomeJson(t->rt->gen(), S().world(e).toLocal(w));
+  if (j.is_null()) return lua_pushnil(L), 1;
+  pushJson(L, j);
+  return 1;
+}
 
 // ---- files (project-relative; writes stay inside the project and never touch its native code) ---------------------------
 static std::string safePath(lua_State* L, int idx, bool write) {
@@ -647,8 +670,10 @@ void registerLibs(lua_State* L) {
                                       {"fxSet", a_fxSet}, {"fxClear", a_fxClear}, {"env", a_env}, {nullptr, nullptr}};
   lib(L, "audio", audioLib);
   static const luaL_Reg terrainLib[] = {{"dig", t_dig}, {"add", t_add}, {"flatten", t_flatten}, {"paint", t_paint}, {"smooth", t_smooth},
-                                        {"ground", t_ground}, {"density", t_density}, {nullptr, nullptr}};
+                                        {"ground", t_ground}, {"density", t_density}, {"materialAt", t_materialAt}, {"biomeAt", t_biomeAt}, {nullptr, nullptr}};
   lib(L, "terrain", terrainLib);
+  static const luaL_Reg worldLib[] = {{"biomeAt", t_biomeAt}, {"materialAt", t_materialAt}, {nullptr, nullptr}};
+  lib(L, "world", worldLib);
   static const luaL_Reg filesLib[] = {{"read", f_read}, {"write", f_write}, {"exists", f_exists}, {"list", f_list}, {nullptr, nullptr}};
   lib(L, "files", filesLib);
   static const luaL_Reg jsonLib[] = {{"encode", l_jsonEncode}, {"decode", l_jsonDecode}, {nullptr, nullptr}};

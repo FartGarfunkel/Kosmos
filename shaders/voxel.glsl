@@ -32,6 +32,22 @@ uniform vec3 uSunColor;
 uniform vec3 uSkyColor;
 uniform float uAmbient;
 uniform vec3 uPalette[5];     // grass, soil, rock, sand, snow
+// Ground materials: the planet's own (ids 1-5, matParams.z 1) and biome grounds (worldgen: matParams.z = 1 + kind) paint
+// alike. Returns the planet id the material behaves as (1 soil+grass, 2 rock, 3 sand, 4 snow, 5 deep rock) and the 5
+// palette colours (grass, soil, rock, sand, snow) with a biome's own in place, shifted by how far the planet's palette
+// is from the default one (alien worlds stay alien).
+uint groundOf(uint m, out vec3 pal[5]) {
+  for (int i = 0; i < 5; i++) pal[i] = uPalette[i];
+  float z = matParams[m].z;
+  if (z < 1.5) return m;
+  uint g = uint(z + 0.5) - 1u;
+  const vec3 D[5] = vec3[5](vec3(0.30, 0.42, 0.16), vec3(0.36, 0.26, 0.16), vec3(0.42, 0.40, 0.38), vec3(0.76, 0.68, 0.48), vec3(0.92, 0.94, 0.97));
+  int top = g == 1u ? 0 : g == 3u ? 3 : g == 4u ? 4 : 2;
+  pal[top] = clamp(matColor[m].rgb * clamp(uPalette[top] / D[top], vec3(0.3), vec3(3.0)), 0.0, 1.0);
+  if (g == 1u) pal[1] = clamp(matColor2[m].rgb * clamp(uPalette[1] / D[1], vec3(0.3), vec3(3.0)), 0.0, 1.0);
+  return g;
+}
+
 uniform int uDebugView;
 uniform int uLevel;
 uniform int uMode;            // 0 terrain, 1 grid / prop
@@ -179,23 +195,25 @@ vec3 materialColor(uint m, vec3 lp, float slope) {
   float n = fbm3(lp / max(p.x, 0.05));
   float n2 = vnoise(lp * 3.1 / max(p.x, 0.05));
   vec3 c;
-  if (p.z > 0.5) {   // planet palette
-    vec3 rock = uPalette[2] * (0.8 + 0.4 * n);
+  if (p.z > 0.5) {   // planet palette (or a biome ground)
+    vec3 P[5];
+    uint gm = groundOf(m, P);
+    vec3 rock = P[2] * (0.8 + 0.4 * n);
     if (uBlocks != 0) {    // blocks: grass only on top faces, no rock on steep sides
-      if (m == 1u) c = slope > 0.7 ? uPalette[0] * (0.8 + 0.4 * n) : uPalette[1] * (0.85 + 0.3 * n2);
-      else if (m == 3u) c = uPalette[3] * (0.9 + 0.2 * n2);
-      else if (m == 4u) c = slope > 0.7 ? uPalette[4] : uPalette[1] * (0.85 + 0.3 * n2);
-      else if (m == 5u) c = rock * 0.6;
+      if (gm == 1u) c = slope > 0.7 ? P[0] * (0.8 + 0.4 * n) : P[1] * (0.85 + 0.3 * n2);
+      else if (gm == 3u) c = P[3] * (0.9 + 0.2 * n2);
+      else if (gm == 4u) c = slope > 0.7 ? P[4] : P[1] * (0.85 + 0.3 * n2);
+      else if (gm == 5u) c = rock * 0.6;
       else c = rock;
-    } else if (m == 1u) {  // soil: grass on gentle slopes
+    } else if (gm == 1u) {  // soil: grass on gentle slopes
       float g = smoothstep(0.78, 0.9, slope + (n - 0.5) * 0.12);
-      c = mix(uPalette[1] * (0.85 + 0.3 * n2), uPalette[0] * (0.8 + 0.4 * n), g);
+      c = mix(P[1] * (0.85 + 0.3 * n2), P[0] * (0.8 + 0.4 * n), g);
       c = mix(rock, c, smoothstep(0.5, 0.68, slope));
-    } else if (m == 3u) {  // sand
-      c = mix(rock, uPalette[3] * (0.9 + 0.2 * n2), smoothstep(0.45, 0.62, slope));
-    } else if (m == 4u) {  // snow sticks to flat ground
-      c = mix(rock, uPalette[4] * (0.94 + 0.06 * n), smoothstep(0.55, 0.75, slope));
-    } else if (m == 5u) {  // deep rock
+    } else if (gm == 3u) {  // sand
+      c = mix(rock, P[3] * (0.9 + 0.2 * n2), smoothstep(0.45, 0.62, slope));
+    } else if (gm == 4u) {  // snow sticks to flat ground
+      c = mix(rock, P[4] * (0.94 + 0.06 * n), smoothstep(0.55, 0.75, slope));
+    } else if (gm == 5u) {  // deep rock
       c = rock * 0.6;
     } else c = rock;
   } else {

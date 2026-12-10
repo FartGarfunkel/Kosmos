@@ -63,6 +63,13 @@ struct Scatter : Component {
   // read-only
   int instances = 0, tiles = 0;
   ScatterRt* rt = nullptr;
+  // (worldgen) run-time settings of the layers the biome manager owns (worldgen_scatter.cpp); not saved
+  int biome = -1;                           // grows only where this biome is (tiles and candidates elsewhere skipped early)
+  bool cave = false;                        // on cave floors between caveDepth metres under the ground, not on the surface
+  vec2 caveDepth{8, 120};
+  bool niche = true;                        // Flora: the species' climate niche filters candidates
+  float swayHeight = 0;                     // Model: the model height (m) that sways fully in the wind (0 = 6: trees)
+  std::shared_ptr<const std::unordered_set<u64>> hidden;   // instance ids taken out (promoted to entities: trees)
 
   Scatter();
   ~Scatter() override;
@@ -72,6 +79,12 @@ struct Scatter : Component {
   void update(Scene&, double dt) override;
 };
 void scatterPreset(Scatter& s, ScatterKind k);
+// (worldgen) the instances of a layer near a terrain-local point: stable ids (seed, tile, candidate) and placement
+struct ScatterInstance { u64 id = 0; dvec3 pos{0}; quat rot{1, 0, 0, 0}; float scale = 1; vec3 tint{1}; };
+void scatterNear(const Scatter& s, dvec3 local, double radius, std::vector<ScatterInstance>& out);
+void scatterRefresh(Scatter& s, dvec3 lo, dvec3 hi);
+double scatterGenMs(const Scatter& s);
+bool scatterBuildMesh(const Scatter& s, const PlanetParams& terrain, bool lo, WMesh& out);   // a layer's procedural mesh                 // a tile's placement time (job thread, smoothed)   // regenerate this layer's tiles in a terrain-local box
 void scatterInvalidate(u32 terrainEntity, dvec3 lo, dvec3 hi);   // regenerate every layer's tiles in a terrain-local box
 // Flora layers: a subsystem (life_flora.cpp) grows the meshes of a species id and may refuse a candidate point (its
 // biome niche). `mesh` runs on the main thread (lo: the simpler LOD); `keep` runs on placement jobs (thread-safe):
