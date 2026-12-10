@@ -24,8 +24,13 @@
 //  - Body attributes: capture="true" (takes the player's input: shows the cursor, the game stops reacting; menus),
 //    pause="true" (pauses the game while open), onback="..." (what Back / Escape / pad B does; default: close).
 //  - Gamepad: elements with `nav: auto` (the theme gives it to buttons) are walked with the D-pad / left stick;
-//    confirm (A / Enter) clicks, back (B / Escape) runs onback. Bindings: ui_up/down/left/right/confirm/back/next/prev
-//    in data/input.json.
+//    confirm (A / Enter) clicks, back (B / Escape) runs onback, Y sends "reset" (ui_reset), LB/RB "prev"/"next".
+//    Bindings: ui_up/down/left/right/confirm/back/next/prev/reset in data/input.json. A on a text field opens the
+//    on-screen keyboard (ui_imgui.cpp). onmenu="..." on the body: what Start / Escape ("menu") does while it is open.
+//  - Button prompts: <glyph action="jump"/> (key cap or pad button in the pad's own labels, follows the device in use).
+//  - C++ screens: <body controller="name"> hands the document to engine code (options, padsetup, calibrate, title,
+//    pause, load, multiplayer, credits: ui_options.cpp, ui_shell.cpp). "@ui/x" links the project's ui/x, else data/ui/x.
+//  - Player settings (options.h) apply live; access.textScale scales every document's text (theme sizes are em).
 #pragma once
 #include "scene.h"
 
