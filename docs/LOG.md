@@ -21,6 +21,17 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-09 (night, 11): lighting v3 merged
+- Merged lighting v3 (§9t). Fixed while merging:
+  - The voxel agent's ray-march shader predates the sky light: it now uses `skyIrradiance`/`skySpecular` and writes
+    the AO's sky-light target.
+  - Its brick maps were on texture units 12/13, the sky cubemap's and the aerial volume's: a GL error, and the
+    models drawn after grids would have sampled a brick map as the sky. Moved to 18/19.
+- Checked:
+  - a flat world with clouds, trees, grass, a ray-marched tower and the fox (29/29 shaders, no GL errors, ~3 ms GPU);
+  - a planet from 40 m and from orbit (stars, nebula, atmosphere glow).
+- Visible change for the owner: AgX tonemapping and new exposure metering (`render.opt tonemapper 0` brings back ACES).
+
 ## 2026-12-09 (night, 10): options, controllers and the game shell merged
 - Merged the player layer (§9s).
 - Checked after the merge:

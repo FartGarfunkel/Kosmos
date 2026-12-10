@@ -385,6 +385,34 @@ Update this file when a design decision changes.
   Credits from VERSIONS/NOTICES), pause, multiplayer (host, join, LAN, progress). `--release` starts at the title.
 - Accessibility: colour-blind filters (a view hook), text size, captions, toggle instead of hold.
 
+## 9t. Lighting v3 (merged 2026-12-09)
+- Sky light:
+  - the sky (atmosphere, sunlit ground below the horizon, stars, planets) is captured into a 128² cube when the sun
+    or camera moves;
+  - a GGX-prefiltered mip chain gives reflections and SH9 gives diffuse light (Filament);
+  - used by models, terrain, foliage, grids (meshed and ray-marched), particles, clouds and the sea.
+  Opaque shaders also write their sky-light share to an extra target, so AO darkens only sky light.
+- Atmosphere: Hillaire LUT atmosphere (Wicked port) for the planet round the camera and the flat world's virtual
+  planet. The aerial-perspective volume hazes terrain, sea, particles and clouds; far planets stay analytic with the
+  same density model.
+- Image quality:
+  - TAA (16-sample jitter; motion vectors from previous instance/joint matrices, foliage wind and the planet frame)
+    + RCAS sharpening;
+  - FSR1 upscaling with an optional GPU-time-driven dynamic resolution;
+  - FXAA when TAA is off.
+- GTAO at half resolution (Filament) + contact shadows.
+- Space: the 3,000 brightest real Galaxy stars within 160 ly as points, a nebula/galaxy backdrop baked one face per
+  frame, and painted planet globes that cross-fade to terrain at 40-80 px (DokuQuest).
+- Look:
+  - AgX by default (ACES as an option);
+  - a `Look` component with a 32³ grade LUT and height fog that fades into the sky;
+  - sun rays, lens flare, vignette;
+  - Low/Medium/High/Ultra presets picked by a GPU benchmark on first run;
+  - exposure metering counts the sky.
+- ~3 ms GPU for a full flat-world frame with foliage, clouds, grids and models (High).
+- Possible seam where the aerial-perspective volume hands over to per-pixel marching on dense-atmosphere planets:
+  seen once, not reproduced.
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular
