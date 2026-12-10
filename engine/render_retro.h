@@ -9,5 +9,6 @@ void retroShutdown(Renderer::Impl& I);
 void retroUniforms(Shader& P, const FrameCtx& f);         // every model program (render_pbr.cpp)
 Shader* retroModelProgram(Renderer::Impl& I, const FrameCtx& f);   // pbr.glsl's RETRO variant when its affine warp is on, else &I.pbr
 void retroPost(Renderer::Impl& I, FrameCtx& f, ViewTarget& out);   // after the tonemap / upscale, before 2D (render.cpp)
-void registerRetro();                                     // the RetroLook component, render.retro
+void registerRetro();
+void retroForce(int height);                              // >= 0: the PS1 look on every view at that many lines; -1 off                                     // the RetroLook component, render.retro
 }  // namespace kosmos

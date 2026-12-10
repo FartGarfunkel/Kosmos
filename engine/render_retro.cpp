@@ -59,6 +59,7 @@ struct RetroState {
   u64 frames = 0, passes = 0;
 };
 RetroState* gR = nullptr;
+int g_forceHeight = -1;   // >= 0: every view gets the PS1 look at this many lines (import.restyle's previews)
 std::vector<RetroState::Entry> g_list;   // (kept apart from the GL state: the scene side runs without a renderer)
 
 void collect(double) {
@@ -72,6 +73,10 @@ void collect(double) {
 // the look for this view: one on the camera it is seen through, else the world's
 RetroParams paramsFor(const FrameCtx& f) {
   RetroParams p;
+  if (g_forceHeight >= 0) {
+    p.on = true, p.l.height = g_forceHeight, p.l.fog = false;
+    return p;
+  }
   const RetroState::Entry* world = nullptr;
   for (auto& e : g_list) {
     if (e.camera && f.cam && glm::length(e.pos - f.cam->pos) < 0.05) {
@@ -90,6 +95,8 @@ ivec2 lowSize(const RetroLook& l, ivec2 full) {
 }
 
 }  // namespace
+
+void retroForce(int height) { g_forceHeight = height; }
 
 void retroInit(Renderer::Impl& I) {
   gR = new RetroState();

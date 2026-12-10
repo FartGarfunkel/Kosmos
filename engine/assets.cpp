@@ -936,6 +936,11 @@ static void applyImportSettings(const std::string& path, ModelBuild& b, bool fro
     const json& mj = j["materials"][m.name];
     if (!mj.is_object()) continue;
     if (mj.contains("filter")) m.nearest = mj.value("filter", std::string()) == "nearest";
+    if (mj.contains("color") && mj["color"].is_array() && mj["color"].size() >= 3)   // (import.restyle: a palette colour, sRGB)
+      for (int c = 0; c < 3; c++) {
+        float v = mj["color"][c].get<float>();
+        m.baseColor[c] = v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+      }
     if (mj.contains("base") && mj["base"].is_string()) {
       m.baseTex = assets().modelTexture(rel(mj["base"]), true, (u8)TexKind::Color);
       if (glm::length2(vec3(m.baseColor)) < 1e-6f) m.baseColor = vec4(vec3(1), m.baseColor.a);

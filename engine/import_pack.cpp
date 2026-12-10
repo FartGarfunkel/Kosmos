@@ -39,6 +39,8 @@ namespace fs = std::filesystem;
 
 namespace kosmos {
 
+void restyleSection();   // import_restyle.cpp: the Packs panel's second section
+
 namespace {
 
 std::string lowerS(std::string s) {
@@ -123,6 +125,7 @@ struct PackModel {
   std::string collider = "none";
   std::string why;
   bool skinned = false, dynamic = false;
+  std::string material;        // a material asset for its MeshRenderer (.import.json "material": import.restyle's grain)
   vec3 size{0};
   float scale = 1;
   json matched = json::object();
@@ -320,6 +323,7 @@ PackPlan analyse(const PackOptions& o) {
     else if (ext > 3.0f) M.collider = "mesh", M.why = strf("big (%.1f m)", ext);
     else M.collider = "convex", M.why = strf("a prop (%.2f m)", ext);
     M.dynamic = o.dynamic && M.collider == "convex";
+    M.material = s.value("material", std::string());
     // its settings: only what is not set yet
     json ns = s.is_object() ? s : json::object();
     if (!ns.contains("preset")) ns["preset"] = P.preset;
@@ -362,7 +366,7 @@ json finish(PackPlan& P) {
     Scene tmp;
     Entity* e = tmp.create(fs::path(M.rel).stem().string());
     e->scale = vec3(M.scale);
-    if (auto* mr = tmp.add<MeshRenderer>(e)) mr->model = M.ref;
+    if (auto* mr = tmp.add<MeshRenderer>(e)) mr->model = M.ref, mr->material = M.material;
     if (M.collider != "none") {
       if (auto* rb = tmp.add<RigidBody>(e)) {
         rb->shape = M.collider == "mesh" ? PropShape::Mesh : M.collider == "box" ? PropShape::Box : PropShape::Convex;
@@ -503,7 +507,12 @@ void startImport() {
   }).detach();
 }
 
-void packsPanel() {
+void packsImport();
+void packsPanel() {   // the import, then import_restyle.cpp's section
+  packsImport();
+  restyleSection();
+}
+void packsImport() {
   Ui& u = ui();
   {
     std::lock_guard lk(g_planMu);
@@ -568,12 +577,33 @@ void packsPanel() {
 
 }  // namespace
 
+// import_restyle.cpp's last step: its output folder (inside the project) imported in place
+json importPackFolder(const std::string& folder, const std::string& preset, const std::string& prefabsName) {
+  PackOptions o;
+  o.src = folder;
+  std::error_code ec;
+  o.dest = fs::relative(folder, paths::projectFile(""), ec).string();
+  o.preset = preset;
+  PackPlan p = analyse(o);
+  if (!prefabsName.empty()) {   // (the prefabs' folder: the restyled pack's own name)
+    for (auto& m : p.models) {
+      std::string rel = (fs::path(m.rel).parent_path() / fs::path(m.rel).stem()).string();
+      m.prefab = paths::projectFile("prefabs/packs/" + prefabsName + "/" + rel + ".prefab.json");
+    }
+    p.name = prefabsName;
+  }
+  return finish(p);
+}
+
 // the Assets menu (editor.cpp's menu bar)
 void assetsMenu() {
   if (ImGui::MenuItem("Import Pack...")) runCommand("editor.panel Packs on");
+  if (ImGui::MenuItem("Restyle Pack...")) runCommand("editor.panel Packs on");   // (the panel's second section)
 }
 
+void registerImportRestyle();   // import_restyle.cpp
 void registerImportPack() {
+  registerImportRestyle();
   editorAddPanel("Packs", packsPanel, "Content");
   registerCommand("import.pack",
                   "import.pack <folder> [dest] [preset=auto|standard|ps1] [collider=auto|convex|mesh|box|none] [dynamic]: a whole asset pack: models "

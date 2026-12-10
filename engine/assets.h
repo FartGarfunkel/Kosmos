@@ -205,7 +205,8 @@ u32 packModelTangent(vec4 t);                // ModelVertex::tangent (w = handed
 //    "animations": [] (empty: all; else the clips kept), "lod": {...} (for LODs, read by the renderer),
 //    "collision": "auto|none|box|convex|mesh" (the collider import.pack gives its prefab),
 //    (polishA, pixel art) "preset": "standard|ps1", "filter": "linear|nearest", "compress": true|false,
-//    "materials": {"<material>": {"filter": ..., "base"/"normal"/"emissive": "<picture beside the model>"}}}
+//    "materials": {"<material>": {"filter": ..., "base"/"normal"/"emissive": "<picture beside the model>", "color": [r,g,b] sRGB}},
+//    "material": "<.material.json>" (import.pack puts it on the prefab's MeshRenderer: import.restyle's grain)}
 // Models are loaded from glTF (.gltf/.glb), FBX (.fbx) and OBJ (+MTL); scenes keep a reference's path and its id, so a
 // model or texture that was renamed or moved is still found (assetRename keeps the open scene pointing at it too).
 json assetImportSettings(const std::string& path);              // the file's settings ({} if none)
