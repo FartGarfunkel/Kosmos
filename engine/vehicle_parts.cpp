@@ -33,7 +33,7 @@ PartSpec partSpec(PartKind k) {
     case PartKind::Hood: s.toughness = 30000, s.breakImpulse = 30000, s.mass = 14; break;
     case PartKind::Trunk: s.toughness = 30000, s.breakImpulse = 28000, s.mass = 12; break;
     case PartKind::Bumper: s.toughness = 25000, s.breakImpulse = 22000, s.mass = 8, s.color = vec3(0.06f); break;
-    case PartKind::Light: s.toughness = 7000, s.mass = 1.5f, s.color = vec3(0.9f); break;
+    case PartKind::Light: s.toughness = 5000, s.mass = 1.5f, s.color = vec3(0.9f); break;
     case PartKind::Window: s.toughness = 12000, s.mass = 6, s.color = vec3(0.1f, 0.12f, 0.14f); break;
     case PartKind::Seat: s.toughness = 80000, s.mass = 15, s.color = vec3(0.15f, 0.13f, 0.12f); break;
     default: break;
@@ -236,15 +236,22 @@ void partsImpact(Scene& sc, Entity& e, VehicleDamage& d, vec3 point, vec3 dir, f
   VehicleDamageRt* r = d.rt.get();
   // where the body was crushed (a sample of it): parts near any of it are hit
   std::vector<vec3> pts;
+  std::vector<float> depthAt;   // how far the body was pushed in there (a shallow floor scrape is not a crash)
   if (r)
-    for (size_t i = 0; i < crushed.size(); i += std::max<size_t>(1, crushed.size() / 400)) pts.push_back(r->rest[crushed[i]] + r->off[crushed[i]]);
-  if (pts.empty()) pts.push_back(point);
+    for (size_t i = 0; i < crushed.size(); i += std::max<size_t>(1, crushed.size() / 400))
+      pts.push_back(r->rest[crushed[i]] + r->off[crushed[i]]), depthAt.push_back(glm::length(r->off[crushed[i]]));
+  if (pts.empty()) pts.push_back(point), depthAt.push_back(0.02f);
   for (VehiclePart* p : vehicleParts(e)) {
     if (p->item.empty() || !p->attached || p->kind == PartKind::Body) continue;
-    float dist = 1e9f;
-    for (vec3 x : pts) dist = std::min(dist, boxDistance(*p, x));
+    float dist = 1e9f, local = 0;
+    for (size_t k = 0; k < pts.size(); k++) {
+      float dd = boxDistance(*p, pts[k]);
+      dist = std::min(dist, dd);
+      if (dd < 0.6f) local = std::max(local, depthAt[k]);
+    }
     float prox = std::exp(-dist / 0.7f);
-    float Jl = J * prox;
+    // the part's share: near the crush and as deep as it went there (30 cm of crush in front of it: all of it)
+    float Jl = J * prox * std::clamp(local / 0.3f, 0.1f, 1.0f);
     if (Jl < 1500) continue;
     PartSpec sp = partSpec(p->kind);
     float tough = stat(p->item, "toughness", sp.toughness);

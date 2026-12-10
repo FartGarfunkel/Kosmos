@@ -1117,7 +1117,7 @@ void registerVehicleDamage() {
     }
     return damageJson(*e);
   });
-  registerCommand("vehicle.crash", "vehicle.crash <km/h> [wall|pole] [entity]: crash test: a wall (or pole) 8 m ahead, the vehicle driven into it at that speed", [](auto& a) {
+  registerCommand("vehicle.crash", "vehicle.crash <km/h> [wall|pole] [entity] [force]: crash test (needs level ground ahead): a wall (or pole) 8 m ahead, the vehicle driven into it at that speed", [](auto& a) {
     Engine& en = engine();
     Scene& sc = en.scene;
     if (!sc.playing) return fail("play first");
@@ -1137,6 +1137,15 @@ void registerVehicleDamage() {
     double dist = v->d.halfSize.z + 8.0;
     dvec3 at = pos + fwd * dist;
     dvec3 g = t ? t->rt->groundBelow(at) : at - up * 0.5;
+    if (t) {   // a crash test needs a level run-up: over a hump the car hits the ground (and the parts) before the wall
+      double lo = 1e9, hi = -1e9;
+      for (double k = 0; k <= dist; k += 1.0) {
+        double h = glm::dot(t->rt->groundBelow(pos + fwd * k), up);
+        lo = std::min(lo, h), hi = std::max(hi, h);
+      }
+      if (hi - lo > 0.6 && !(a.size() > 4 && a[4] == "force"))
+        return fail(strf("the ground ahead rises and falls %.1f m: turn to level ground (or add 'force')", hi - lo));
+    }
     std::string name = what == "pole" ? "Crash pole" : "Crash wall";
     Entity* w = sc.find(name);
     if (!w) w = sc.create(name, e->parent);
