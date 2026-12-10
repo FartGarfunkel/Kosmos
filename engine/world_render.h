@@ -72,6 +72,8 @@ struct WBatch {
   float fadeStart = 1e9f, fadeEnd = 1e9f;   // metres from the camera: instances thin out between, gone after
   float wind = 0;                  // sway strength (0 = still)
   vec3 windDir{1, 0, 0};           // world direction the wind pushes (in the ground's plane)
+  vec4 windMean{0, 0, 0, -1};      // the environment's mean wind here (env::windMeanAt: xyz m/s world, w gustiness): the
+                                   // shader takes the wind field (env_wind.glsl) from it; w < 0: windDir and WindSettings
   vec3 up{0, 1, 0};                // world up at the batch
   vec3 phaseOrigin{0};             // the frame's position modulo a few km (steady wind phase as the camera moves)
   float depthPull = 0;             // drawn this fraction of its distance nearer the eye (roads over the ground)
@@ -94,7 +96,9 @@ struct WorldRenderStats {
 };
 const WorldRenderStats& wrStats();   // of the last view rendered
 
-// global wind for every foliage batch (scatter.cpp sets it from the Scatter panel / `scatter.wind`)
+// foliage wind settings (scatter.cpp: the Scatter panel / `scatter.wind`). With the environment's wind field (worlds
+// with air, environment.h) foliage follows the field; angle and strength are then the prevailing wind of worlds without
+// a Climate component (strength 1 = 4 m/s), and speed the sway frequency.
 struct WindSettings {
   float angle = 0.6f;      // radians, the direction the wind blows toward in the ground plane (x toward z)
   float strength = 1.0f;   // 0 calm .. 3 storm

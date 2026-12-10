@@ -18,6 +18,7 @@
 
 #include "app.h"
 #include "assets.h"
+#include "environment.h"
 #include "world.h"
 
 namespace kosmos {
@@ -939,6 +940,11 @@ static void scatterSource(const Camera& cam, std::vector<WBatch>& out) {
       b.windDir = vec3(R.xf.rot * glm::normalize(wdir));
       b.up = vec3(R.xf.rot * up);
       b.wind = s->wind;
+      if (s->wind > 0) {   // the environment's wind field at this tile (the shader samples the field near the camera)
+        dvec3 at = R.xf.toWorld(t.origin + dvec3(t.center) + up * 2.0);
+        dvec3 m = env::windMeanAt(at);
+        b.windMean = vec4(vec3(m), 0.35f);
+      }
       dvec3 po = t.origin;
       for (int i = 0; i < 3; i++) po[i] -= std::floor(po[i] / 4096.0) * 4096.0;
       b.phaseOrigin = vec3(po);
@@ -971,7 +977,8 @@ static Entity* focusTerrain(Scene& sc) {
 
 static void scatterPanel() {
   WindSettings& w = windSettings();
-  ImGui::TextDisabled("Wind (all foliage)");
+  ImGui::TextDisabled("Wind: foliage follows the environment's wind field (Weather panel).");
+  ImGui::TextDisabled("Worlds without a Climate component blow this way (strength 1 = 4 m/s):");
   float deg = glm::degrees(w.angle);
   if (ImGui::SliderFloat("direction", &deg, -180, 180, "%.0f deg")) w.angle = glm::radians(deg);
   ImGui::SliderFloat("strength", &w.strength, 0, 3);

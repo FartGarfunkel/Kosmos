@@ -15,8 +15,8 @@ uniform vec4 uCShape;       // x density, y detail, z 1/scale (shape noise), w 1
 uniform mat3 uCRot;         // camera-relative -> noise space (the planet's frame, turned by the wind)
 uniform vec3 uCOrigin;      // the camera in noise space (wrapped on flat worlds)
 uniform vec4 uCStorm;       // x storm darkness, y coverage boost (world-wide weather), z lightning, w march limit (m)
-uniform vec4 uCZone[4];     // weather zones: xyz centre (camera-relative), w radius
-uniform vec4 uCZoneB[4];    // x falloff, y coverage boost, z storm
+uniform vec4 uCZone[8];     // weather zones (authored + the simulated systems, environment.h): xyz centre (camera-relative), w radius
+uniform vec4 uCZoneB[8];    // x falloff, y coverage boost (negative: clears, a high), z storm
 uniform int uCZones;
 layout(binding = 5) uniform sampler3D uCloudShape;
 layout(binding = 6) uniform sampler3D uCloudDetail;
@@ -47,17 +47,18 @@ vec3 cNoisePos(vec3 p, float h) {
   return q;
 }
 float cCoverage(vec3 p, vec3 q, out float storm) {
-  float boost = uCStorm.y;
+  float boost = uCStorm.y, clear = 0.0;
   storm = uCStorm.x;
   for (int i = 0; i < uCZones; i++) {
     float d = length(p - uCZone[i].xyz);
     float w = 1.0 - smoothstep(uCZone[i].w, uCZone[i].w + uCZoneB[i].x, d);
     boost = max(boost, uCZoneB[i].y * w);
+    clear = max(clear, -uCZoneB[i].y * w);
     storm = max(storm, uCZoneB[i].z * w);
   }
   float wn = texture(uCloudShape, q * uCShape.z * 0.125 + vec3(0.37, 0.11, 0.73)).r;   // big weather systems
   float cov = clamp(uCLayer.w + (wn - 0.45) * 0.6 * (1.0 - uCLayer.w) * (1.0 - boost), 0.0, 1.0);
-  return clamp(cov + boost * (1.0 - cov), 0.0, 1.0);
+  return clamp(cov + boost * (1.0 - cov), 0.0, 1.0) * (1.0 - clamp(clear, 0.0, 1.0));
 }
 // extinction per metre at a camera-relative point; h01: where in the layer (0 base .. 1 top)
 float cDensity(vec3 p, bool detail, out float h01, out float storm) {

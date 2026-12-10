@@ -5,6 +5,7 @@
 #include <algorithm>
 
 #include "assets.h"
+#include "environment.h"
 #include "render_impl.h"
 #include "world_render.h"
 
@@ -101,7 +102,10 @@ void setBatchUniforms(Shader& S, const WBatch& b, const Camera& cam, double time
   S.set("uOrigin", batchOrigin(b, cam));
   S.set("uRot", batchRot(b));
   S.set("uFade", vec2(b.fadeStart, std::max(b.fadeEnd, b.fadeStart + 0.01f)));
-  S.set("uWind", vec4(b.windDir, b.wind * wd.strength));
+  // with the environment's field the layer's own response is the strength (WindSettings.strength is the prevailing
+  // wind's speed then); legacy batches keep the global setting
+  S.set("uWind", vec4(b.windDir, b.windMean.w >= 0 ? b.wind : b.wind * wd.strength));
+  S.set("uWindMean", b.windMean);
   S.set("uWind2", vec4((float)std::fmod(time, 3600.0), wd.speed, wd.gust, 0));
   S.set("uUp", b.up);
   S.set("uPhaseOrigin", b.phaseOrigin);
@@ -251,6 +255,7 @@ void worldShadows(Renderer::Impl& I, FrameCtx& f, const mat4& lightVP, const std
       if (!bound) {
         glUseProgram(S.prog);
         S.set("uViewProj", lightVP);
+        env::bindWind(S, cam);   // the same wind field as the view (environment.h)
         bound = true;
       }
       setBatchUniforms(S, b, cam, time);
@@ -306,6 +311,7 @@ void worldDraw(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
         S.set("uSunColor", f.sunRadiance);
         S.set("uSunDirW", f.sunDir);
         S.set("uAmbient", rs.ambient);
+        env::bindWind(S, cam, f.frameDt);   // the wind field round this view (environment.h, shaders/env_wind.glsl)
         bound = true;
       }
       setBatchUniforms(S, b, cam, time);

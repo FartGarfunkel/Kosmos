@@ -8,6 +8,7 @@
 //   - wet ground and snow cover where the sky reaches, cloud shadows (one full-screen pass after opaque geometry).
 #include "app.h"
 #include "assets.h"
+#include "env_internal.h"
 #include "vfx_internal.h"
 
 namespace kosmos {
@@ -46,58 +47,35 @@ static const Camera& activeCam() {
   return en.editorCam;
 }
 
-// east/north at a point of a frame (planet: round its spin axis; flat world: the terrain's x and z)
-static void tangentFrame(const Scene& sc, u32 frame, dvec3 p, dvec3& east, dvec3& north, dvec3& up) {
-  if (const Entity* fe = sc.get(frame); fe && fe->get<Body>()) {
-    WorldXf fx = sc.world(fe);
-    up = glm::normalize(p - fx.pos);
-    dvec3 axis = fx.rot * dvec3(0, 1, 0);
-    dvec3 e = glm::cross(axis, up);
-    east = glm::length2(e) > 1e-8 ? glm::normalize(e) : fx.rot * dvec3(1, 0, 0);
-    north = glm::cross(up, east);
-    return;
-  }
-  dquat r(1, 0, 0, 0);
-  for (auto& [id, e] : sc.entities())
-    if (Terrain* t = e->get<Terrain>(); t && t->p.shape == TerrainShape::Plane) { r = sc.world(e.get()).rot; break; }
-  east = r * dvec3(1, 0, 0);
-  north = r * dvec3(0, 0, 1);
-  up = r * dvec3(0, 1, 0);
-}
-
 struct Zone { const Weather* w; float weight; dvec3 pos; };
 static std::vector<Zone> zonesAt(const Scene& sc, u32 frame, dvec3 p) {
   std::vector<Zone> v;
+  float authored = 0;
   for (auto& [id, e] : sc.entities()) {
     Weather* w = e->get<Weather>();
     if (!w || !e->enabled || vfxFrameOf(sc, id) != frame) continue;
     WorldXf xf = sc.world(e.get());
     float wt = 1;
     if (w->radius > 0) wt = 1.0f - glm::smoothstep(w->radius, w->radius + std::max(w->falloff, 1.0f), (float)glm::distance(xf.pos, p));
-    if (wt > 0) v.push_back({w, wt, xf.pos});
+    if (wt > 0) v.push_back({w, wt, xf.pos}), authored += wt;
   }
+  // the weather simulation (environment.h) fills in where authored zones don't reach: one zone per kind of weather
+  static Weather sim[4];
+  static const WeatherType kinds[4] = {WeatherType::Rain, WeatherType::Snow, WeatherType::Storm, WeatherType::Dust};
+  float ch[4] = {};
+  envi::simChannels(p, ch);
+  float k = 1.0f - std::min(1.0f, authored);
+  if (k > 0)
+    for (int i = 0; i < 4; i++)
+      if (ch[i] > 0.01f) {
+        sim[i].type = kinds[i], sim[i].intensity = ch[i], sim[i].windSpeed = 0, sim[i].radius = 0;
+        v.push_back({&sim[i], k, p});
+      }
   return v;
 }
-static double gust(const Weather& w, double t) {
-  return 1.0 + w.gustiness * (0.5 * std::sin(t * 0.7) + 0.3 * std::sin(t * 1.9 + 1.3) + 0.2 * std::sin(t * 4.1 + 0.4));
-}
-static dvec3 windOf(const Scene& sc, u32 frame, dvec3 p, const std::vector<Zone>& zs, double t) {
-  dvec3 east, north, up, sum(0);
-  double ws = 0;
-  tangentFrame(sc, frame, p, east, north, up);
-  for (auto& z : zs) {
-    dvec3 dir = east * std::cos(z.w->windHeading) + north * std::sin(z.w->windHeading);
-    sum += dir * (double)z.w->windSpeed * gust(*z.w, t) * (double)z.weight;
-    ws += z.weight;
-  }
-  return ws > 1 ? sum / ws : sum;
-}
 
-dvec3 vfxWindAt(dvec3 p) {
-  const Scene& sc = engine().scene;
-  u32 frame = sc.planetAt(p);
-  return windOf(sc, frame, p, zonesAt(sc, frame, p), engine().time);
-}
+// the environment's wind field (environment.h): prevailing, weather systems, zones, terrain, gusts, sources
+dvec3 vfxWindAt(dvec3 p) { return env::windAt(p); }
 WeatherType vfxWeatherAt(dvec3 p, float* intensity) {
   const Scene& sc = engine().scene;
   WeatherType best = WeatherType::Clear;
@@ -121,6 +99,7 @@ std::vector<WeatherZone> weatherZones(u32 frame) {
     float storm = w->type == WeatherType::Storm ? w->intensity : w->type == WeatherType::Rain ? w->intensity * 0.35f : 0.0f;
     v.push_back({fx.toLocal(sc.world(e.get()).pos), w->radius, std::max(w->falloff, 1.0f), wet, storm});
   }
+  envi::cloudZones(frame, v);   // the simulated weather systems near the camera thicken (or clear) the clouds there
   return v;
 }
 float weatherCoverageBoost(u32 frame, float* storm) {
@@ -165,7 +144,7 @@ void weatherUpdate(double dt) {
   st.intensity = std::max({st.rain, st.snow, st.dust});
   st.type = st.intensity <= 0 ? WeatherType::Clear : st.storm >= st.intensity * 0.99f ? WeatherType::Storm
           : st.rain >= std::max(st.snow, st.dust) ? WeatherType::Rain : st.snow >= st.dust ? WeatherType::Snow : WeatherType::Dust;
-  st.wind = windOf(sc, st.frame, cam.pos, zs, en.time);
+  st.wind = env::windAt(cam.pos);
   // surfaces get wet / white over time and dry / melt slower
   auto ease = [&](float& v, float target, float up, float down) {
     float rate = target > v ? up : down;
