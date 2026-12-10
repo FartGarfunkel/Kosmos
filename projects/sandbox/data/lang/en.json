@@ -1,0 +1,57 @@
+{
+  "hud": {
+    "health": "Health",
+    "stamina": "Stamina",
+    "hint": "Esc / Start: menu    I / Y: inventory    T: talk"
+  },
+  "inv": {
+    "title": "Inventory",
+    "empty": "Empty slot",
+    "count": "Amount: {0}",
+    "use": "Use",
+    "drop": "Drop",
+    "hint": "Pick a slot"
+  },
+  "dlg": {
+    "keeper": "Lighthouse keeper",
+    "hello": "Evening, traveller. The fog rolls in early these days. Looking for something in particular?",
+    "ask_way": "Which way to the coast?",
+    "ask_light": "Why is the lamp out?",
+    "bye": "Never mind. Goodbye.",
+    "way": "Follow the cliffs west until you hear the surf. You can't miss it.",
+    "light": "The wick burned down and the supply boat is late. Maybe you could ask at the station terminal."
+  },
+  "term": {
+    "title": "Field station terminal",
+    "status": "Status",
+    "online": "All systems nominal",
+    "clicks": "Pings sent",
+    "ping": "Send ping",
+    "lights": "Toggle beacon",
+    "talk": "Call the keeper",
+    "beacon_on": "Beacon: on",
+    "beacon_off": "Beacon: off"
+  },
+  "sign": {
+    "welcome": "Welcome to the Sandbox",
+    "sub": "Point at the terminal and click (or press E / X)"
+  },
+  "item": {
+    "lantern": "Lantern",
+    "lantern_d": "Burns for hours on a little oil.",
+    "rope": "Rope",
+    "rope_d": "Twenty metres of braided fibre.",
+    "ore": "Copper ore",
+    "ore_d": "Raw ore. Smelt it into ingots.",
+    "compass": "Compass",
+    "compass_d": "Always points north. Mostly.",
+    "crystal": "Glow crystal",
+    "crystal_d": "Hums faintly in the dark.",
+    "map": "Coast map",
+    "map_d": "Hand-drawn, with a few blank spots.",
+    "key": "Brass key",
+    "key_d": "Opens something near the lighthouse.",
+    "seeds": "Seeds",
+    "seeds_d": "A pouch of mixed seeds."
+  }
+}

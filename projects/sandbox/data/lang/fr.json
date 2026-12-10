@@ -1,0 +1,58 @@
+{
+  "_name": "Français",
+  "hud": {
+    "health": "Santé",
+    "stamina": "Endurance",
+    "hint": "Échap / Start : menu    I / Y : inventaire    T : parler"
+  },
+  "inv": {
+    "title": "Inventaire",
+    "empty": "Emplacement vide",
+    "count": "Quantité : {0}",
+    "use": "Utiliser",
+    "drop": "Lâcher",
+    "hint": "Choisis un emplacement"
+  },
+  "dlg": {
+    "keeper": "Gardien du phare",
+    "hello": "Bonsoir, voyageur. Le brouillard arrive tôt ces jours-ci. Tu cherches quelque chose ?",
+    "ask_way": "Par où est la côte ?",
+    "ask_light": "Pourquoi la lampe est-elle éteinte ?",
+    "bye": "Rien. Au revoir.",
+    "way": "Suis les falaises vers l'ouest jusqu'à entendre le ressac. Impossible de le manquer.",
+    "light": "La mèche a brûlé et le bateau de ravitaillement est en retard. Demande peut-être au terminal de la station."
+  },
+  "term": {
+    "title": "Terminal de la station",
+    "status": "État",
+    "online": "Tous les systèmes fonctionnent",
+    "clicks": "Pings envoyés",
+    "ping": "Envoyer un ping",
+    "lights": "Basculer la balise",
+    "talk": "Appeler le gardien",
+    "beacon_on": "Balise : allumée",
+    "beacon_off": "Balise : éteinte"
+  },
+  "sign": {
+    "welcome": "Bienvenue dans le bac à sable",
+    "sub": "Vise le terminal et clique (ou appuie sur E / X)"
+  },
+  "item": {
+    "lantern": "Lanterne",
+    "lantern_d": "Brûle des heures avec un peu d'huile.",
+    "rope": "Corde",
+    "rope_d": "Vingt mètres de fibre tressée.",
+    "ore": "Minerai de cuivre",
+    "ore_d": "Minerai brut. Fonds-le en lingots.",
+    "compass": "Boussole",
+    "compass_d": "Indique toujours le nord. Presque.",
+    "crystal": "Cristal lumineux",
+    "crystal_d": "Bourdonne doucement dans le noir.",
+    "map": "Carte de la côte",
+    "map_d": "Dessinée à la main, avec quelques zones blanches.",
+    "key": "Clé en laiton",
+    "key_d": "Ouvre quelque chose près du phare.",
+    "seeds": "Graines",
+    "seeds_d": "Une bourse de graines variées."
+  }
+}

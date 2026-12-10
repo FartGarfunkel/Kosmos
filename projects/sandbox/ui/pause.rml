@@ -1,0 +1,29 @@
+<rml>
+<head>
+  <title>Pause menu</title>
+  <!-- the engine's default theme (data/ui/theme.rcss) unless this project has its own ui/theme.rcss -->
+  <link type="text/rcss" href="theme.rcss"/>
+  <style>
+    .wrap { display: flex; justify-content: center; align-items: center; width: 100%; height: 100%; background-color: #050a1299; }
+    #menu { width: 440dp; }
+    #menu .title { text-align: center; }
+    #menu button { margin: 8dp 0; }
+  </style>
+</head>
+<!-- capture: takes this player's input (cursor, keys, pad); pause: the game stops while it is open;
+     onback: Escape / pad B. Opened by the UIDocument with toggleAction "menu" (Escape / Start). -->
+<body data-model="game" capture="true" pause="true" onback="resume">
+  <div class="wrap">
+    <div id="menu" class="panel fade-in">
+      <div class="title">[[ui.paused]]</div>
+      <button id="resume" class="primary" autofocus="true" onclick="resume">[[ui.resume]]</button>
+      <button id="settings" onclick="open ui/settings.rml">[[ui.settings]]</button>
+      <button id="quit" class="danger" onclick="quit">[[ui.quit]]</button>
+      <div class="hints">
+        <span data-if="ui.gamepad"><span class="key">A</span>[[ui.select]]<span class="key">B</span>[[ui.back]]</span>
+        <span data-if="!ui.gamepad"><span class="key">Enter</span>[[ui.select]]<span class="key">Esc</span>[[ui.back]]</span>
+      </div>
+    </div>
+  </div>
+</body>
+</rml>
