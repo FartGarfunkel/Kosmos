@@ -260,13 +260,14 @@ void oceanWaves(int i, vec3 rd, inout float sceneT, inout vec3 col) {
       waterLattice(P, q);
       vec3 g = waterGradFlat(q, strength);
       N = normalize(up - wTanU.xyz * g.x - wTanV.xyz * g.y);
-      foam = g.z * wAbsorb.w * exp(-t * 0.004);
+      foam = waterFoamLace(g.z * wAbsorb.w, q, uTime) * exp(-t * 0.004);
     } else {
       mat3 R = waterPlanetRot();
       vec3 lp = transpose(R) * (P - wCenter.xyz);
-      vec4 ns = waterNormalSphere(lp, normalize(lp), strength);
+      vec3 n = normalize(lp);
+      vec4 ns = waterNormalSphere(lp, n, strength);
       N = R * ns.xyz;
-      foam = ns.w * wAbsorb.w * exp(-t * 0.004);
+      foam = waterFoamLace(ns.w * wAbsorb.w, waterProj(lp, int(dot(waterTriWeights(n), vec3(0, 1, 2)) + 0.5)), uTime) * exp(-t * 0.004);
     }
   }
   vec3 sunDir = normalize(uSunPos - P);
@@ -419,7 +420,7 @@ void main() {
         float gd = camDepth + dot(-Pg, up);   // its depth under the surface
         vec3 Tx = normalize(cross(up, abs(up.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0))), Bx = cross(up, Tx);
         float cz = waterCaustics(vec2(dot(Pg, Tx), dot(Pg, Bx)) + wCam.xy, gd, uTime);
-        c2 *= 1.0 + cz * 2.5 * max(dot(up, sunDir), 0.0);
+        c2 *= 1.0 + cz * 1.3 * max(dot(up, sunDir), 0.0);
       }
       float gDown = t2 < 1e29 ? max(camDepth + dot(-rd * t2, up), 0.0) : 0.0;
       col = waterAbsorb(c2, dist, gDown, absorb, depths);

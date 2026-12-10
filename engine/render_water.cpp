@@ -233,7 +233,8 @@ void runFft(Renderer::Impl& I, WaterState& w, const WaveParams& P, double time) 
     // foam (GodotOceanWaves' rates): grows where the waves fold, fades over a few seconds
     float amount = std::clamp(S.foam * 4.0f, 0.0f, 10.0f);
     float grow = (float)dt * amount * 7.5f, decay = std::exp(-(float)dt * std::max(0.5f, 10.0f - amount) * 1.15f);
-    s.set("uFoam", vec4(0.55f, grow, decay, 0));
+    // (each cascade folds on its own: the whitecap threshold on the Jacobian rises with the foam setting)
+    s.set("uFoam", vec4(0.7f + 0.1f * std::min(S.foam, 3.0f), grow, decay, 0));
     glBindImageTexture(0, w.disp, 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA16F);
     glBindImageTexture(1, w.norm, 0, GL_TRUE, 0, GL_READ_WRITE, GL_RGBA16F);
     glDispatchCompute(n / 16, n / 16, WATER_CASCADES);
@@ -848,6 +849,35 @@ void registerWaterCommands() {
       if (k < 6) pts.push_back({x, z, hg, hc});
     }
     return json{{"rmsHeight", std::sqrt(sumH / 24)}, {"rmsDiff", std::sqrt(sumD / 24)}, {"maxDiff", maxD}, {"samples x z gpu cpu", pts}};
+  });
+  // a heightfield of water where the camera looks (the API a shallow-water simulation uses: waterFieldCreate/Set)
+  registerCommand("water.field.demo", "water.field.demo [size m] [off]: a 64 x 64 water heightfield (a mound of water spreading out) where the camera looks; off removes it", [](auto& a) {
+    static u32 h = 0;
+    if (a.size() > 1 && a[1] == "off") {
+      waterFieldDestroy(h);
+      h = 0;
+      return json("removed");
+    }
+    float size = a.size() > 1 ? std::stof(a[1]) : 8.0f;
+    Engine& en = engine();
+    dvec3 hit, n;
+    u32 id = 0;
+    if (!en.raycastWorld(en.editorCam.pos, en.editorCam.forward(), 500, hit, n, id)) return json{{"error", "look at the ground"}};
+    if (!h) h = waterFieldCreate(64, 64);
+    WaterField d;
+    d.center = hit + n * 0.05;
+    d.rot = glm::rotation(dvec3(0, 1, 0), n);
+    d.halfSize = vec2(size * 0.5f);
+    std::vector<float> hts(64 * 64), dep(64 * 64);
+    for (int j = 0; j < 64; j++)
+      for (int i = 0; i < 64; i++) {
+        float x = (i / 63.0f) * 2 - 1, z = (j / 63.0f) * 2 - 1, r = std::sqrt(x * x + z * z);
+        float hgt = std::max(0.0f, 0.45f * (1.0f - r * r)) + 0.04f * std::sin(r * 18.0f) * (1.0f - r);
+        hts[j * 64 + i] = hgt;
+        dep[j * 64 + i] = r < 0.95f ? hgt + 0.05f : 0.0f;
+      }
+    waterFieldSet(h, d, hts.data(), dep.data());
+    return json{{"handle", h}, {"center", {d.center.x, d.center.y, d.center.z}}};
   });
   registerCommand("water.info", "the water renderer: GPU ms (FFT, surfaces), the near-field sea, what was drawn", [](auto&) {
     WaterState* w = gW;

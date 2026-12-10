@@ -161,6 +161,14 @@ float waterHeightAt(vec3 P) {
   return dot(waterDispSphere(wDisp, lp0, n, 0.05), n);
 }
 
+// foam from the maps' soft coverage: broken into lace by fine noise that drifts with the water, sharp-edged like real
+// whitecaps (the maps alone give blurry blots)
+float waterFoamLace(float cover, vec2 q, float t) {
+  if (cover <= 0.01) return 0.0;
+  float n = vnoise(vec3(q * 2.3, t * 0.15)) * 0.65 + vnoise(vec3(q * 7.1, t * 0.3 + 3.0)) * 0.35;
+  return smoothstep(0.38, 0.7, cover * 1.2 - (1.0 - n) * 0.55) * min(cover * 3.0, 1.0) * 0.85;
+}
+
 // ---- rain rings: drops on a 0.6 m grid, each a ring spreading and fading over 0.9 s (normal tilt, xy) ----------------
 vec2 waterRainRings(vec2 q, float t, float amount) {
   if (amount <= 0.0) return vec2(0.0);
@@ -177,10 +185,10 @@ vec2 waterRainRings(vec2 q, float t, float amount) {
       vec2 ctr = (c + 0.2 + 0.6 * h.xy) * CELL;
       vec2 d = q - ctr;
       float r = length(d), R = age * 0.45;
-      float ring = sin(clamp((r - R) * 40.0, -6.2832, 6.2832)) * (1.0 - smoothstep(0.0, 0.9, age)) * (1.0 - smoothstep(0.0, 0.08, abs(r - R)));
+      float ring = sin(clamp((r - R) * 45.0, -9.42, 9.42)) * (1.0 - smoothstep(0.0, 0.9, age)) * (1.0 - smoothstep(0.0, 0.1, abs(r - R)));
       g += d / max(r, 1e-3) * ring;
     }
-  return g * 0.35;
+  return g * 0.8;
 }
 
 // ---- caustics: sunlight focused by the waves on what lies under them (0..1, DokuQuest's caustic net) ------------------

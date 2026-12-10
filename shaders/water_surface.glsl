@@ -89,13 +89,14 @@ void main() {
   float k = uLevel.w > 0.5 ? clamp((max(dc.x, dc.y) / halfExt - (0.7 - 2.0 / float(N))) / 0.3, 0.0, 1.0) : 0.0;
   pl -= vec2(i & 1, j & 1) * s * k;
   q = pl;
+  float cell = s * (1.0 + k);   // (the wave maps' mip: at the edge the coarser ring's, so the two meet exactly)
   vec3 disp, dispPrev;
   if (wSea.x < 1.5) {   // flat sea
     up = wRot1.xyz;
     P = wCenter.xyz + wTanU.xyz * pl.x + wTanV.xyz * pl.y;
     fade = 1.0 - smoothstep(wSea.w * 0.55, wSea.w, length(P));
-    disp = waterDispFlat(wDisp, pl, s, 0);
-    dispPrev = waterDispFlat(wDispPrev, pl, s, 0);
+    disp = waterDispFlat(wDisp, pl, cell, 0);
+    dispPrev = waterDispFlat(wDispPrev, pl, cell, 0);
     disp = wTanU.xyz * disp.x + up * disp.y + wTanV.xyz * disp.z;
     dispPrev = wTanU.xyz * dispPrev.x + up * dispPrev.y + wTanV.xyz * dispPrev.z;
   } else {              // planet sea: the tangent plane bent onto the sphere
@@ -106,8 +107,8 @@ void main() {
     mat3 R = waterPlanetRot();
     vec3 n = transpose(R) * up;
     vo.lp = n * wSea.y;
-    disp = R * waterDispSphere(wDisp, vo.lp, n, s);
-    dispPrev = R * waterDispSphere(wDispPrev, vo.lp, n, s);
+    disp = R * waterDispSphere(wDisp, vo.lp, n, cell);
+    dispPrev = R * waterDispSphere(wDispPrev, vo.lp, n, cell);
   }
   if (wTile.w < 0.5) disp = dispPrev = vec3(0.0);
   crest = dot(disp, up) * fade;
@@ -223,13 +224,14 @@ void main() {
     foam = ns.w * wAbsorb.w;
     rq = waterProj(fi.lp, int(dot(waterTriWeights(n), vec3(0, 1, 2)) + 0.5));
   }
-  foam *= exp(-dist * 0.004);
+  foam = waterFoamLace(foam, rq, uTime) * exp(-dist * 0.004);
   rough = 0.045 + min(dist * 0.0002, 0.08);   // far: the waves under a pixel roughen the glint
 #endif
   // rain rings
   if (waterFlag(16) && wWind.z > 0.0) {
     vec3 Tx = normalize(cross(up, abs(up.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0))), Bx2 = cross(up, Tx);
-    vec2 rr = waterRainRings(rq, uTime, wWind.z) * exp(-dist * 0.05);
+    vec2 rr = waterRainRings(rq, uTime, wWind.z) * exp(-dist * 0.04);
+    rough = mix(rough, 0.12, wWind.z * 0.5);   // (a rained-on surface blurs the reflections)
     N = normalize(N - Tx * rr.x - Bx2 * rr.y);
   }
 
@@ -270,7 +272,7 @@ void main() {
       vec3 d = rd * (bz * dist / max(viewZ, 1e-4)) - P;   // surface -> the ground under it
       vec3 Tx = normalize(cross(up, abs(up.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0))), Bx = cross(up, Tx);
       float cz = waterCaustics(rq + vec2(dot(d, Tx), dot(d, Bx)), vdepth, uTime);
-      behind *= 1.0 + cz * 2.5 * shadow * max(dot(up, L), 0.0);
+      behind *= 1.0 + cz * 1.3 * shadow * max(dot(up, L), 0.0);
     }
     if (!waterFlag(1)) thick = 1e4;
     vec3 under = waterAbsorb(behind, thick, vdepth, absorb, depthsCol);
