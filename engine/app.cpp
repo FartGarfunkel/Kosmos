@@ -479,7 +479,7 @@ void Engine::play() {
   for (auto& [id, e] : scene.entities())
     if (auto* s = e->get<Script>(); s && (s->behaviour == "Player" || s->behaviour == "Character") && s->props.value("local", 0) == 0) pl = id;
   if (!pl) pl = spawnPlayer(0);
-  else scene.activeFrame = scene.bodyOf(pl);
+  else scene.activeFrame = scene.bodyOf(pl) ? scene.bodyOf(pl) : scene.get(pl)->parent;   // flat worlds: the land it stands on
   players[0].entity = pl;
   if (!findBehaviour("Player")) KWARN("play: no 'Player' behaviour (is the game module loaded? see Console)");
   KLOG("play");

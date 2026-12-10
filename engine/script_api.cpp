@@ -1356,11 +1356,14 @@ void apiFrame() {
     wasPlaying = en.playing();
     script::emit(wasPlaying ? "play" : "stop");
   }
+  // a load changes the scene's path or name and its structure (Scene::load bumps revision); a save-as only the path
+  static u64 revision = 0;
   std::string sp = en.scene.path + "|" + en.scene.name;
   if (sp != scenePath) {
     scenePath = sp;
-    script::emit("sceneLoaded", json::array({projectRel(en.scene.path), en.scene.name}));
+    if (en.scene.revision != revision) script::emit("sceneLoaded", json::array({projectRel(en.scene.path), en.scene.name}));
   }
+  revision = en.scene.revision;
   players.resize(en.players.size(), 0);
   for (size_t i = 0; i < en.players.size(); i++)
     if (en.players[i].entity != players[i]) {
