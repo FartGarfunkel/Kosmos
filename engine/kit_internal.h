@@ -65,6 +65,27 @@ void registerWeapons();                                 // kit_weapons.cpp
 void combatFrame(Scene& sc, double dt);
 void weaponsFrame(Scene& sc, double dt);
 void combatOp(Scene& sc, u32 entity, const json& op);   // a client's press, on the server
+// kit_melee.cpp (polishD): the blade's sweep, shields, dismemberment, tool actions
+struct MeleeSwing {                                     // a running move as the blade sweep sees it
+  const char* name = "";
+  float hitFrom = 0, hitTo = 0, damage = 0, impact = 1, pierce = 0;
+  float arc = 0, arcLen = 1;                            // the arc fallback: degrees across, reach from the shoulder (m)
+  int strikes = 1;
+  bool leftHand = false;
+  float cut = 0;                                        // how much of the damage cuts (limbs): sword 1, mace 0
+  float weight = 1;                                     // kg-ish: knocks loose things harder
+  std::string socket = "mainhand hand_r right_hand hand"; // the hand socket(s) the weapon hangs on
+  vec3 edgeA{0, 0.12f, 0}, edgeB{0, 0.95f, 0};          // the edge in the socket's frame (hilt end, tip)
+  float edgeRadius = 0.03f;
+};
+void registerMelee();
+void meleeFrame(Scene& sc, double dt);
+void meleeSweep(Scene& sc, Entity& e, Combatant& c, const MeleeSwing& mv, float t0, float t1);
+std::string meleeToolPick(Scene& sc, Entity& e, Combatant& c);   // a press: "chop"/"mine"... from the aim ("" = a swing)
+void meleeToolStrike(Scene& sc, Entity& e, Combatant& c, const MeleeSwing& mv);
+void combatStagger(Scene& sc, Entity& e, Combatant& c, float secs, const char* why);   // kit_combat.cpp
+bool shieldRay(Scene& sc, u32 ignore, dvec3 o, dvec3 d, double maxDist, double& dist, u32& owner, dvec3& normal);
+void shieldTakesShot(Scene& sc, u32 owner, u32 shooter, float dmg, dvec3 at, dvec3 normal);
 void weaponOp(Scene& sc, u32 entity, const json& op, int from);
 void questFrame(Scene& sc, double dt);
 // network sessions (kit_net.cpp): the server decides every entity's kit state (Health, Inventory, Equipment, Stats),
