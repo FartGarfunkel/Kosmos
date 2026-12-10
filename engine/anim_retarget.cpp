@@ -135,6 +135,7 @@ bool provideRetarget(const std::string& path, ModelData& out, std::string& err) 
         for (auto& ch : c.channels) moves |= ch.node == s && ch.path == AnimPath::Translation;
       int depth = 0;
       for (int p = S.nodes[s].parent; p >= 0; p = S.nodes[p].parent) depth++;
+      if (std::abs(RS.gp[s].y) < 1e-3f || std::abs(RT.gp[t].y) < 1e-3f) continue;   // (a root on the ground says nothing of leg length)
       if (moves && depth < bestDepth) bestDepth = depth, hipS = s, hipT = (int)t;
     }
   }
@@ -161,7 +162,7 @@ bool provideRetarget(const std::string& path, ModelData& out, std::string& err) 
     p.preB = glm::inverse(tPB) * sPB;
     pairs.push_back(p);
   }
-  // bake every source clip onto the target's bones (30 keys a second; the source's own keys are linear or smoother)
+  // bake every source clip onto the target's bones, at the source's key times
   Model sm;   // (a Model view of the source's nodes for restPose / sampleClip)
   sm.nodes = S.nodes;
   Pose ps;
@@ -170,9 +171,17 @@ bool provideRetarget(const std::string& path, ModelData& out, std::string& err) 
     AnimClip c;
     c.name = prefix + sc.name;
     c.duration = sc.duration;
-    int keys = std::clamp((int)std::ceil(sc.duration * 30.0f), 1, 4000);
-    std::vector<float> times(keys + 1);
-    for (int k = 0; k <= keys; k++) times[k] = sc.duration * (float)k / (float)keys;
+    // the source's own key times (every channel's, merged), else 30 a second
+    std::vector<float> times;
+    for (auto& ch : sc.channels) times.insert(times.end(), ch.times.begin(), ch.times.end());
+    std::sort(times.begin(), times.end());
+    times.erase(std::unique(times.begin(), times.end(), [](float a, float b) { return std::abs(a - b) < 1e-5f; }), times.end());
+    if (times.size() < 2 || times.size() > 4000) {
+      int n = std::clamp((int)std::ceil(sc.duration * 30.0f), 1, 4000);
+      times.resize(n + 1);
+      for (int i = 0; i <= n; i++) times[i] = sc.duration * (float)i / (float)n;
+    }
+    int keys = (int)times.size() - 1;
     std::vector<u8> movesT(S.nodes.size(), 0), turns(S.nodes.size(), 0);
     for (auto& ch : sc.channels)
       if (ch.node >= 0 && ch.node < (int)S.nodes.size()) (ch.path == AnimPath::Translation ? movesT : turns)[ch.node] = 1;
@@ -211,6 +220,34 @@ bool provideRetarget(const std::string& path, ModelData& out, std::string& err) 
 }
 
 }  // namespace
+
+// a model's clips against the same model retargeted onto itself (must agree): the largest difference of any bone's
+// local turn (radians) and position (model units) over every clip, sampled 60 times a second
+json animRetargetCheck(const std::string& model) {
+  ModelData a, b;
+  std::string err;
+  if (!assetsBuildModelData(model, a, err)) return json{{"error", err}};
+  if (!provideRetarget("retarget:" + model + "|" + model, b, err)) return json{{"error", err}};
+  Model ma, mb;
+  ma.nodes = a.nodes, mb.nodes = b.nodes;
+  Pose pa, pb;
+  double maxR = 0, maxT = 0;
+  int clips = 0;
+  for (auto& ca : a.clips)
+    for (auto& cb : b.clips) {
+      if (ca.name != cb.name) continue;
+      clips++;
+      for (float t = 0; t <= ca.duration + 1e-4f; t += 1.0f / 60) {
+        restPose(ma, pa), restPose(mb, pb);
+        sampleClip(ca, t, pa), sampleClip(cb, t, pb);
+        for (size_t n = 0; n < pa.r.size() && n < pb.r.size(); n++) {
+          maxR = std::max(maxR, (double)(2 * std::acos(std::min(1.0f, std::abs(glm::dot(pa.r[n], pb.r[n]))))));
+          maxT = std::max(maxT, (double)glm::length(pa.t[n] - pb.t[n]));
+        }
+      }
+    }
+  return json{{"model", model}, {"clips", clips}, {"maxTurnRad", maxR}, {"maxMove", maxT}};
+}
 
 void animRegisterRetarget() { assetsAddModelProvider("retarget", provideRetarget); }
 

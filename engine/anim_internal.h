@@ -212,5 +212,6 @@ json animRagdollInfo(u32 entity);
 void registerAnimEditor();
 // retargeting (anim_retarget.cpp): the "retarget:<target>|<source>" model provider
 void animRegisterRetarget();
+json animRetargetCheck(const std::string& model);   // a model's clips vs the model retargeted onto itself
 
 }  // namespace kosmos

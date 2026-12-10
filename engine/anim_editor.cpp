@@ -233,10 +233,11 @@ static void registerAnimCommands() {
     return json(animIKGoal(e->id, a[2], p, a.size() > 6 ? std::stof(a[6]) : 1.0f));
   });
   registerCommand("anim.retarget", "anim.retarget <entity> <source model> [map=src:dst,...] [prefix=name] | <entity> off: play another skeleton's clips on this "
-                  "model (its MeshRenderer becomes retarget:<model>|<source>; bones pair by name)", [](auto& a) {
+                  "model (its MeshRenderer becomes retarget:<model>|<source>; bones pair by name); check <model>: the model onto itself must match", [](auto& a) {
+    if (a.size() > 2 && a[1] == "check") return animRetargetCheck(a[2]);   // (a model onto itself must agree)
     Entity* e = a.size() > 2 ? entityArg(a[1]) : nullptr;
     MeshRenderer* mr = e ? e->get<MeshRenderer>() : nullptr;
-    if (!mr) return fail("anim.retarget <entity with a model> <source model> [map=...] [prefix=...] | off");
+    if (!mr) return fail("anim.retarget <entity with a model> <source model> [map=...] [prefix=...] | off | check <model>");
     std::string base = mr->model;
     if (base.rfind("retarget:", 0) == 0) base = base.substr(9, base.find('|') - 9);   // (retargeting again: from the original)
     editorPushUndo("anim.retarget");
