@@ -94,8 +94,12 @@ if(MINGW)
     "-Wl,--exclude-libs,libJolt.a:libbox2d.a:librmlui.a:libfreetype.a:libluau.a:libluau_analysis.a:librecastnav.a:libbehaviortree_cpp.a:libminiz.a:libminiupnpc.a:libenet.a:libkosmos_miniaudio.a"
     "-Wl,--exclude-libs,libgcc.a:libgcc_eh.a:libstdc++.a:libsupc++.a")   # (each module has its own C++ runtime)
 endif()
-target_link_libraries(kosmos_engine PRIVATE behaviortree_cpp)   # gameplay kits: AI brains (engine/kit_ai.cpp)
+target_link_libraries(kosmos_engine PRIVATE behaviortree_cpp meshoptimizer)   # gameplay kits: AI brains (engine/kit_ai.cpp)
 target_include_directories(kosmos_engine SYSTEM PRIVATE third_party/httplib)   # cpp-httplib (MIT): engine/http.cpp (parity1)
+target_link_libraries(kosmos_engine PRIVATE ufbx pl_mpeg)   # (polishA) FBX/OBJ import, video
+if(MINGW)   # (polishA) these stay inside the engine DLL too
+  target_link_options(kosmos_engine PRIVATE "-Wl,--exclude-libs,libufbx.a:libpl_mpeg.a:libmeshoptimizer.a")
+endif()
 
 # (parity2) Steam backend of the store (engine/store_steam.cpp): only with Valve's Steamworks SDK, which can't be
 # vendored. -DKOSMOS_STEAMWORKS_SDK=<folder with public/steam and redistributable_bin>; libsteam_api is copied to bin/.

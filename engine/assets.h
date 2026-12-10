@@ -37,9 +37,12 @@ struct PbrMaterial {
   bool doubleSided = false;
   bool unlit = false;                // KHR_materials_unlit
   TextureRef baseTex, mrTex, normalTex, occlusionTex, emissiveTex;
+  // (polishA) KHR_texture_transform (the base colour texture's, used for every map): uv' = R(rot) * (uv * scale) + offset
+  vec2 uvOffset{0}, uvScale{1};
+  float uvRotation = 0;
 };
 
-// one interleaved vertex for every model (44 bytes): packed normal/tangent keep big scenes small
+// one interleaved vertex for every model (48 bytes): packed normal/tangent keep big scenes small
 struct ModelVertex {
   vec3 pos;
   u32 normal;      // GL_INT_2_10_10_10_REV, w = 0
@@ -47,8 +50,9 @@ struct ModelVertex {
   vec2 uv;
   u16 joints[4];
   u16 weights[4];  // unorm16
+  u32 color = 0xffffffffu;   // (polishA) RGBA8 vertex colour (glTF COLOR_0, FBX, OBJ), multiplies the base colour
 };
-static_assert(sizeof(ModelVertex) == 44);
+static_assert(sizeof(ModelVertex) == 48);
 
 struct Primitive {
   u32 firstIndex = 0, indexCount = 0;
@@ -128,6 +132,7 @@ struct Model {
   bool skinned = false;
   size_t gpuBytes = 0;
   u32 vertexCount = 0, triangleCount = 0;
+  json importSettings;               // (polishA) <file>.import.json as it was when loaded (LOD, collision hints for others)
   std::vector<std::string> files;    // every file this model read (hot reload watches them)
   std::vector<i64> mtimes;
   bool ready() const { return state.load() == AssetState::Ready; }
@@ -182,6 +187,22 @@ void assetsAddModelProvider(const std::string& scheme, ModelProvider fn);
 bool assetsBuildModelData(const std::string& path, ModelData& out, std::string& err);
 u32 packModelNormal(vec3 n);                 // ModelVertex::normal (w = 0)
 u32 packModelTangent(vec4 t);                // ModelVertex::tangent (w = handedness)
+
+// ---- import settings and stable asset ids (polishA; asset_ids.cpp) ---------------------------------------------------
+// Every asset may have <file>.import.json beside it: its id, and for models how they come in (the Import panel edits it,
+// Reimport applies it):
+//   {"guid": "9f3c...", "scale": 1, "up": "auto|Y|Z|X", "normals": "file|smooth", "tangents": "file|generate",
+//    "animations": [] (empty: all; else the clips kept), "lod": {...} (for LODs, read by the renderer),
+//    "collision": "none|box|convex|mesh" (a hint for colliders made from the model)}
+// Models are loaded from glTF (.gltf/.glb), FBX (.fbx) and OBJ (+MTL); scenes keep a reference's path and its id, so a
+// model or texture that was renamed or moved is still found (assetRename keeps the open scene pointing at it too).
+json assetImportSettings(const std::string& path);              // the file's settings ({} if none)
+bool assetSaveImportSettings(const std::string& path, const json& settings);   // merges, keeps the guid
+std::string assetGuid(const std::string& path, bool make = true);   // project assets only ("" otherwise)
+std::string assetPathOfGuid(const std::string& guid);           // project-relative path now ("" unknown)
+bool assetRename(const std::string& from, const std::string& to, std::string* err = nullptr);   // file + settings; references follow
+bool assetIsModelFile(const std::string& path);                 // .gltf .glb .fbx .obj
+void registerAssetIds();                                        // Engine init (registerGraphicsComponents): hooks, commands, Import panel
 
 // ---- the cache ------------------------------------------------------------------------------------------------------
 struct AssetStats {

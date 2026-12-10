@@ -102,6 +102,9 @@ struct ModelDraw {   // one MeshRenderer: draws of the same model are instanced 
   const mat4* nodes = nullptr;    // animated pose: model-space matrix per node (null: rest pose)
   const mat4* joints = nullptr;   // animated pose: joint matrices, Model::jointCount (null: rest pose)
   int morphBase = -1;             // (polishA) blend shapes: its weights in FrameScene::morphWeights (-1: none)
+  u32 screenTex = 0;              // (polishA) a VideoPlayer's picture (sRGB GL texture) as base colour + emission
+  int screenMat = -1;             //   on this material (-1: all)
+  float screenGlow = 1;           //   emission strength
 };
 enum class LightType : u8 { Directional, Point, Spot };
 struct LightDraw {
