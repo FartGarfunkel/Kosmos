@@ -491,6 +491,7 @@ BodyId Physics::add(const BodyDesc& d) {
   s.mRestitution = d.restitution;
   s.mUserData = d.user;
   s.mIsSensor = d.sensor;
+  if (d.sensor) s.mCollideKinematicVsNonDynamic = true;   // triggers also notice kinematic bodies (moving platforms, doors)
   s.mGravityFactor = d.gravityScale;
   if (mt == EMotionType::Dynamic) {
     MassProperties mp = d.shape->s->GetMassProperties();
