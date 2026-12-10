@@ -587,7 +587,7 @@ static void drawGrid() {
   Engine& en = engine();
   Scene& sc = en.scene;
   bool op3 = E.tool == Tool::Move || E.tool == Tool::Rotate || E.tool == Tool::Scale;
-  if (!E.showGrid || en.playing() || E.tool == Tool::Terrain) return;
+  if (!E.showGrid || en.playing() || E.tool == Tool::Terrain || editor2DMode()) return;
   dvec3 origin;
   dquat axes;
   std::vector<u32> ids = op3 ? movable() : std::vector<u32>{};
@@ -700,35 +700,37 @@ static void viewportToolbar() {
   }
   editor2DMenu();   // the 2D toggle and 2D tools
   ImGui::Separator();
-  if (toggleButton(E.gizmoLocal ? "Local" : "Global", E.gizmoLocal, "Gizmo axes (X): the entity's own (Local) or its planet's / world's (Global)"))
-    E.gizmoLocal = !E.gizmoLocal;
-  if (toggleButton(E.pivotIndividual ? "Pivot: each" : "Pivot: centre", E.pivotIndividual,
-                   "Rotate and scale about the selection's centre or each entity's own origin (P)"))
-    E.pivotIndividual = !E.pivotIndividual;
-  if (toggleButton("Snap", E.snap, "Snapping (G); Ctrl while dragging flips it. Right-click: the steps")) E.snap = !E.snap;
-  if (ImGui::BeginPopupContextItem("snapsteps")) {
-    ImGui::SetNextItemWidth(120);
-    ImGui::DragFloat("move (m)", &E.snapMove, 0.01f, 0.01f, 100.0f, "%.2f");
-    ImGui::SetNextItemWidth(120);
-    ImGui::DragFloat("rotate (deg)", &E.snapRotate, 0.5f, 1.0f, 90.0f, "%.0f");
-    ImGui::SetNextItemWidth(120);
-    ImGui::DragFloat("scale", &E.snapScale, 0.01f, 0.01f, 10.0f, "%.2f");
-    for (float s : {0.1f, 0.25f, 0.5f, 1.0f, 2.0f}) {
-      if (ImGui::SmallButton(strf("%g m", s).c_str())) E.snapMove = s;
-      ImGui::SameLine();
+  if (!editor2DMode()) {   // 3D gizmo options (2D has its own tools)
+    if (toggleButton(E.gizmoLocal ? "Local" : "Global", E.gizmoLocal, "Gizmo axes (X): the entity's own (Local) or its planet's / world's (Global)"))
+      E.gizmoLocal = !E.gizmoLocal;
+    if (toggleButton(E.pivotIndividual ? "Pivot: each" : "Pivot: centre", E.pivotIndividual,
+                     "Rotate and scale about the selection's centre or each entity's own origin (P)"))
+      E.pivotIndividual = !E.pivotIndividual;
+    if (toggleButton("Snap", E.snap, "Snapping (G); Ctrl while dragging flips it. Right-click: the steps")) E.snap = !E.snap;
+    if (ImGui::BeginPopupContextItem("snapsteps")) {
+      ImGui::SetNextItemWidth(120);
+      ImGui::DragFloat("move (m)", &E.snapMove, 0.01f, 0.01f, 100.0f, "%.2f");
+      ImGui::SetNextItemWidth(120);
+      ImGui::DragFloat("rotate (deg)", &E.snapRotate, 0.5f, 1.0f, 90.0f, "%.0f");
+      ImGui::SetNextItemWidth(120);
+      ImGui::DragFloat("scale", &E.snapScale, 0.01f, 0.01f, 10.0f, "%.2f");
+      for (float s : {0.1f, 0.25f, 0.5f, 1.0f, 2.0f}) {
+        if (ImGui::SmallButton(strf("%g m", s).c_str())) E.snapMove = s;
+        ImGui::SameLine();
+      }
+      ImGui::NewLine();
+      ImGui::EndPopup();
     }
-    ImGui::NewLine();
-    ImGui::EndPopup();
+    if (toggleButton("Grid", E.showGrid, "The grid on the gizmo's plane (Shift+G)")) E.showGrid = !E.showGrid;
+    if (toggleButton("Surface", E.surfaceSnap, "Surface snap: moving follows the mouse over terrain and meshes, upright on the surface "
+                                                "(right-click: align to the normal)"))
+      E.surfaceSnap = !E.surfaceSnap;
+    if (ImGui::BeginPopupContextItem("surfopts")) {
+      ImGui::Checkbox("Align to the surface normal", &E.alignToNormal);
+      ImGui::EndPopup();
+    }
+    ImGui::Separator();
   }
-  if (toggleButton("Grid", E.showGrid, "The grid on the gizmo's plane (Shift+G)")) E.showGrid = !E.showGrid;
-  if (toggleButton("Surface", E.surfaceSnap, "Surface snap: moving follows the mouse over terrain and meshes, upright on the surface "
-                                              "(right-click: align to the normal)"))
-    E.surfaceSnap = !E.surfaceSnap;
-  if (ImGui::BeginPopupContextItem("surfopts")) {
-    ImGui::Checkbox("Align to the surface normal", &E.alignToNormal);
-    ImGui::EndPopup();
-  }
-  ImGui::Separator();
   ImGui::SetNextItemWidth(90);
   const char* views[] = {"Lit", "Normals", "LOD", "AO", "Materials"};
   ImGui::Combo("##view", &en.rs.debugView, views, 5);
