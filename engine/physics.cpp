@@ -1112,7 +1112,7 @@ void Physics::ragdollDrive(RagdollId id, const std::vector<dvec3>& pos, const st
     Quat q;
     bi.GetPositionAndRotation(b, p, q);
     Vec3 v = bi.GetLinearVelocity(b), w = bi.GetAngularVelocity(b);
-    Vec3 vNeed = Vec3(toR(pos[i]) - p) / dt;
+    Vec3 vNeed = Vec3(impl_->toR(pos[i]) - p) / dt;
     Quat dq = (toQ(rot[i]) * q.Conjugated()).Normalized();
     if (dq.GetW() < 0) dq = -dq;
     Vec3 axis;
