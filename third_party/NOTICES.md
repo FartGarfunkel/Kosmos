@@ -6,3 +6,4 @@ must ship this file.
 
 | Kosmos file | From (project, path) | Licence | Copyright |
 |---|---|---|---|
+| `engine/savegame.cpp` (backup, importBackup) | DokuQuest `src/ui/worlds.cpp` (backupWorldFolder, importWorldZip) | owner's own | the owner |

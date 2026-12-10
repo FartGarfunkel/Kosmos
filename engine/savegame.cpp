@@ -288,6 +288,8 @@ const PanelTex* thumbTex(const std::string& path) {
   return &t;
 }
 
+std::string backupsDir() { return paths::userFile("backups/" + paths::projectName()); }
+
 void panel() {
   Engine& en = engine();
   State& S = st();
@@ -325,6 +327,21 @@ void panel() {
     if (ch) writeSavesCfg({{"autosaveMinutes", minutes}, {"autosaveSlots", slots}, {"autosaveInEditor", inEditor}, {"quickKeys", quick}});
     ImGui::TextDisabled("Stored in project.json \"saves\". Saves go to %s", savesRoot().c_str());
   }
+  if (ImGui::CollapsingHeader("Backups (.zip)")) {
+    ImGui::TextDisabled("In %s. Put a backup there to bring it in.", backupsDir().c_str());
+    auto zips = saves::backups();
+    if (zips.empty()) ImGui::TextDisabled("No backups yet.");
+    for (auto& z : zips) {
+      ImGui::PushID(z.c_str());
+      if (ImGui::SmallButton("Import")) {
+        std::string slot, err;
+        if (!saves::importBackup(z, slot, err)) KERR("import: %s", err.c_str());
+      }
+      ImGui::SameLine();
+      ImGui::TextUnformatted(fs::path(z).filename().string().c_str());
+      ImGui::PopID();
+    }
+  }
   ImGui::Separator();
   auto list = saves::list();
   if (list.empty()) ImGui::TextDisabled("No saves for project %s yet.", paths::projectName().c_str());
@@ -344,6 +361,11 @@ void panel() {
       ImGui::SameLine();
       if (ImGui::SmallButton("Keep")) confirmDelete.clear();
     } else if (ImGui::SmallButton("Delete")) confirmDelete = i.slot;
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Back up")) {
+      std::string out, err;
+      if (!saves::backup(i.slot, out, err)) KERR("backup: %s", err.c_str());
+    }
     ImGui::EndGroup();
     ImGui::PopID();
   }
@@ -492,6 +514,107 @@ std::vector<SaveSlotInfo> saves::list() {
   return out;
 }
 
+bool saves::rename(const std::string& slot, const std::string& title) {
+  json m;
+  std::string f = slotDir(slot) + "/meta.json";
+  if (!validSlot(slot) || title.empty() || !loadJson(f, m)) return false;
+  m["title"] = title;
+  return saveJson(f, m);
+}
+
+// ---- backups --------------------------------------------------------------------------------------------------------------
+// Ported from DokuQuest src/ui/worlds.cpp (backupWorldFolder, importWorldZip; the owner's own code)
+static std::string backupsRoot() { return backupsDir(); }
+
+bool saves::backup(const std::string& slot, std::string& out, std::string& err) {
+  std::string dir = slotDir(slot);
+  if (!exists(slot)) return err = "no such save", false;
+  if (busy()) return err = "a save is being written; try again in a moment", false;
+  std::error_code ec;
+  fs::create_directories(backupsRoot(), ec);
+  char buf[32];
+  std::time_t t = std::time(nullptr);
+  std::tm tm{};
+#ifdef _WIN32
+  localtime_s(&tm, &t);
+#else
+  localtime_r(&t, &tm);
+#endif
+  std::strftime(buf, sizeof buf, "%Y-%m-%d_%H.%M.%S", &tm);
+  out = backupsRoot() + "/" + slot + "-" + buf + ".zip";
+  mz_zip_archive z{};
+  if (!mz_zip_writer_init_file(&z, out.c_str(), 0)) return err = "can't write " + out, false;
+  bool ok = true;
+  for (auto it = fs::recursive_directory_iterator(dir, ec); it != fs::recursive_directory_iterator(); it.increment(ec)) {
+    if (ec) break;
+    if (!it->is_regular_file() || it->path().extension() == ".tmp" || it->path().filename() == "save.ksav.bak") continue;
+    std::string rel = fs::relative(it->path(), dir, ec).generic_string();
+    if (!mz_zip_writer_add_file(&z, rel.c_str(), it->path().string().c_str(), nullptr, 0, MZ_DEFAULT_COMPRESSION)) {
+      ok = false;
+      err = "couldn't add " + rel;
+      break;
+    }
+  }
+  if (ok && !mz_zip_writer_finalize_archive(&z)) ok = false, err = "couldn't finish the file";
+  mz_zip_writer_end(&z);
+  if (!ok) fs::remove(out, ec);
+  else KLOG("backed up save '%s' to %s", slot.c_str(), out.c_str());
+  return ok;
+}
+
+bool saves::importBackup(const std::string& zip, std::string& slotOut, std::string& err) {
+  mz_zip_archive z{};
+  if (!mz_zip_reader_init_file(&z, zip.c_str(), 0)) return err = "that file isn't a save backup", false;
+  int n = (int)mz_zip_reader_get_num_files(&z), metaIdx = -1;
+  for (int i = 0; i < n; i++) {
+    char fn[512];
+    mz_zip_reader_get_filename(&z, i, fn, sizeof fn);
+    if (std::string(fn) == "meta.json") metaIdx = i;
+  }
+  if (metaIdx < 0) return mz_zip_reader_end(&z), err = "that file isn't a save backup (no meta.json)", false;
+  size_t sz = 0;
+  void* p = mz_zip_reader_extract_to_heap(&z, metaIdx, &sz, 0);
+  json m = json::parse(std::string((const char*)p, sz), nullptr, false);
+  mz_free(p);
+  std::string base = m.is_object() ? m.value("slot", std::string("imported")) : "imported";
+  if (!validSlot(base)) base = "imported";
+  std::string slot = base;
+  for (int k = 2; fileExists(slotDir(slot) + "/meta.json"); k++) slot = base + "-" + std::to_string(k);
+  bool ok = true;
+  for (int i = 0; i < n && ok; i++) {
+    char fn[512];
+    mz_zip_reader_get_filename(&z, i, fn, sizeof fn);
+    if (mz_zip_reader_is_file_a_directory(&z, i)) continue;
+    std::string rel = fn;
+    if (rel.find("..") != std::string::npos || (!rel.empty() && (rel[0] == '/' || rel[0] == '\\'))) continue;   // stay inside the slot
+    fs::path dst = fs::path(slotDir(slot)) / fs::path(rel);
+    std::error_code ec;
+    fs::create_directories(dst.parent_path(), ec);
+    if (!mz_zip_reader_extract_to_file(&z, i, dst.string().c_str(), 0)) ok = false, err = "couldn't unpack " + rel;
+  }
+  mz_zip_reader_end(&z);
+  if (ok && m.is_object()) {
+    m["slot"] = slot;
+    saveJson(slotDir(slot) + "/meta.json", m);
+    KLOG("imported backup %s as save '%s'", zip.c_str(), slot.c_str());
+  }
+  slotOut = slot;
+  return ok;
+}
+
+std::vector<std::string> saves::backups() {
+  std::vector<std::pair<i64, std::string>> v;
+  for (auto& f : listDir(backupsRoot()))
+    if (fs::path(f).extension() == ".zip") {
+      std::string full = fs::path(f).is_absolute() ? f : backupsRoot() + "/" + f;
+      v.push_back({fileMTime(full), full});
+    }
+  std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.first > b.first; });
+  std::vector<std::string> out;
+  for (auto& [t, f] : v) out.push_back(f);
+  return out;
+}
+
 // ---- registration -------------------------------------------------------------------------------------------------------
 void registerSaveGames() {
   Engine& en = engine();
@@ -547,6 +670,24 @@ void registerSaveGames() {
   });
   registerCommand("save.quickload", "save.quickload: load the quick save (also the quick_load action, F9)", [](auto&) {
     return json{{"loaded", saves::load("quick")}};
+  });
+  registerCommand("save.rename", "save.rename <slot> <title...>: change the title players see", [](auto& a) {
+    if (a.size() < 3) return json{{"error", "save.rename <slot> <title...>"}};
+    std::string t;
+    for (size_t i = 2; i < a.size(); i++) t += (i > 2 ? " " : "") + a[i];
+    return json{{"renamed", saves::rename(a[1], t)}};
+  });
+  registerCommand("save.backup", "save.backup <slot>: the save as a .zip in user()/backups/<project>/", [](auto& a) {
+    if (a.size() < 2) return json{{"error", "save.backup <slot>"}};
+    std::string out, err;
+    if (!saves::backup(a[1], out, err)) return json{{"error", err}};
+    return json{{"zip", out}};
+  });
+  registerCommand("save.import", "save.import <zip|list>: bring a backup back as a new save slot ('list' shows backups)", [](auto& a) {
+    if (a.size() < 2 || a[1] == "list") return json(saves::backups());
+    std::string slot, err;
+    if (!saves::importBackup(a[1], slot, err)) return json{{"error", err}};
+    return json{{"slot", slot}};
   });
   registerCommand("save.autosave", "save.autosave [minutes] [slots] [editor 0|1]: autosave settings (project.json), 0 minutes = off", [](auto& a) {
     json c = savesCfg();

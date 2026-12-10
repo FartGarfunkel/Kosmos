@@ -21,6 +21,24 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-09 (night, 3): DokuQuest netcode, best-of audit
+- Owner: DokuQuest's netcode solved real connection problems and must be in the engine. Kosmos had only part of it:
+  UPnP for UDP, off by default. Missing:
+  - TCP and IPv6 router requests, and CGNAT advice;
+  - the TCP relay fallback;
+  - patient join timeouts with progress;
+  - firewall help;
+  - password, MOTD and max players;
+  - player records kept by name.
+  The netcode agent got all of it as its top priority.
+- Saves: DokuQuest uses a world folder saved continuously, with only modified chunks in region files and a record per
+  player. Kosmos has snapshot slots. Both belong in the engine; the audit (below) designs the persistence layer.
+  Ported DokuQuest's zip backups and imports, plus renaming (`save.backup`, `save.import`, `save.rename`, and buttons
+  in the Saves panel). Tested: back up, delete, import, then load.
+- Five read-only auditors compare Kosmos, DokuQuest and the reference engines area by area: rendering, world and
+  persistence, simulation, networking, and editor and usability. Their reports become RESEARCH §29 and the next work
+  orders.
+
 ## 2026-12-09 (night, 2): open-source reuse, save games
 - The owner asked for research on GitHub engine code (Godot is MIT). RESEARCH §28 maps reusable code by subsystem,
   with licences checked from each repository's licence file. Reference copies of 14 repositories are in
