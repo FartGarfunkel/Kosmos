@@ -294,7 +294,10 @@ u32 vfxFrameOf(const Scene& sc, u32 entity) {
   return 0;
 }
 dvec3 vfxUpAt(const Scene& sc, dvec3 p, u32 frame) {
-  if (const Entity* fe = sc.get(frame); fe && fe->get<Body>()) return glm::normalize(p - sc.world(fe).pos);
+  // the planet under p first: the weather's frame can be the system or the star (rain then fell sideways or "up"
+  // wherever the camera was not on top of the planet)
+  if (const Entity* pe = sc.get(sc.planetAt(p)); pe && pe->get<Body>() && !pe->get<Star>()) return glm::normalize(p - sc.world(pe).pos);
+  if (const Entity* fe = sc.get(frame); fe && fe->get<Body>() && !fe->get<Star>()) return glm::normalize(p - sc.world(fe).pos);
   for (auto& [id, e] : sc.entities()) {
     if (Terrain* t = e->get<Terrain>(); t && t->p.shape == TerrainShape::Plane) return sc.world(e.get()).rot * dvec3(0, 1, 0);
   }

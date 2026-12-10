@@ -88,7 +88,7 @@ void main() {
   }
   float speed = uSpeed * (0.85 + 0.3 * h.w);
   vec3 vel = uDown * speed + uWind * (uMode == 0 ? 1.0 : 1.0);
-  vec3 p = h.xyz * uBox - vel * uTime - uCamWrap;
+  vec3 p = h.xyz * uBox + vel * uTime - uCamWrap;   // drops move WITH their velocity (it was minus: rain rose)
   if (uMode == 1) {   // snow spirals as it falls
     // Ported from Torque3D Engine/source/T3D/fx/precipitation.cpp (turbulence) (MIT, Copyright (c) 2012 GarageGames, LLC):
     // the drop's drawn position circles its path by sin/cos of time, radius maxTurbulence.
