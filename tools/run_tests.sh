@@ -61,7 +61,9 @@ fi
 ok "start ($( [ "$WINE" = 1 ] && echo "Windows build under Wine" || echo "Linux build"), sandbox, port $PORT)"
 
 jcheck voxel.selftest 'all([d["binaryRoundTrip"], d["jsonRoundTrip"], d["packedSame"], d["editsThroughPacked"]]) and d["raycastAgree"].split("/")[0] == d["raycastAgree"].split("/")[1] or d' voxel.selftest
-jcheck script.check '[k for k, v in d.items() if v != "ok"]' script.check
+jcheck script.check '[k for k, v in d.items() if v != "ok" and k != "_types"]' script.check
+# type-checker findings (Luau.Analysis) are warnings in the editor's Problems panel: shown here, not counted
+python3 -c 'import json,sys; t=json.load(open(sys.argv[1])).get("_types",{}); [print("NOTE  type warnings in %s: %s" % (f, w[0]["message"])) for f, w in t.items() if w]' "$OUT/script.check.json" 2> /dev/null
 $K play > /dev/null; $K wait 60 > /dev/null
 jcheck feel.test '[k + " is " + str(not v) for k, v in json.load(open("tests/feel_expected.json"))["expect"].items() if eval("d" + "".join("[%r]" % p if not p.isdigit() else "[%s]" % p for p in k.replace("[", ".").replace("]", "").split(".")), {"d": d}) != v]' feel.test all
 $K stop > /dev/null
