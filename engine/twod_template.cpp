@@ -361,15 +361,16 @@ void writeProps(const std::string& dir) {
       float s = base + amp * (0.55f * std::sin(t * 2 + seed) + 0.3f * std::sin(t * 5 + seed * 2.1f) + 0.15f * std::sin(t * 11 + seed * 0.7f));
       int top0 = (int)(hgt - s);
       for (int y = std::max(0, top0); y < hgt; y++) {
-        float k = (y - top0) / (float)std::max(1, hgt - top0);
-        vec3 c = glm::mix(top, col, std::min(1.0f, k * 2.5f));
+        vec3 c = glm::mix(top, col, std::min(1.0f, (y - top0) / 6.0f));
+        if (s > base + amp * 0.45f && y - top0 < (s - base - amp * 0.45f) * 0.6f) c = glm::mix(vec3(0.9f, 0.93f, 0.97f), c, 0.25f);   // snow on the peaks
+        c *= 0.92f + 0.08f * hash2(x / 3, y / 3, seed);
         m.set(x, y, vec4(c, 1));
       }
     }
     m.save(dir + "/" + name);
   };
-  layer("mountains.png", 256, 128, vec3(0.46f, 0.56f, 0.72f), vec3(0.86f, 0.9f, 0.96f), 70, 40, 1);
-  layer("hills.png", 256, 96, vec3(0.24f, 0.46f, 0.36f), vec3(0.38f, 0.62f, 0.42f), 40, 18, 4);
+  layer("mountains.png", 256, 128, vec3(0.36f, 0.44f, 0.62f), vec3(0.5f, 0.58f, 0.74f), 52, 30, 1);
+  layer("hills.png", 256, 96, vec3(0.2f, 0.4f, 0.32f), vec3(0.34f, 0.56f, 0.38f), 44, 16, 4);
   // a cloud
   Img cl(48, 20);
   for (auto [cx, cy, r] : {std::tuple{12.f, 12.f, 7.f}, {22.f, 9.f, 9.f}, {33.f, 12.f, 7.f}, {26.f, 14.f, 6.f}}) cl.circle(cx, cy, r, rgb(250, 252, 255));
@@ -433,7 +434,7 @@ void build2DWorld(Scene& sc, const std::string& projectDir) {
     Entity* m = spriteEntity(sc, "Mountains", "assets/mountains.png", dvec3(0, -5, -40), 8, -90, bg->id);
     m->get<Sprite>()->parallax = 0.12f, m->get<Sprite>()->repeatX = 8, m->get<Sprite>()->pivotY = 0;
     m->get<Sprite>()->lit = false;
-    Entity* h = spriteEntity(sc, "Hills", "assets/hills.png", dvec3(0, -6, -30), 10, -80, bg->id);
+    Entity* h = spriteEntity(sc, "Hills", "assets/hills.png", dvec3(0, -4, -30), 10, -80, bg->id);
     h->get<Sprite>()->parallax = 0.3f, h->get<Sprite>()->repeatX = 10, h->get<Sprite>()->pivotY = 0;
     h->get<Sprite>()->lit = false;
     for (int i = 0; i < 6; i++) {

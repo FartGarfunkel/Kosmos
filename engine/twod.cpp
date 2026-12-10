@@ -438,6 +438,7 @@ bool Tilemap::set(int x, int y, u16 id) {
   if (cell == id) return false;
   c.count += (id != 0) - (cell != 0);
   cell = id;
+  c.saved.clear();   // no longer what was last saved/loaded (undo and stop must restore it)
   c.rev++;
   c.visRev++;
   rev++;
@@ -498,6 +499,7 @@ void Tilemap::clearAll() {
   for (auto& [k, c] : chunks) {
     std::fill(c.t.begin(), c.t.end(), 0);
     c.count = 0;
+    c.saved.clear();
     c.rev++;
     c.visRev++;
   }

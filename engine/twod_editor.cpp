@@ -7,6 +7,7 @@
 // editor2DMenu only while the viewport is in 2D mode.
 #include <SDL.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <imgui_stdlib.h>
 #include <stb_image.h>
 
@@ -71,6 +72,16 @@ Tilemap* activeTilemap() {
     if (Tilemap* t = e->get<Tilemap>(); t && (!best || (t->collision && !best->collision) || (t->collision == best->collision && id < best->entity->id))) best = t;
   if (best) d.tilemap = best->entity->id;
   return best;
+}
+
+// the first time a panel shows and the layout has no place for it, dock it with a neighbour (Tools, Assets)
+void dockOnce(const char* self, const char* with) {
+  static std::unordered_map<std::string, bool> done;
+  if (done[self]) return;
+  done[self] = true;
+  ImGuiWindow* me = ImGui::GetCurrentWindow();
+  ImGuiWindow* t = ImGui::FindWindowByName(with);
+  if (me && !me->DockId && t && t->DockId) ImGui::DockBuilderDockWindow(self, t->DockId);
 }
 
 void persist() {
@@ -251,6 +262,7 @@ void tileIcon(const Tileset& ts, const TileDef& td, float size, bool selected) {
 }
 
 void panelPalette() {
+  dockOnce("Tile Palette", "Tools");
   Ed2D& d = D();
   Scene& sc = engine().scene;
   if (!d.on) {
@@ -320,6 +332,7 @@ void panelPalette() {
 }
 
 void panelTileset() {
+  dockOnce("Tileset", "Assets");
   Ed2D& d = D();
   Tilemap* tm = activeTilemap();
   if (d.openPath.empty() && tm) d.openPath = tm->tileset;
@@ -613,6 +626,11 @@ void registerTwoDEditor() {
     d.height = settings().value("editor2DHeight:" + p, 16.0f);
     bool want = settings().contains("editor2D:" + p) ? settings()["editor2D:" + p].get<bool>() : engine().project.value("template", "") == "2d";
     if (want) setEditor2DMode(true);
+  });
+  registerCommand("twod.show", "twod.show palette|tileset: bring a 2D editor panel to the front", [](auto& a) {
+    std::string w = a.size() > 1 && a[1] == "tileset" ? "Tileset" : "Tile Palette";
+    ImGui::SetWindowFocus(w.c_str());
+    return json(w);
   });
   registerCommand("tile2d.tool", "tile2d.tool select|paint|erase|fill|pick [brush id]: the editor's 2D tool", [](auto& a) {
     Ed2D& d = D();

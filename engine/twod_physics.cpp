@@ -948,9 +948,11 @@ void cursorHud(LocalPlayer& lp, ivec4 r) {
   if (!wants) return;
   p.viewRect[i] = r;
   if (!p.cursorSet[i]) p.cursor[i] = vec2(r.x + r.z * 0.5f, r.y + r.w * 0.5f), p.cursorSet[i] = true;
+  static vec2 lastMouse[4] = {};
   if (lp.pad >= 0 && lp.pad < (int)en.input.pads.size()) p.cursor[i] += en.input.pads[lp.pad].stick(1) * 700.0f * (float)en.dt;
   else if (en.input.relativeMouse()) p.cursor[i] += en.input.mouseDelta;
-  else p.cursor[i] = en.input.mousePos;
+  else if (en.input.mousePos != lastMouse[i]) p.cursor[i] = en.input.mousePos;   // (a still mouse leaves an aim set by code alone)
+  lastMouse[i] = en.input.mousePos;
   p.cursor[i] = glm::clamp(p.cursor[i], vec2(r.x, r.y), vec2(r.x + r.z - 1, r.y + r.w - 1));
   ImDrawList* dl = ImGui::GetForegroundDrawList();
   ImVec2 c(p.cursor[i].x, p.cursor[i].y);
