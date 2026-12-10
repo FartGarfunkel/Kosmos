@@ -21,6 +21,13 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-11 (4): timelines and blend shapes merged
+- Merged MUST #4 (timeline / cutscene editor) and #11 (blend shapes).
+- Lead fixes:
+  - `skip_cutscene` moved to a "cutscene" set (in "always" it showed as a clash on Jump and Pause);
+  - `input.bind`, reset and `setMode` threw on a fresh profile when set back to the default.
+- After the merge, options_test (0 failures) and ui_test pass.
+
 ## 2026-12-11 (3): polish B merged
 - Merged:
   - planet fly-over: frames over 16.7 ms went from 4.5-7.7% to 1.1-2.1%, and the worst frame from 39 ms to 24-31 ms;

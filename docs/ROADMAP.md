@@ -235,13 +235,13 @@ WORK ORDER (owner): these go in, in rank order, before groups A-H's less importa
 - [ ] 1 Colliders from models: mesh, convex, cylinder, continuous collision (M)
 - [ ] 2 Live prefabs: overrides, nesting, variants (L)
 - [ ] 3 Windows build, then multi-platform builds (L)
-- [ ] 4 Tweens (S); keyframes on any property, curve editor, cutscene timeline (L)
+- [~] 4 Tweens (S, parity1); keyframes on any property, curve editor, cutscene timeline (L) ✅
 - [ ] 5 Real release builds: packed, stripped, `--export`, Steam Deck check (M)
 - [ ] 6 FBX, OBJ, full glTF, per-asset import settings, stable asset IDs (M+M)
 - [ ] 7 Model LODs, impostors, occlusion culling (M+M)
 - [ ] 8 Camera component and render-to-texture (M)
 - [ ] 9 Entity tags/groups; autoload scripts (S)
-- [ ] 10 Point-light shadows (M) · 11 Blend shapes (M) · 12 Compressed textures (M)
+- [ ] 10 Point-light shadows (M) · 11 Blend shapes (M) ✅ · 12 Compressed textures (M)
 - [ ] 13 Material editor with custom shaders per material (L) · 14 Reflection probes and HDRI skies (M)
 - [ ] 15 Unit tests, a saved regression suite, CI (M)
 - [ ] 16 Dialogue with choices, and quests (L)
@@ -256,11 +256,11 @@ WORK ORDER (owner): these go in, in rank order, before groups A-H's less importa
 - [ ] 33 Graphics backend: Windows on GL 4.5 first, keep shaders portable (SPIR-V check), then Diligent Engine (Apache-2.0) for Android, Apple (MoltenVK) and the web (XL)
 (Several overlap polish lists A-D: those agents tick them there.)
 Assignment plan (2026-12-10 night; each agent stabilises its written work first, then takes MUSTs in rank order):
-- parity1: #1 colliders, #4 tweens, #9 tags, then #6 asset import (FBX via ufbx, OBJ, full glTF, import settings, asset IDs)
+- parity1: #1 colliders, #4 tweens, #9 tags, #29, #26 HTTP
 - platform: #3 Windows (MinGW + Wine tests), #5 release builds, #15 tests/CI
 - polishC: #2 live prefabs (overrides, nesting, variants), then #13 material editor, #22 script debugger, #23 add-ons
 - polishB: #7 LODs/impostors/occlusion culling, #8 render-to-texture, #10 point shadows, #12 compressed textures, #14 probes/HDRI, #20 DoF/motion blur
-- polishA: #4 keyframes/curve editor/cutscene timeline (after tweens merge), #11 blend shapes
+- polishA: #4 timeline ✅, #11 blend shapes ✅, then #6 asset import (FBX via ufbx, OBJ, full glTF, import settings, asset IDs), #25 video playback
 - polishD: #16 dialogue and quests, #27 combat/weapons kit
 - flight2: #17 navigation (links, agent sizes, moving obstacles, 2D A*)
 - later: #18-19, #24-25, #30-33
