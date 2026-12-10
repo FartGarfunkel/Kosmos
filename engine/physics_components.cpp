@@ -3,6 +3,7 @@
 // vehicles, events -> behaviours, lateUpdate, water, ladders, Coriolis, debug drawing), physics commands and the Physics
 // editor panel. See physics_components.h.
 #include "physics_components.h"
+#include "flight.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -544,6 +545,7 @@ void physicsAfterStep(Scene& s, double dt) {
   }
 
   vehicleKindsAfterStep(s);   // hovercraft, flyers
+  flightAfterStep(s, dt);     // ships, their insides, frame switches (flight.h)
 
   // contact events -> recent log, broken joints, behaviours
   if (dt > 0) {
@@ -704,6 +706,7 @@ void registerPhysicsComponents() {
   }
   physics().ladderQuery = [](dvec3 p, LadderSample& o) { return !ladders().empty() && ladderAt(p, o); };
   registerVehicleKinds();
+  registerFlight();
   registerCameraRig();
   registerFeelTests();
   {

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 
+#include "flight.h"
 #include "net_internal.h"
 #include "streaming.h"
 #include "terrain_edits.h"
@@ -837,7 +838,9 @@ void onClientMessage(Peer& p, u8 type, Reader& r) {
         Rep& rep = st.reps[id];
         if (rep.hasRaw && ct <= rep.rawClientT) continue;   // older than what we have
         if (rep.hasRaw && rep.raw.parent == q.parent && st.maxSpeed > 0 && rep.rawClientT >= 0) {   // no faster than allowed
-          double dist = glm::distance(qPos(q), qPos(rep.raw)), allowed = st.maxSpeed * std::max(ct - rep.rawClientT, 0.05) + 3.0;
+          double vmax = st.maxSpeed;
+          if (const Ship* ship = e->get<Ship>()) vmax = std::max(vmax, (double)ship->pulseSpeed * 1.2);   // (a ship its pilot flies: flight.h)
+          double dist = glm::distance(qPos(q), qPos(rep.raw)), allowed = vmax * std::max(ct - rep.rawClientT, 0.05) + 3.0;
           if (dist > allowed) {
             p.violations++;
             st.rejected++;

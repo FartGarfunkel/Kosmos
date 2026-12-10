@@ -5,6 +5,7 @@
 #include "audio.h"
 #include "core.h"
 #include "environment.h"
+#include "flight.h"
 #include "graphics.h"
 #include "nav.h"
 #include "physics.h"

@@ -232,7 +232,9 @@ bool actorShape(const Scene& sc, const Entity& e, ActorShape& out) {
   if (Character* ch = engine().character(e.id, false)) {
     out.height = ch->height;
     out.radius = ch->radius;
-    out.base = fromFrame(sc, ch->position()) - out.up * (double)(ch->height * 0.5f);
+    WorldXf px = sc.world(e.parent);   // its own frame (a planet, space, or a ship's inside: flight.h), not the active one
+    out.up = glm::normalize(px.rot * dvec3(ch->up()));
+    out.base = px.toWorld(ch->position()) - out.up * (double)(ch->height * 0.5f);
     return true;
   }
   if (Script* s = e.get<Script>(); s && (s->behaviour == "Character" || s->behaviour == "Player")) {
