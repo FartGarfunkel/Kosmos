@@ -372,7 +372,9 @@ static void flightFramesUpdate(Scene& sc) {
     frames::activate(sc, fe->parent, focus);
     return;
   }
-  if (g_auto && frames::authority())
+  // decided where the focus is simulated: a ship where it is flown, a player on the server
+  bool decide = fe->get<Ship>() ? shipFlownHere(*fe) : frames::authority();
+  if (g_auto && decide)
     if (u32 to = wantedFrame(sc, *fe); to && to != fe->parent) frames::activate(sc, to, focus);
   // space frames: Jolt's origin stays near the focus (its float parts exact hundreds of km out)
   if (frames::kind(sc, sc.activeFrame) == FrameKind::Space && fe->parent == sc.activeFrame) {

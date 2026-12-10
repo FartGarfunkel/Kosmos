@@ -147,6 +147,9 @@ struct Ship : Component {
   void draw(const Scene&, const WorldXf& xf, FrameScene& fs) const override;
 };
 BodyId shipBody(const Entity& e);      // the hull's body in the physics world (NO_BODY: none here)
+// network: the machine whose pilot flies it simulates it (the server when nobody's client owns it, else that client);
+// the others' copies follow the replicated pose. Frame switches are decided where the ship is flown.
+bool shipFlownHere(const Entity& e);
 Entity* shipOf(Scene& sc, u32 entity); // the ship an entity is aboard (inside it, or flying it), else null
 Entity* pilotedBy(Scene& sc, u32 player);   // the ship a player flies, else null
 bool shipBoard(Scene& sc, Entity& ship, Entity& player);   // take the pilot's seat (false: taken, too far)

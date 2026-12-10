@@ -666,12 +666,12 @@ void registerFlightPilot() {
     g_auto[e->id] = A;
     return json{{"autopilot", t->name}};
   });
-  registerCommand("ship.place", "ship.place <x y z> [yawDeg] [ship]: put the first player's feet at a point of the ship (its own space), facing its nose turned by yaw (tests)", [](auto& a) {
+  registerCommand("ship.place", "ship.place <x y z> [yawDeg] [ship|-] [player]: put the first player's (or a player's) feet at a point of the ship (its own space), facing its nose turned by yaw (tests)", [](auto& a) {
     Engine& en = engine();
     Scene& sc = en.scene;
     if (a.size() < 4) return fail("ship.place <x y z> [yawDeg] [ship]");
-    Entity* pe = en.players.empty() ? nullptr : sc.get(en.players[0].entity);
-    Entity* ship = a.size() > 5 ? entArg(sc, a[5]) : nullptr;
+    Entity* pe = a.size() > 6 ? entArg(sc, a[6]) : en.players.empty() ? nullptr : sc.get(en.players[0].entity);
+    Entity* ship = a.size() > 5 && a[5] != "-" ? entArg(sc, a[5]) : nullptr;
     if (!ship)
       for (auto& [id, x] : sc.entities())
         if (x->get<Ship>()) ship = x.get();

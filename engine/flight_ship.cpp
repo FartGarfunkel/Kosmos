@@ -173,6 +173,15 @@ BodyId shipBody(const Entity& e) {
   return S->body != NO_BODY && S->gen == physics().generation() ? S->body : NO_BODY;
 }
 
+bool shipFlownHere(const Entity& e) {
+  NetRole r = net::role();
+  if (r == NetRole::Off) return true;
+  const NetObject* no = e.get<NetObject>();
+  int owner = no ? no->owner : 0;
+  if (r != NetRole::Client) return owner == 0;   // the server: unless a client's pilot has it
+  return owner != 0 && engine().simulates && engine().simulates(e);
+}
+
 void Ship::onRemove(Scene&) {
   if (body != NO_BODY && gen == physics().generation() && physics().ready()) physics().remove(body);
   body = NO_BODY;
@@ -636,7 +645,17 @@ void flightShipsAfterStep(Scene& s, double dt) {
         Entity* e = sc.get(id);
         Ship* S = e ? e->get<Ship>() : nullptr;
         BodyId b = S ? shipBody(*e) : NO_BODY;
-        if (b != NO_BODY && e->enabled && simulatedHere(*e)) shipStep(sc, *e, *S, b, h);
+        if (b == NO_BODY || !e->enabled) continue;
+        if (shipFlownHere(*e)) shipStep(sc, *e, *S, b, h);
+        else {   // flown on another machine: the hull follows the replicated pose (pushing what it meets)
+          static std::unordered_map<u32, std::pair<dvec3, double>> last;
+          auto& [lp, lt] = last[id];
+          vec3 v = sc.time > lt && glm::distance(lp, e->pos) < 500 ? vec3((e->pos - lp) / std::max(1e-3, sc.time - lt)) : vec3(0);
+          if (sc.time > lt) lp = e->pos, lt = sc.time;
+          physics().setTransform(b, e->pos, e->rot, true);
+          physics().setVelocity(b, v);
+          physics().setAngularVelocity(b, vec3(0));
+        }
       }
     });
     g_hookGen = P.generation();
@@ -648,11 +667,7 @@ void flightShipsAfterStep(Scene& s, double dt) {
     if (BodyId hull = shipBody(*e); hull != NO_BODY && P.maxSpeed(hull) < S->pulseSpeed * 1.5f) P.setMaxSpeed(hull, S->pulseSpeed * 1.5f + 1000);   // (Jolt's default 500)
     BodyId b = S->body != NO_BODY && S->gen == P.generation() ? S->body : NO_BODY;
     if (b == NO_BODY) continue;
-    if (simulatedHere(*e)) P.drawTransform(b, e->pos, e->rot), applyDrawOffset(*e, dt);
-    else {   // someone else flies it: our copy follows the network's pose
-      P.setTransform(b, e->pos, e->rot, false);
-      P.setVelocity(b, vec3(0));
-    }
+    if (shipFlownHere(*e)) P.drawTransform(b, e->pos, e->rot), applyDrawOffset(*e, dt);
   }
   // sounds (audio v2): the drive as a turbine, its roar boosting and pulsing, the attitude jets' puffs
   if (dt > 0)
