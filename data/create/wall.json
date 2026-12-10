@@ -1,0 +1,81 @@
+{
+ "name": "Wall",
+ "category": "World",
+ "order": 408,
+ "description": "A wall along a line: drag its points.",
+ "snapPoints": true,
+ "entities": [
+  {
+   "components": {
+    "Spline": {
+     "castShadows": true,
+     "closed": false,
+     "collide": false,
+     "conform": "None",
+     "depth": 0.0,
+     "drape": false,
+     "falloff": 6.0,
+     "heightOffset": 0.03999999910593033,
+     "lanes": 2,
+     "points": [
+      {
+       "p": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "p": [
+        7.199999999999999,
+        0.0,
+        -15.0
+       ]
+      },
+      {
+       "p": [
+        8.817456953860943e-16,
+        0.0,
+        -30.0
+       ]
+      },
+      {
+       "p": [
+        -7.199999999999999,
+        0.0,
+        -45.0
+       ]
+      },
+      {
+       "p": [
+        -1.7634913907721887e-15,
+        0.0,
+        -60.0
+       ]
+      }
+     ],
+     "profile": "Wall",
+     "repeat": "None",
+     "repeatBothSides": false,
+     "repeatModel": "",
+     "repeatOffset": 0.0,
+     "repeatSpacing": 4.0,
+     "resolution": 2.0,
+     "shoulder": 1.0,
+     "thickness": 0.6000000238418579,
+     "type": "Catmull-Rom",
+     "upMode": "Terrain up",
+     "uvTiling": 1.0,
+     "width": 0.800000011920929
+    }
+   },
+   "enabled": true,
+   "name": "Wall",
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ ]
+}

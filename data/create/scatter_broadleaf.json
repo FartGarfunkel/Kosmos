@@ -1,0 +1,57 @@
+{
+ "name": "Broadleaf trees",
+ "category": "World",
+ "order": 431,
+ "description": "Broadleaf trees scattered by rules.",
+ "entities": [
+  {
+   "components": {
+    "Scatter": {
+     "aboveWater": true,
+     "alignToNormal": 0.05000000074505806,
+     "altitudeFalloff": 10.0,
+     "castShadows": true,
+     "collider": "Trunk (capsule)",
+     "colliderHeight": 4.5,
+     "colliderRadius": 0.3199999928474426,
+     "colliderRange": 40.0,
+     "color": [
+      1.0,
+      1.0,
+      1.0
+     ],
+     "colorVariation": 0.15000000596046448,
+     "density": 0.004000000189989805,
+     "fadeStart": 0.8500000238418579,
+     "kind": "Broadleaf",
+     "lodDistance": 100.0,
+     "materials": "soil",
+     "maxAltitude": 10000.0,
+     "maxDistance": 600.0,
+     "maxSlope": 25.0,
+     "minAltitude": -10000.0,
+     "minSlope": 0.0,
+     "model": "",
+     "noiseFalloff": 0.30000001192092896,
+     "noiseScale": 200.0,
+     "noiseThreshold": 0.10000000149011612,
+     "randomYaw": true,
+     "scaleMax": 1.350000023841858,
+     "scaleMin": 0.75,
+     "seed": 984,
+     "sink": 0.30000001192092896,
+     "slopeFalloff": 6.0,
+     "wind": 0.4000000059604645
+    }
+   },
+   "enabled": true,
+   "name": "Broadleaf trees",
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ ],
+ "place": "terrain"
+}

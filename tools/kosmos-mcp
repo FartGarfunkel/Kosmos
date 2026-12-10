@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""kosmos-mcp: Kosmos's live API as an MCP server (Model Context Protocol, JSON-RPC 2.0 over stdin/stdout, one
+message per line), so any MCP client (Claude, other agents and tools) can drive the running editor.
+
+  MCP client config:  {"command": "python3", "args": ["/path/to/Kosmos/tools/kosmos-mcp"]}
+  Options: --port N (default $KOSMOS_PORT or 7878), --compact (only the meta tools: search + run, for small contexts),
+           --name NAME (how this agent shows in the editor's History; default "mcp")
+
+Tools: every console/live-API command (from `help`), named with _ for . (ent.set -> ent_set), taking "args" (the
+words after the command name), plus:
+  kosmos_run (any command line)            kosmos_search (find commands, components, behaviours by words)
+  kosmos_screenshot (the view or the whole window, as an image)
+  kosmos_batch (many commands as one undo step, atomic/dry run)   kosmos_events (what changed since, who did it)
+Resources: kosmos://scene, kosmos://selection, kosmos://editor, kosmos://log, kosmos://events, kosmos://problems,
+kosmos://history, kosmos://reference, kosmos://manual/<page>.
+Everything an agent does shows in the editor ("AI > ...") and is its own undo step: the person's Ctrl+Z never takes
+it back, and the agent's `undo` only takes back the agent's. Ported from the DokuQuest launcher's mcp_server.cpp
+pattern (the owner's own). Only talks to 127.0.0.1. Standard library only.
+"""
+import base64, json, os, re, sys, urllib.error, urllib.parse, urllib.request
+
+PORT = int(os.environ.get("KOSMOS_PORT", "7878"))
+COMPACT = False
+AGENT = os.environ.get("KOSMOS_AGENT", "mcp")
+args = sys.argv[1:]
+while args:
+    a = args.pop(0)
+    if a == "--port" and args: PORT = int(args.pop(0))
+    elif a == "--compact": COMPACT = True
+    elif a == "--name" and args: AGENT = args.pop(0)
+BASE = f"http://127.0.0.1:{PORT}"
+PROTOCOL = "2025-06-18"
+
+def http(path, body=None, timeout=180, raw=False):
+    req = urllib.request.Request(BASE + path, data=body.encode() if isinstance(body, str) else body,
+                                 method="POST" if body is not None else "GET", headers={"X-Kosmos-Agent": AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = r.read()
+    except urllib.error.HTTPError as e:   # the engine answers errors with JSON too (400)
+        data = e.read()
+    return data if raw else json.loads(data or b"null")
+
+def run(line, timeout=180):
+    return http("/cmd", line, timeout)
+
+def down():
+    return f"Kosmos isn't answering on 127.0.0.1:{PORT}. Start the editor (build/bin/kosmos), or pass --port."
+
+_cmds = None
+def commands():   # {command: help}
+    global _cmds
+    if _cmds is None:
+        try: _cmds = run("help", 20)
+        except Exception: return {}
+    return _cmds
+
+def tool_name(cmd): return re.sub(r"[^a-zA-Z0-9_-]", "_", cmd)[:64]
+
+def obj(props, req=()): return {"type": "object", "properties": props, "required": list(req)}
+META = [
+    {"name": "kosmos_run", "description": "Run any Kosmos console command line, e.g. 'ent.list', 'create vehicle_car', "
+     "'ent.set Box RigidBody.size [1,1,1]'. Returns its JSON answer. `help` lists every command.",
+     "inputSchema": obj({"command": {"type": "string", "description": "the whole command line"}}, ["command"])},
+    {"name": "kosmos_search", "description": "Search the engine's commands, components (fields, defaults), behaviours "
+     "(settings) and input actions by words, e.g. 'vehicle grip' or 'light'.",
+     "inputSchema": obj({"query": {"type": "string"}}, ["query"])},
+    {"name": "kosmos_screenshot", "description": "A picture of the editor's view (window=true: the whole window with "
+     "its panels) as a PNG image.", "inputSchema": obj({"window": {"type": "boolean"}})},
+    {"name": "kosmos_batch", "description": "Run several command lines as ONE undo step. atomic: all or nothing; "
+     "dryRun: run, report, put everything back.",
+     "inputSchema": obj({"commands": {"type": "array", "items": {"type": "string"}}, "atomic": {"type": "boolean"},
+                         "dryRun": {"type": "boolean"}}, ["commands"])},
+    {"name": "kosmos_events", "description": "The change feed: entities created/changed/deleted (with the fields and "
+     "whether a human or an agent did it), selection, scene switches, undo/redo, play/stop. Pass the last id you "
+     "saw as since; wait (seconds) waits for something to happen.",
+     "inputSchema": obj({"since": {"type": "integer"}, "wait": {"type": "number"}})},
+]
+
+def tools():
+    if COMPACT: return META
+    out = list(META)
+    for c, h in sorted(commands().items()):
+        out.append({"name": tool_name(c), "description": f"{c}: {h}",
+                    "inputSchema": obj({"args": {"type": "string", "description": "the words after the command name "
+                                                 "(quote words with spaces); empty for none"}})})
+    return out
+
+def text(t, err=False):
+    return {"content": [{"type": "text", "text": t if isinstance(t, str) else json.dumps(t, indent=1)}], "isError": err}
+
+def is_err(r): return isinstance(r, dict) and "error" in r
+
+def call(name, a):
+    try:
+        if name == "kosmos_run":
+            r = run(a.get("command", "")); return text(r, is_err(r))
+        if name == "kosmos_search":
+            r = run("help.reference " + a.get("query", ""))
+            q = a.get("query", "").lower().split()
+            cm = {c: h for c, h in commands().items() if all(w in (c + " " + h).lower() for w in q)}
+            if isinstance(r, dict): r["commands"] = cm
+            return text(r)
+        if name == "kosmos_screenshot":
+            png = http("/screenshot" + ("?window=1" if a.get("window") else ""), raw=True)
+            return {"content": [{"type": "image", "data": base64.b64encode(png).decode(), "mimeType": "image/png"}], "isError": False}
+        if name == "kosmos_batch":
+            body = {"commands": a.get("commands", []), "atomic": bool(a.get("atomic")), "dryRun": bool(a.get("dryRun"))}
+            r = http("/batch", json.dumps(body)); return text(r, not (isinstance(r, dict) and r.get("ok")))
+        if name == "kosmos_events":
+            q = f"/events?since={int(a.get('since', 0))}" + (f"&wait={float(a['wait'])}" if a.get("wait") else "")
+            return text(http(q, timeout=90))
+        cmd = next((c for c in commands() if tool_name(c) == name), None)
+        if not cmd: return text(f"No tool called {name}", True)
+        r = run((cmd + " " + a.get("args", "")).strip()); return text(r, is_err(r))
+    except (urllib.error.URLError, ConnectionError, OSError):
+        return text(down(), True)
+
+RESOURCES = [("kosmos://scene", "Scene: every entity (id, name, parent, components)", "ent.list"),
+             ("kosmos://selection", "What the person has selected in the editor", "selection get"),
+             ("kosmos://editor", "The editor's state: scene tabs, camera, tool, panels, undo", "editor.state"),
+             ("kosmos://log", "The last 100 log lines", "log 100"),
+             ("kosmos://events", "The latest changes (who changed what)", "events"),
+             ("kosmos://problems", "Build, script, shader, file problems", "problems"),
+             ("kosmos://history", "The undo history with authors", "history 40"),
+             ("kosmos://reference", "Every component, field, behaviour, command and action", "help.reference"),
+             ("kosmos://manual", "The manual's pages", "help.manual")]
+
+def read(uri):
+    if uri.startswith("kosmos://manual/"): line = "help.manual " + uri[len("kosmos://manual/"):]
+    else: line = next((c for u, d, c in RESOURCES if u == uri), None)
+    if line is None: return None
+    try: r = run(line)
+    except (urllib.error.URLError, ConnectionError, OSError): r = down()
+    return {"contents": [{"uri": uri, "mimeType": "application/json" if not isinstance(r, str) else "text/markdown",
+                          "text": r if isinstance(r, str) else json.dumps(r, indent=1)}]}
+
+def reply(i, result): print(json.dumps({"jsonrpc": "2.0", "id": i, "result": result}), flush=True)
+def fail(i, code, msg): print(json.dumps({"jsonrpc": "2.0", "id": i, "error": {"code": code, "message": msg}}), flush=True)
+
+def main():
+    for line in sys.stdin:
+        line = line.strip()
+        if not line: continue
+        try: m = json.loads(line)
+        except ValueError: fail(None, -32700, "Parse error"); continue
+        if not isinstance(m, dict): fail(None, -32600, "Invalid request"); continue
+        method, i, p = m.get("method", ""), m.get("id"), m.get("params") or {}
+        if "id" not in m: continue   # notifications (initialized, cancelled): nothing to answer
+        if method == "initialize":
+            reply(i, {"protocolVersion": p.get("protocolVersion", PROTOCOL),
+                      "capabilities": {"tools": {"listChanged": False}, "resources": {"listChanged": False}},
+                      "serverInfo": {"name": "kosmos", "version": "1"},
+                      "instructions": "Drives a running Kosmos editor (game engine) live, together with the person "
+                      "using it. kosmos_search finds commands and component fields; kosmos_screenshot shows the "
+                      "result; kosmos_events tells you what the person changed. Your edits are undo steps of your "
+                      "own; use `undo` to take back yours."})
+        elif method == "ping": reply(i, {})
+        elif method == "tools/list": reply(i, {"tools": tools()})
+        elif method == "tools/call": reply(i, call(p.get("name", ""), p.get("arguments") or {}))
+        elif method == "resources/list":
+            reply(i, {"resources": [{"uri": u, "name": u.split("//")[1], "description": d, "mimeType": "application/json"}
+                                    for u, d, c in RESOURCES]})
+        elif method == "resources/templates/list":
+            reply(i, {"resourceTemplates": [{"uriTemplate": "kosmos://manual/{page}", "name": "manual page",
+                                             "mimeType": "text/markdown"}]})
+        elif method == "resources/read":
+            r = read(p.get("uri", ""))
+            if r is None: fail(i, -32602, "No resource " + p.get("uri", ""))
+            else: reply(i, r)
+        else: fail(i, -32601, "Method not found: " + method)
+
+if __name__ == "__main__":
+    main()

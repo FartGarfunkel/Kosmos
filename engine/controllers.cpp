@@ -295,11 +295,32 @@ static bool kitWater(dvec3 p, WaterSample& o) {
 
 void registerBuiltinBehaviours() {
   physics().waterQuery = kitWater;
-  registerBehaviour({"Character",
-                     "Built-in player: walk, run (Shift), crouch (Ctrl), crawl (C), jump, swim, ladders; V = camera view; gamepad. "
-                     "Works on planets and flat worlds. Tuning in props (see controllers.cpp).",
-                     nullptr, characterStop, characterUpdate, nullptr, characterLate});
+  Behaviour ch{"Character",
+               "Built-in player: walk, run (Shift), crouch (Ctrl), crawl (C), jump, swim, ladders; V = camera view; gamepad. "
+               "Works on planets and flat worlds. Tuning in props (see controllers.cpp).",
+               nullptr, characterStop, characterUpdate, nullptr, characterLate};
+  auto tune = [](const char* n, double def, const char* tip, float mn, float mx) {   // CharacterParams by name (Tuning)
+    PropSpec p = propSpec(n, def, tip, mn, mx);
+    p.group = "Tuning";
+    return p;
+  };
+  ch.props = {propSpec("speed", 4.3, "walking speed (m/s)", 0.5f, 20), propSpec("runSpeed", 5.7, "speed while Run is held (m/s)", 0.5f, 40),
+              propSpec("crouchSpeed", 1.8, "crouching speed (m/s)", 0.2f, 10), propSpec("crawlSpeed", 1.2, "crawling speed (m/s)", 0.2f, 10),
+              propSpec("swimSpeed", 2.2, "swimming speed (m/s)", 0.2f, 10), propSpec("swimRunSpeed", 4.4, "swimming with Run held (m/s)", 0.2f, 15),
+              propSpec("jumpHeight", 1.1, "how high a held jump goes (m)", 0, 10),
+              propSpec("thirdPerson", false, "start in a third-person view (V / pad Back switches)"),
+              propSpec("local", 0, "which local player drives it (0 = player 1; split-screen 1..3)", 0, 3),
+              tune("accel", 14, "how fast it gets up to speed (1/s)", 1, 60), tune("airAccel", 3, "steering in the air (1/s)", 0, 30),
+              tune("waterAccel", 6, "steering in water (1/s)", 0, 30), tune("jumpCutGravity", 2.6, "gravity while rising with jump let go (short hops)", 1, 6),
+              tune("fallGravity", 1.35, "gravity while falling (1 = plain physics)", 0.5f, 4), tune("coyoteTime", 0.13, "seconds a jump still works after leaving an edge", 0, 0.5f),
+              tune("jumpBuffer", 0.14, "seconds a jump pressed early is remembered", 0, 0.5f), tune("maxFall", 60, "fastest fall (m/s)", 5, 200),
+              tune("stepHeight", 0.4, "steps it walks up without jumping (m)", 0, 1.5f), tune("maxSlope", 50, "steepest walkable slope (degrees)", 10, 89),
+              tune("height", 1.8, "standing height (m)", 0.5f, 4), tune("radius", 0.35, "body radius (m)", 0.1f, 2),
+              tune("eye", 1.62, "eye height when standing (m)", 0.3f, 4), tune("mass", 80, "kg (pushing bodies)", 10, 1000),
+              tune("strength", 400, "push force (N)", 0, 5000)};
+  registerBehaviour(ch);
   net::registerMover({"Character", characterStep, nullptr});   // predicted online, moved by the server from commands
+  registerToolBehaviours();   // tool_behaviours.cpp: TerrainTool, BuildTool (sandbox tools any project can use)
 }
 
 }  // namespace kosmos

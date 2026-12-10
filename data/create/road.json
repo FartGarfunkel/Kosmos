@@ -1,0 +1,81 @@
+{
+ "name": "Road",
+ "category": "World",
+ "order": 405,
+ "description": "A road with lanes and a guard rail (60 m). Drag its points (select it, then the points in the view); it shapes the land.",
+ "snapPoints": true,
+ "entities": [
+  {
+   "components": {
+    "Spline": {
+     "castShadows": true,
+     "closed": false,
+     "collide": false,
+     "conform": "Shape the terrain (live)",
+     "depth": 0.0,
+     "drape": false,
+     "falloff": 6.0,
+     "heightOffset": 0.03999999910593033,
+     "lanes": 2,
+     "points": [
+      {
+       "p": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "p": [
+        7.199999999999999,
+        0.0,
+        -15.0
+       ]
+      },
+      {
+       "p": [
+        8.817456953860943e-16,
+        0.0,
+        -30.0
+       ]
+      },
+      {
+       "p": [
+        -7.199999999999999,
+        0.0,
+        -45.00000000000001
+       ]
+      },
+      {
+       "p": [
+        -1.7634913907721887e-15,
+        0.0,
+        -60.00000000000001
+       ]
+      }
+     ],
+     "profile": "Road",
+     "repeat": "Guard rail",
+     "repeatBothSides": false,
+     "repeatModel": "",
+     "repeatOffset": 0.30000001192092896,
+     "repeatSpacing": 4.0,
+     "resolution": 2.0,
+     "shoulder": 1.0,
+     "thickness": 0.5,
+     "type": "Catmull-Rom",
+     "upMode": "Terrain up",
+     "uvTiling": 1.0,
+     "width": 7.0
+    }
+   },
+   "enabled": true,
+   "name": "Road",
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ ]
+}

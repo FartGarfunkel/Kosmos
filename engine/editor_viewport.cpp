@@ -102,7 +102,7 @@ void flyCamera(double dt) {
   dvec3 up(0, 1, 0);
   double alt = altitudeOf(c.pos, &up);
   if (alt > 1e7) up = dvec3(0, 1, 0);
-  if (E.viewportHovered && !E.looking && in.wheel != 0) E.camSpeedMul = std::clamp(E.camSpeedMul * std::pow(1.2f, in.wheel), 0.01f, 100.0f);
+  if (E.viewportHovered && !E.looking && in.wheel != 0 && !(E.tool == Tool::Terrain && ImGui::GetIO().KeyCtrl)) E.camSpeedMul = std::clamp(E.camSpeedMul * std::pow(1.2f, in.wheel), 0.01f, 100.0f);
   static dvec3 vel(0);
   if (!E.looking) {
     vel = dvec3(0);
@@ -337,9 +337,16 @@ static void viewportTools() {
     Terrain* t = he->get<Terrain>();
     WorldXf xf = sc.world(he);
     dvec3 local = xf.toLocal(hit);
-    vec4 col = E.brushKind == 0 ? vec4(1, 0.4f, 0.2f, 1) : E.brushKind == 1 ? vec4(0.3f, 1, 0.4f, 1) : E.brushKind == 2 ? vec4(0.3f, 0.7f, 1, 1) : vec4(1, 0.9f, 0.3f, 1);
+    static const vec4 cols[] = {vec4(1, 0.4f, 0.2f, 1), vec4(0.3f, 1, 0.4f, 1), vec4(0.3f, 0.7f, 1, 1), vec4(0.8f, 0.6f, 1, 1), vec4(1, 0.9f, 0.3f, 1)};
+    vec4 col = cols[std::clamp(E.brushKind, 0, 4)];
     renderer().circle(hit, n, E.brushRadius, col);
     renderer().circle(hit, n, E.brushRadius * 0.5, col * vec4(1, 1, 1, 0.5f));
+    brushHotkeys();   // [ ] and Ctrl+wheel size, 1..5 kind, Alt+click picks the material
+    if (ImGui::GetIO().KeyAlt && in.mousePressed(SDL_BUTTON_LEFT)) {   // the eyedropper
+      E.brushMaterial = std::max(1, (int)t->rt->gen().materialAt(local, nullptr));
+      toast("Material: " + materials()[E.brushMaterial].name, 0);
+      return;
+    }
     if (in.mousePressed(SDL_BUTTON_LEFT)) {
       editorPushUndo("terrain brush");
       E.stroking = true;
@@ -350,8 +357,8 @@ static void viewportTools() {
     if (E.stroking && in.mouseDown(SDL_BUTTON_LEFT) && en.time - E.lastBrush > 0.07) {
       E.lastBrush = en.time;
       SdfEdit ed;
-      static const EditKind kinds[] = {EditKind::Dig, EditKind::Add, EditKind::Flatten, EditKind::Paint};
-      ed.kind = kinds[std::clamp(E.brushKind, 0, 3)];
+      static const EditKind kinds[] = {EditKind::Dig, EditKind::Add, EditKind::Flatten, EditKind::Smooth, EditKind::Paint};
+      ed.kind = kinds[std::clamp(E.brushKind, 0, 4)];
       ed.shape = (BrushShape)E.brushShape;
       ed.radius = E.brushRadius;
       ed.strength = E.brushStrength;
@@ -396,6 +403,12 @@ static void viewportTools() {
       g->grid.set({0, 0, 0}, (u8)mat);
       selectOnly(ge->id);
     }
+    return;
+  }
+  if (entityPickActive()) {   // an inspector field's eyedropper: the next click picks its entity
+    ImGui::SetTooltip("Click the entity for the field (Esc cancels)");
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) entityPickDone(0);
+    else if (ImGui::IsMouseClicked(0)) entityPickDone(any ? id : 0);
     return;
   }
   if (!selectTool) return;
@@ -749,6 +762,7 @@ static void viewportToolbar() {
     ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.85f, pulse), "  AI: %s", en.agentLast.substr(0, 48).c_str());
   }
   if (en.building) ImGui::TextColored(ImVec4(1, 0.8f, 0.35f, 1), "  building game...");
+  problemsBadge();
   if (en.playing()) ImGui::TextColored(ImVec4(0.4f, 1, 0.5f, 1), en.input.relativeMouse() ? "  PLAYING (Esc frees the mouse)" : "  PLAYING (click the view to control)");
 }
 
@@ -810,9 +824,11 @@ void panelViewport() {
       gizmo();
       ViewportInfo vi{vec2(E.vpMin.x, E.vpMin.y), vec2(E.vpSize.x, E.vpSize.y), &en.editorCam, en.editorCam.view(),
                       glm::perspective(en.editorCam.fovY, E.vpSize.x / std::max(1.0f, E.vpSize.y), 0.05f, 1e7f), E.viewportHovered};
+      padBrushFrame();   // the terrain brush by gamepad (editor_tools.cpp)
       bool used = false;
       for (auto& [m, t] : editorViewportTools()) used |= t(vi);   // subsystem tools (spline points...)
       if (!used) viewportTools();
+      createViewportMenu();   // a quick right-click: "Add here"
     }
   }
   ImGui::End();

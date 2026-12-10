@@ -1,0 +1,140 @@
+{
+ "name": "Voxel arena (shooter)",
+ "order": 30,
+ "base": "flat",
+ "seed": 21,
+ "description": "A block-style flat world (cubes, like a voxel shooter) with two team spawn points, cover to hide behind, and the dig tool as a block-breaking blaster. Weapons, health and teams come as gameplay kits; this is the playground to build them in.",
+ "terrain": {
+  "style": "Blocks",
+  "mountainHeight": 30,
+  "hillHeight": 4
+ },
+ "items": [
+  {
+   "item": "spawn_point",
+   "at": [
+    -20,
+    0,
+    0
+   ],
+   "name": "Spawn team 1",
+   "set": {
+    "SpawnPoint.team": 1
+   }
+  },
+  {
+   "item": "spawn_point",
+   "at": [
+    20,
+    0,
+    0
+   ],
+   "name": "Spawn team 2",
+   "set": {
+    "SpawnPoint.team": 2
+   }
+  },
+  {
+   "item": "platform",
+   "at": [
+    -8,
+    0,
+    4
+   ]
+  },
+  {
+   "item": "platform",
+   "at": [
+    8,
+    0,
+    -4
+   ]
+  },
+  {
+   "item": "platform",
+   "at": [
+    0,
+    0,
+    10
+   ]
+  },
+  {
+   "item": "platform",
+   "at": [
+    0,
+    0,
+    -10
+   ]
+  },
+  {
+   "item": "cube",
+   "at": [
+    2,
+    0,
+    2
+   ]
+  },
+  {
+   "item": "cube",
+   "at": [
+    -3,
+    0,
+    -2
+   ]
+  },
+  {
+   "item": "cube",
+   "at": [
+    4,
+    0,
+    -6
+   ]
+  },
+  {
+   "item": "player_tools",
+   "set": {
+    "Script.props.radius": 1.0,
+    "Script.props.rate": 0.12
+   }
+  }
+ ],
+ "checklist": [
+  {
+   "text": "Press Play (F5) and blast blocks with the left mouse button (RT): the dig tool breaks the land.",
+   "done": "dug"
+  },
+  {
+   "text": "Build a wall: press 2 (RB) for the build tool and place blocks.",
+   "done": "voxel"
+  },
+  {
+   "text": "Stop. Move the spawn points and the cover (select, then W and drag).",
+   "done": "moved"
+  },
+  {
+   "text": "Host a match: Network panel > Host (or net.host), then Run in window (F6) to join as a second player."
+  },
+  {
+   "text": "Save the scene (Ctrl+S).",
+   "done": "saved"
+  },
+  {
+   "text": "Read Help > Manual > Making each game type: Shooter.",
+   "done": "help"
+  }
+ ],
+ "key": "shooter_arena",
+ "project": {
+  "startCamera": {
+   "from": [
+    0,
+    25,
+    -40
+   ],
+   "at": [
+    0,
+    0
+   ]
+  }
+ }
+}

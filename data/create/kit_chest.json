@@ -1,0 +1,102 @@
+{
+ "name": "Chest with items",
+ "category": "Gameplay",
+ "order": 35,
+ "lift": 0.35,
+ "description": "A chest players open with E (pad X) to take and put items (Inventory + Interactable). Items: data/items (wood, stone, coin, key, bandage...).",
+ "entities": [
+  {
+   "components": {
+    "Interactable": {
+     "action": "interact",
+     "consume": false,
+     "cooldown": 0.30000001192092896,
+     "enabled": true,
+     "hold": 0.0,
+     "needLook": true,
+     "needs": "",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "prompt": "Open chest",
+     "range": 2.5,
+     "uses": 0
+    },
+    "Inventory": {
+     "autoPickup": false,
+     "items": [
+      {
+       "id": "wood",
+       "n": 6
+      },
+      {
+       "id": "stone",
+       "n": 4
+      },
+      {
+       "id": "iron_ore",
+       "n": 3
+      },
+      {
+       "id": "bandage",
+       "n": 2
+      },
+      {
+       "id": "coin",
+       "n": 5
+      },
+      {
+       "id": "key",
+       "n": 1
+      },
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     "maxWeight": 0.0,
+     "pickupRadius": 1.600000023841858,
+     "size": 12,
+     "title": "Old chest"
+    },
+    "RigidBody": {
+     "color": [
+      0.550000011920929,
+      0.36000001430511475,
+      0.18000000715255737
+     ],
+     "density": 600.0,
+     "friction": 0.6000000238418579,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Static",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.5,
+      0.3499999940395355,
+      0.3499999940395355
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 17,
+   "name": "Chest",
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ ]
+}

@@ -1,0 +1,218 @@
+{
+ "name": "RPG village",
+ "order": 40,
+ "base": "flat",
+ "seed": 3,
+ "description": "A small village on a flat world: a chest of items, a workbench to craft at, guards with AI brains on patrol, wandering animals and a companion, a pond to swim in, coins to collect, a door, a sign and village music. Players have health and a backpack. A place to start an RPG: add quests and dialogue with scripts.",
+ "items": [
+  {
+   "item": "platform",
+   "at": [
+    6,
+    0,
+    6
+   ],
+   "name": "House floor",
+   "set": {
+    "RigidBody.size": [
+     3,
+     0.2,
+     3
+    ]
+   }
+  },
+  {
+   "item": "kit_door",
+   "at": [
+    6,
+    0,
+    3
+   ]
+  },
+  {
+   "item": "kit_chest",
+   "at": [
+    4,
+    0,
+    8
+   ]
+  },
+  {
+   "item": "kit_workbench",
+   "at": [
+    8,
+    0,
+    8
+   ]
+  },
+  {
+   "item": "ui_sign",
+   "at": [
+    3,
+    0,
+    0
+   ],
+   "name": "Village sign"
+  },
+  {
+   "item": "kit_guard",
+   "at": [
+    -10,
+    0,
+    10
+   ],
+   "name": "Guard 1"
+  },
+  {
+   "item": "kit_guard",
+   "at": [
+    12,
+    0,
+    -12
+   ],
+   "name": "Guard 2"
+  },
+  {
+   "item": "npc",
+   "at": [
+    -6,
+    0,
+    4
+   ],
+   "name": "Villager 1"
+  },
+  {
+   "item": "npc",
+   "at": [
+    -4,
+    0,
+    -6
+   ],
+   "name": "Villager 2"
+  },
+  {
+   "item": "npc_follower",
+   "at": [
+    2,
+    0,
+    -3
+   ],
+   "name": "Companion"
+  },
+  {
+   "item": "kit_water_pool",
+   "at": [
+    -8,
+    0,
+    -8
+   ],
+   "name": "Pond"
+  },
+  {
+   "item": "kit_pickup_coin",
+   "at": [
+    -2,
+    0,
+    6
+   ]
+  },
+  {
+   "item": "kit_pickup_coin",
+   "at": [
+    5,
+    0,
+    -8
+   ]
+  },
+  {
+   "item": "kit_pickup_wood",
+   "at": [
+    -9,
+    0,
+    -2
+   ]
+  },
+  {
+   "item": "point_light",
+   "at": [
+    6,
+    0,
+    7
+   ]
+  },
+  {
+   "item": "music_zone",
+   "set": {
+    "MusicZone.mood": "surface:village"
+   }
+  },
+  {
+   "item": "scatter_broadleaf"
+  },
+  {
+   "item": "scatter_grass"
+  }
+ ],
+ "checklist": [
+  {
+   "text": "Press Play (F5). Walk round the village; the animals wander and the companion follows you.",
+   "done": "playing"
+  },
+  {
+   "text": "Open the chest: walk up to it and press E (pad X). Take some wood and stone."
+  },
+  {
+   "text": "Craft at the workbench (E / X there): planks, bandages, a sword."
+  },
+  {
+   "text": "Watch out for the guards: they see you, shout and chase. Swim in the pond to get away."
+  },
+  {
+   "text": "Stop. Select a guard: its Brain runs ai/guard.xml (patrol, chase, flee); Perception sets how far it sees.",
+   "done": "selected"
+  },
+  {
+   "text": "Give something a script: select it, Add component > Script, then pick a Luau script (Behaviour).",
+   "done": "script"
+  },
+  {
+   "text": "Save the scene (Ctrl+S).",
+   "done": "saved"
+  },
+  {
+   "text": "Read Help > Manual > Making each game type: RPG.",
+   "done": "help"
+  }
+ ],
+ "key": "rpg_village",
+ "project": {
+  "startCamera": {
+   "from": [
+    -14,
+    9,
+    -14
+   ],
+   "at": [
+    2,
+    0
+   ]
+  },
+  "kits": {
+   "player": {
+    "Health": {
+     "max": 100,
+     "current": 100,
+     "regen": 1,
+     "regenDelay": 5,
+     "respawnTime": 4
+    },
+    "Inventory": {
+     "size": 24,
+     "maxWeight": 60,
+     "autoPickup": true,
+     "title": "Backpack"
+    }
+   }
+  }
+ }
+}

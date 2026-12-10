@@ -1,0 +1,17 @@
+{
+ "name": "UI: screen panel",
+ "category": "UI",
+ "order": 60,
+ "description": "A game UI document on the screen (RmlUi: HTML/CSS-like). Edit the .rml file; it reloads live.",
+ "place": "origin",
+ "entities": [
+  {
+   "name": "Screen UI",
+   "components": {
+    "UIDocument": {
+     "path": "data/create/ui/welcome.rml"
+    }
+   }
+  }
+ ]
+}

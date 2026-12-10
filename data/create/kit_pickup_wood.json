@@ -1,0 +1,70 @@
+{
+ "name": "Item pickup: wood",
+ "category": "Gameplay",
+ "order": 39,
+ "lift": 0.14,
+ "description": "An item lying in the world: walk over it (or press E) to put it in your backpack (ItemPickup). Change Item and Count in the Inspector.",
+ "entities": [
+  {
+   "components": {
+    "Interactable": {
+     "action": "interact",
+     "consume": false,
+     "cooldown": 0.30000001192092896,
+     "enabled": true,
+     "hold": 0.0,
+     "needLook": true,
+     "needs": "",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "prompt": "Pick up Wood (2)",
+     "range": 2.5999999046325684,
+     "uses": 0
+    },
+    "ItemPickup": {
+     "autoPickup": true,
+     "count": 2,
+     "despawn": 0.0,
+     "item": "wood",
+     "wear": 0.0
+    },
+    "RigidBody": {
+     "color": [
+      0.6039215922355652,
+      0.41960784792900085,
+      0.24705882370471954
+     ],
+     "density": 300.0,
+     "friction": 0.800000011920929,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Dynamic",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.14000000059604645,
+      0.14000000059604645,
+      0.14000000059604645
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 20,
+   "name": "Wood",
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ ]
+}

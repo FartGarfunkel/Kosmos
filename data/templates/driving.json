@@ -1,0 +1,72 @@
+{
+ "name": "Driving: endless road",
+ "order": 20,
+ "base": "flat",
+ "seed": 7,
+ "description": "A flat open world with a road that never ends and a car parked at the start. Drive with W/S or the triggers, steer with A/D or the stick; F (Y on a pad) gets in and out.",
+ "items": [
+  {
+   "item": "endless_road",
+   "set": {
+    "RoadGenerator.start": "$center"
+   }
+  },
+  {
+   "item": "vehicle_car",
+   "at": [
+    4,
+    0,
+    5
+   ],
+   "name": "Car"
+  },
+  {
+   "item": "scatter_conifer"
+  },
+  {
+   "item": "scatter_grass"
+  }
+ ],
+ "checklist": [
+  {
+   "text": "Press Play (F5). Walk to the car and press F (pad: Y) to get in.",
+   "done": "driving"
+  },
+  {
+   "text": "Drive: W/S (or RT/LT), steer with A/D (or the left stick), Space is the handbrake. Follow the road as far as you like."
+  },
+  {
+   "text": "Stop (Shift+F5). Select the Car and change its Vehicle settings: mass, grip, engine torque, gears.",
+   "done": "selected"
+  },
+  {
+   "text": "Add more vehicles: Create > Vehicles (truck, motorbike, tank).",
+   "done": "created"
+  },
+  {
+   "text": "Select the Endless road and change how it curves (straightness, min radius) or its width and lanes."
+  },
+  {
+   "text": "Save the scene (Ctrl+S).",
+   "done": "saved"
+  },
+  {
+   "text": "Read Help > Manual > Making each game type: Driving.",
+   "done": "help"
+  }
+ ],
+ "key": "driving",
+ "project": {
+  "startCamera": {
+   "from": [
+    -9,
+    5,
+    -7
+   ],
+   "at": [
+    4,
+    5
+   ]
+  }
+ }
+}

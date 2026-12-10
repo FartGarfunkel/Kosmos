@@ -446,6 +446,31 @@ Update this file when a design decision changes.
 - Upload budget shared by all planets (3 ms per frame); per-frame whole-octree loops removed.
 - Flying at 300 m/s, frames over 16.7 ms: flat world 76% → 1.4%; planet 91% → 15-33% (LOD selection spikes left).
 
+## 9w. Editor ease of use (merged 2026-12-09)
+- Crash safety:
+  - a fatal signal or uncaught exception writes `<user>/crash/` (what ran, backtrace, last log), saves the session
+    and restarts the editor (no loop within 30 s), which offers Restore;
+  - behaviours, game-module calls, HUDs and hooks are guarded, so a throwing behaviour is switched off for that
+    entity until the next Play.
+- Problems panel: build errors, shaders, Luau, JSON, missing assets, unknown components. Clicking opens the Code
+  panel at the line.
+- Undo: per-entity before/after JSON steps tagged human or agent (live API commands and batches are agent steps).
+  Ctrl+Z undoes your own last step, with a per-field 3-way merge that keeps others' later edits. History panel,
+  `/events` long-poll feed.
+- Inspector:
+  - behaviour props are declared (`PropSpec`; Luau `propInfo`);
+  - Asset, Entity, List, Colour, Curve and Enum widgets with pickers and drops;
+  - reset to default, search, "?" to the reference.
+- Content:
+  - Create menu: 43 items from `data/create` (incl. the kit items), also on right-click in the viewport;
+  - six genre templates with self-ticking checklists;
+  - TerrainTool/BuildTool are built-in behaviours; kit items and recipes are engine defaults.
+- Help viewer for `docs/manual/*.md`, and a live reference built from components, fields, behaviours, commands,
+  actions and the Luau API.
+- Import by drag-and-drop or File > Import (a .gltf brings its .bin and textures), with name-clash prompts.
+- Agents: `tools/kosmos-mcp` (an MCP server: 389 tools from `help`, screenshots, resources) and `test.run`
+  playtests (DokuQuest test_script).
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular

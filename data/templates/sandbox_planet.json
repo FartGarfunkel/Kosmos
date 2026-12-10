@@ -1,0 +1,41 @@
+{
+ "name": "Sandbox planet",
+ "order": 10,
+ "base": "space",
+ "description": "A star system with smooth voxel planets. Players walk round a planet, dig and fill the land, flatten and smooth it, paint it, and build with voxel blocks (2.5 cm to 1 m). The tools are built in: no code needed.",
+ "items": [
+  {
+   "item": "player_tools"
+  }
+ ],
+ "checklist": [
+  {
+   "text": "Press Play (F5). Walk with W A S D, jump with Space, look with the mouse (or use a gamepad).",
+   "done": "playing"
+  },
+  {
+   "text": "Dig: hold the left mouse button (RT) on the ground. The right button (LT) puts soil back. R (Y) changes the mode: dig, add, flatten, smooth, paint.",
+   "done": "dug"
+  },
+  {
+   "text": "Press 2 (RB) for the build tool and click to place blocks; the mouse wheel (d-pad) changes their size.",
+   "done": "voxel"
+  },
+  {
+   "text": "Stop (Shift+F5): the scene comes back as it was. Select Player Tools in the Hierarchy and change its settings (radius, material).",
+   "done": "selected"
+  },
+  {
+   "text": "Open the Universe panel and speed up time to watch the planets move."
+  },
+  {
+   "text": "Save the scene (Ctrl+S).",
+   "done": "saved"
+  },
+  {
+   "text": "Read Help > Manual > Making each game type: Sandbox.",
+   "done": "help"
+  }
+ ],
+ "key": "sandbox_planet"
+}

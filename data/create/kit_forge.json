@@ -1,0 +1,80 @@
+{
+ "name": "Crafting station: forge",
+ "category": "Gameplay",
+ "order": 37,
+ "lift": 0.6,
+ "description": "Smelts ore into ingots (a station with its own recipes) and glows.",
+ "entities": [
+  {
+   "components": {
+    "CraftingStation": {
+     "range": 3.0,
+     "station": "forge"
+    },
+    "Interactable": {
+     "action": "interact",
+     "consume": false,
+     "cooldown": 0.30000001192092896,
+     "enabled": true,
+     "hold": 0.0,
+     "needLook": true,
+     "needs": "",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "prompt": "Smelt",
+     "range": 2.5,
+     "uses": 0
+    },
+    "Light": {
+     "castShadows": false,
+     "color": [
+      1.0,
+      0.5,
+      0.20000000298023224
+     ],
+     "innerCone": 0.35,
+     "intensity": 6.0,
+     "outerCone": 0.6,
+     "range": 12.0,
+     "type": "Point"
+    },
+    "RigidBody": {
+     "color": [
+      0.30000001192092896,
+      0.30000001192092896,
+      0.3199999928474426
+     ],
+     "density": 600.0,
+     "friction": 0.6000000238418579,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Static",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.6000000238418579,
+      0.6000000238418579,
+      0.6000000238418579
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 19,
+   "name": "Forge",
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ ]
+}

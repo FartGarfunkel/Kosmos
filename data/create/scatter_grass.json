@@ -1,0 +1,57 @@
+{
+ "name": "Grass",
+ "category": "World",
+ "order": 429,
+ "description": "Grass over the land (scatter layer: density, slope, altitude rules in the Inspector).",
+ "entities": [
+  {
+   "components": {
+    "Scatter": {
+     "aboveWater": true,
+     "alignToNormal": 0.6000000238418579,
+     "altitudeFalloff": 10.0,
+     "castShadows": false,
+     "collider": "None",
+     "colliderHeight": 5.0,
+     "colliderRadius": 0.30000001192092896,
+     "colliderRange": 40.0,
+     "color": [
+      1.0,
+      1.0,
+      1.0
+     ],
+     "colorVariation": 0.15000000596046448,
+     "density": 2.5,
+     "fadeStart": 0.550000011920929,
+     "kind": "Grass",
+     "lodDistance": 25.0,
+     "materials": "soil",
+     "maxAltitude": 10000.0,
+     "maxDistance": 60.0,
+     "maxSlope": 32.0,
+     "minAltitude": -10000.0,
+     "minSlope": 0.0,
+     "model": "",
+     "noiseFalloff": 0.3499999940395355,
+     "noiseScale": 40.0,
+     "noiseThreshold": -0.44999998807907104,
+     "randomYaw": true,
+     "scaleMax": 1.350000023841858,
+     "scaleMin": 0.75,
+     "seed": 808,
+     "sink": 0.019999999552965164,
+     "slopeFalloff": 6.0,
+     "wind": 1.0
+    }
+   },
+   "enabled": true,
+   "name": "Grass",
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ ],
+ "place": "terrain"
+}
