@@ -82,6 +82,7 @@ if [ "$QUICK" = 0 ] && [ "$WINE" = 0 ]; then
   else bad "ui_test.sh" "differs from tests/ui_test.expected ($OUT/ui_test.diff)"; fi
   grep -q "paused: simTime \([0-9.]*\) -> \1$" "$OUT/ui_test.txt" && ok "ui_test.sh pause stops time" || bad "ui_test.sh pause stops time"
   tools/options_test.sh "$OUT/options" "$PORT" 27471 > "$OUT/options_test.txt" 2>&1
+  sleep 3; pkill -f -- "--server --project sandbox --port 27471 --no-live --userdir $OUT/options/server" 2> /dev/null   # (its server can outlive it)
   n=$(grep -o "^[0-9]* failure(s)" "$OUT/options_test.txt" | grep -o "^[0-9]*")
   [ "${n:-x}" = 0 ] && ok "options_test.sh" || bad "options_test.sh" "${n:-?} failure(s) ($OUT/options_test.txt)"
 fi
