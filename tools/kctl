@@ -73,6 +73,15 @@ def main():
                 pass
             time.sleep(0.3)
         print("timed out"); return 1
+    if args[0] == "quit":   # an instance restarting itself (the engine was rebuilt) is unreachable for a moment: a quit sent then
+        t0 = time.time()      # was lost and the restarted instance ran on with nobody to stop it. Keep trying (20 s).
+        while True:
+            try:
+                r = cmd("quit", timeout=10)
+                print(r if isinstance(r, str) else json.dumps(r)); return 0
+            except (urllib.error.URLError, ConnectionError) as e:
+                if time.time() - t0 > 20: raise
+                time.sleep(0.25)
     # words with spaces (paths like "AI Projects/...") go quoted: the engine splits commands on spaces
     r = cmd(" ".join(f'"{a}"' if (" " in a or a == "") else a for a in args))
     print(r if isinstance(r, str) else json.dumps(r, indent=2))

@@ -321,6 +321,7 @@ void destroyHere(u32 id) {
     S().known.erase(i);
     S().reps.erase(i);
     S().journals.erase(i);
+    S().opJournals.erase(i);
     S().terrains.erase(i);
   }
   sc().destroy(id);
@@ -343,12 +344,61 @@ static void attachJournals() {
       Journal& j = S().journals[id];
       if (!j) j = std::make_shared<Cells>();
       if (g->grid.journal != j) g->grid.journal = j;
+      OpJournal& o = S().opJournals[id];
+      if (!o) o = std::make_shared<std::vector<VoxelOp>>();
+      if (g->grid.opJournal != o) g->grid.opJournal = o;
     }
 }
 static void detachJournals() {
   for (auto& [id, e] : sc().entities())
-    if (Grid* g = e->get<Grid>()) g->grid.journal.reset();
+    if (Grid* g = e->get<Grid>()) g->grid.journal.reset(), g->grid.opJournal.reset();
   S().journals.clear();
+  S().opJournals.clear();
+}
+// a shaped voxel edit on the wire: [grid][kind][box: a b | sphere: c r][material]
+static void writeOp(Writer& w, u32 id, const VoxelOp& op) {
+  w.var(id);
+  w.u8_(op.kind);
+  if (op.kind == 0) {
+    for (int i = 0; i < 3; i++) w.svar(op.a[i]);
+    for (int i = 0; i < 3; i++) w.svar(op.b[i]);
+  } else {
+    for (int i = 0; i < 3; i++) w.f32(op.c[i]);
+    w.f32(op.r);
+  }
+  w.u8_(op.m);
+}
+static bool readOp(Reader& r, u32& id, VoxelOp& op) {
+  id = (u32)r.var();
+  op.kind = r.u8_();
+  if (op.kind == 0) {
+    for (int i = 0; i < 3; i++) op.a[i] = (int)r.svar();
+    for (int i = 0; i < 3; i++) op.b[i] = (int)r.svar();
+  } else {
+    for (int i = 0; i < 3; i++) op.c[i] = r.f32();
+    op.r = r.f32();
+  }
+  op.m = r.u8_();
+  if (op.m >= Materials::MAX) op.m = 0;
+  return r.ok && op.kind <= 1 && std::isfinite(op.c.x + op.c.y + op.c.z + op.r);
+}
+static double opVoxels(const VoxelOp& op) {   // how many voxels it touches (rate limits)
+  if (op.kind == 0) {
+    dvec3 d = glm::abs(dvec3(op.b - op.a)) + 1.0;
+    return d.x * d.y * d.z;
+  }
+  return 4.19 * (double)op.r * op.r * op.r;
+}
+static void applyOp(u32 id, const VoxelOp& op) {   // somebody else's: not journaled back
+  Entity* e = sc().get(id);
+  Grid* g = e ? e->get<Grid>() : nullptr;
+  if (!g) return;
+  Journal keep = g->grid.journal;
+  OpJournal keepOps = g->grid.opJournal;
+  g->grid.journal.reset(), g->grid.opJournal.reset();
+  g->grid.apply(op);
+  g->grid.journal = keep, g->grid.opJournal = keepOps;
+  S().voxelOpsIn++;
 }
 static void writeCells(Writer& w, u32 id, const Cells& cells, size_t from, size_t n) {
   w.var(id);
@@ -358,18 +408,38 @@ static void writeCells(Writer& w, u32 id, const Cells& cells, size_t from, size_
     w.u8_(cells[i].second);
   }
 }
-static void flushJournal(u32 id) {   // this machine's voxel changes on one grid, in order
+// this machine's voxel changes on one grid, in order: single cells (VEDIT) and shaped edits (VOP: a sphere or a box
+// travels as itself, not as the cells it changed), interleaved as they happened
+static void flushJournal(u32 id) {
   auto it = S().journals.find(id);
-  if (it == S().journals.end() || !it->second || it->second->empty()) return;
-  Cells& c = *it->second;
-  for (size_t at = 0; at < c.size(); at += 2048) {
-    Writer w(isServer() ? S_VEDIT : C_VEDIT);
-    writeCells(w, id, c, at, std::min<size_t>(2048, c.size() - at));
-    if (isServer()) broadcast(CH_WORLD, w);
-    else toServer(CH_WORLD, w);
-  }
-  S().editsOut += c.size();
-  c.clear();
+  auto ot = S().opJournals.find(id);
+  Cells* c = it != S().journals.end() && it->second ? it->second.get() : nullptr;
+  std::vector<VoxelOp>* ops = ot != S().opJournals.end() && ot->second ? ot->second.get() : nullptr;
+  if ((!c || c->empty()) && (!ops || ops->empty())) return;
+  auto sendCells = [&](size_t from, size_t to) {
+    for (size_t at = from; at < to; at += 2048) {
+      Writer w(isServer() ? S_VEDIT : C_VEDIT);
+      writeCells(w, id, *c, at, std::min<size_t>(2048, to - at));
+      if (isServer()) broadcast(CH_WORLD, w);
+      else toServer(CH_WORLD, w);
+    }
+  };
+  size_t done = 0, total = c ? c->size() : 0;
+  if (ops)
+    for (auto& op : *ops) {
+      size_t upTo = std::min<size_t>(op.cellsBefore, total);
+      if (upTo > done) sendCells(done, upTo), done = upTo;
+      Writer w(isServer() ? S_VOP : C_VOP);
+      if (isServer()) w.u8_(0);   // (the author: 0 = the server itself)
+      writeOp(w, id, op);
+      if (isServer()) broadcast(CH_WORLD, w);
+      else toServer(CH_WORLD, w);
+      S().voxelOpsOut++;
+    }
+  if (total > done) sendCells(done, total);
+  S().editsOut += total;
+  if (c) c->clear();
+  if (ops) ops->clear();
 }
 static bool readCells(Reader& r, u32& id, Cells& cells) {
   id = (u32)r.var();
@@ -739,7 +809,7 @@ void serverTick(double now, bool fieldsDue) {
     if (!s.get(id)) gone.push_back(id);
   std::sort(born.begin(), born.end());
   for (u32 id : gone) {
-    st.known.erase(id), st.reps.erase(id), st.journals.erase(id), st.terrains.erase(id);
+    st.known.erase(id), st.reps.erase(id), st.journals.erase(id), st.opJournals.erase(id), st.terrains.erase(id);
     predictForget(id);   // (ids come back: a rejoining machine numbers its new player as before)
     ghostGone(id);
   }
@@ -886,6 +956,33 @@ void place(u32 id) {
   w.var(id);
   writeState(w, q);
   sendTo(p->peer, CH_EVENT, w);
+}
+void beforeWorldReplace() {
+  if (!isServer()) return;
+  savePlayerRecords();   // (what each client's players carry now)
+}
+void afterWorldReplace() {
+  if (!isServer()) return;
+  State& st = S();
+  std::vector<u32> stale;   // client players the save held (their machines make them again)
+  for (auto& [id, e] : sc().entities())
+    if (id >= (1u << ID_SHIFT) && isPlayer(*e)) stale.push_back(id);
+  for (u32 id : stale)
+    if (sc().get(id)) sc().destroy(id);
+  st.kept.clear();
+  replStart();   // (fresh replication state: everything in the new scene is known, nothing sent yet)
+  int n = 0;
+  for (auto& p : st.peers)
+    if (p.state == 2) {
+      p.state = 1;   // the world goes out again on the next tick (sendWorld)
+      p.resumes.clear();
+      p.spawned = 0;
+      p.regionAsks.clear();
+      n++;
+    }
+  st.playersDirty = true;
+  KLOG("net: the world was replaced (a save loaded): %d client(s) get it again", n);
+  connLog(strf("The host loaded a save: the world goes to %d player(s) again", n));
 }
 // server: a client's player is here (spawned or resumed): what the server owns on it comes from the server's hooks
 void playerArrived(Peer& p, Entity& e, bool resumed) {
@@ -1122,6 +1219,41 @@ void onClientMessage(Peer& p, u8 type, Reader& r) {
       p.regionAsks.push_back({id, region});
       break;
     }
+    case C_VOP: {   // a client's shaped edit: checked (reach, size, rate), run here, then everyone runs it in our order
+      u32 id;
+      VoxelOp op;
+      if (!readOp(r, id, op) || !s.get(id) || !s.get(id)->get<Grid>()) return;
+      Entity& ge = *s.get(id);
+      Grid* grid = ge.get<Grid>();
+      std::string why;
+      bool mine = ge.get<NetObject>() && ge.get<NetObject>()->owner == p.id;
+      if (op.kind == 1 && (op.r <= 0 || op.r > 64)) why = "a sphere too big";
+      else if (op.kind == 0 && glm::compMax(glm::abs(op.b - op.a)) > 128) why = "a box too big";
+      else if (!p.voxels.take(4000, 8000, std::min(opVoxels(op) * 0.02, 7999.0) + 1)) why = "too many edits at once";   // (a shaped edit costs ~2% of its cells)
+      else if (!mine && st.reach > 0) {
+        WorldXf gx = s.world(&ge);
+        dvec3 at = gx.toWorld((op.kind == 0 ? (dvec3(op.a + op.b) * 0.5 + 0.5) : dvec3(op.c)) * (double)grid->grid.voxel);
+        bool near = false;
+        for (auto& [eid, pe] : s.entities())
+          if (auto* pn = pe->get<NetObject>(); pn && pn->owner == p.id && isPlayer(*pe)) near |= glm::distance(s.world(pe.get()).pos, at) < st.reach;
+        if (!near) why = "out of reach";
+      }
+      if (!why.empty()) {
+        st.rejected++;
+        KWARN("net: %s's voxel edit refused: %s", p.name.c_str(), why.c_str());
+        Writer w(S_SPAWN);   // its copy of the grid goes back to the server's
+        w.blob(packJson(entityToJson(ge)));
+        sendTo(p.peer, CH_WORLD, w);
+        return;
+      }
+      flushJournal(id);
+      applyOp(id, op);
+      Writer w(S_VOP);
+      w.u8_(p.id);
+      writeOp(w, id, op);
+      broadcast(CH_WORLD, w);   // (to the sender too: everyone ends with the server's order; a fill is the same run twice)
+      break;
+    }
     case C_VEDIT: {
       u32 id;
       Cells cells;
@@ -1217,7 +1349,7 @@ void clientTick(double now, bool fieldsDue) {
     if (!s.get(id)) gone.push_back(id);
   std::sort(born.begin(), born.end());
   for (u32 id : gone) {
-    st.known.erase(id), st.reps.erase(id), st.journals.erase(id), st.terrains.erase(id);
+    st.known.erase(id), st.reps.erase(id), st.journals.erase(id), st.opJournals.erase(id), st.terrains.erase(id);
     Writer w(C_DESTROY);
     w.var(id);
     toServer(CH_WORLD, w);
@@ -1401,6 +1533,15 @@ void onServerMessage(u8 type, Reader& r) {
       if (!readCells(r, id, cells)) return;
       flushJournal(id);
       applyCells(id, cells);
+      break;
+    }
+    case S_VOP: {
+      r.u8_();   // (who made it)
+      u32 id;
+      VoxelOp op;
+      if (!readOp(r, id, op)) return;
+      flushJournal(id);
+      applyOp(id, op);
       break;
     }
     case S_CORRECT: {   // the server would not take where we went (or moved us: net::place): back to where it has us

@@ -1,0 +1,52 @@
+<rml>
+<head>
+  <title>Quests</title>
+  <link type="text/rcss" href="theme.rcss"/>
+  <style>
+    .wrap { display: flex; justify-content: center; align-items: center; width: 100%; height: 100%; background-color: #050a1266; }
+    #box { width: 1100dp; max-width: 98%; }
+    .cols { display: flex; flex-direction: row; }
+    .side { flex: 1; margin: 0 12dp; }
+    .quest { margin-bottom: 14dp; }
+    .qtitle { font-size: 21dp; font-weight: bold; color: #ffd27a; }
+    .stage { font-size: 18dp; color: #cfe3f2; margin: 4dp 0; }
+    .obj { font-size: 17dp; color: #e8f1f8; }
+    .obj.done { color: #7fa38a; }
+    .done-q { font-size: 17dp; color: #8fa3b4; }
+    .entry { font-size: 16dp; color: #cfe3f2; margin-bottom: 6dp; }
+    .empty { color: #8fa3b4; }
+  </style>
+</head>
+<!-- The engine's quest log (a project's ui/quests.rml replaces it). Bound to "quests" (kit_quest.cpp): active [{id,
+     title, desc, stage, tracked, objectives [{text, have, need, done, many}]}], done [{title, state}], journal
+     [{quest, text}], empty. "quest_track <id>" picks the quest whose markers show. Opened by the "quests" action. -->
+<body data-model="game" capture="true" onback="close">
+  <div class="wrap">
+    <div id="box" class="panel fade-in">
+      <div class="title">[[quest.title]]</div>
+      <div class="empty" data-if="quests.empty">[[quest.none]]</div>
+      <div class="cols">
+        <div class="side">
+          <h3>[[quest.active]]</h3>
+          <div class="quest" data-for="q, i : quests.active">
+            <div class="qtitle">{{ q.title | tr }}<span data-if="q.tracked"> *</span></div>
+            <div class="stage">{{ q.stage | tr }}</div>
+            <div class="obj" data-for="o : q.objectives" data-class-done="o.done">- {{ o.text | tr }}<span data-if="o.many"> ({{ o.have }}/{{ o.need }})</span></div>
+            <button data-attr-id="'track' + i" data-event-click="emit('quest_track', q.id)" data-if="!q.tracked">[[quest.track]]</button>
+          </div>
+          <h3>[[quest.done]]</h3>
+          <div class="done-q" data-for="q : quests.done">{{ q.title | tr }} ({{ q.state }})</div>
+        </div>
+        <div class="side">
+          <h3>[[quest.journal]]</h3>
+          <div class="entry" data-for="e : quests.journal">{{ e.text | tr }}</div>
+        </div>
+      </div>
+      <div class="hints">
+        <span data-if="ui.gamepad"><span class="key">B</span>[[ui.close]]</span>
+        <span data-if="!ui.gamepad"><span class="key">Esc</span>[[ui.close]]</span>
+      </div>
+    </div>
+  </div>
+</body>
+</rml>

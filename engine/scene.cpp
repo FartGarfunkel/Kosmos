@@ -412,6 +412,7 @@ void registerBuiltinComponents() {
                 inGroup(KFIELD(Grid, destructible, FieldType::Bool, 0, 0, "pieces cut off from the anchor fall"), "Destruction"),
                 inGroup(enumField(KFIELD(Grid, anchor, FieldType::Enum), {"None", "Base", "Terrain"}), "Destruction"),
                 inGroup(KFIELD(Grid, anchorLayers, FieldType::Int, 1, 64, "Base: bottom layers that hold it up"), "Destruction"),
+                inGroup(KFIELD(Grid, support, FieldType::Int, 0, 100000, "voxels one voxel of a thin neck holds up (0 = off): heavier parts hanging by a thread break off"), "Destruction"),
                 inGroup(KFIELD(Grid, maxPieces, FieldType::Int, 1, 256, "falling pieces per split"), "Destruction"),
                 inGroup(KFIELD(Grid, debrisVoxels, FieldType::Int, 0, 100000, "smaller pieces are short-lived debris"), "Destruction"),
                 inGroup(KFIELD(Grid, debrisLifetime, FieldType::Float, 0.5f, 60, "seconds"), "Destruction"),
@@ -742,6 +743,7 @@ json entityToJson(const Entity& e) {
     if (const ComponentType* t = componentType(c->typeName()))
       for (auto& f : t->fields) cj[f.name] = fieldGet(c.get(), f);
     c->save(cj);
+    if (AssetRefHooks::save && (saveFor() == SaveFor::File || saveFor() == SaveFor::Store)) AssetRefHooks::save(*c, cj);   // (polishA)
     cs[c->typeName()] = cj;
   }
   j["components"] = cs;
@@ -826,6 +828,8 @@ void Scene::loadEntity(const json& je, const json* versions) {
         cjp = &migrated;
       }
     }
+    json fixedRefs;   // (polishA) asset paths that moved: found again by id
+    if (AssetRefHooks::fix && cjp->is_object() && cjp->contains("$assets")) fixedRefs = *cjp, AssetRefHooks::fix(type, fixedRefs), cjp = &fixedRefs;
     const json& cv = *cjp;
     Component* c = e->get(type);
     bool fresh = !c;
@@ -897,7 +901,7 @@ json Scene::saveSubtree(u32 root) const {
   return json{{"format", "kosmos.prefab/2"}, {"componentVersions", componentVersions()}, {"root", root}, {"entities", es}};
 }
 
-u32 Scene::instantiate(const json& pf, u32 parent, dvec3 pos) {
+u32 Scene::instantiate(const json& pf, u32 parent, dvec3 pos, std::unordered_map<u32, u32>* remapOut) {
   if (!pf.contains("entities")) return 0;
   std::unordered_map<u32, u32> remap;   // prefab ids -> fresh ids
   for (auto& je : pf["entities"]) remap[je.value("id", 0u)] = nextId++;
@@ -908,6 +912,13 @@ u32 Scene::instantiate(const json& pf, u32 parent, dvec3 pos) {
     u32 oid = je.value("id", 0u);
     je["id"] = remap[oid];
     je["guid"] = std::to_string(newGuid());   // every instance is its own
+    if (je.contains("components") && je["components"].contains("PrefabLink"))   // (live prefabs: its parts are entity ids)
+      if (json& pl = je["components"]["PrefabLink"]; pl.contains("parts") && pl["parts"].is_object()) {
+        json np = json::object();
+        for (auto& [k, v] : pl["parts"].items())
+          if (u32 o = (u32)std::strtoul(k.c_str(), nullptr, 10); remap.count(o)) np[std::to_string(remap[o])] = v;
+        pl["parts"] = np;
+      }
     if (oid == oldRoot) {
       je["parent"] = get(parent) ? parent : 0;
       je["pos"] = {pos.x, pos.y, pos.z};
@@ -919,6 +930,7 @@ u32 Scene::instantiate(const json& pf, u32 parent, dvec3 pos) {
     if (Entity* e = get(id))
       if (Entity* p = get(e->parent)) p->children.push_back(id);
   revision++;
+  if (remapOut) *remapOut = remap;
   return remap[oldRoot];
 }
 

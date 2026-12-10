@@ -9,9 +9,7 @@
 #include <cerrno>
 #include <csignal>
 #ifdef _WIN32
-#include <process.h>
 #include <windows.h>
-#define getpid _getpid
 #else
 #include <dlfcn.h>
 #include <unistd.h>
@@ -80,6 +78,8 @@ bool Window::open(const char* title, int w, int h, bool hidden) {
   if (GLAD_GL_KHR_debug) {
     glEnable(GL_DEBUG_OUTPUT);
     glDebugMessageCallback(glDebugCb, nullptr);
+    // (platform) notifications (shader stats...) are dropped anyway: not generated at all (Wine logs every callback)
+    glDebugMessageControl(GL_DONT_CARE, GL_DONT_CARE, GL_DEBUG_SEVERITY_NOTIFICATION, 0, nullptr, GL_FALSE);
   }
   setVsync(true);
   return true;
@@ -822,15 +822,16 @@ bool Module::load(const std::string& path) {
   fs::path dir = fs::path(paths::user()) / "hot";
   fs::create_directories(dir, ec);
   fs::path src(path);
-  loadedCopy_ = (dir / (src.stem().string() + "." + std::to_string(gen_) + "." + std::to_string(getpid()) + src.extension().string())).string();
+  loadedCopy_ = (dir / (src.stem().string() + "." + std::to_string(gen_) + "." + std::to_string(os::pid()) + src.extension().string())).string();
   fs::copy_file(src, loadedCopy_, fs::copy_options::overwrite_existing, ec);
   if (ec) {
     KERR("module copy failed: %s", ec.message().c_str());
     return false;
   }
 #ifdef _WIN32
-  handle_ = (void*)LoadLibraryA(loadedCopy_.c_str());
-  if (!handle_) KERR("LoadLibrary %s failed", loadedCopy_.c_str());
+  // (platform) Windows locks a loaded DLL: the copy is what stays loaded, so the build can write the original again
+  handle_ = (void*)LoadLibraryW(fs::path(loadedCopy_).wstring().c_str());
+  if (!handle_) KERR("LoadLibrary %s failed (error %lu)", loadedCopy_.c_str(), (unsigned long)GetLastError());
 #else
   handle_ = dlopen(loadedCopy_.c_str(), RTLD_NOW | RTLD_LOCAL);
   if (!handle_) KERR("dlopen: %s", dlerror());
@@ -854,10 +855,7 @@ void Module::cleanStaleCopies() {
     std::string n = e.path().stem().string();
     size_t dot = n.rfind('.');
     long pid = dot == std::string::npos ? 0 : std::atol(n.c_str() + dot + 1);
-    bool alive = pid > 0;
-#ifndef _WIN32
-    alive = alive && (kill((pid_t)pid, 0) == 0 || errno == EPERM);
-#endif
+    bool alive = os::processAlive(pid);   // (platform)
     if (pid > 0 && !alive) removed += fs::remove(e.path(), ec) ? 1 : 0;
   }
   if (removed) KLOG("hot: removed %d module copies left by closed programs", removed);

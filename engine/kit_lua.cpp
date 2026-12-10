@@ -432,6 +432,104 @@ int k_float(lua_State* L) {
   kit::floatText(checkVec(L, 1), luaL_checkstring(L, 2), vec4(vec3(c), 1), (float)luaL_optnumber(L, 4, 1.5));
   return 0;
 }
+// ---- dialogue and quests: dialogue.start(asset, player?, node?, npc?) dialogue.choose(n, player?) dialogue.flag(player,
+// name [, value]) dialogue.action(name, fn(player, npc, args)) dialogue.condition(name, fn(player, npc, args) -> bool);
+// quests.start/progress/advance/complete/fail(player, id [, objective, n]) quests.state(player, id) quests.stage(..)
+int dlg_named(lua_State* L, bool condition) {
+  std::string name = luaL_checkstring(L, 1);
+  luaL_checktype(L, 2, LUA_TFUNCTION);
+  lua_pushvalue(L, 2);
+  int ref = lua_ref(L, -1);
+  lua_pop(L, 1);
+  ScriptFile* file = vm().currentFile;
+  auto callFn = [ref, file, name](u32 player, u32 npc, const json& a) -> bool {
+    lua_State* S = lua::L();
+    if (!S) return false;
+    int top = lua_gettop(S);
+    lua_getref(S, ref);
+    pushEntity(S, player);
+    pushEntity(S, npc);
+    pushJson(S, a);
+    bool r = call(S, 3, 1, file, npc ? npc : player, name.c_str()) && lua_toboolean(S, -1);
+    lua_settop(S, top);
+    return r;
+  };
+  if (condition) dialogue::onCondition(name, [callFn](Scene&, u32 p, u32 n, const json& c) { return callFn(p, n, c); });
+  else dialogue::onAction(name, [callFn](Scene&, u32 p, u32 n, const json& a) { callFn(p, n, a); });
+  return 0;
+}
+int dl_action(lua_State* L) { return dlg_named(L, false); }
+int dl_condition(lua_State* L) { return dlg_named(L, true); }
+u32 playerArg(lua_State* L, int i) { return lua_isnoneornil(L, i) ? kit::playerEntity(0) : ent(L, i); }
+int dl_start(lua_State* L) {
+  lua_pushboolean(L, dialogue::start(SC(), playerArg(L, 2), luaL_checkstring(L, 1), lua_isnoneornil(L, 4) ? 0 : ent(L, 4), luaL_optstring(L, 3, "")));
+  return 1;
+}
+int dl_choose(lua_State* L) {
+  lua_pushboolean(L, dialogue::choose(SC(), playerArg(L, 2), (int)luaL_checkinteger(L, 1)));
+  return 1;
+}
+int dl_flag(lua_State* L) {
+  u32 p = ent(L, 1);
+  std::string n = luaL_checkstring(L, 2);
+  if (lua_gettop(L) >= 3) dialogue::setFlag(SC(), p, n, toJson(L, 3));
+  pushJson(L, dialogue::flag(SC(), p, n));
+  return 1;
+}
+int q_start(lua_State* L) { return pushOk(L, quests::start(SC(), ent(L, 1), luaL_checkstring(L, 2))); }
+int q_progress(lua_State* L) { return pushOk(L, quests::progress(SC(), ent(L, 1), luaL_checkstring(L, 2), luaL_checkstring(L, 3), (int)luaL_optinteger(L, 4, 1))); }
+int q_advance(lua_State* L) { return pushOk(L, quests::advance(SC(), ent(L, 1), luaL_checkstring(L, 2))); }
+int q_complete(lua_State* L) { return pushOk(L, quests::complete(SC(), ent(L, 1), luaL_checkstring(L, 2))); }
+int q_fail(lua_State* L) { return pushOk(L, quests::fail(SC(), ent(L, 1), luaL_checkstring(L, 2))); }
+int q_state(lua_State* L) {
+  lua_pushstring(L, quests::state(SC(), ent(L, 1), luaL_checkstring(L, 2)).c_str());
+  return 1;
+}
+int q_stage(lua_State* L) {
+  lua_pushinteger(L, quests::stage(SC(), ent(L, 1), luaL_checkstring(L, 2)));
+  return 1;
+}
+// combat.attack(e) combat.block(e, on) combat.dodge(e [, dir]) combat.stamina(e); weapons.fire(e [, target | pos])
+// weapons.reload(e) weapons.mode(e) weapons.state(e) -> {armed, mag, magSize, reserve, reloading, mode, item}
+int c_attack(lua_State* L) { return pushOk(L, combat::attack(SC(), ent(L, 1))); }
+int c_block(lua_State* L) {
+  combat::block(SC(), ent(L, 1), lua_isnoneornil(L, 2) || lua_toboolean(L, 2));
+  return 0;
+}
+int c_dodge(lua_State* L) {
+  dvec3 d(0);
+  toVec(L, 2, d);
+  return pushOk(L, combat::dodge(SC(), ent(L, 1), d));
+}
+int c_stamina(lua_State* L) {
+  lua_pushnumber(L, combat::stamina(SC(), ent(L, 1)));
+  return 1;
+}
+int w_fire(lua_State* L) {
+  u32 e = ent(L, 1);
+  Entity* me = SC().get(e);
+  if (!me) return pushOk(L, false);
+  dvec3 o = kit::actorCenter(SC(), *me) + kiti::upAt(SC(), kit::actorCenter(SC(), *me)) * 0.6, d(0);
+  if (lua_isnumber(L, 2) || lua_isuserdata(L, 2)) {
+    if (Entity* t = SC().get(toEntityId(L, 2))) d = kit::actorCenter(SC(), *t) - o;
+  } else if (!lua_isnoneornil(L, 2)) {
+    dvec3 p(0);
+    toVec(L, 2, p);
+    d = p - o;
+  }
+  return pushOk(L, weapons::trigger(SC(), e, true, true, glm::length(d) > 0 ? o : dvec3(0), d));
+}
+int w_reload(lua_State* L) { return pushOk(L, weapons::reload(SC(), ent(L, 1))); }
+int w_mode(lua_State* L) {
+  weapons::nextMode(SC(), ent(L, 1));
+  lua_pushstring(L, weapons::state(SC(), ent(L, 1)).mode.c_str());
+  return 1;
+}
+int w_state(lua_State* L) {
+  WeaponState w = weapons::state(SC(), ent(L, 1));
+  pushJson(L, json{{"armed", w.armed}, {"mag", w.mag}, {"magSize", w.magSize}, {"reserve", w.reserve}, {"reloading", w.reloading}, {"mode", w.mode}, {"item", w.item}});
+  return 1;
+}
 }  // namespace
 
 namespace kiti {
@@ -471,6 +569,15 @@ void registerKitLua() {
   lib("water", waterL);
   lib("interact", interactL);
   lib("kit", kitL);
+  static const luaL_Reg dialogueL[] = {{"start", dl_start}, {"choose", dl_choose}, {"flag", dl_flag}, {"action", dl_action}, {"condition", dl_condition}, {nullptr, nullptr}};
+  static const luaL_Reg questsL[] = {{"start", q_start}, {"progress", q_progress}, {"advance", q_advance}, {"complete", q_complete}, {"fail", q_fail},
+                                     {"state", q_state}, {"stage", q_stage}, {nullptr, nullptr}};
+  static const luaL_Reg combatL[] = {{"attack", c_attack}, {"block", c_block}, {"dodge", c_dodge}, {"stamina", c_stamina}, {nullptr, nullptr}};
+  static const luaL_Reg weaponsL[] = {{"fire", w_fire}, {"reload", w_reload}, {"mode", w_mode}, {"state", w_state}, {nullptr, nullptr}};
+  lib("combat", combatL);
+  lib("weapons", weaponsL);
+  lib("dialogue", dialogueL);
+  lib("quests", questsL);
   lua_pushvalue(L, LUA_GLOBALSINDEX);
   lua_setreadonly(L, -1, true);
   lua_pop(L, 1);

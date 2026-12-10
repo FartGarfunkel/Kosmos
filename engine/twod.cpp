@@ -15,7 +15,7 @@ static json fail(const std::string& m) { return json{{"error", m}}; }
 
 std::string resolve2DPath(const std::string& p) {
   if (p.empty()) return "";
-  if (p[0] == '/') return p;
+  if (isAbsPath(p)) return p;   // (platform)
   if (!paths::project().empty()) {
     std::string f = paths::projectFile(p);
     if (fileExists(f)) return f;
@@ -103,7 +103,7 @@ static void loadAtlas(SpriteAtlas& a) {
     img = file.substr(file.find_last_of('/') + 1);
     img = img.substr(0, img.rfind('.')) + ".png";
   }
-  a.image = img[0] == '/' ? img : dirOf(file) + img;
+  a.image = isAbsPath(img) ? img : dirOf(file) + img;   // (platform)
   a.tex = assets().texture(a.image, true);
   a.version++;
 }
@@ -168,7 +168,7 @@ static void loadTileset(Tileset& t) {
   }
   t.tileSize = glm::max(t.tileSize, ivec2(1));
   std::string dir = dirOf(file);
-  auto res = [&](const std::string& f) { return f.empty() ? f : f[0] == '/' ? f : dir + f; };
+  auto res = [&](const std::string& f) { return f.empty() ? f : isAbsPath(f) ? f : dir + f; };   // (platform)
   t.image = res(j.value("image", ""));
   t.normalImage = res(j.value("normalImage", ""));
   t.tex = t.image.empty() ? nullptr : assets().texture(t.image, true);
@@ -193,6 +193,7 @@ static void loadTileset(Tileset& t) {
       if (d.contains("light") && d["light"].is_array() && d["light"].size() >= 4)
         td.light = vec4(d["light"][0].get<float>(), d["light"][1].get<float>(), d["light"][2].get<float>(), d["light"][3].get<float>());
       td.friction = d.value("friction", 0.6f);
+      td.oneWay = d.value("oneWay", false);
       t.tiles.push_back(td);
     }
   t.index();
@@ -213,6 +214,7 @@ bool Tileset::save() {
     }
     if (!td.connects.empty()) d["connects"] = td.connects;
     if (td.connectSolid) d["connectSolid"] = true;
+    if (td.oneWay) d["oneWay"] = true;
     if (td.light.r + td.light.g + td.light.b > 0) d["light"] = {td.light.r, td.light.g, td.light.b, td.light.a};
     if (td.friction != 0.6f) d["friction"] = td.friction;
     arr.push_back(d);
@@ -743,6 +745,7 @@ static void registerComponents2D() {
                 inGroup(KFIELD(Tilemap, layer, FieldType::Int, -100, 100), "Sorting"), inGroup(KFIELD(Tilemap, order, FieldType::Int), "Sorting"),
                 KFIELD(Tilemap, color, FieldType::Color), KFIELD(Tilemap, alpha, FieldType::Float, 0, 1),
                 KFIELD(Tilemap, collision, FieldType::Bool, 0, 0, "solid tiles collide (2D physics)"),
+                KFIELD(Tilemap, occluder, FieldType::Bool, 0, 0, "solid tiles cast shadows from 2D lights with shadows on"),
                 KFIELD(Tilemap, lit, FieldType::Bool), KFIELD(Tilemap, parallax, FieldType::Float, 0, 2)};
     registerComponentType(t);
   }
@@ -766,7 +769,18 @@ static void registerComponents2D() {
     t.fields = {enumField(KFIELD(Light2D, type, FieldType::Enum), {"Point", "Directional", "Ambient"}), KFIELD(Light2D, color, FieldType::Color),
                 KFIELD(Light2D, intensity, FieldType::Float, 0, 8), KFIELD(Light2D, radius, FieldType::Float, 0.1f, 64, "point: metres"),
                 KFIELD(Light2D, falloff, FieldType::Float, 0.2f, 4), KFIELD(Light2D, height, FieldType::Float, 0.05f, 8, "above the plane (normal maps)"),
-                KFIELD(Light2D, angle, FieldType::Angle, -180, 180, "directional: travel direction"), KFIELD(Light2D, flicker, FieldType::Bool)};
+                KFIELD(Light2D, angle, FieldType::Angle, -180, 180, "directional: travel direction"), KFIELD(Light2D, flicker, FieldType::Bool),
+                inGroup(KFIELD(Light2D, shadows, FieldType::Bool, 0, 0, "point: LightOccluder2D shapes and occluder tilemaps cast shadows"), "Shadows"),
+                inGroup(KFIELD(Light2D, shadowSoftness, FieldType::Float, 0, 1, "0 hard edges .. 1 very soft"), "Shadows"),
+                inGroup(KFIELD(Light2D, shadowStrength, FieldType::Float, 0, 1, "1: dark shadows; less lets light through"), "Shadows")};
+    registerComponentType(t);
+  }
+  {
+    ComponentType t{"LightOccluder2D", "2D", "Blocks 2D light: lights with shadows on cast shadows behind it. Its shape is the entity's Collider2D, or its own outline (edit the points in the 2D view).", {},
+                    [] { return std::make_unique<LightOccluder2D>(); }};
+    t.fields = {KFIELD(LightOccluder2D, useCollider, FieldType::Bool, 0, 0, "the outline of this entity's Collider2D (off: its own points)"),
+                KFIELD(LightOccluder2D, closed, FieldType::Bool, 0, 0, "own points: the last joins the first (off: a line)"),
+                KFIELD(LightOccluder2D, litItself, FieldType::Bool, 0, 0, "its own shape stays lit: only the edges facing away from a light cast")};
     registerComponentType(t);
   }
   {
@@ -781,13 +795,14 @@ static void registerComponents2D() {
   {
     ComponentType t{"Collider2D", "2D Physics", "A 2D shape (box, circle, capsule) on this entity's Body2D or the nearest Body2D above it (none: static).", {},
                     [] { return std::make_unique<Collider2D>(); }};
-    t.fields = {enumField(KFIELD(Collider2D, shape, FieldType::Enum), {"Box", "Circle", "Capsule"}),
+    t.fields = {enumField(KFIELD(Collider2D, shape, FieldType::Enum), {"Box", "Circle", "Capsule", "Polygon"}),
                 KFIELD(Collider2D, size, FieldType::Vec3, 0, 0, "box: half extents; circle: radius (x); capsule: radius (x), half height (y)"),
                 KFIELD(Collider2D, offset, FieldType::Vec3), KFIELD(Collider2D, radius, FieldType::Float, 0, 1, "box: rounded corners"),
                 KFIELD(Collider2D, density, FieldType::Float, 0, 20), KFIELD(Collider2D, friction, FieldType::Float, 0, 2),
                 KFIELD(Collider2D, restitution, FieldType::Float, 0, 1), KFIELD(Collider2D, sensor, FieldType::Bool, 0, 0, "trigger: TriggerEnter/Exit events"),
                 inGroup(KFIELD(Collider2D, category, FieldType::Int, 0, 0, "bits this shape is"), "Filter"),
-                inGroup(KFIELD(Collider2D, mask, FieldType::Int, 0, 0, "bits it collides with (-1 all)"), "Filter")};
+                inGroup(KFIELD(Collider2D, mask, FieldType::Int, 0, 0, "bits it collides with (-1 all)"), "Filter"),
+                KFIELD(Collider2D, oneWay, FieldType::Bool, 0, 0, "a one-way platform: things pass up through it and land on its top (the entity's +y)")};
     registerComponentType(t);
   }
   {
@@ -891,6 +906,7 @@ static void registerCommands2D() {
     auto& p = physics2d::stats();
     return json{{"render", {{"sprites", r.sprites}, {"spritesDrawn", r.spritesDrawn}, {"chunks", r.chunks}, {"chunksDrawn", r.chunksDrawn},
                             {"tilesDrawn", r.tilesDrawn}, {"batches", r.batches}, {"lights", r.lights}, {"chunkUploads", r.chunkUploads},
+                            {"shadowLights", r.shadowLights}, {"occluderEdges", r.occluderEdges},
                             {"cpuMs", r.cpuMs}, {"gpuMs", r.gpuMs}}},
                 {"physics", {{"active", physics2d::active()}, {"bodies", p.bodies}, {"awake", p.awake}, {"shapes", p.shapes}, {"joints", p.joints},
                              {"tileBodies", p.tileBodies}, {"tileShapes", p.tileShapes}, {"contacts", p.contacts}, {"stepMs", p.stepMs},

@@ -14,6 +14,8 @@
 #include <filesystem>
 
 #include "editor_internal.h"
+#include "mods.h"
+#include "prefabs.h"
 #include "script.h"
 
 namespace kosmos {
@@ -87,6 +89,7 @@ std::vector<u32> selectionRoots() {
 }
 
 const char* entityIcon(const Entity& e) {
+  if (const PrefabLink* l = e.get<PrefabLink>(); l && !l->path.empty()) return "P ";   // a prefab instance (prefab_live.cpp)
   return e.get<Star>() ? "* " : e.get<Terrain>() ? "o " : e.get<Body>() ? "O " : e.get<Grid>() ? "# " : e.get<Script>() ? "@ " : e.get<RigidBody>() ? "[] " : "- ";
 }
 
@@ -261,6 +264,8 @@ void editorInit() {
   registerProfilerCommands();
   registerCreateCommands();
   registerHelpCommands();
+  prefabs::registerPrefabs();
+  registerMaterialCommands();   // material.* (editor_materials.cpp)   // live prefabs: prefab.* commands, instances follow their files (prefab_live.cpp)
   auto& args = engine().args;
   if (engine().server || std::find(args.begin(), args.end(), "--game") != args.end()) return;   // the game alone: no editor
   g_editorActive = true;
@@ -427,7 +432,12 @@ static void menuBar() {
     }
     ImGui::Separator();
     if (ImGui::MenuItem("New project...")) openNew = true;
-    if (ImGui::MenuItem("Export (standalone build)")) runCommand("project.export");
+    mods::editorMenu();   // (polishC) Export Mod: pack the project's mods/<id>/ (mods.cpp)
+    if (ImGui::BeginMenu("Export (standalone build)")) {   // (platform) export.cpp: dist/<project>[-windows]
+      if (ImGui::MenuItem("Linux")) runCommand("project.export linux");
+      if (ImGui::MenuItem("Windows")) runCommand("project.export windows");
+      ImGui::EndMenu();
+    }
     ImGui::EndMenu();
   }
   if (openNew) ImGui::OpenPopup("New project");

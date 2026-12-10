@@ -55,6 +55,10 @@ owner keeps the editor open and sees every change an agent makes. Read `docs/REA
 | `engine/net_admin.cpp`, `net_bots.cpp` | admin kit (permission levels by identity, chat `/` commands, bans by identity/name/address, token-protected `net.rcon`); bot clients for load tests (`net.bots`) |
 | `engine/timeline.*`, `timeline_editor.cpp` | timelines/cutscenes: keys on any reflected property (bezier/linear/constant), clip, audio, event, camera-cut and activation tracks, Director component (bindings by slot, skippable via the `skip_cutscene` action in the "cutscene" set: games that switch action sets must include it), Timeline panel with record mode and curve editor; `timeline.*` and Luau `timeline` |
 | `engine/physics_shapes.cpp`, `tween.*`, `cursor.*`, `http.*`, `script_extras.cpp` | colliders from models (Mesh, Convex hulls, Cylinder; `continuous` for fast bodies), tweens (`tween::to`, Luau `tween.to/sequence`), custom cursors, HTTP client (`http::get/post`, Luau `http`; no TLS yet); entity tags live in scene.h (`scene.findTagged`, Hierarchy `#tag`) |
+| `engine/kit_dialogue.cpp`, `kit_quest.cpp`, `kit_dialogue_editor.cpp`, `kit_combat.cpp`, `kit_weapons.cpp` | dialogue graphs (`data/dialogue/`, conditions, actions, dialogue box, visual-novel scenes), quests (`data/quests/`, objectives, log on J, markers, journal, saved), melee combat (moves, combos, stamina, block/parry/dodge, posture), weapons (`data/items/weapons.json`: hitscan/projectile, magazines, reload, fire modes; lag-compensated on the server), BT nodes Melee/Shoot; all server-decided |
+| `engine/store*.cpp`, `store.h` | store-neutral platform services: achievements (`data/achievements.json`, toast, Achievements page), stats, leaderboards, cloud saves, presence, lobbies/invites; local backend, Steam backend only with `-DKOSMOS_STEAMWORKS_SDK` |
+| `engine/mods.*` | player mods: `<userdir>/mods/` folders or `.kmod`, Mods page (order, conflicts), data merge + file overlay (`setProjectOverlay`), sandboxed Luau with a CPU budget, server mod check, Project > Export Mod; only active in game builds (`--game`, exports, `--server`, `--mods`) |
+| `engine/import_fbx.cpp`, `asset_ids.cpp`, `video.*` | FBX (ufbx), OBJ+MTL, glTF extensions, `<model>.import.json` + Import panel, stable asset IDs (`"$assets"` in scenes, Rename keeps references); video (pl_mpeg MPEG-1: VideoPlayer component, `<video>` UI element) |
 | `engine/savegame.*` | save games: slots (`user()/saves/<project>/<slot>/`), thumbnails, autosave, quick save/load, hooks for game data, `save.*`, Saves panel |
 | `engine/vehicles.cpp` | built-in "Car" (drive any Vehicle: enter/exit, chase camera, HUD) and "Checkpoint" behaviours, `vehicle.*` |
 | `engine/nav.h`, `nav.cpp`, `navmesh.h`, `agents.cpp` | navigation: Recast/Detour tiled navmesh built at runtime round agents (flat worlds; tangent regions on planets), NavAgent crowds, path/ray queries, `nav.*`, Navigation panel |
@@ -171,6 +175,12 @@ build/bin/kosmos --game                 # the game alone (what "Run in window" /
   Defold, Spartan, Unreal...) is ideas only.
 - Never push, tag or release without the owner's OK. Commit locally with clear messages.
 - Owner's rules (from DokuQuest; confirm if unsure): full controller support everywhere; no hunger mechanic.
+- Portability (Windows builds with MinGW-w64; Wine tests): check absolute paths with `isAbsPath()`, never
+  `p[0] == '/'`; use `os::` (core.h) for processes, environment and shell. `thread_local` must not cross module
+  boundaries (the C++ runtime is static per module on Windows).
+- Regression suite: `tools/run_tests.sh <outdir> <port> [--quick] [--wine]` (baselines in tests/). Windows:
+  `cmake -S . -B build-win -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake && ninja -C build-win`; run with
+  `tools/wine.sh` in your own WINEPREFIX. Exports: `kosmos --project P --export DIR [--target linux|windows]`.
 - The jetpack/zero-G suit is opt-in per project: `data/flight/suit.json` "jetpack": {"wear": true} in the project
   (a project's file only lists what it changes). The space template and projects/kosmos wear it.
 - Kits are server-owned on client players: client scripts can't give, heal or apply effects unless the game allows it

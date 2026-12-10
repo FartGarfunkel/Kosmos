@@ -17,6 +17,7 @@ namespace kosmos::uii {
 class GlRenderer : public RenderInterface_GL3 {
  public:
   Rml::TextureHandle LoadTexture(Rml::Vector2i& dimensions, const Rml::String& source) override;
+  void ReleaseTexture(Rml::TextureHandle texture) override;   // (polishA) a video's texture stays (video.h)
 };
 
 enum class SurfaceKind : u8 { Player, World, Preview };

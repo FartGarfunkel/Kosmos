@@ -17,6 +17,8 @@
 #define STBI_NO_PNM
 #include <stb_image.h>
 
+#include <meshoptimizer.h>
+
 namespace kosmos {
 
 static std::atomic<bool> gGlAlive{true};
@@ -78,6 +80,11 @@ Assets::Impl* Assets::impl_access() {
 
 std::string Assets::resolve(const std::string& p) const {
   if (p.empty() || p[0] == '/' || (p.size() > 1 && p[1] == ':')) return p;
+  if (!paths::project().empty()) {   // (polishC) a project's file: through projectFile, which player mods may overlay
+    std::string pre = "projects/" + paths::projectName() + "/";
+    if (p.rfind(pre, 0) == 0) return paths::projectFile(p.substr(pre.size()));
+    if (p.rfind("mods/", 0) == 0) return paths::projectFile(p);
+  }
   return paths::root() + "/" + p;
 }
 
@@ -180,6 +187,7 @@ struct ModelBuild {
   std::vector<ModelImage> images;    // procedural models: pictures uploaded with the model
   std::vector<int> materialImage;
   std::vector<vec4> morphDeltas;     // blend shapes (Primitive::morphBase)
+  json importSettings;               // <file>.import.json as applied
 };
 
 static u32 packSnorm4(vec4 v) {
@@ -206,6 +214,7 @@ static ModelProvider providerFor(const std::string& path) {
   auto it = providers().find(path.substr(0, c));
   return it == providers().end() ? nullptr : it->second;
 }
+static void fromData(ModelData& d, ModelBuild& b);
 static void buildProcedural(const ModelProvider& fn, const std::string& path, ModelBuild& b) {
   ModelData d;
   std::string err;
@@ -213,6 +222,9 @@ static void buildProcedural(const ModelProvider& fn, const std::string& path, Mo
     b.error = err.empty() ? "no such procedural model" : err;
     return;
   }
+  fromData(d, b);
+}
+static void fromData(ModelData& d, ModelBuild& b) {
   b.verts = std::move(d.verts);
   b.indices = std::move(d.indices);
   b.meshes = std::move(d.meshes);
@@ -300,7 +312,7 @@ static void generateTangents(const std::vector<vec3>& P, const std::vector<vec3>
 }
 
 static void buildPrimitive(const cgltf_primitive& cp, ModelBuild& b, Primitive& out) {
-  const cgltf_accessor *aP = nullptr, *aN = nullptr, *aT = nullptr, *aUV = nullptr, *aJ = nullptr, *aW = nullptr;
+  const cgltf_accessor *aP = nullptr, *aN = nullptr, *aT = nullptr, *aUV = nullptr, *aJ = nullptr, *aW = nullptr, *aC = nullptr;
   for (size_t i = 0; i < cp.attributes_count; i++) {
     const cgltf_attribute& at = cp.attributes[i];
     if (at.type == cgltf_attribute_type_position) aP = at.data;
@@ -309,6 +321,7 @@ static void buildPrimitive(const cgltf_primitive& cp, ModelBuild& b, Primitive& 
     else if (at.type == cgltf_attribute_type_texcoord && at.index == 0) aUV = at.data;
     else if (at.type == cgltf_attribute_type_joints && at.index == 0) aJ = at.data;
     else if (at.type == cgltf_attribute_type_weights && at.index == 0) aW = at.data;
+    else if (at.type == cgltf_attribute_type_color && at.index == 0) aC = at.data;   // (polishA) vertex colours
   }
   if (!aP) return;
   size_t n = aP->count;
@@ -352,8 +365,10 @@ static void buildPrimitive(const cgltf_primitive& cp, ModelBuild& b, Primitive& 
   out.indexCount = (u32)idx.size();
   out.material = -1;
   out.skinned = aJ && aW && aJ->count == n && aW->count == n;
-  std::vector<float> W;
+  std::vector<float> W, C;
   if (out.skinned) W = unpack(aW, 4);
+  bool rgb = aC && cgltf_num_components(aC->type) == 3;
+  if (aC && aC->count == n) C = unpack(aC, 4);
   out.bmin = vec3(1e30f), out.bmax = vec3(-1e30f);
   for (size_t i = 0; i < n; i++) {
     ModelVertex v{};
@@ -372,6 +387,7 @@ static void buildPrimitive(const cgltf_primitive& cp, ModelBuild& b, Primitive& 
         v.weights[k] = (u16)std::round(std::clamp(w[k], 0.0f, 1.0f) * 65535.0f);
       }
     }
+    if (!C.empty()) v.color = glm::packUnorm4x8(glm::clamp(vec4(C[i * 4], C[i * 4 + 1], C[i * 4 + 2], rgb ? 1.0f : C[i * 4 + 3]), vec4(0), vec4(1)));
     out.bmin = glm::min(out.bmin, P[i]);
     out.bmax = glm::max(out.bmax, P[i]);
     b.verts.push_back(v);
@@ -413,10 +429,30 @@ static void parseModel(const std::string& key, const std::string& file, ModelBui
     b.error = "cannot load buffers of " + file;
     return;
   }
-  for (size_t i = 0; i < data->buffer_views_count; i++)
-    if (data->buffer_views[i].has_meshopt_compression) {
-      b.error = "meshopt compression is not supported";
-      return;
+  for (size_t i = 0; i < data->buffer_views_count; i++)   // (polishA) EXT_meshopt_compression: decoded into the view's data
+    if (cgltf_buffer_view& bv = data->buffer_views[i]; bv.has_meshopt_compression) {
+      const cgltf_meshopt_compression& mc = bv.meshopt_compression;
+      if (!mc.buffer || !mc.buffer->data) {
+        b.error = "meshopt: compressed buffer missing";
+        return;
+      }
+      const u8* src = (const u8*)mc.buffer->data + mc.offset;
+      void* dst = malloc(mc.count * mc.stride);
+      int rc = -1;
+      if (mc.mode == cgltf_meshopt_compression_mode_attributes) rc = meshopt_decodeVertexBuffer(dst, mc.count, mc.stride, src, mc.size);
+      else if (mc.mode == cgltf_meshopt_compression_mode_triangles) rc = meshopt_decodeIndexBuffer(dst, mc.count, mc.stride, src, mc.size);
+      else if (mc.mode == cgltf_meshopt_compression_mode_indices) rc = meshopt_decodeIndexSequence(dst, mc.count, mc.stride, src, mc.size);
+      if (rc == 0) {
+        if (mc.filter == cgltf_meshopt_compression_filter_octahedral) meshopt_decodeFilterOct(dst, mc.count, mc.stride);
+        else if (mc.filter == cgltf_meshopt_compression_filter_quaternion) meshopt_decodeFilterQuat(dst, mc.count, mc.stride);
+        else if (mc.filter == cgltf_meshopt_compression_filter_exponential) meshopt_decodeFilterExp(dst, mc.count, mc.stride);
+      }
+      if (rc != 0) {
+        free(dst);
+        b.error = "meshopt: a buffer view does not decode";
+        return;
+      }
+      bv.data = dst;   // (cgltf_free frees it)
     }
   std::string dir = file.substr(0, file.find_last_of('/') + 1);
   for (size_t i = 0; i < data->buffers_count; i++)
@@ -481,6 +517,20 @@ static void parseModel(const std::string& key, const std::string& file, ModelBui
     m.alphaCutoff = cm.alpha_cutoff;
     m.doubleSided = cm.double_sided;
     m.unlit = cm.unlit;
+    // (polishA) KHR_texture_transform (the base colour texture's, for every map), and what the other material
+    // extensions mean for this PBR: transmission -> see-through (alpha blend), clearcoat -> a glossier top
+    const cgltf_texture_view* tv = cm.has_pbr_metallic_roughness ? &cm.pbr_metallic_roughness.base_color_texture : nullptr;
+    if (tv && tv->has_transform) {
+      m.uvOffset = vec2(tv->transform.offset[0], tv->transform.offset[1]);
+      m.uvScale = vec2(tv->transform.scale[0], tv->transform.scale[1]);
+      m.uvRotation = tv->transform.rotation;
+    }
+    if (cm.has_transmission && cm.transmission.transmission_factor > 0.01f) {
+      m.alpha = AlphaMode::Blend;
+      m.baseColor.a *= 1.0f - 0.85f * std::clamp(cm.transmission.transmission_factor, 0.0f, 1.0f);
+    }
+    if (cm.has_clearcoat && cm.clearcoat.clearcoat_factor > 0)
+      m.roughness = glm::mix(m.roughness, cm.clearcoat.clearcoat_roughness_factor, 0.5f * std::clamp(cm.clearcoat.clearcoat_factor, 0.0f, 1.0f));
     b.materials.push_back(std::move(m));
   }
 
@@ -672,6 +722,8 @@ static void finishModel(Model& m, ModelBuild& b) {
   m.skins = std::move(b.skins);
   m.clips = std::move(b.clips);
   m.files = std::move(b.files);
+  m.importSettings = std::move(b.importSettings);
+  if (!m.path.empty() && m.path.find(':') == std::string::npos) m.files.push_back(assets().resolve(m.path) + ".import.json");   // (settings edited: reimport)
   m.mtimes.clear();
   for (auto& f : m.files) m.mtimes.push_back(fileMTime(f));
   m.skinOffset.clear();
@@ -741,10 +793,99 @@ static void finishModel(Model& m, ModelBuild& b) {
        m.triangleCount, (int)m.materials.size(), (int)m.nodes.size(), (int)m.skins.size(), (int)m.clips.size());
 }
 
+// (polishA) FBX and OBJ (import_fbx.cpp), and a model's import settings (<file>.import.json, assets.h)
+bool importUfbx(const std::string& file, ModelData& out, std::vector<std::string>& files, std::string& err);
+static bool ufbxFile(const std::string& f) {
+  std::string l = f;
+  for (auto& c : l) c = (char)std::tolower((unsigned char)c);
+  return l.ends_with(".fbx") || l.ends_with(".obj");
+}
+// normals (smooth: from the triangles) and tangents again, per primitive (its vertices are its own range)
+static void regenerate(ModelBuild& b, bool normals, bool tangents) {
+  for (auto& mm : b.meshes)
+    for (auto& pr : mm.prims) {
+      u32 lo = ~0u, hi = 0;
+      for (u32 k = 0; k < pr.indexCount; k++) lo = std::min(lo, b.indices[pr.firstIndex + k]), hi = std::max(hi, b.indices[pr.firstIndex + k]);
+      if (lo > hi) continue;
+      size_t n = hi + 1;
+      std::vector<vec3> P(n), N(n, vec3(0));
+      std::vector<vec2> UV(n);
+      std::vector<vec4> T;
+      std::vector<u32> idx(b.indices.begin() + pr.firstIndex, b.indices.begin() + pr.firstIndex + pr.indexCount);
+      for (size_t i = 0; i < n; i++) {
+        const ModelVertex& v = b.verts[pr.baseVertex + i];
+        P[i] = v.pos, UV[i] = v.uv;
+        auto sx = [&](int sh) { int x = (int)((v.normal >> sh) & 1023u); return std::max(-1.0f, (float)(x >= 512 ? x - 1024 : x) / 511.0f); };
+        N[i] = vec3(sx(0), sx(10), sx(20));   // (packSnorm4's 10:10:10:2 layout)
+      }
+      if (normals) {
+        std::fill(N.begin(), N.end(), vec3(0));
+        for (size_t i = 0; i + 2 < idx.size(); i += 3) {
+          vec3 fn = glm::cross(P[idx[i + 1]] - P[idx[i]], P[idx[i + 2]] - P[idx[i]]);
+          for (int k = 0; k < 3; k++) N[idx[i + k]] += fn;
+        }
+        for (auto& v : N) v = glm::length2(v) > 0 ? glm::normalize(v) : vec3(0, 1, 0);
+      }
+      if (tangents || normals) generateTangents(P, N, UV, idx, T);
+      for (size_t i = 0; i < n; i++) {
+        ModelVertex& v = b.verts[pr.baseVertex + i];
+        if (normals) v.normal = packSnorm4(vec4(N[i], 0));
+        if (!T.empty()) v.tangent = packSnorm4(T[i]);
+      }
+    }
+}
+static void applyImportSettings(const std::string& path, ModelBuild& b, bool fromUfbx) {
+  json j = assetImportSettings(path);
+  b.importSettings = j;
+  std::string up = j.value("up", std::string("auto"));
+  if (up == "Z" || up == "X") {   // the file's up axis to +Y: a turn of every root node
+    quat q = up == "Z" ? glm::angleAxis(glm::radians(-90.0f), vec3(1, 0, 0)) : glm::angleAxis(glm::radians(90.0f), vec3(0, 0, 1));
+    for (auto& n : b.nodes)
+      if (n.parent < 0) n.t = q * n.t, n.r = glm::normalize(q * n.r);
+    for (auto& c : b.clips)   // (animated roots turn the same way)
+      for (auto& ch : c.channels)
+        if (ch.node >= 0 && ch.node < (int)b.nodes.size() && b.nodes[ch.node].parent < 0)
+          for (auto& v : ch.values) {
+            if (ch.path == AnimPath::Translation) v = vec4(q * vec3(v), 0);
+            else if (ch.path == AnimPath::Rotation) {
+              quat r = glm::normalize(q * quat(v.w, v.x, v.y, v.z));
+              v = vec4(r.x, r.y, r.z, r.w);
+            }
+          }
+  }
+  bool smooth = j.value("normals", std::string("file")) == "smooth";
+  bool tangents = fromUfbx || j.value("tangents", std::string("file")) == "generate";
+  if (smooth || tangents) regenerate(b, smooth, tangents);
+  if (j.contains("animations") && j["animations"].is_array() && !j["animations"].empty()) {   // only the clips asked for
+    std::vector<std::string> keep;
+    for (auto& a : j["animations"])
+      if (a.is_string()) keep.push_back(a.get<std::string>());
+    std::erase_if(b.clips, [&](const AnimClip& c) { return std::find(keep.begin(), keep.end(), c.name) == keep.end(); });
+  }
+}
+// any model: a provider's, an FBX/OBJ through ufbx, else glTF; then its import settings
+static void buildModel(const std::string& key, const std::string& file, ModelBuild& b) {
+  if (ModelProvider prov = providerFor(key)) {
+    buildProcedural(prov, key, b);
+    return;
+  }
+  if (ufbxFile(file)) {
+    ModelData d;
+    std::string err;
+    if (!importUfbx(file, d, b.files, err)) {
+      b.error = err;
+      return;
+    }
+    std::vector<std::string> files = std::move(b.files);
+    fromData(d, b);
+    b.files = std::move(files);
+  } else parseModel(key, file, b);
+  if (b.error.empty()) applyImportSettings(key, b, ufbxFile(file));
+}
+
 bool assetsBuildModelData(const std::string& path, ModelData& out, std::string& err) {
   ModelBuild b;
-  if (ModelProvider prov = providerFor(path)) buildProcedural(prov, path, b);
-  else parseModel(path, assets().resolve(path), b);
+  buildModel(path, assets().resolve(path), b);
   if (!b.error.empty()) return err = b.error, false;
   out.verts = std::move(b.verts);
   out.indices = std::move(b.indices);
@@ -764,8 +905,7 @@ static void loadModelAsync(ModelRef m, std::string file) {
   jobs().submit([m, file] {
     double t0 = nowSeconds();
     auto b = std::make_shared<ModelBuild>();
-    if (ModelProvider prov = providerFor(m->path)) buildProcedural(prov, m->path, *b);
-    else parseModel(m->path, file, *b);
+    buildModel(m->path, file, *b);
     double ms = (nowSeconds() - t0) * 1000;
     jobs().runOnMain([m, b, ms] {
       finishModel(*m, *b);
@@ -821,6 +961,7 @@ void Assets::update() {
   }
   for (auto& m : ms) {
     if (m->state == AssetState::Loading || I.reloading[m.get()]) continue;
+    if (!m->files.empty() && m->state == AssetState::Ready && !fileExists(m->files[0])) continue;   // (polishA) renamed or deleted: keep what is loaded
     bool changed = false;
     for (size_t i = 0; i < m->files.size() && i < m->mtimes.size(); i++) changed |= fileMTime(m->files[i]) != m->mtimes[i];
     if (m->state == AssetState::Failed && m->files.size() == 1 && m->mtimes.empty()) changed = fileMTime(m->files[0]) != 0;

@@ -33,6 +33,9 @@ StreamBudgets& budgets();
 bool ready(u32 frame, dvec3 localPos, double radius);            // the ground round a point is here (see above)
 void hold(u32 entity, const char* why = "");                     // until ready (or budgets().holdSeconds)
 bool held(u32 entity);
+// a prop's dynamic body (RigidBody / Grid in the physics frame): kept still where it is, with colliders built round it,
+// until the ground there is in (Play start does this for every such body whose ground is not ready)
+void holdBody(u32 entity, const char* why = "");
 // called by Engine::updatePlay for each character after the physics step: true = it is held (pinned where it was)
 bool pinCharacter(u32 entity, Character& c);
 // a scene file's entities into the live scene, under a new root at `pos` in `parent`'s frame, a few per frame

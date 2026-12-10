@@ -5,6 +5,7 @@
 //   tween.cancel(id | e[, prop]) -> count, tween.active(id), tween.pause(id[, on]), tween.ease(name, t), tween.count()
 //   opts: delay, loops (-1 forever), pingPong, relative, exclusive (default true), from, onComplete(), onLoop(), onUpdate(p)
 // Callbacks run as their script (budget, errors) and are skipped once the script's instance is gone.
+#include "mods.h"
 #include "script_internal.h"
 #include "cursor.h"
 #include "http.h"
@@ -257,7 +258,13 @@ static std::string httpBody(lua_State* L, int idx, http::Request& r) {
   const char* b = lua_tolstring(L, idx, &n);
   return b ? std::string(b, n) : std::string();
 }
+static void modHttpGate(lua_State* L) {
+  std::string mod = mods::modOfCaller(L);
+  if (!mod.empty() && !mods::httpAllowed(mod))
+    luaL_error(L, "http: mod '%s' may not use the network (the game's project.json \"mods\": {\"allowHttp\": true} and the mod's \"permissions\": [\"http\"])", mod.c_str());
+}
 static int h_get(lua_State* L) {   // http.get(url, fn[, opts])
+  modHttpGate(L);   // (polishC) player mods: only if the game allows it and the mod asks for it
   http::Request r;
   r.url = luaL_checkstring(L, 1);
   httpOptions(L, 3, r);
@@ -265,6 +272,7 @@ static int h_get(lua_State* L) {   // http.get(url, fn[, opts])
   return 1;
 }
 static int h_post(lua_State* L) {   // http.post(url, body, fn[, opts])
+  modHttpGate(L);   // (polishC) player mods: only if the game allows it and the mod asks for it
   http::Request r;
   r.method = "POST";
   r.url = luaL_checkstring(L, 1);
@@ -275,6 +283,7 @@ static int h_post(lua_State* L) {   // http.post(url, body, fn[, opts])
   return 1;
 }
 static int h_request(lua_State* L) {   // http.request({method, url, body, headers, timeout, contentType}, fn)
+  modHttpGate(L);   // (polishC) player mods: only if the game allows it and the mod asks for it
   luaL_checktype(L, 1, LUA_TTABLE);
   http::Request r;
   r.url = optStr(L, 1, "url", "");

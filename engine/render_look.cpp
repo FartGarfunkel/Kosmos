@@ -234,7 +234,7 @@ void benchmarkStep() {
   if (S.benchState == 2 || en.server) return;
   if (S.benchState == 0) {
     const char* drv = std::getenv("SDL_VIDEODRIVER");
-    if (settings().value("renderQualityBenchmarked", false) || (drv && std::string(drv) == "offscreen")) {
+    if (settings().value("renderQualityBenchmarked", false) || (drv && std::string(drv) == "offscreen") || std::getenv("KOSMOS_HEADLESS")) {   // (platform: Wine's hidden window)
       S.benchState = 2;
       return;
     }
@@ -385,7 +385,7 @@ void registerLighting() {
     if (w == "bench") {
       settings()["renderQualityBenchmarked"] = false;
       LS().benchState = 0;
-      unsetenv("SDL_VIDEODRIVER");   // (an explicit request runs even headless)
+      os::setEnv("SDL_VIDEODRIVER", nullptr);   // (an explicit request runs even headless) (platform)
       return json("benchmark scheduled");
     }
     int level = -1;

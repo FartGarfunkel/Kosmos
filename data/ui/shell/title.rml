@@ -17,8 +17,10 @@
       <button id="newgame" onclick="shell newgame">[[shell.new_game]]</button>
       <button id="load" data-if="shell.hasSave" onclick="shell open load">[[shell.load]]</button>
       <button id="multiplayer" onclick="shell open multiplayer">[[shell.multiplayer]]</button>
+      <button id="mods" data-if="!shell.editor" onclick="shell open mods">[[shell.mods]]</button>
       <button id="options" onclick="shell open options">[[shell.options]]</button>
       <button id="credits" onclick="shell open credits">[[shell.credits]]</button>
+      <button id="achievements" data-if="store.hasAchievements" onclick="shell open achievements">[[shell.achievements]]</button>  <!-- (parity2) -->
       <div class="sep"></div>
       <button id="quit" class="danger" onclick="quit">[[shell.quit]]</button>
     </div>

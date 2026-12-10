@@ -1,0 +1,13 @@
+{
+  "id": "vn_intro",
+  "start": "one",
+  "speakers": {"narrator": {"name": ""}, "aya": {"name": "Aya"}},
+  "nodes": {
+    "one": {"speaker": "narrator", "bg": "images/emblem.png", "text": "The last ferry left an hour ago.", "next": "two"},
+    "two": {"speaker": "aya", "text": "So we're stuck here until morning?",
+      "choices": [{"text": "Let's find somewhere warm.", "next": "warm", "do": [{"set": "vn_route", "value": "warm"}]},
+                  {"text": "Let's wait on the pier.", "next": "pier", "do": [{"set": "vn_route", "value": "pier"}]}]},
+    "warm": {"speaker": "narrator", "text": "We walked toward the lights of the town.", "next": "end"},
+    "pier": {"speaker": "narrator", "text": "We sat on the cold boards and watched the water.", "next": "end"}
+  }
+}

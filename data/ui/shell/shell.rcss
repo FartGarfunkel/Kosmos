@@ -171,3 +171,26 @@ input.search { width: 320dp; font-size: 0.9em; }
 .caption .who { color: #ffd27a; font-weight: bold; }
 .toasts { position: absolute; right: 2%; top: 3%; width: 420dp; }
 .toasts .toast { font-size: 0.85em; }
+
+/* ---- (parity2) achievements: the page (achievements.rml) and the toast (achievement.rml); engine/store_ui.cpp ---- */
+.ach-summary { font-size: 0.85em; color: #9fb0c2; }
+.ach-row { nav: auto; tab-index: auto; display: flex; flex-direction: row; align-items: center; padding: 8dp 12dp; margin: 3dp 0; background-color: #111a2766; border-radius: 8dp; border: 1dp #00000000; }
+.ach-row:focus-visible { border-color: #5fd4ff; background-color: #173247; }
+.ach-row .ach-icon { opacity: 0.35; }
+.ach-row.on .ach-icon { opacity: 1; }
+.ach-icon { display: block; width: 56dp; height: 56dp; border-radius: 6dp; background-color: #050a12; margin-right: 14dp; }
+.ach-icon.noicon { text-align: center; line-height: 56dp; font-size: 1.4em; font-weight: bold; color: #4b5b6e; }
+.ach-row.on .ach-icon.noicon { color: #5fd4ff; }
+.ach-text { display: block; flex: 1; }
+.ach-name { display: block; color: #9fb0c2; }
+.ach-row.on .ach-name { color: #ffffff; }
+.ach-desc { display: block; font-size: 0.8em; color: #7f93a8; margin-top: 2dp; }
+.ach-when { display: block; width: 190dp; text-align: right; font-size: 0.8em; color: #9fb0c2; }
+.ach-locked { color: #6b7886; }
+.ach-bar { display: block; position: relative; height: 5dp; margin-top: 6dp; width: 70%; background-color: #2d3d52; border-radius: 3dp; }
+.ach-fill { display: block; position: absolute; left: 0; top: 0; bottom: 0; background-color: #5fd4ff; border-radius: 3dp; }
+.ach-toast { position: absolute; left: 50%; top: 4%; transform: translateX(-50%); width: 440dp; display: flex; flex-direction: row; align-items: center;
+  padding: 10dp 16dp; background-color: #0b1220f0; border: 1dp #5fd4ff60; border-radius: 10dp; box-shadow: #000a 0 6dp 24dp 0dp; }
+.ach-toast.done { border-color: #ffd27a; }
+.ach-toast .ach-line { display: block; font-size: 0.75em; color: #ffd27a; letter-spacing: 1dp; }
+.ach-toast .ach-name { color: #ffffff; }

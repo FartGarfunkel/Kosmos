@@ -1,0 +1,24 @@
+{
+  "id": "villager",
+  "start": "hello",
+  "speakers": {"mira": {"name": "Mira", "portrait": ""}},
+  "nodes": {
+    "hello": {"speaker": "mira", "text": "Oh, a traveller! The guards have kept me from the woods all week.",
+      "choices": [
+        {"text": "Can I help?", "next": "offer", "if": {"quest": "errand", "state": "none"}},
+        {"text": "I brought the wood.", "next": "thanks", "if": [{"quest": "errand", "state": "active"}, {"item": "wood", "n": 3}]},
+        {"text": "Still looking for wood.", "next": "waiting", "if": [{"quest": "errand", "state": "active"}, {"noItem": "planks"}]},
+        {"text": "How are you now?", "next": "after", "if": {"quest": "errand", "state": "done"}},
+        {"text": "Goodbye.", "next": "end"}
+      ]},
+    "offer": {"speaker": "mira", "text": "Bring me three pieces of wood and I'll make it worth your while.",
+      "choices": [
+        {"text": "I'll do it.", "next": "end", "do": [{"quest": "errand", "start": true}, {"set": "met_mira"}]},
+        {"text": "Not now.", "next": "end"}
+      ]},
+    "waiting": {"speaker": "mira", "text": "Three pieces of wood. There is some lying by the shed.", "next": "end"},
+    "thanks": {"speaker": "mira", "text": "Wonderful! Here, take these coins.",
+      "do": [{"take": "wood", "n": 3}, {"quest": "errand", "objective": "deliver"}], "next": "end"},
+    "after": {"speaker": "mira", "text": "Warm and happy, thanks to you.", "next": "end"}
+  }
+}

@@ -1,0 +1,34 @@
+1 HUD + world panels
+2 pause menu (Escape) and keyboard nav
+  Escape -> ui/pause.rml#resume | capturing True
+  Down -> ui/pause.rml#settings | capturing True
+  Down -> ui/pause.rml#quit | capturing True
+  Up -> ui/pause.rml#settings | capturing True
+3 settings (Return), language, text entry, back
+  Return -> ui/settings.rml#lang_de | capturing True
+  Down -> ui/settings.rml#name | capturing True
+  profile.name = Traveller of the Coast
+  Right -> ui/settings.rml#lang_en | capturing True
+  language: en
+  Escape (back to pause) -> ui/pause.rml#settings | capturing True
+  Escape (resume) -> ui/pause.rml#settings | capturing False
+4 inventory (I), arrows
+  I -> ui/inventory.rml#slot0 | capturing True
+  Right Right Down -> ui/inventory.rml#slot8 | capturing True
+  selected = 8
+  I (close) -> ui/inventory.rml#slot8 | capturing False
+5 dialogue (T), choose 2
+  T -> ui/dialogue.rml#choice0 | capturing True
+  dialogue.text = dlg.light
+  Escape (close) -> ui/dialogue.rml#choice1 | capturing False
+6 world panel: crosshair + mouse / interact
+  terminal.clicks = 2
+7 virtual gamepad: navigation and split-screen
+  pad Down -> ui/pause.rml#settings | capturing True
+  pad A -> ui/settings.rml#lang_de | capturing True
+  pad B -> ui/pause.rml#settings | capturing True
+  pad B -> ui/pause.rml#settings | capturing False
+  player 1 -> ui/pause.rml#settings | capturing False
+  player 2 (pad Start) -> ui/pause.rml#resume | capturing True
+8 cost
+9 log warnings/errors from the UI:

@@ -1,6 +1,7 @@
 // graphics.cpp: MeshRenderer / Light / Animator, their console commands and the "Rendering" editor panel.
 // See graphics.h.
 #include "graphics.h"
+#include "materials.h"
 
 #include <imgui.h>
 #include <imgui_stdlib.h>
@@ -8,6 +9,7 @@
 #include <algorithm>
 
 #include "app.h"
+#include "video.h"   // (polishA)
 
 namespace kosmos {
 
@@ -138,6 +140,7 @@ void graphicsBuildFrame(const Scene& sc, FrameScene& fs) {
         d.receiveDecals = mr->decals == 1 || (mr->decals == 0 && d.model->jointCount == 0);
         if (mr->overrideMaterial) d.metalRough = vec2(mr->metallic, mr->roughness);
         if (mr->emissiveStrength > 0) d.emissive = mr->emissive * mr->emissiveStrength;
+        d.material = matassets::handle(mr->material);
         d.entity = id;
         if (Animator* an = e->get<Animator>(); an && an->valid && an->model == d.model && an->modelVersion == d.model->version) {
           d.nodes = an->nodes.data();
@@ -148,6 +151,8 @@ void graphicsBuildFrame(const Scene& sc, FrameScene& fs) {
           blendShapeWeights(*e, *d.model, w);
           if (!w.empty()) d.morphBase = (int)fs.morphWeights.size(), fs.morphWeights.insert(fs.morphWeights.end(), w.begin(), w.end());
         }
+        if (VideoPlayer* vp = e->get<VideoPlayer>(); vp && vp->id)   // (polishA) an in-world screen (video.h)
+          if (u32 t = video::texture(vp->id, true)) d.screenTex = t, d.screenMat = vp->material, d.screenGlow = vp->glow;
         fs.models.push_back(d);
       }
     }
@@ -620,6 +625,8 @@ static void panelRendering() {
 }
 
 void registerGraphicsComponents() {
+  registerAssetIds();   // (polishA) stable asset ids, import settings, the Import panel (asset_ids.cpp)
+  registerVideo();      // (polishA) VideoPlayer, video.* (video.cpp)
   {
     ComponentType t{"MeshRenderer", "Rendering", "Draws a glTF model (.gltf/.glb). Copies of one model are drawn instanced.", {},
                     [] { return std::make_unique<MeshRenderer>(); }};
@@ -632,7 +639,9 @@ void registerGraphicsComponents() {
                 inGroup(KFIELD(MeshRenderer, metallic, FieldType::Float, 0, 1), "Material override"),
                 inGroup(KFIELD(MeshRenderer, roughness, FieldType::Float, 0, 1), "Material override"),
                 inGroup(KFIELD(MeshRenderer, emissive, FieldType::Color, 0, 0, "glow colour (added to the model's emission)"), "Material override"),
-                inGroup(KFIELD(MeshRenderer, emissiveStrength, FieldType::Float, 0, 50, "0: no extra glow"), "Material override")};
+                inGroup(KFIELD(MeshRenderer, emissiveStrength, FieldType::Float, 0, 50, "0: no extra glow"), "Material override"),
+                KFIELD(MeshRenderer, material, FieldType::String, 0, 0,
+                       "a material asset (.material.json) whose surface shader draws this model; its parameters show below")};
     registerComponentType(t);
   }
   {

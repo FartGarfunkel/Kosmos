@@ -8,12 +8,17 @@
     .line { font-size: 22dp; line-height: 1.45em; min-height: 64dp; }
     .choices { margin-top: 10dp; }
     .choices button { text-align: left; min-width: 0; padding: 10dp 18dp; font-size: 20dp; }
+    .bg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+    .bg img { width: 100%; height: 100%; }
+    .portrait { float: left; width: 112dp; height: 112dp; margin-right: 18dp; }
   </style>
 </head>
 <!-- A dialogue box: speaker, line and choices come from the data model (keys into the language files; a dialogue
      system or script sets them). Each choice runs an action: emit(choice.action, choice.a1, choice.a2). -->
 <body data-model="game" capture="true" onback="close">
+  <div class="bg" data-if="dialogue.bg != ''"><img data-attr-src="dialogue.bg"/></div>
   <div id="dlg" class="panel fade-in">
+    <img class="portrait" data-if="dialogue.portrait != ''" data-attr-src="dialogue.portrait"/>
     <div class="speaker">{{ dialogue.speaker | tr }}</div>
     <div class="line" id="line">{{ dialogue.text | tr }}</div>
     <div class="choices">

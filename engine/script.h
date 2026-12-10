@@ -65,6 +65,9 @@
 //   http.get(url, fn[, {headers timeout}]) .post(url, body, fn[, {contentType headers timeout}]) .request({method url
 //     body headers timeout}, fn) -> id; fn(res): res.status .ok .body .error .headers .seconds res.json()  (parity1; http.h)
 //   cursor.set(image[, hx, hy]) .define(name, image[, hx, hy])   (parity1; cursor.h; RCSS `cursor: name;`)
+//   store.unlock(id) .lock .progress(id, cur[, max]) .unlocked(id) .achievements() .stat(n) .setStat .addStat .stats()
+//     .submitScore(board, score[, fn]) .scores(board[, {range count}], fn) .presence(k, v) .user() .friends() .invite([id])
+//     .connect() .lobbies(fn) .createLobby([{max public}][, fn]) .joinLobby(id[, fn]) .backend() .cloudSync()  (parity2; store.h)
 //   events.on(name, fn) -> id, .off(id), .emit(name, ...); engine events: "play" "stop" "sceneLoaded"(path, name)
 //     "playerSpawned"(entity, index); listeners and timers made by an instance go away with it
 //   require("name") (scripts/name.lua), json.encode(v[, pretty]) .decode(s), files.read/write/exists/list(projectPath),
