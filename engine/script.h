@@ -50,7 +50,8 @@
 //     .overlapSphere(c, r[, f]) .overlapBox(c, half[, rot[, f]]) -> entities, .gravity([p]) .setLayersCollide(a, b, on)
 //     .impulse(e, v)
 //   audio.play(clip[, {volume pitch bus loop position entity spatial minDistance maxDistance rolloff reverb delay fadeIn
-//     occlude fx}]) -> handle; .stop(h[, fade]) .stopAll() .playing(h) .volume(h, v) .pitch(h, p)
+//     occlude fx pitchRandom volumeRandom}]) -> handle (clip: also {"a.wav", "b.wav"}, "a.wav|b.wav" or a .sounds.json:
+//     a random one, never the same twice; parity1); .stop(h[, fade]) .stopAll() .playing(h) .volume(h, v) .pitch(h, p)
 //     .music([mood[, fade[, seed[, "now"|"beat"|"bar"|"end"]]]]) .intensity([0..1]) .stinger(name[, "beat"|"bar"|"now"])
 //     .bed(preset[, l]) .ui(clip[, vol]) .say(text[, entity[, speaker]]) .line(clip, caption[, speaker[, entity]])
 //     .creature(entity, species[, kind[, size]]) .fx(bus, type[, {param=v}]) -> slot, .fxSet(bus, slot, param, v)
@@ -61,6 +62,7 @@
 //   tween.to(e, "Light.intensity", 5, 1.2, "outQuad"[, {delay loops pingPong relative from onComplete onLoop onUpdate}])
 //     -> id, .from .sequence({ {e, prop, value, secs[, ease], with=}, secs, fn, ... }[, opts]) .cancel(id | e[, prop])
 //     .active(id) .pause(id[, on]) .ease(name, t) .count()   (parity1; tween.h)
+//   cursor.set(image[, hx, hy]) .define(name, image[, hx, hy])   (parity1; cursor.h; RCSS `cursor: name;`)
 //   events.on(name, fn) -> id, .off(id), .emit(name, ...); engine events: "play" "stop" "sceneLoaded"(path, name)
 //     "playerSpawned"(entity, index); listeners and timers made by an instance go away with it
 //   require("name") (scripts/name.lua), json.encode(v[, pretty]) .decode(s), files.read/write/exists/list(projectPath),

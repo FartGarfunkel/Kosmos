@@ -42,6 +42,7 @@ PlayParams AudioSource::params() const {
   p.reverb = reverb;
   p.bus = (AudioBus)std::min<u8>(bus, (u8)AudioBus::Count - 1);
   p.stream = stream;
+  p.pitchRandom = pitchRandom, p.volumeRandom = volumeRandom;   // (parity1)
   return p;
 }
 void AudioSource::play() {
@@ -233,6 +234,20 @@ static void registerAudioCommands() {
     if (a[1] != "off" && !snd::bedPreset(a[1], t)) return json{{"error", "presets: " + json(snd::bedPresetNames()).dump()}};
     audio::bed(a[1], a.size() >= 3 ? std::strtof(a[2].c_str(), nullptr) : 1.f);
     return json{{"bed", a[1]}};
+  });
+  // (parity1) what a variation list would play: picks without playing (tests, tuning)
+  registerCommand("audio.vary", "audio.vary <\"a|b|c\" | list.sounds.json> [n=10] [pitchRandom] [volumeRandom]: the clips, pitches and volumes n plays would get", [](const std::vector<std::string>& a) -> json {
+    if (a.size() < 2) return json{{"error", "audio.vary <\"a|b|c\" | list.sounds.json> [n] [pitchRandom] [volumeRandom]"}};
+    int n = a.size() > 2 ? std::clamp(std::atoi(a[2].c_str()), 1, 1000) : 10;
+    json r = json::array();
+    for (int i = 0; i < n; i++) {
+      PlayParams p;
+      p.pitchRandom = a.size() > 3 ? (float)std::atof(a[3].c_str()) : 0;
+      p.volumeRandom = a.size() > 4 ? (float)std::atof(a[4].c_str()) : 0;
+      std::string c = audio::pickVariation(a[1], p);
+      r.push_back({{"clip", c}, {"pitch", p.pitch}, {"volume", p.volume}});
+    }
+    return r;
   });
   registerCommand("audio.list", "audio.list [synth|moods|styles|beds|voices|instruments] [filter]: what there is", [](const std::vector<std::string>& a) -> json {
     std::string what = a.size() >= 2 ? a[1] : "", filt = a.size() >= 3 ? a[2] : "";
@@ -440,9 +455,11 @@ void registerAudioComponents() {
   {
     ComponentType t{"AudioSource", "Audio", "A sound on this entity: a file (data/, assets/) or synth:<name>; 3D, follows the entity. Plays in play mode.", {},
                     [] { return std::make_unique<AudioSource>(); }};
-    t.fields = {KFIELD(AudioSource, clip, FieldType::String, 0, 0, "a file path or synth:<name> (audio.list synth)"),
+    t.fields = {KFIELD(AudioSource, clip, FieldType::String, 0, 0, "a file path or synth:<name> (audio.list synth); variations: \"a.wav|b.wav|c.wav\" or a .sounds.json list (a random one each play, never the same twice)"),
                 KFIELD(AudioSource, volume, FieldType::Float, 0, 2),
                 KFIELD(AudioSource, pitch, FieldType::Float, 0.25f, 4),
+                KFIELD(AudioSource, pitchRandom, FieldType::Float, 0, 0.5f, "each play: pitch times 1 +- this"),
+                KFIELD(AudioSource, volumeRandom, FieldType::Float, 0, 0.5f, "each play: volume times 1 +- this"),
                 KFIELD(AudioSource, loop, FieldType::Bool),
                 KFIELD(AudioSource, autoplay, FieldType::Bool, 0, 0, "start in play mode"),
                 enumField(KFIELD(AudioSource, bus, FieldType::Enum), busNames),

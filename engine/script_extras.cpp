@@ -1,4 +1,4 @@
-// script_extras.cpp (parity1): Luau libraries added by parity1: `tween` (tween.h).
+// script_extras.cpp (parity1): Luau libraries added by parity1: `tween` (tween.h), `cursor` (cursor.h).
 //   tween.to(e, "Light.intensity", 5, 1.2, "outQuad"[, opts]) -> id     (value: number, vec3, quat or euler vec3, bool, string)
 //   tween.from(e, prop, startValue, secs[, ease[, opts]]) -> id           (from that value to the current one)
 //   tween.sequence({ {e, prop, value, secs[, ease], with=true?, relative=true?}, 0.5 (a wait), function() end, ... }[, opts]) -> id
@@ -6,6 +6,7 @@
 //   opts: delay, loops (-1 forever), pingPong, relative, exclusive (default true), from, onComplete(), onLoop(), onUpdate(p)
 // Callbacks run as their script (budget, errors) and are skipped once the script's instance is gone.
 #include "script_internal.h"
+#include "cursor.h"
 #include "tween.h"
 
 namespace kosmos::lua {
@@ -175,6 +176,15 @@ int l_count(lua_State* L) {
 }
 }  // namespace
 
+static int c_set(lua_State* L) {
+  lua_pushboolean(L, cursor::set(luaL_optstring(L, 1, ""), ivec2((int)luaL_optinteger(L, 2, 0), (int)luaL_optinteger(L, 3, 0))));
+  return 1;
+}
+static int c_define(lua_State* L) {
+  lua_pushboolean(L, cursor::define(luaL_checkstring(L, 1), luaL_checkstring(L, 2), ivec2((int)luaL_optinteger(L, 3, 0), (int)luaL_optinteger(L, 4, 0))));
+  return 1;
+}
+
 // ---- scene.tagged ---------------------------------------------------------------------------------------------------
 static int s_tagged(lua_State* L) {   // scene.tagged(tag) -> entities with it, by id
   auto ids = S().findTagged(luaL_checkstring(L, 1));
@@ -192,6 +202,9 @@ void registerExtraLibs(lua_State* L) {
     lua_pushcfunction(L, s_tagged, "tagged");
     lua_setfield(L, -2, "tagged");
   }
+  lua_pop(L, 1);
+  static const luaL_Reg cur[] = {{"set", c_set}, {"define", c_define}, {nullptr, nullptr}};
+  luaL_register(L, "cursor", cur);
   lua_pop(L, 1);
   static const luaL_Reg lib[] = {{"to", l_to},         {"from", l_from}, {"sequence", l_sequence}, {"cancel", l_cancel}, {"active", l_active},
                                  {"pause", l_pause},   {"ease", l_ease}, {"count", l_count},       {nullptr, nullptr}};

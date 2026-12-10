@@ -9,6 +9,7 @@
 #include "net.h"
 #include "physics_components.h"
 #include "tween.h"
+#include "cursor.h"
 #include "graphics.h"
 #include "nav.h"
 #include "options.h"
@@ -162,6 +163,7 @@ bool Engine::init(int argc, char** argv) {
   registerNetComponents();     // net.h: sessions, replication, the Network panel
   registerPhysicsComponents();
   registerTweens();               // tween.h (parity1): tween::to / Luau tween.* / tween.* commands
+  cursor::registerCursors();      // cursor.h (parity1): custom mouse cursors, cursor.* commands
   registerGraphicsComponents();   // MeshRenderer, Light, Animator, model./light./anim. commands, Rendering panel
   registerVfx();                  // vfx.h: particles, weather, clouds, decals; vfx.* commands; Particles + Weather panels
   registerLighting();             // render.h: Look component (grade, fog), quality presets + first-run benchmark, Lighting panel
