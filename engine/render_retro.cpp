@@ -55,6 +55,7 @@ struct RetroState {
     dvec3 pos;
     bool camera;
     RetroLook l;
+    u32 id = 0;
   };
   std::vector<Entry> list;   // every enabled RetroLook (refreshed each frame)
   u64 frames = 0, passes = 0;
@@ -68,11 +69,16 @@ void collect(double) {
   Scene& sc = engine().scene;
   for (auto& [id, e] : sc.entities()) {
     if (!e->enabled) continue;
-    if (RetroLook* r = e->get<RetroLook>()) g_list.push_back({sc.world(e.get()).pos, e->get("Camera") != nullptr, *r});
+    if (RetroLook* r = e->get<RetroLook>()) g_list.push_back({sc.world(e.get()).pos, e->get("Camera") != nullptr, *r, id});
   }
+  // (polishB) two world looks: the one with the lowest entity id, every frame (the map's order could change when
+  // entities came and went, and the view swapped looks - their fog and resolution - between frames)
+  std::sort(g_list.begin(), g_list.end(), [](auto& a, auto& b) { return a.id < b.id; });
 }
 // the look for this view: one on the camera it is seen through, else the world's
-RetroParams paramsFor(const FrameCtx& f) {
+RetroParams paramsForCam(const Camera* cam);
+RetroParams paramsFor(const FrameCtx& f) { return paramsForCam(f.cam); }
+RetroParams paramsForCam(const Camera* cam) {
   RetroParams p;
   if (g_forceHeight >= 0) {
     p.on = true, p.l.height = g_forceHeight, p.l.fog = false;
@@ -80,7 +86,7 @@ RetroParams paramsFor(const FrameCtx& f) {
   }
   const RetroState::Entry* world = nullptr;
   for (auto& e : g_list) {
-    if (e.camera && f.cam && glm::length(e.pos - f.cam->pos) < 0.05) {
+    if (e.camera && cam && glm::length(e.pos - cam->pos) < 0.05) {
       p.on = true, p.l = e.l;
       return p;
     }
@@ -104,6 +110,14 @@ ivec2 lowSize(const RetroLook& l, ivec2 full) {
 }  // namespace
 
 void retroForce(int height) { g_forceHeight = height; }
+// (polishB) the whole scale a low-resolution retro look draws this camera's view at (1: none). The 3D view is drawn at
+// that resolution (render_taa.cpp taaRenderTarget) so textures pick their mip levels, TAA and snapping work on the big
+// pixels: drawn at full size and averaged down, detail finer than a big pixel aliased and crawled as the view moved
+int retroScale(const Camera& cam, ivec2 full) {
+  if (!gR) return 1;
+  RetroParams p = paramsForCam(&cam);
+  return p.on ? lowScale(p.l, full) : 1;
+}
 
 void retroInit(Renderer::Impl& I) {
   gR = new RetroState();
