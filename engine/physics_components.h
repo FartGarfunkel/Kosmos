@@ -161,7 +161,8 @@ bool simulatedHere(const Entity& e);            // its body is the truth on this
 void addDrawOffset(u32 entity, dvec3 dpos, dquat drot);
 void applyDrawOffset(Entity& e, double dt);     // after the body -> entity sync
 
-void registerPhysicsComponents();               // Engine::init: component types, commands, the Physics panel
+void registerPhysicsComponents();
+void remotePlayers(double dt);                  // controllers.cpp: other machines' players drawn smoothly, their footsteps               // Engine::init: component types, commands, the Physics panel
 void physicsAfterStep(Scene& s, double dt);     // Engine::updatePlay, after the step: vehicles, joints, events, water, debug
 BodyId entityBody(const Entity* e);             // its RigidBody, Grid or Vehicle body (NO_BODY if none)
 // (parity1) colliders from models (physics_shapes.cpp): the shape a RigidBody asks for (Mesh/Convex read the entity's

@@ -1234,7 +1234,8 @@ ShapePtr makeBoxesShape(const std::vector<VoxelGrid::Box>& boxes, float voxel) {
   auto box = [&](const VoxelGrid::Box& b) {
     vec3 mn = vec3(b.a) * voxel, mx = vec3(b.b + 1) * voxel, h = (mx - mn) * 0.5f;
     float m = std::min(h.x, std::min(h.y, h.z));
-    return std::pair<Vec3, Ref<Shape>>(toJ((mn + mx) * 0.5f), new BoxShape(toJ(h), std::min(cDefaultConvexRadius, m * 0.5f)));
+    // each box carries its voxel material's surface (friction, footsteps, tyre grip, skid sounds): data/materials.json
+    return std::pair<Vec3, Ref<Shape>>(toJ((mn + mx) * 0.5f), new BoxShape(toJ(h), std::min(cDefaultConvexRadius, m * 0.5f), surfaceMat(b.m)));
   };
   auto p = std::make_shared<PhysShape>();
   if (boxes.size() == 1) {
@@ -1277,7 +1278,7 @@ ShapePtr makeGridShape(const VoxelGrid& g, vec3* com) {
     vec3 mn = vec3(b.a) * g.voxel, mx = vec3(b.b + 1) * g.voxel;
     vec3 h = (mx - mn) * 0.5f;
     float m = std::min(h.x, std::min(h.y, h.z));
-    s.AddShape(toJ((mn + mx) * 0.5f), Quat::sIdentity(), new BoxShape(toJ(h), std::min(cDefaultConvexRadius, m * 0.5f)));
+    s.AddShape(toJ((mn + mx) * 0.5f), Quat::sIdentity(), new BoxShape(toJ(h), std::min(cDefaultConvexRadius, m * 0.5f), surfaceMat(b.m)));
   }
   auto r = s.Create();
   if (r.HasError()) return nullptr;

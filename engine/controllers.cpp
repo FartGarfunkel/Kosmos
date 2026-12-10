@@ -96,6 +96,9 @@ CharacterParams characterParamsFrom(const json& p) {
   f("stepHeight", c.stepHeight), f("maxSlope", c.maxSlopeDeg), f("floatDepth", c.floatDepth), f("swimUp", c.swimUp), f("swimDown", c.swimDown);
   f("mass", c.mass), f("strength", c.strength);
   if (auto it = p.find("edgeGuard"); it != p.end() && it->is_boolean()) c.edgeGuard = it->get<bool>();
+  if (auto it = p.find("autoCrawl"); it != p.end() && it->is_boolean()) c.autoCrawl = it->get<bool>();
+  if (auto it = p.find("ledgeGrab"); it != p.end() && it->is_boolean()) c.ledgeGrab = it->get<bool>();
+  f("ledgeReach", c.ledgeReach);
   return c;
 }
 
@@ -404,7 +407,122 @@ static bool kitWater(dvec3 p, WaterSample& o) {
   return true;
 }
 
+// Other machines' players (a server running a client's player from its commands; a client seeing everyone else):
+// drawn between their last two steps instead of at the raw step positions (commands arrive in bursts), and their
+// footsteps and landings sound like a local player's.
+struct RemoteFeel {
+  dvec3 cur{0};
+  double t = -1, pushedAt = 0;   // the latest step's time on the step timeline, when it was pushed (our clock)
+  NetInterp ni;                  // drawn a little in the past between steps, the delay following how they come
+  bool init = false;
+  float stride = 0;
+  u32 landings = 0;
+  dvec3 lastDrawn{0};
+  // numbers for net.remotefeel: drawn movement per frame (smooth: max near the mean), steps sounded
+  u32 frames = 0, moving = 0, steps = 0, stills = 0, stalls = 0, stallFrames = 0, run = 0;
+  double sum = 0, mx = 0, runStart = 0, dtSum = 0;
+};
+static std::unordered_map<u32, RemoteFeel> g_remoteFeel;
+void remotePlayers(double dt) {
+  Engine& en = engine();
+  Scene& sc = en.scene;
+  auto& st = g_remoteFeel;
+  if (!sc.playing || net::role() == NetRole::Off) {
+    st.clear();
+    return;
+  }
+  std::erase_if(st, [&](auto& kv) { return !sc.get(kv.first); });
+  double now = nowSeconds(), tick = 1.0 / std::max(10.0, net::tickRate());
+  for (auto& [id, e] : sc.entities()) {
+    Script* s = e->get<Script>();
+    if (!s || (s->behaviour != "Player" && s->behaviour != "Character") || !e->enabled) continue;
+    bool local = false;
+    for (auto& lp : en.players) local |= lp.entity == id;
+    if (local) continue;
+    RemoteFeel& R = st[id];
+    Character* ch = en.character(id, false);
+    if (ch && ch->manual) {   // the server moves it one command at a time, in bursts as they arrive
+      // each command is one tick of the sender's: its steps get times a tick apart (from now after a pause), then
+      // drawn like any remote entity. Standing still: the same place again each tick (no coasting past the stop)
+      dvec3 p = ch->position();
+      if (!R.init || glm::distance(p, R.cur) > 5) {
+        R.ni.reset();
+        R.t = -1;
+        R.init = true;
+      }
+      if (R.t < 0 || p != R.cur || now - R.pushedAt > tick * 1.5) {
+        double t = (R.t >= 0 && now - (R.t + tick) < 0.3 && R.t + tick < now + 0.1) ? R.t + tick : now;
+        R.ni.push(t, now, 0.0, p, e->rot);
+        R.t = t, R.pushedAt = now, R.cur = p;
+      }
+      dvec3 vp;
+      dquat vq;
+      if (R.ni.view(now, vp, vq)) e->pos = vp;
+    }
+    // footsteps from how it moves (a client sees remote players as interpolated poses: no character there)
+    WorldXf fx = sc.world(e->parent);
+    dvec3 up = ch ? fx.rot * dvec3(ch->up()) : glm::normalize(fx.rot * (glm::length(e->pos) > 1 ? glm::normalize(e->pos) : dvec3(0, 1, 0)));
+    dvec3 w = fx.toWorld(e->pos);
+    bool grounded = ch ? ch->onGround() : true;
+    if (!ch) {   // near the ground under it?
+      RayHit h;
+      QueryFilter f;
+      f.layers = layerBit(PhysLayer::Static) | layerBit(PhysLayer::Dynamic) | layerBit(PhysLayer::Vehicle);
+      grounded = e->parent == sc.activeFrame && physics().raycast(e->pos, vec3(glm::inverse(fx.rot) * -up), 1.3, h, f);
+    }
+    if (R.lastDrawn != dvec3(0) && dt > 0) {
+      dvec3 d = w - R.lastDrawn;
+      double flat = glm::length(d - up * glm::dot(d, up));
+      // a stall: frames drawn without moving between moving ones, shorter than 0.4 s (longer: it stood still)
+      if (flat < 2.0 && flat > 1e-4) {
+        if (R.run && now - R.runStart < 0.4) R.stalls++, R.stallFrames += R.run;
+        R.run = 0;
+        R.frames++, R.moving++, R.sum += flat, R.mx = std::max(R.mx, flat / dt), R.dtSum += dt;
+      } else if (flat <= 1e-4 && R.moving) {
+        if (!R.run++) R.runStart = now;
+        R.frames++, R.stills++;
+      }
+      if (grounded && flat < 2.0) {
+        R.stride += (float)flat;
+        if (R.stride > 1.4f) {
+          R.stride -= 1.4f;
+          FeelEvent ev;
+          ev.kind = "step";
+          ev.entity = id;
+          ev.pos = w - up * 0.9;
+          ev.speed = (float)(flat / dt);
+          ev.surface = ch ? ch->groundSurface() : -1;
+          feelEvent(ev);
+          R.steps++;
+        }
+      }
+      if (ch && ch->state().landings != R.landings && ch->state().landSpeed > 2.5f) {
+        FeelEvent ev;
+        ev.kind = "land";
+        ev.entity = id;
+        ev.pos = w - up * 0.9;
+        ev.speed = ch->state().landSpeed;
+        ev.surface = ch->groundSurface();
+        feelEvent(ev);
+      }
+    }
+    if (ch) R.landings = ch->state().landings;
+    R.lastDrawn = w;
+  }
+}
+
 void registerBuiltinBehaviours() {
+  registerCommand("net.remotefeel", "net.remotefeel [reset]: other machines' players as drawn here: frames, mean/max drawn speed (m/s), frames without movement, footsteps", [](auto& a) {
+    if (a.size() > 1 && a[1] == "reset") {
+      for (auto& [id, R] : g_remoteFeel) R.frames = R.moving = R.steps = R.stills = R.stalls = R.stallFrames = R.run = 0, R.sum = R.mx = R.dtSum = 0;
+      return json("reset");
+    }
+    json r = json::object();
+    for (auto& [id, R] : g_remoteFeel)
+      r[std::to_string(id)] = {{"frames", R.frames}, {"stillFrames", R.stills}, {"meanSpeed", R.dtSum > 0 ? R.sum / R.dtSum : 0}, {"maxSpeed", R.mx}, {"steps", R.steps},
+                                    {"stalls", R.stalls}, {"stallFrames", R.stallFrames}, {"frameMs", R.moving ? R.dtSum / R.moving * 1000 : 0}};
+    return r;
+  });
   physics().waterQuery = kitWater;
   for (const char* b : {"mag_on", "damp_off"})   // the suit's switches travel in the movement commands
     if (net::buttonBit(b) < 0) net::commandButtons().push_back(b);

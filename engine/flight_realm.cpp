@@ -16,6 +16,7 @@
 #include "flight.h"
 #include "net.h"
 #include "physics_components.h"
+#include "streaming.h"
 
 namespace kosmos {
 
@@ -185,6 +186,7 @@ bool realmExit(Scene& sc, Entity& ship, Entity& who) {
   who.pos = sc.world(frame).toLocal(drawnWorld);
   turnPropQ(who, sp.rot);
   if (frame != sc.activeFrame) nc->setEnabled(false);   // (a ship parked in a frame physics isn't simulating)
+  else if (frames::kind(sc, frame) == FrameKind::Planet) streaming::hold(who.id, "out of a ship");   // (the ground must be in)
   KLOG("realm: %s walked out of %s", who.name.c_str(), ship.name.c_str());
   return true;
 }
