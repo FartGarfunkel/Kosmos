@@ -16,7 +16,7 @@ layout(std140, binding = 1) uniform FrameData {
   ivec4 uClusterDims;     // x, y, z, w = directional light count
   ivec4 uMisc;            // x debug view, y shadow resolution, z light count
   vec4 uScreen;           // w, h, 1/w, 1/h
-  vec4 uShadowParams;     // x PCF radius (texels), y 1/res, z fade start
+  vec4 uShadowParams;     // x PCF radius (texels), y 1/res, z fade start, w filter (0 3x3 PCF, 1 Vogel disk)
   mat4 uSpotVP[8];        // camera-relative world -> spot light shadow clip space
 };
 
@@ -89,12 +89,29 @@ float sunShadow(vec3 posRel, vec3 N, float NoL, out int cascade) {
     }
   }
   if (cascade < 0) return 1.0;
-  // 3x3 bilinear PCF (16 texels): soft enough, no noise
   float r = uShadowParams.x * uShadowParams.y;
-  float sum = 0.0;
-  for (int y = -1; y <= 1; y++)
-    for (int x = -1; x <= 1; x++) sum += texture(uShadowMap, vec4(sc.xy + vec2(x, y) * r, float(cascade), sc.z));
-  float sh = sum / 9.0;
+  float sum = 0.0, sh;
+  if (uShadowParams.w > 0.5) {
+    // 12 bilinear taps on a Vogel (golden angle) disk, turned per pixel by interleaved gradient noise: smooth
+    // penumbrae without the 3x3 grid's blocky steps (as DokuQuest's land.glsl; a temporal filter smooths the noise)
+#ifdef FRAGMENT
+    float a = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+#else
+    float a = 0.0;
+#endif
+    mat2 rot = mat2(cos(a), sin(a), -sin(a), cos(a));
+    for (int i = 0; i < 12; i++) {
+      float th = float(i) * 2.39996323;
+      vec2 o = rot * (vec2(cos(th), sin(th)) * sqrt((float(i) + 0.5) / 12.0) * 1.7);
+      sum += texture(uShadowMap, vec4(sc.xy + o * r, float(cascade), sc.z));
+    }
+    sh = sum / 12.0;
+  } else {
+    // 3x3 bilinear PCF (16 texels): soft enough, no noise
+    for (int y = -1; y <= 1; y++)
+      for (int x = -1; x <= 1; x++) sum += texture(uShadowMap, vec4(sc.xy + vec2(x, y) * r, float(cascade), sc.z));
+    sh = sum / 9.0;
+  }
   // fade out toward the end of the shadow distance (no hard line where shadows stop)
   float fade = smoothstep(uShadowParams.z, uClusterParams.w, viewDepth);
   return mix(sh, 1.0, fade);

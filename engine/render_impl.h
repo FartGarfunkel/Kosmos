@@ -121,6 +121,14 @@ struct FrameCtx {
   int spotShadows = 0;
   mat4 spotVP[MAX_SPOT_SHADOWS];
   vec4 spotSphere[MAX_SPOT_SHADOWS];     // camera-relative position, range (caster culling)
+  // the frame the cascades are anchored in (planet / flat land under the camera) and each cascade's ideal box in it,
+  // for the cascade cache (render_shadow_cache.cpp)
+  dvec3 shadowO{0};
+  dquat shadowQ{1, 0, 0, 0};
+  u64 shadowAnchor = 0;
+  dvec3 lightL[3];                       // light basis in the anchor's frame
+  dvec3 cascadeL[SHADOW_CASCADES];       // box centres in the anchor's frame
+  float cascadeR[SHADOW_CASCADES] = {};  // box half sizes
 };
 
 struct Renderer::Impl {
@@ -183,6 +191,15 @@ void terrainDrawMain(Renderer::Impl& I, FrameCtx& f, RenderStats& st);   // into
 // voxelShadow and the VoxelVertex vao bound.
 void drawTerrainShadows(Renderer::Impl& I, FrameCtx& f, const mat4& lightVP, RenderStats& st, const std::function<bool(vec3, float)>& keep);
 json terrainRenderStats();
+u64 terrainShadowHash(const std::function<bool(vec3, float)>& keep);   // the terrain casters passing `keep` (cache key)
+// render_shadow_cache.cpp: sun cascades kept between frames, terrain depth cached per cascade, staggered updates
+struct ShadowTargets {
+  bool cached = false;   // false: draw every caster straight into the final maps
+  GLuint finalTex = 0, staticTex = 0, finalFbo[SHADOW_CASCADES] = {}, staticFbo[SHADOW_CASCADES] = {};
+};
+ShadowTargets shadowCacheBegin(Renderer::Impl& I, FrameCtx& f, int plan[SHADOW_CASCADES]);   // plan: 0 keep, 1 moving casters, 2 all
+void shadowCacheShutdown(Renderer::Impl& I);
+json shadowCacheStats();
 // render_terrain_tex.cpp: material textures (generated on the GPU or loaded), the noise lattice, their uniforms
 void terrainTexInit(Renderer::Impl& I);
 void terrainTexShutdown(Renderer::Impl& I);

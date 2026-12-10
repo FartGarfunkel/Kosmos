@@ -111,6 +111,7 @@ struct Page {
 };
 struct GpuChunk {
   bool live = false;
+  u32 gen = 0;                        // upload counter (a reused handle is a different mesh)
   u32 page = 0, off = 0, units = 0;   // block in the page (units)
   u32 idxBase = 0;                    // first index of the block, in u16 indices from the page start
   std::vector<Piece> solid, skirt;
@@ -168,6 +169,7 @@ struct State {
   double uploadMs = 0, lastUploadMs = 0, maxUploadMs = 0, uploadCpuMs = 0;
   int horizonCulled = 0, frustumCulled = 0, mdiCalls = 0, cmdsMain = 0, shadowCmds = 0, fading = 0;
   int uploads = 0, frees = 0;
+  u32 gens = 0;
 };
 State& st() {
   static State s;
@@ -333,6 +335,7 @@ u32 terrainGpuUpload(const PackedTerrainMesh& p) {
   else h = (u32)S.chunks.size(), S.chunks.emplace_back();
   GpuChunk& g = S.chunks[h];
   g.live = true;
+  g.gen = ++S.gens;
   g.page = page, g.off = off, g.units = vUnits + iUnits;
   g.idxBase = (off + vUnits) * (UNIT / 2);
   g.solid = p.solid, g.skirt = p.skirt;
@@ -580,6 +583,14 @@ void drawTerrainShadows(Renderer::Impl& I, FrameCtx& f, const mat4& lightVP, Ren
   glBindVertexArray(I.vao);
 }
 
+u64 terrainShadowHash(const std::function<bool(vec3, float)>& keep) {
+  State& S = st();
+  u64 h = 1469598103934665603ull;
+  for (const Item& it : S.items)
+    if (it.caster && !it.sunHidden && keep(it.c, it.r)) h = (h ^ (u64(S.chunks[it.h].gen) << 20 ^ it.h)) * 1099511628211ull;
+  return h;
+}
+
 json terrainRenderStats() {
   State& S = st();
   const TerrainGfx& G = terrainGfx();
@@ -596,7 +607,7 @@ json terrainRenderStats() {
               {"cpuMs", rs.cpuMs},                   {"cpuPrepMs", rs.cpuPrepMs},       {"cpuShadowMs", rs.cpuShadowMs},
               {"gpuMs", rs.gpuMs},                   {"shadowMs", rs.shadowMs},         {"opaqueMs", rs.opaqueMs},
               {"postMs", rs.postMs},                 {"drawCalls", rs.drawCalls},       {"shadowDraws", rs.shadowDraws},
-              {"triangles", rs.triangles}};
+              {"triangles", rs.triangles},           {"shadowCache", shadowCacheStats()}};
 }
 
 }  // namespace kosmos

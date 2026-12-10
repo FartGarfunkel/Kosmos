@@ -255,6 +255,7 @@ void Renderer::shutdown() {
   for (size_t i = 1; i < impl_->meshes.size(); i++) destroyMesh((u32)i);
   terrainTexShutdown(*impl_);
   terrainRenderShutdown(*impl_);
+  shadowCacheShutdown(*impl_);
   pbrShutdown(*impl_);
   postShutdown(*impl_);
   assets().shutdown();   // models and textures still referenced by the scene must not touch GL after this
