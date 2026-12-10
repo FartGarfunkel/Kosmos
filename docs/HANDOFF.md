@@ -80,3 +80,49 @@ Each worktree's own log/report is its last commit messages; unfinished work is o
 3. Engine: ROADMAP groups O, N, L, K leftovers, then #33 Vulkan backend (`docs/audit/G_backend_plan.md`), then the
    SHOULD list (`docs/audit/F_engine_parity.md`): live co-op editing, volumetric fog/SSR, genre kits.
 4. When the owner says so: push to GitHub (README screenshots can be refreshed with real game art).
+
+## 6. SATURDAY PLAN (owner's feedback 2026-12-11 evening; do this, in this order)
+
+### Rule for every agent and the lead
+Nothing is "fixed" until it is SEEN working in the owner's game the way he plays it: Project-Kosmos in Play, third
+person AND first person, walking, at his window size, with screenshots/video frames taken from that view. Agent
+reports are not proof: the lead checks in the real game before telling the owner. Twice the owner was told the
+T-pose was fixed and it was not.
+
+### A. Project-Kosmos is not playable yet: fix first (engine or game, wherever the cause is)
+- 10-20 fps in the forest (CPU-bound; GPU ~16 ms): target 60. (polishB was on it at handoff: merge or finish.)
+- Flickering graphics and plants/things popping in and out of existence; PS1 dithering far too strong (the sky and
+  trees break into dot noise): make the PS1 look subtle and stable or offer a clean look; the game must look good:
+  the engine can render beautifully, the game currently doesn't.
+- Player T-poses and has no arms/animations in Play; nothing animates. Fix and SHOW it (idle, walk, run, jump, tool use,
+  first-person arms).
+- Animals all follow the player (even peaceful ones): real animal AI: wander, graze, flee, herd, sleep; hostiles
+  hunt. The engine's AI (BT, perception) and DokuQuest's mob AI (DokuQuest-Smooth/src/sim/creature*.cpp,
+  mob_traits.json, boss_brains, villager_chores) are the reference: DokuQuest's AI is currently better than ours.
+- Tree leaves are solid (mesh colliders on the whole tree): trunk-only colliders; walk through leaves; a falling tree's
+  leaves must not stop it hitting the ground.
+- UI errors: game RML emits "Syntax error parsing inline property 'top: %;' / 'font-size: dp;'" (empty data-bound
+  values): fix the bindings.
+- Camera bounce, motion blur (off by default now in the owner's editor), heavy fog/rain.
+
+### B. Project-Kosmos must become the survival game he asked for (DokuQuest is the baseline, go further)
+- Core survival like Minecraft/Hytale/DokuQuest, more interactive like Vintage Story/TUG/Lords of Uberdark/Veloren.
+- ALL the default Minecraft-style mobs (passive: cow, pig, sheep, chicken, horse, wolf, cat, rabbit, fox, bee, fish...;
+  hostile: zombie, skeleton, spider, creeper-like, etc.; neutral), from the PSX animals/creatures packs, with proper AI.
+- Inventory and menus exactly as he asked (DokuQuest's menus/creator/inventory as the spec), not engine defaults.
+- Immersive first/third person with arms and body; in-world crafting; DokuQuest's interactions.
+- See also Project-Kosmos/game/HANDOFF.md.
+
+### C. Engine (must match and EXCEED every engine on the owner's list, and be more user-friendly)
+- Vulkan backend (docs/audit/G_backend_plan.md), then FSR 2/3 temporal upscaling + FSR 3 frame generation
+  (AMD FidelityFX SDK, MIT; needs Vulkan/DX12), optionally XeSS/DLSS; then Android/Mac/web.
+- Plugins like other engines: native C++ engine/editor plugins (shared libraries with a stable API: new components,
+  systems, editor panels, importers, render passes) + a plugin manager; today only Luau add-ons, mods and per-game C++
+  modules exist.
+- "Any type of game": genre kits still missing: RTS (unit selection/box select, orders and queues, formations,
+  top-down RTS camera, fog of war, minimap, resources/production, large crowds, deterministic lockstep networking),
+  plus the rest of the SHOULD list in docs/audit/F_engine_parity.md (visual shader graph, UI designer, live co-op
+  editing, volumetric fog/SSR, VR, rollback netcode, voice chat, accessibility, point-and-click, turn-based, fighting,
+  tower defense/city builder...). Re-run the parity audit against the owner's full engine list and close every gap.
+- Known open items: ROADMAP groups L, N, O leftovers; test_combat lag-comp flake; felled-tree save/net; structures
+  respawning (loot dupes); core layers.
