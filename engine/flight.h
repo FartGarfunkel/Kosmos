@@ -143,6 +143,8 @@ struct Ship : Component {
   vec3 rcs{0};                         // attitude jets (pitch, yaw, roll -1..1)
   int gearDown = 0;                    // gear feet touching
   float ground = 1e9f;                 // height over the ground under it (m; 1e9: none in reach)
+  dvec3 groundAt{0};                   // that ground point (frame space; colliders are built round it)
+  float groundWait = 0;                // landing: seconds waited for the ground to stream in
   bool autopilot = false;              // flown by ship.autopilot (no pilot needed)
   vec3 accel{0}, lastVel{0};           // how its velocity changed over the last step (suit dampers alongside follow it)
   std::string say;                     // a word for the pilot ("Too fast to land")

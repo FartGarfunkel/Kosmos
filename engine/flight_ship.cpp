@@ -368,6 +368,7 @@ void shipStep(Scene& sc, Entity& e, Ship& S, BodyId b, float h) {
   RayHit gh;
   double hGround = P.raycast(com, vec3(-air.up), 400, gh, gf) ? gh.dist - belly : 1e9;
   S.ground = (float)std::clamp(hGround, 0.0, 1e9);
+  S.groundAt = hGround < 400 ? gh.pos : com - air.up * std::min(hGround, 400.0);
   // gear: out while landing, landed or parked low; in when flying clear
   bool gearWanted = S.phase == ShipPhase::Landing || S.phase == ShipPhase::Landed || (S.phase == ShipPhase::Parked && hGround < 30) ||
                     (S.phase == ShipPhase::Flying && hGround < S.gear + 2 && glm::length(v) < 8);
@@ -500,11 +501,12 @@ void shipStep(Scene& sc, Entity& e, Ship& S, BodyId b, float h) {
     double sink = std::clamp(hGround * 0.5, (double)N.sinkSlow, (double)N.sinkFast);
     if (S.gearDown > 0) sink = N.sinkSlow * 0.5;
     // the ground under it must be in (its baked chunks and colliders: streaming.h) before it comes down onto it
-    if (hGround < 40 && !streaming::ready(e.parent, gh.body != NO_BODY ? gh.pos : com - air.up * hGround, 14)) {
+    if (hGround < 40 && S.groundWait < 8 && !streaming::ready(e.parent, S.groundAt, 14)) {
       sink = 0;
+      S.groundWait += h;
       S.say = "Landing: waiting for the ground";
       S.sayT = sc.time;
-    }
+    } else if (S.gearDown > 0) S.groundWait = 0;
     vDes = horiz * std::exp(-1.5 * h) - air.up * sink;
     S.thr += (0.15f - S.thr) * std::min(1.0f, h * 4);
   } else if (S.phase == ShipPhase::Pulse) {
@@ -760,6 +762,7 @@ void flightShipsAfterStep(Scene& s, double dt) {
     hullBox(*e, *S, lo, hi);
     dvec3 up = glm::length(e->pos) > 1 ? glm::normalize(e->pos) : dvec3(0, 1, 0);
     s.physicsViewers.push_back({s.activeFrame, e->pos - up * (double)(S->gear + 6)});   // (the gear's ground)
+    if (S->ground < 400) s.physicsViewers.push_back({s.activeFrame, S->groundAt});         // (where it will land)
     for (double t : {0.25, 0.5, 1.0})
       if (glm::length(v) * t > 8) s.physicsViewers.push_back({s.activeFrame, e->pos + dvec3(v) * t});
     for (int i = 0; i < 4; i++) {   // the hull's corners (a long ship is wider than the 14 m collider reach)
