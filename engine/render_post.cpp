@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include "render_impl.h"
+#include "render_lighting.h"
 
 namespace kosmos {
 
@@ -161,8 +162,9 @@ void postRun(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   }
 
   // tonemap (+ luma for FXAA)
-  bool fxaa = rs.fxaa && I.fxaa.prog;
-  glBindFramebuffer(GL_FRAMEBUFFER, fxaa ? vt.ldrFbo : vt.outFbo);
+  bool fxaa = rs.fxaa && I.fxaa.prog && !taaActive(f);   // (TAA replaces it)
+  bool sharpen = !fxaa && taaSharpens(f);                 // after TAA: RCAS (render_taa.cpp)
+  glBindFramebuffer(GL_FRAMEBUFFER, fxaa || sharpen ? vt.ldrFbo : vt.outFbo);
   glViewport(0, 0, vt.size.x, vt.size.y);
   Shader& T = I.tonemap;
   glUseProgram(T.prog);
@@ -182,7 +184,7 @@ void postRun(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     glBindTextureUnit(0, vt.ldrTex);
     F.set("uTexel", 1.0f / vec2(vt.size));
     glDrawArrays(GL_TRIANGLES, 0, 3);
-  }
+  } else if (sharpen) taaSharpen(I, f);
 }
 
 }  // namespace kosmos

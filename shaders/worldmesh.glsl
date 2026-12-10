@@ -44,7 +44,21 @@ out VS {
   vec3 local;        // frame-local position + phase origin (procedural texture coordinates)
   flat uint mat;
   flat vec4 tint;
+  vec4 curClip, prevClip;   // un-jittered, for motion vectors (TAA)
 } vo;
+
+// wind: a travelling wave over the ground plus gusts; tips bend along the wind and dip a little
+vec3 windOffset(Inst I, vec3 p, float wind, float s, float time) {
+  vec3 gp = uPhaseOrigin + I.posScale.xyz;
+  float t = time * uWind2.y;
+  float wave = dot(gp, transpose(uRot) * uWind.xyz) * 0.18;   // gusts roll across the ground (frame-local)
+  float gust = 0.6 + uWind2.z * (0.5 + 0.5 * sin(t * 0.37 + wave * 0.31)) * sin(t * 0.21 + wave * 0.13 + 1.7);
+  float sway = (sin(t + wave + I.tint.a * 6.2831) * 0.6 + 0.4) * gust;
+  float flutter = sin(t * 3.1 + I.tint.a * 40.0 + p.y * 2.0) * 0.15;
+  vec3 side = normalize(cross(uUp, uWind.xyz) + 1e-5);
+  vec3 d = (uWind.xyz * sway + side * flutter) * uWind.w * wind * I.posScale.w * 0.35 * s;
+  return d - uUp * dot(d, d) * 0.4;
+}
 
 void main() {
   Inst I = uSingle != 0 ? Inst(vec4(0, 0, 0, 1), vec4(0, 0, 0, 1), vec4(1, 1, 1, 0.5)) : inst[gl_InstanceID];
@@ -70,19 +84,19 @@ void main() {
   float keep = 1.0 - smoothstep(uFade.x, uFade.y, length(baseRel));
   float s = clamp((keep - I.tint.a * 0.98) / 0.12, 0.0, 1.0);
   w = baseRel + (w - baseRel) * s;
-  // wind: a travelling wave over the ground plus gusts; tips bend along the wind and dip a little
+  vec3 wPrev = w;
   if (uWind.w > 0.0 && wind > 0.0) {
-    vec3 gp = uPhaseOrigin + I.posScale.xyz;
-    float t = uWind2.x * uWind2.y;
-    float wave = dot(gp, transpose(uRot) * uWind.xyz) * 0.18;   // gusts roll across the ground (frame-local)
-    float gust = 0.6 + uWind2.z * (0.5 + 0.5 * sin(t * 0.37 + wave * 0.31)) * sin(t * 0.21 + wave * 0.13 + 1.7);
-    float sway = (sin(t + wave + I.tint.a * 6.2831) * 0.6 + 0.4) * gust;
-    float flutter = sin(t * 3.1 + I.tint.a * 40.0 + p.y * 2.0) * 0.15;
-    vec3 side = normalize(cross(uUp, uWind.xyz) + 1e-5);
-    vec3 d = (uWind.xyz * sway + side * flutter) * uWind.w * wind * I.posScale.w * 0.35 * s;
-    w += d - uUp * dot(d, d) * 0.4;
+    w += windOffset(I, p, wind, s, uWind2.x);
+#ifndef SHADOW
+    if (uJitter.z > 0.5) wPrev += windOffset(I, p, wind, s, uWind2.x - uJitter.w);
+#endif
   }
   w *= 1.0 - uDepthPull;
+#ifndef SHADOW
+  // last frame: the same point (it stands still on the ground's frame) as last frame's camera saw it
+  vo.curClip = uViewProjNoJitter * vec4(w, 1.0);
+  vo.prevClip = uJitter.z > 0.5 ? uPrevViewProj * vec4((uFrameReproj * vec4(wPrev, 1.0)).xyz * (1.0 - uDepthPull), 1.0) : vo.curClip;
+#endif
   vo.worldRel = w;
   vo.normal = normalize(uRot * qrot(I.rot, n));
   vo.uv = aUV;
@@ -101,6 +115,7 @@ in VS {
   vec3 local;
   flat uint mat;
   flat vec4 tint;
+  vec4 curClip, prevClip;
 } fi;
 
 #ifdef SHADOW
@@ -117,6 +132,7 @@ void main() {
 #else
 
 layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outVelocity;   // lighting.glsl (render_taa.cpp)
 layout(location = 2) out vec4 outIndirect;   // lighting.glsl (render_ao.cpp)
 uniform vec3 uPlanetCenter;   // camera-relative (for "up")
 uniform vec3 uSkyColor;
@@ -246,6 +262,7 @@ void main() {
   int nLights;
   col += localLights(gl_FragCoord.xy, fi.worldRel, N, V, albedo, vec3(0.04), max(rough, 0.3), metal, nLights) * ao;
   outIndirect = indirectOut(ambient, sunLight, col);
+  outVelocity = vec4(motionUv(fi.curClip, fi.prevClip), 0.0, 1.0);
   int dv = uMisc.x;
   if (dv == 1) col = N * 0.5 + 0.5;
   else if (dv == 6) col = albedo;

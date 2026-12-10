@@ -355,6 +355,7 @@ void Renderer::polyline(const std::vector<dvec3>& pts, vec4 c, bool closed) {
 }
 void Renderer::endFrame() {
   if (impl_) impl_->dlines.clear();
+  if (impl_) impl_->frameNo++;
 }
 
 // ---- rendering ------------------------------------------------------------------------------------------------------
@@ -368,9 +369,11 @@ static dvec3 wrapFlat(dvec3 o) {
   return dvec3(w(o.x), o.y, w(o.z));
 }
 
-void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, const RenderSettings& rs) {
+void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc, const RenderSettings& rs) {
   if (!impl_) return;
   auto& I = *impl_;
+  // render scale / dynamic resolution: the 3D image goes into a smaller internal view, upscaled at the end (render_taa.cpp)
+  ViewTarget& vt = taaRenderTarget(I, vtOut, rs, stats.gpuMs);
   if (materials().version() != I.matVersion) uploadMaterials(I);
   RenderStats last = stats;
   stats = RenderStats{};
@@ -400,7 +403,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   stage(0);
   double cpu0 = nowSeconds();
 
-  float aspect = vt.size.x / float(std::max(vt.size.y, 1));
+  float aspect = vtOut.size.x / float(std::max(vtOut.size.y, 1));
   mat4 P = cam.proj(aspect), V = cam.view(), VP = P * V;
   FrameCtx f;
   f.cam = &cam, f.sc = &sc, f.rs = &rs, f.vt = &vt;
@@ -422,6 +425,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   float clearC[4] = {0, 0, 0, 1}, clearD = 0.0f;
   glClearNamedFramebufferfv(vt.fbo, GL_COLOR, 0, clearC);
   glClearNamedFramebufferfv(vt.fbo, GL_DEPTH, 0, &clearD);
+  taaGeometryTargets(I, f);   // velocity + indirect-light targets (render_taa.cpp); their writes are masked per draw
   glEnable(GL_DEPTH_TEST);
   glDepthFunc(GL_GREATER);
   glDepthMask(GL_TRUE);
@@ -458,6 +462,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   };
 
   // terrain
+  lightingMrt(false, true);   // voxel.glsl writes its sky light for the AO pass (render_ao.cpp)
   std::vector<TerrainDraw> td;
   S.set("uMode", 0);
   S.set("uSelected", 0.0f);
@@ -519,9 +524,13 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
     S.set("uSelected", md.entity && md.entity == sc.selected ? 1.0f : 0.0f);
     drawMesh(md.mesh, false);
   }
+  lightingMrt(f.motion, true);         // models also write their motion (TAA)
   pbrDrawModels(I, f, stats, false);   // glTF models, opaque and alpha-tested
+  lightingMrt(f.motion, true);         // (foliage writes its wind sway's motion)
   worldDraw(I, f, stats);              // foliage, rocks, roads, rivers (render_world.cpp)
+  lightingMrt(false, false);           // (passes below write colour only)
   vfxAfterOpaque(I, f, stats);         // decals, wet ground / snow cover / cloud shadows, particle simulation
+  aoRun(I, f, stats);                  // GTAO + contact shadows on the opaque image (render_ao.cpp)
   pbrDrawModels(I, f, stats, true);    // then alpha-blended, far to near
   if (rs.wireframe) glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 
@@ -552,6 +561,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
   }
+  lightingMrt(true, true);   // (GL default again)
 
   stage(2);
   // post: sky, oceans, atmospheres -> hdrTex; then bloom, eye adaptation, tonemap, FXAA -> outTex (render_post.cpp)
@@ -570,8 +580,11 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   glBindVertexArray(I.emptyVao);
   glDrawArrays(GL_TRIANGLES, 0, 3);
   vfxAfterPost(I, f, stats);           // clouds and weather haze, particles, rain and snow (into hdrTex)
+  taaResolve(I, f, stats);             // temporal anti-aliasing of hdrTex (render_taa.cpp)
   postRun(I, f, stats);
-  for (auto& fn : viewPasses_) fn(ViewPass{&vt, &cam, &sc, &rs, VPview, aspect});   // 2D and other late passes
+  if (&vt != &vtOut) taaUpscale(I, f, vtOut);   // FSR1 EASU + RCAS into the real view (render_taa.cpp)
+  for (auto& fn : viewPasses_) fn(ViewPass{&vtOut, &cam, &sc, &rs, VPview, aspect});   // 2D and other late passes
+  taaEndView(I, f);
   stage(3);
   stats.cpuMs = (nowSeconds() - cpu0) * 1000;
   if (stamping) I.stampPending[sf] = true;

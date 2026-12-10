@@ -26,7 +26,15 @@ layout(std140, binding = 1) uniform FrameData {
   vec4 uScreen;           // w, h, 1/w, 1/h
   vec4 uShadowParams;     // x PCF radius (texels), y 1/res, z fade start
   mat4 uSpotVP[8];        // camera-relative world -> spot light shadow clip space
+  mat4 uPrevViewProj;     // motion vectors (render_taa.cpp): previous camera-relative world -> previous clip
+  mat4 uViewProjNoJitter; // this frame's, without the TAA jitter
+  mat4 uFrameReproj;      // camera-relative now -> last frame's camera-relative, for things still on the ground
+  vec4 uJitter;           // xy jitter (ndc), z 1 = write motion vectors, w scene seconds since last frame
 };
+// motion to last frame in uv (prev - now), from both un-jittered clip positions
+vec2 motionUv(vec4 curClip, vec4 prevClip) {
+  return (prevClip.xy / max(prevClip.w, 1e-6) - curClip.xy / max(curClip.w, 1e-6)) * 0.5;
+}
 
 struct Light {
   vec4 posRange;          // camera-relative position, range

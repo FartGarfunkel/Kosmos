@@ -499,9 +499,3 @@ void skyPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
 
 }  // namespace kosmos
 
-namespace kosmos {
-// (temporary until the other lighting modules land)
-void lightingInit(Renderer::Impl& I) { skyInit(I); }
-void lightingShutdown(Renderer::Impl& I) { skyShutdown(I); }
-void taaBeginView(Renderer::Impl&, FrameCtx&) {}
-}  // namespace kosmos

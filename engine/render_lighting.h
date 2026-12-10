@@ -48,11 +48,21 @@ vec3 skyIrradianceAt(vec3 n);                              // CPU copy of the SH
 void taaInit(Renderer::Impl& I);
 void taaShutdown(Renderer::Impl& I);
 void taaBeginView(Renderer::Impl& I, FrameCtx& f);         // jittered projection (f.P, f.VP), previous matrices
-void taaGeometryTargets(Renderer::Impl& I, FrameCtx& f);   // after binding vt.fbo: MRT draw buffers, clears, masks
-void taaVelocityWrites(bool on);                           // around draws whose shaders write location 1 (velocity)
+void taaGeometryTargets(Renderer::Impl& I, FrameCtx& f);   // after clearing vt.fbo: MRT attachments 1-2, their clears
+// colour masks of the scene's extra targets: turn on around draws whose shaders write them (lighting.glsl):
+// location 1 velocity (models), location 2 indirect light (terrain, models, foliage); off for everything else
+void lightingMrt(bool velocity, bool indirect);
+GLuint lightingIndirectTex(const FrameCtx& f);
+GLuint lightingVelocityTex(const FrameCtx& f);
 void taaResolve(Renderer::Impl& I, FrameCtx& f, RenderStats& st);     // hdrTex <- TAA(hdrTex, history, velocity)
 void taaEndView(Renderer::Impl& I, FrameCtx& f);           // remember this frame's matrices
 bool taaActive(const FrameCtx& f);
+// render scale < 1 (fixed or dynamic resolution): the 3D image is drawn into an internal smaller view and upscaled
+ViewTarget& taaRenderTarget(Renderer::Impl& I, ViewTarget& out, const RenderSettings& rs, double lastGpuMs);
+float taaRenderScale(const ViewTarget& out);
+bool taaSharpens(const FrameCtx& f);                       // postRun: tonemap into ldrTex, then taaSharpen (RCAS)
+void taaSharpen(Renderer::Impl& I, FrameCtx& f);
+void taaUpscale(Renderer::Impl& I, FrameCtx& f, ViewTarget& out);   // EASU + RCAS into out.outTex (+ depth)
 vec2 taaJitterNdc(const FrameCtx& f);
 mat4 taaPrevViewProj(const FrameCtx& f);                   // previous camera-relative view-projection (unjittered)
 
