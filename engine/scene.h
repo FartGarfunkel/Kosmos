@@ -170,6 +170,8 @@ struct Grid : Component {   // methods in voxel_runtime.cpp
   bool destructible = false;
   u8 anchor = (u8)GridAnchor::Base;
   int anchorLayers = 1;        // Base: voxel layers at the bottom that hold the grid up
+  int support = 0;             // structural support: the voxels of weight one voxel of a thin neck holds (0 = off). A part
+                               // held only through a thin neck (a 1-voxel column, a beam) heavier than that breaks off
   int maxPieces = 16;          // per split; the smallest beyond this become debris
   int debrisVoxels = 64;       // pieces smaller than this are debris (short-lived, debris layer)
   float debrisLifetime = 5;    // seconds

@@ -751,6 +751,12 @@ static void onClientPacket(const u8* data, size_t size) {
       return;
     }
     case S_WELCOME: {
+      if (st.cstate == 3) {   // the host loaded a save: the world comes again (our own scene stays kept for leaving)
+        replStop();
+        st.join.worldBuf.clear();
+        st.join.worldGot = st.join.logGot = 0;
+        KLOG("net: the host loaded a save: getting the world again");
+      }
       st.me = r.u8_();
       st.idBase = r.u32_();
       st.idEnd = r.u32_();
@@ -1112,7 +1118,7 @@ json status() {
   j["interpDelayMs"] = meanDelay() * 1000.0;
   j["snapBytes"] = st.snapBytes;
   j["snapEntities"] = st.snapEnts;
-  j["edits"] = {{"in", st.editsIn}, {"out", st.editsOut}};
+  j["edits"] = {{"in", st.editsIn}, {"out", st.editsOut}, {"voxelOpsIn", st.voxelOpsIn}, {"voxelOpsOut", st.voxelOpsOut}};
   j["corrections"] = st.corrections;
   j["rejected"] = st.rejected;
   j["messages"] = {{"in", st.msgsIn}, {"out", st.msgsOut}};

@@ -229,8 +229,6 @@ void showToast(const std::string& text) {
   st().toastUntil = engine().time + 2.5;
 }
 
-bool inSharedSession() { return net::role() == NetRole::Client || (net::role() == NetRole::Host && net::players().size() > 1); }
-
 // next autosave slot: the first missing one, else the oldest
 std::string nextAutosaveSlot(int slots) {
   std::string best;
@@ -548,8 +546,14 @@ bool saves::save(const std::string& slot, const std::string& titleIn) {
 bool saves::load(const std::string& slot) {
   Engine& en = engine();
   if (!validSlot(slot)) return KERR("load: bad slot name '%s'", slot.c_str()), false;
-  if (inSharedSession()) return KWARN("load: not while other players are connected"), false;
+  if (net::role() == NetRole::Client) return KWARN("load: only the host loads a network game"), false;
   if (en.server) return KWARN("load: a dedicated server loads its world at start (--world)"), false;
+  bool session = net::role() == NetRole::Host;   // (the clients get the loaded world: net::afterWorldReplace)
+  if (session) net::beforeWorldReplace();
+  struct After {
+    bool on;
+    ~After() { if (on) net::afterWorldReplace(); }
+  } after{session};
   if (fileExists(slotDir(slot) + "/world/world.json")) {   // a world snapshot: it becomes the world again
     json meta;
     loadJson(slotDir(slot) + "/meta.json", meta);

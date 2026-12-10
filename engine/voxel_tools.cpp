@@ -729,10 +729,23 @@ void registerVoxelTools() {
     Entity* e = entityArg(a, 1);
     Grid* g = e ? e->get<Grid>() : nullptr;
     if (!g) return {{"error", "voxel.split <entity>"}};
-    std::vector<ivec3> seeds;
-    for (ivec3 c : g->grid.chunkCoords()) seeds.push_back(c * 16 + 8);   // a seed per chunk: every component
+    std::vector<ivec3> seeds;   // the surface voxels (a solid voxel with an empty face), at most 60,000
     VoxelAccess acc(g->grid);
-    std::erase_if(seeds, [&](ivec3 p) { return !acc.get(p); });
+    static const ivec3 N6[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    std::vector<u8> tmp(4096);
+    for (ivec3 c : g->grid.chunkCoords()) {
+      u8 uni;
+      const u8* v = g->grid.chunkData(c, uni, tmp.data());
+      for (int i = 0; i < 4096 && seeds.size() < 60000; i++) {
+        if (!(v ? v[i] : uni)) continue;
+        ivec3 p = c * 16 + ivec3(i & 15, (i >> 4) & 15, i >> 8);
+        for (auto& d : N6)
+          if (!acc.get(p + d)) {
+            seeds.push_back(p);
+            break;
+          }
+      }
+    }
     std::vector<u8> scratch(4096);
     for (ivec3 c : g->grid.chunkCoords()) {   // chunks whose centre is empty: any voxel of them
       u8 uni;

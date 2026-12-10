@@ -94,6 +94,7 @@ void waterFrame(Scene& sc, double dt);
 void perceptionFrame(Scene& sc, double dt);
 void brainsFrame(Scene& sc, double dt);
 void itemsUi(Scene& sc);
+void iconsFrame();                                      // kit_items.cpp: item icons rendered from models, one a frame
 void itemsReloadIfChanged();
 void loadRecipes();                                     // kit_crafting.cpp
 void recipesReloadIfChanged();

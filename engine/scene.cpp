@@ -412,6 +412,7 @@ void registerBuiltinComponents() {
                 inGroup(KFIELD(Grid, destructible, FieldType::Bool, 0, 0, "pieces cut off from the anchor fall"), "Destruction"),
                 inGroup(enumField(KFIELD(Grid, anchor, FieldType::Enum), {"None", "Base", "Terrain"}), "Destruction"),
                 inGroup(KFIELD(Grid, anchorLayers, FieldType::Int, 1, 64, "Base: bottom layers that hold it up"), "Destruction"),
+                inGroup(KFIELD(Grid, support, FieldType::Int, 0, 100000, "voxels one voxel of a thin neck holds up (0 = off): heavier parts hanging by a thread break off"), "Destruction"),
                 inGroup(KFIELD(Grid, maxPieces, FieldType::Int, 1, 256, "falling pieces per split"), "Destruction"),
                 inGroup(KFIELD(Grid, debrisVoxels, FieldType::Int, 0, 100000, "smaller pieces are short-lived debris"), "Destruction"),
                 inGroup(KFIELD(Grid, debrisLifetime, FieldType::Float, 0.5f, 60, "seconds"), "Destruction"),

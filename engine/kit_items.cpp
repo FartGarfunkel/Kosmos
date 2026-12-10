@@ -7,7 +7,13 @@
 #include <array>
 
 #include "audio.h"
+#include <stb_image.h>
+#include <stb_image_write.h>
+
+#include <filesystem>
+
 #include "kit_internal.h"
+#include "worldstore.h"
 #include "ui.h"
 
 namespace kosmos {
@@ -602,6 +608,66 @@ bool pickUp(Scene& sc, u32 collector, u32 pickup) {
 }
 }  // namespace items
 
+// ---- item icons: an item with a model and no icon gets one rendered from the model (editor_assets.cpp's offscreen
+// thumbnail renderer), cached as user()/cache/icons/<id>-<hash of the model and its date>.png, one a frame at most
+bool thumbnailRender(const std::string& asset, const std::string& pngOut, int size);   // editor_assets.cpp
+namespace {
+std::unordered_map<std::string, std::string> g_icons;   // item -> icon file ("" while it is being made)
+std::vector<std::string> g_iconQueue;
+std::unordered_map<std::string, int> g_iconTries;
+std::string iconCache(const ItemDef& d) {
+  std::string m = d.model;
+  std::string abs = fileExists(paths::projectFile(m)) ? paths::projectFile(m) : paths::root() + "/" + m;
+  return paths::userFile(strf("cache/icons/%s-%016llx.png", players::keyFor(d.id).c_str(), (unsigned long long)hashCombine(hashString(abs), (u64)fileMTime(abs))));
+}
+}  // namespace
+namespace items {
+std::string icon(const std::string& id) {
+  const ItemDef* d = def(id);
+  if (!d) return "";
+  if (!d->icon.empty() || d->model.empty() || engine().server) return d->icon;
+  auto it = g_icons.find(id);
+  if (it != g_icons.end()) return it->second;
+  std::string f = iconCache(*d);
+  if (fileExists(f)) return g_icons[id] = f;
+  g_icons[id] = "";
+  g_iconQueue.push_back(id);
+  return "";
+}
+}  // namespace items
+namespace kiti {
+void iconsFrame() {   // one icon a frame (main thread, GL)
+  static double next = 0;
+  if (g_iconQueue.empty() || engine().time < next) return;
+  std::string id = g_iconQueue.front();
+  const ItemDef* d = items::def(id);
+  if (!d) {
+    g_iconQueue.erase(g_iconQueue.begin());
+    return;
+  }
+  std::string f = iconCache(*d);
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::path(f).parent_path(), ec);
+  if (thumbnailRender(d->model, f, 128)) {
+    int w = 0, h = 0, n = 0;   // the thumbnail's backdrop (black) becomes transparent: an icon over any slot
+    if (stbi_uc* px = stbi_load(f.c_str(), &w, &h, &n, 4)) {
+      for (int i = 0; i < w * h; i++)
+        if (px[i * 4] < 4 && px[i * 4 + 1] < 4 && px[i * 4 + 2] < 4) px[i * 4 + 3] = 0;
+      stbi_write_png(f.c_str(), w, h, 4, px, w * 4);
+      stbi_image_free(px);
+    }
+    g_icons[id] = f;
+    g_iconQueue.erase(g_iconQueue.begin());
+    for (auto& [eid, e] : engine().scene.entities())   // (inventory screens show it)
+      if (Inventory* inv = e->get<Inventory>()) inv->changed();
+    KLOG("items: icon for '%s' rendered from %s", id.c_str(), d->model.c_str());
+  } else if (++g_iconTries[id] > 40) {   // (the model would not load: the colour swatch stays)
+    KWARN("items: no icon for '%s': its model %s did not render", id.c_str(), d->model.c_str());
+    g_iconQueue.erase(g_iconQueue.begin());
+  } else next = engine().time + 0.25;   // (still loading: again shortly)
+}
+}  // namespace kiti
+
 // ---- the UI binding -------------------------------------------------------------------------------------------------------------
 namespace {
 struct UiState {
@@ -621,7 +687,7 @@ json slotJson(const ItemStack& s, int i) {
   const ItemDef* d = items::def(s.id);
   if (s.empty()) return json{{"slot", i}, {"id", ""}, {"count", 0}, {"name", ""}, {"desc", ""}, {"color", "#00000000"}, {"rarity", ""}};
   return json{{"slot", i}, {"id", s.id}, {"count", s.n}, {"name", d ? d->name : s.id}, {"desc", d ? d->desc : ""}, {"color", d ? d->color : "#9aa7b4"},
-              {"rarity", d ? d->rarity : "common"}, {"icon", d ? d->icon : ""}, {"weight", d ? d->weight * s.n : 0.0f},
+              {"rarity", d ? d->rarity : "common"}, {"icon", d ? items::icon(s.id) : ""}, {"weight", d ? d->weight * s.n : 0.0f},
               {"equip", d ? d->equip : ""}, {"usable", d && (d->use.is_object() || !d->equip.empty())}, {"wear", s.wear}};
 }
 int selectedOf(int p, const char* var) {
@@ -642,6 +708,7 @@ json inventoryJson(const Inventory& inv, int selected) {
 void itemsUi(Scene& sc) {
   Engine& en = engine();
   if (en.server) return;
+  iconsFrame();
   for (auto& lp : en.players) {
     if (lp.index < 0 || lp.index >= (int)g_ui.size()) continue;
     UiState& u = g_ui[lp.index];

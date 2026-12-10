@@ -211,6 +211,7 @@ struct TerrainSync {                    // a planet's edit log against the serve
   bool syncing = false;                 // client: asked for the whole log (out of step); edits wait for it
 };
 using Journal = std::shared_ptr<std::vector<std::pair<ivec3, u8>>>;
+using OpJournal = std::shared_ptr<std::vector<VoxelOp>>;
 
 struct Peer {                           // server: one connected machine
   _ENetPeer* peer = nullptr;
@@ -337,6 +338,7 @@ struct State {
   std::unordered_set<u32> known;        // entity ids at the last tick
   std::unordered_map<u32, TerrainSync> terrains;
   std::unordered_map<u32, Journal> journals;   // grid entity -> its voxel change journal
+  std::unordered_map<u32, OpJournal> opJournals;   // grid entity -> its shaped edits (spheres, boxes) in order with the cells
   NetClock serverClock;
   u32 lastSnap = 0, snapBits = 0;       // client: newest snapshot packet and which of the 32 before it came
   double echoT = -1, echoHold = 0;      // client: the server's echo of our clock (RTT)
@@ -376,7 +378,7 @@ struct State {
   std::unordered_map<std::string, Kept> kept;
   // stats
   double statAt = 0, upRate = 0, downRate = 0, snapBytes = 0, snapEnts = 0;
-  u64 msgsIn = 0, msgsOut = 0, editsIn = 0, editsOut = 0, corrections = 0, rejected = 0;
+  u64 msgsIn = 0, msgsOut = 0, editsIn = 0, editsOut = 0, corrections = 0, rejected = 0, voxelOpsIn = 0, voxelOpsOut = 0;
   u64 appOut = 0, appIn = 0, lastAppOut = 0, lastAppIn = 0;   // application bytes (what we sent / took)
   double appOutRate = 0, appInRate = 0;
   double tickMs = 0, tickMsMax = 0, scopeMs = 0;   // server: CPU per replication tick (mean, max), of it interest management
