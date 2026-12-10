@@ -53,6 +53,9 @@ class Engine {
   void setMode(Mode m);
   void play();                     // start play mode (scripts + physics), spawning a player if the scene has none
   void stop();                     // back to the scene as it was when play started
+  void resetPlayWorld();           // in play: stop behaviours, drop physics bodies and characters (before a reload)
+  bool loadPlayState(const json& sceneJson);   // play this saved state (save games): Stop still restores the edit
+  void assignPlayers();            // each local player takes its Player/Character entity ("local" prop), or spawns
   bool playing() const { return scene.playing; }
   bool paused = false;
   bool gameInput = false;          // the game may read keyboard/mouse this frame (not typing in UI, not paused)
@@ -155,7 +158,9 @@ void editorFrame();      // draws the whole editor UI and renders its viewport
 void editorShutdown();
 u32& editorSelection();
 // a dockable editor panel from any subsystem or the game module (View menu lists it); dropped with its module
-void editorAddPanel(const std::string& name, std::function<void()> draw);
+// category: the View menu's group ("Rendering", "Simulation", "Audio", "Online", "Game", "Content", "Diagnostics"...;
+// empty: known panels' own, else "Other"). A panel the layout has never seen opens docked as a tab, never floating.
+void editorAddPanel(const std::string& name, std::function<void()> draw, const std::string& category = "");
 void editorDropModulePanels(int module);
 u32 spawnAsset(const std::string& path, dvec3 world, u32 hitEntity);   // prefab or model at a world point
 bool savePrefab(u32 entity, const std::string& name);                   // projects/<p>/prefabs/<name>.prefab.json

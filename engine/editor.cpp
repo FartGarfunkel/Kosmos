@@ -97,11 +97,27 @@ static json& savedPanels() {
   static json j = settings().value("editorPanels:" + paths::projectName(), json::object());
   return j;
 }
-void editorAddPanel(const std::string& name, std::function<void()> draw) {
+// the View menu's groups (a panel can name its own when it is added)
+const char* panelCategory(const std::string& name) {
+  static const std::pair<const char*, const char*> known[] = {
+      {"Hierarchy", "Scene"},       {"Inspector", "Scene"},      {"Tools", "Scene"},          {"Universe", "Scene"},
+      {"Assets", "Content"},        {"Files", "Content"},        {"Code", "Content"},         {"Scripts", "Content"},
+      {"Render", "Rendering"},      {"Rendering", "Rendering"},  {"Particles", "Rendering"},  {"VFX", "Rendering"},
+      {"Physics", "Simulation"},    {"Navigation", "Simulation"}, {"Animation", "Simulation"}, {"Voxels", "Simulation"},
+      {"Audio", "Audio"},           {"Network", "Online"},       {"Input", "Game"},           {"Saves", "Game"},
+      {"UI", "Game"},               {"Console", "Diagnostics"},  {"Stats", "Diagnostics"},    {"Profiler", "Diagnostics"},
+      {"Project Settings", "Project"}};
+  for (auto& p : extPanels())
+    if (p.name == name && !p.category.empty()) return p.category.c_str();
+  for (auto& [n, c] : known)
+    if (name == n) return c;
+  return "Other";
+}
+void editorAddPanel(const std::string& name, std::function<void()> draw, const std::string& category) {
   auto& v = extPanels();
   std::erase_if(v, [&](auto& p) { return p.name == name; });
   bool open = savedPanels().is_object() ? savedPanels().value(name, true) : true;
-  v.push_back({name, std::move(draw), open, currentModule()});
+  v.push_back({name, std::move(draw), open, currentModule(), category});
 }
 void editorDropModulePanels(int module) { std::erase_if(extPanels(), [&](auto& p) { return p.module == module; }); }
 
@@ -303,6 +319,21 @@ void editorShutdown() {
 }
 
 // ---- layout ---------------------------------------------------------------------------------------------------------
+// Panels added by subsystems go in as tabs: engine systems next to Stats/Render, content and game panels next to the
+// Console. A panel the saved layout has never seen (a new subsystem, a game module's) docks there on first use.
+static ImGuiID g_dockSide = 0, g_dockBottom = 0;
+static ImGuiID dockOf(const char* window) {
+  ImGuiWindow* w = ImGui::FindWindowByName(window);
+  return w && w->DockId ? w->DockId : 0;
+}
+static ImGuiID extDockFor(const std::string& name) {
+  std::string c = panelCategory(name);
+  bool side = c == "Rendering" || c == "Simulation" || c == "Audio" || c == "Online" || c == "Diagnostics";
+  if (!g_dockSide) g_dockSide = dockOf("Stats") ? dockOf("Stats") : dockOf("Render");
+  if (!g_dockBottom) g_dockBottom = dockOf("Console") ? dockOf("Console") : dockOf("Assets");
+  ImGuiID id = side ? g_dockSide : g_dockBottom;
+  return id ? id : (side ? g_dockBottom : g_dockSide);
+}
 static void defaultLayout(ImGuiID dock) {
   ImGui::DockBuilderRemoveNode(dock);
   ImGui::DockBuilderAddNode(dock, ImGuiDockNodeFlags_DockSpace);
@@ -326,7 +357,9 @@ static void defaultLayout(ImGuiID dock) {
   ImGui::DockBuilderDockWindow("Console", bottom);
   ImGui::DockBuilderDockWindow("Assets", bottom);
   ImGui::DockBuilderDockWindow("Profiler", bottom);
-  for (auto& p : extPanels()) ImGui::DockBuilderDockWindow(p.name.c_str(), rightBottom);   // subsystems' panels: tabs there
+  g_dockSide = rightBottom;
+  g_dockBottom = bottom;
+  for (auto& p : extPanels()) ImGui::DockBuilderDockWindow(p.name.c_str(), extDockFor(p.name));   // subsystems' panels: tabs
   ImGui::DockBuilderFinish(dock);
 }
 static bool g_forceLayout = false;
@@ -479,9 +512,22 @@ static void menuBar() {
     ImGui::EndMenu();
   }
   if (ImGui::BeginMenu("View")) {
-    for (auto& [n, m] : kPanels) ImGui::MenuItem(n, nullptr, &(E.*m));
-    if (!extPanels().empty()) ImGui::Separator();
-    for (auto& p : extPanels()) ImGui::MenuItem(p.name.c_str(), nullptr, &p.open);
+    static const char* groups[] = {"Scene", "Content", "Rendering", "Simulation", "Audio", "Online", "Game", "Diagnostics", "Project", "Other"};
+    std::vector<std::string> names = panelNames();
+    for (const char* g : groups) {   // panels by group; a group with one panel is a plain item
+      std::vector<std::string> in;
+      for (auto& n : names)
+        if (strcmp(panelCategory(n), g) == 0) in.push_back(n);
+      if (in.empty()) continue;
+      if (in.size() == 1) {
+        ImGui::MenuItem(in[0].c_str(), nullptr, panelFlag(in[0]));
+        continue;
+      }
+      if (ImGui::BeginMenu(g)) {
+        for (auto& n : in) ImGui::MenuItem(n.c_str(), nullptr, panelFlag(n));
+        ImGui::EndMenu();
+      }
+    }
     ImGui::Separator();
     ImGui::MenuItem("Grid", "Shift+G", &E.showGrid);
     ImGui::MenuItem("Snapping", "G", &E.snap);
@@ -646,6 +692,7 @@ void editorFrame() {
     panelProjectSettings();
     for (auto& p : extPanels())
       if (p.open) {
+        if (ImGuiID d = extDockFor(p.name)) ImGui::SetNextWindowDockID(d, ImGuiCond_FirstUseEver);   // never floating on the view
         if (ImGui::Begin(p.name.c_str(), &p.open)) p.draw();
         ImGui::End();
       }

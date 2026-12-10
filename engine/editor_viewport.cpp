@@ -598,6 +598,7 @@ static void drawGrid() {
     if (!en.raycastWorld(en.editorCam.pos, en.editorCam.forward(), 2000, hit, n, hid)) return;
     origin = hit;
     dvec3 up = upAt(hid, hit);
+    if (std::abs(glm::dot(en.editorCam.forward(), up)) < 0.3) return;   // seen edge-on it is only a line on the horizon
     Entity* he = sc.get(hid);
     dquat fr = he ? sc.world(he).rot : dquat(1, 0, 0, 0);
     dvec3 x = fr * dvec3(1, 0, 0);

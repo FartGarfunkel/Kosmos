@@ -154,6 +154,7 @@ struct CommandInfo {
 };
 void registerCommand(const std::string& name, const std::string& help, CommandFn fn);
 json runCommand(const std::string& line);   // parses words ("quoted words" allowed)
+const std::string& commandLine();           // the raw line of the command running now (for commands taking code: lua)
 std::vector<std::string> splitWords(const std::string& line);
 const std::vector<CommandInfo>& commands();
 // modules: 0 = engine, 1.. = loaded game modules. Everything registered while a module is current is tagged with it.

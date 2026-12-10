@@ -152,7 +152,8 @@ void selectSet(const std::vector<u32>& ids);
 std::vector<u32> selectionRoots();          // selected entities none of whose ancestors are selected
 void syncSelection();
 const char* entityIcon(const Entity& e);
-struct ExtPanel { std::string name; std::function<void()> draw; bool open = true; int module = 0; };
+struct ExtPanel { std::string name; std::function<void()> draw; bool open = true; int module = 0; std::string category; };
+const char* panelCategory(const std::string& name);   // the View menu's group for a panel
 std::vector<ExtPanel>& extPanels();
 bool* panelFlag(const std::string& name);   // a built-in or added panel's open flag (null: none)
 std::vector<std::string> panelNames();

@@ -13,9 +13,9 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 | Editor productivity: multi-select, copy/paste, snapping/grid, scene tabs, thumbnails, material editor | all | 🔄 |
 | Projects, templates, prefabs, assets panel, export (Linux) | all | ✅ (nested prefab overrides ⬜, Windows ⬜) |
 | Input actions, gamepads, split-screen views | all | ✅ (per-player UI ⬜) |
-| Scripting language (no compile step) alongside C++ hot reload | all | 🔄 |
+| Scripting language (no compile step) alongside C++ hot reload | all | ✅ Luau (editor tool scripts ⬜, type checking ⬜) |
 | Game UI: HUD, menus, inventories, dialogue boxes, fonts, gamepad navigation | all | 🔄 |
-| Save games: slots, runtime state, autosave | all | ⬜ |
+| Save games: slots, runtime state, autosave, quick save, thumbnails, game data hooks | all | ✅ (network sessions ⬜) |
 | Profiler (CPU/GPU per system) | all | 🔶 (stats panel) |
 | Smooth voxel planets, flat endless worlds, block worlds, building grids, edits | S D F R M | ✅ |
 | Foliage/scatter (grass, trees, rocks), splines (roads, rivers, rails) | S D R M | 🔄 |
@@ -25,12 +25,13 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 | Skeletal animation + crossfade | all | ✅ |
 | Animation state machines, blend spaces, IK, root motion, ragdolls | R M F S | 🔄 |
 | Physics: bodies, characters, vehicles, joints, triggers, queries, buoyancy | all | ✅ |
-| Destruction (blocks fall as bodies) | F S | ⬜ |
+| Destruction (blocks fall as bodies) | F S | 🔄 |
+| Micro-voxels (2.5 cm) at scale: chunked grids, ray-marched bricks, sharp (dual contouring) meshing, .vox import | S F | 🔄 |
 | Navigation (navmesh, crowds) | R M S | ✅ flat worlds, 🔶 planets (long trips) |
 | AI behaviour trees / state machines / perception | R M S F | ⬜ |
 | Audio: 3D, buses, synth, procedural music | all | ✅ (occlusion ⬜) |
 | Networking: sessions, replication, edits, dedicated server | all online | ✅ |
-| Netcode for shooters: prediction, lag compensation, RPCs | F M | ⬜ |
+| Netcode for shooters: prediction, lag compensation, RPCs, scoping | F M | 🔄 |
 | MMO stack: zone servers, database, login, chat, interest-managed spawns | M | ⬜ |
 | 2D: sprites, tilemaps, 2D physics, 2D lighting | 2 | 🔄 |
 | RPG kit: stats/dice (SRD 5.2), inventory, dialogue, quests | R M | ⬜ |
