@@ -540,16 +540,21 @@ void Physics::addAngularImpulse(BodyId id, vec3 i) {
 }
 bool Physics::buoyancy(BodyId id, dvec3 surf, vec3 up, float density, vec3 flow, float dt, float linDrag, float angDrag) {
   if (!impl_ || id == NO_BODY || dt <= 0) return false;
-  BodyLockWrite lock(impl_->sys.GetBodyLockInterface(), BodyID(id));
-  if (!lock.Succeeded() || !lock.GetBody().IsDynamic()) return false;
-  Body& b = lock.GetBody();
-  float vol = b.GetShape()->GetVolume();
-  if (vol <= 0) return false;
-  float buoy = density * vol * b.GetMotionProperties()->GetInverseMass();   // water density / body density
-  Vec3 g = toJ(gravityOf(this, toD(b.GetCenterOfMassPosition()))) * b.GetMotionProperties()->GetGravityFactor();
-  if (impl_->vehicleBodies.count(id)) g = toJ(gravityOf(this, toD(b.GetCenterOfMassPosition())));   // (vehicles apply their own gravity)
-  bool in = b.ApplyBuoyancyImpulse(toR(surf), toJ(up).NormalizedOr(Vec3::sAxisY()), buoy, linDrag, angDrag, toJ(flow), g, dt);
-  if (in && !b.IsActive()) impl_->bi().ActivateBody(BodyID(id));
+  bool in = false, wake = false;
+  {
+    BodyLockWrite lock(impl_->sys.GetBodyLockInterface(), BodyID(id));
+    if (!lock.Succeeded() || !lock.GetBody().IsDynamic()) return false;
+    Body& b = lock.GetBody();
+    float vol = b.GetShape()->GetVolume();
+    if (vol <= 0) return false;
+    float buoy = density * vol * b.GetMotionProperties()->GetInverseMass();   // water density / body density
+    Vec3 g = toJ(gravityOf(this, toD(b.GetCenterOfMassPosition()))) * b.GetMotionProperties()->GetGravityFactor();
+    if (impl_->vehicleBodies.count(id)) g = toJ(gravityOf(this, toD(b.GetCenterOfMassPosition())));   // (vehicles apply their own gravity)
+    in = b.ApplyBuoyancyImpulse(toR(surf), toJ(up).NormalizedOr(Vec3::sAxisY()), buoy, linDrag, angDrag, toJ(flow), g, dt);
+    wake = in && !b.IsActive();
+  }
+  // (woken after the lock is released: the locking BodyInterface inside a BodyLockWrite deadlocked: "Resource deadlock avoided")
+  if (wake) impl_->bi().ActivateBody(BodyID(id));
   return in;
 }
 vec3 Physics::inertiaTimes(BodyId id, vec3 w) const {

@@ -317,6 +317,8 @@ int playClip(lua_State* L, const std::string& clip, int opts, u32 entity, const 
   p.reverb = (float)optField(L, opts, "reverb", p.reverb);
   p.delay = (float)optField(L, opts, "delay", 0);
   p.fadeIn = (float)optField(L, opts, "fadeIn", 0);
+  p.occlude = optBool(L, opts, "occlude", true);
+  p.fx = optStr(L, opts, "fx", "");
   if (lua_istable(L, opts)) {
     lua_getfield(L, opts, "position");
     dvec3 v;
@@ -343,8 +345,61 @@ static int a_music(lua_State* L) {
     lua_pushstring(L, audio::musicNow().c_str());
     return 1;
   }
-  audio::music(luaL_checkstring(L, 1), (u32)luaL_optnumber(L, 3, 0), (float)luaL_optnumber(L, 2, 3.5));
+  const std::string sy = luaL_optstring(L, 4, "now");
+  audio::music(luaL_checkstring(L, 1), (u32)luaL_optnumber(L, 3, 0), (float)luaL_optnumber(L, 2, 3.5),
+               sy == "beat" ? MusicSync::Beat : sy == "bar" ? MusicSync::Bar : sy == "end" ? MusicSync::End : MusicSync::Now);
   return 0;
+}
+static int a_intensity(lua_State* L) {   // audio v2: intensity layers, stingers, voices, effects, acoustics
+  if (!lua_isnoneornil(L, 1)) audio::musicIntensity((float)luaL_checknumber(L, 1));
+  lua_pushnumber(L, audio::musicIntensity());
+  return 1;
+}
+static int a_stinger(lua_State* L) {
+  const std::string sy = luaL_optstring(L, 2, "beat");
+  audio::musicStinger(luaL_checkstring(L, 1), sy == "now" ? MusicSync::Now : sy == "bar" ? MusicSync::Bar : MusicSync::Beat);
+  return 0;
+}
+static int a_say(lua_State* L) {
+  u32 e = lua_isnoneornil(L, 2) ? 0 : toEntityId(L, 2);
+  lua_pushinteger(L, audio::say(luaL_checkstring(L, 1), e, luaL_optstring(L, 3, ""), e ? audio::voiceFor(e) : VoiceProfile()));
+  return 1;
+}
+static int a_line(lua_State* L) {
+  lua_pushinteger(L, audio::line(luaL_checkstring(L, 1), luaL_optstring(L, 2, ""), luaL_optstring(L, 3, ""), lua_isnoneornil(L, 4) ? 0 : toEntityId(L, 4)));
+  return 1;
+}
+static int a_creature(lua_State* L) {
+  lua_pushinteger(L, audio::creature(toEntityId(L, 1), luaL_optstring(L, 2, ""), luaL_optstring(L, 3, "idle"), (float)luaL_optnumber(L, 4, 1)));
+  return 1;
+}
+static int a_fx(lua_State* L) {   // audio.fx(bus, type[, {param = value}]) -> slot
+  json params = json::object();
+  if (lua_istable(L, 3)) {
+    lua_pushnil(L);
+    while (lua_next(L, 3)) {
+      if (lua_type(L, -2) == LUA_TSTRING && lua_isnumber(L, -1)) params[lua_tostring(L, -2)] = lua_tonumber(L, -1);
+      lua_pop(L, 1);
+    }
+  }
+  lua_pushinteger(L, audio::busFxAdd(audioBusOf(luaL_checkstring(L, 1)), luaL_checkstring(L, 2), params));
+  return 1;
+}
+static int a_fxSet(lua_State* L) {
+  lua_pushboolean(L, audio::busFxSet(audioBusOf(luaL_checkstring(L, 1)), (int)luaL_checkinteger(L, 2), luaL_checkstring(L, 3), (float)luaL_checknumber(L, 4)));
+  return 1;
+}
+static int a_fxClear(lua_State* L) { audio::busFxClear(audioBusOf(luaL_checkstring(L, 1))); return 0; }
+static int a_env(lua_State* L) {
+  AudioEnvironment e = audio::environment();
+  lua_createtable(L, 0, 6);
+  lua_pushstring(L, e.estimate.c_str()); lua_setfield(L, -2, "estimate");
+  lua_pushstring(L, e.zone.c_str()); lua_setfield(L, -2, "zone");
+  lua_pushnumber(L, e.enclosure); lua_setfield(L, -2, "enclosure");
+  lua_pushnumber(L, e.sky); lua_setfield(L, -2, "sky");
+  lua_pushnumber(L, e.meanDistance); lua_setfield(L, -2, "walls");
+  lua_pushboolean(L, e.underwater); lua_setfield(L, -2, "underwater");
+  return 1;
 }
 static int a_bed(lua_State* L) { audio::bed(luaL_checkstring(L, 1), (float)luaL_optnumber(L, 2, 1)); return 0; }
 static int a_ui(lua_State* L) { lua_pushinteger(L, audio::playUi(luaL_checkstring(L, 1), (float)luaL_optnumber(L, 2, 1))); return 1; }
@@ -567,7 +622,9 @@ void registerLibs(lua_State* L) {
                                      {"overlapBox", p_overlapBox}, {"gravity", p_gravity}, {"setLayersCollide", p_layers}, {"impulse", p_impulse}, {nullptr, nullptr}};
   lib(L, "physics", physLib);
   static const luaL_Reg audioLib[] = {{"play", a_play}, {"stop", a_stop}, {"stopAll", a_stopAll}, {"playing", a_playing}, {"volume", a_volume},
-                                      {"pitch", a_pitch}, {"music", a_music}, {"bed", a_bed}, {"ui", a_ui}, {nullptr, nullptr}};
+                                      {"pitch", a_pitch}, {"music", a_music}, {"bed", a_bed}, {"ui", a_ui}, {"intensity", a_intensity},
+                                      {"stinger", a_stinger}, {"say", a_say}, {"line", a_line}, {"creature", a_creature}, {"fx", a_fx},
+                                      {"fxSet", a_fxSet}, {"fxClear", a_fxClear}, {"env", a_env}, {nullptr, nullptr}};
   lib(L, "audio", audioLib);
   static const luaL_Reg terrainLib[] = {{"dig", t_dig}, {"add", t_add}, {"flatten", t_flatten}, {"paint", t_paint}, {"smooth", t_smooth},
                                         {"ground", t_ground}, {"density", t_density}, {nullptr, nullptr}};

@@ -49,9 +49,12 @@
 //   physics.raycast(o, dir[, max[, {ignore=, layers={...}, sensors=}]]) .raycastAll .sphereCast(o, r, dir[, max[, f]])
 //     .overlapSphere(c, r[, f]) .overlapBox(c, half[, rot[, f]]) -> entities, .gravity([p]) .setLayersCollide(a, b, on)
 //     .impulse(e, v)
-//   audio.play(clip[, {volume pitch bus loop position entity spatial minDistance maxDistance rolloff reverb delay fadeIn}])
-//     -> handle; .stop(h[, fade]) .stopAll() .playing(h) .volume(h, v) .pitch(h, p) .music([mood[, fade]]) .bed(preset[, l])
-//     .ui(clip[, vol])
+//   audio.play(clip[, {volume pitch bus loop position entity spatial minDistance maxDistance rolloff reverb delay fadeIn
+//     occlude fx}]) -> handle; .stop(h[, fade]) .stopAll() .playing(h) .volume(h, v) .pitch(h, p)
+//     .music([mood[, fade[, seed[, "now"|"beat"|"bar"|"end"]]]]) .intensity([0..1]) .stinger(name[, "beat"|"bar"|"now"])
+//     .bed(preset[, l]) .ui(clip[, vol]) .say(text[, entity[, speaker]]) .line(clip, caption[, speaker[, entity]])
+//     .creature(entity, species[, kind[, size]]) .fx(bus, type[, {param=v}]) -> slot, .fxSet(bus, slot, param, v)
+//     .fxClear(bus) .env() -> {estimate zone enclosure sky walls underwater}
 //   terrain.dig/add/flatten/paint/smooth(pos, radius[, material[, {shape=, strength=, material=}]]) -> edit count,
 //     .ground(pos) -> point, up; .density(pos)
 //   timer.after(s, fn) .every(s, fn) -> id, .cancel(id), .now(); spawn(fn, ...) runs a coroutine; wait(s) inside it

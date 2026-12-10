@@ -202,6 +202,8 @@ void vfxClearDecals();
 dvec3 vfxWindAt(dvec3 worldPos);
 // the weather felt at a world point: type and intensity (strongest zone)
 WeatherType vfxWeatherAt(dvec3 worldPos, float* intensity = nullptr);
+// the engine time of the last lightning flash (-10 none yet): thunder follows it (audio)
+double vfxLastLightning();
 std::vector<std::string> vfxTextureNames();           // the built-in textures
 
 }  // namespace kosmos
