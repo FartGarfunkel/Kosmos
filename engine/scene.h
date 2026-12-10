@@ -18,6 +18,7 @@ namespace kosmos {
 class Entity;
 class Scene;
 struct WorldXf;
+struct AnimEvent;   // anim.h
 
 // ---- reflection -----------------------------------------------------------------------------------------------------
 enum class FieldType : u8 { Bool, Int, Float, Double, U64, Vec3, Color, DVec3, String, Enum, Angle };
@@ -214,6 +215,7 @@ struct Behaviour {
   std::function<void(Scene&, Entity&, Script&, double dt)> update;
   std::function<void(Scene&, Entity&, Script&, const ContactEvent&)> contact;   // optional: physics events (userA = self)
   std::function<void(Scene&, Entity&, Script&, double dt)> lateUpdate;          // optional: after the physics step
+  std::function<void(Scene&, Entity&, Script&, const AnimEvent&)> animEvent;   // optional: its Animator's events (anim.h)
   int module = 0;
 };
 void registerBehaviour(Behaviour b);

@@ -1,6 +1,7 @@
 // app.cpp: the Engine: start-up, the main loop, game mode, play/stop, run-in-window, session restart, the game module,
 // engine commands.
 #include "app.h"
+#include "anim.h"
 #include "audio.h"
 #include "net.h"
 #include "physics_components.h"
@@ -151,6 +152,7 @@ bool Engine::init(int argc, char** argv) {
   registerTwoD();                 // twod.h: sprites, tilemaps, 2D camera/lights/physics (Box2D), platformer, 2D editor
   registerUi();                   // ui.h: game UI (RmlUi documents: HUD, menus, world-space panels), UIDocument, ui.*, UI panel
   registerWorldBuilding();        // world.h: Scatter, Spline, RoadGenerator, floating origin, terrain.heightmap
+  registerAnimation();            // anim.h: anim graphs (state machines, blend spaces, events, root motion), IK, ragdolls, Animation panel
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));

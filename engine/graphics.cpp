@@ -27,6 +27,7 @@ void Animator::update(Scene&, double dt) {
     valid = false;
     return;
   }
+  if (!graph.empty()) return;   // a graph animator: evaluated once per frame by the animation system (anim_graph.cpp)
   if (m != model || m->version != modelVersion) {   // new model, or the file was reloaded: start clean
     model = m;
     modelVersion = m->version;
@@ -189,6 +190,8 @@ static bool isNumber(const std::string& s) {
   std::strtod(s.c_str(), &end);
   return !s.empty() && end && *end == 0;
 }
+
+// "up" at a point on the entity `frame`: a planet (Body) pulls toward its centre; flat land's up is its +Y
 
 // models whose Animator gets added once they finish loading (model.spawn cannot know the clips before)
 static std::vector<std::pair<u32, ModelRef>>& pendingAnimators() {
@@ -408,7 +411,7 @@ static void registerCommands() {
     double ang = glm::radians(a.size() > 4 ? std::stod(a[4]) : 0.0);
     WorldXf xf = sc.world(e);
     u32 planet = sc.bodyOf(e->id);
-    dvec3 up = planet && planet != e->id ? glm::normalize(xf.pos - sc.world(planet).pos) : dvec3(0, 1, 0);
+    dvec3 up = planet && planet != e->id ? upIn(planet, xf.pos) : dvec3(0, 1, 0);
     dvec3 ax = glm::normalize(glm::cross(up, std::abs(up.y) < 0.9 ? dvec3(0, 1, 0) : dvec3(1, 0, 0))), ay = glm::cross(up, ax);
     dvec3 pos = xf.pos + (ax * std::cos(ang) + ay * std::sin(ang)) * dist + up * h;
     dvec3 target = xf.pos + up * (double)(e->scale.y * 0.5f);
@@ -566,11 +569,14 @@ void registerGraphicsComponents() {
     registerComponentType(t);
   }
   {
-    ComponentType t{"Animator", "Rendering", "Plays the MeshRenderer model's animation clips; changing the clip cross-fades.", {},
+    ComponentType t{"Animator", "Rendering", "Plays the MeshRenderer model's animation clips; changing the clip cross-fades. With a graph, a state machine plays them.", {},
                     [] { return std::make_unique<Animator>(); }};
     t.fields = {KFIELD(Animator, clip, FieldType::String, 0, 0, "clip name or index (empty: the first)"),
                 KFIELD(Animator, speed, FieldType::Float, -4, 4), KFIELD(Animator, loop, FieldType::Bool),
-                KFIELD(Animator, playing, FieldType::Bool), KFIELD(Animator, crossfade, FieldType::Float, 0, 2, "seconds")};
+                KFIELD(Animator, playing, FieldType::Bool), KFIELD(Animator, crossfade, FieldType::Float, 0, 2, "seconds"),
+                KFIELD(Animator, graph, FieldType::String, 0, 0, "anim graph (.animgraph.json): a state machine with blend spaces, layers and events drives the pose (the Animation panel edits it)"),
+                enumField(KFIELD(Animator, rootMotion, FieldType::Enum, 0, 0, "graphs: Apply = the root bone's travel moves the entity; Velocity = given to controllers (animRootVelocity)"),
+                          {"Off", "Apply", "Velocity"})};
     registerComponentType(t);
   }
   registerCommands();

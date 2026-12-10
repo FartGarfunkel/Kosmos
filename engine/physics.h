@@ -171,6 +171,33 @@ class Character {   // walking capsule
   float height = 1.8f, radius = 0.35f, jumpSpeed = 5.0f;
 };
 
+// ---- ragdolls -------------------------------------------------------------------------------------------------------
+// Capsule bodies joined by swing-twist joints (a Jolt Ragdoll: parts are stabilised, parents and initially touching
+// parts do not collide). anim_ragdoll.cpp builds them from a skeleton.
+using RagdollId = u32;
+constexpr RagdollId NO_RAGDOLL = 0;
+struct RagdollPartDesc {
+  int parent = -1;                   // index of the parent part (parents come first); -1 = the root
+  float radius = 0.05f, halfHeight = 0.1f;   // capsule along the part's local Y
+  dvec3 pos{0};                      // frame space
+  dquat rot{1, 0, 0, 0};
+  vec3 velocity{0}, angularVelocity{0};
+  // the joint to the parent, in each part's own frame (from its centre): pivot and the constraint frame (X = twist
+  // axis, Y = plane axis). The joint is centred when the two frames line up.
+  vec3 pivotSelf{0}, pivotParent{0};
+  quat frameSelf{1, 0, 0, 0}, frameParent{1, 0, 0, 0};
+  float swing = 0.6f;                // cone half angle (rad)
+  float twistMin = -0.3f, twistMax = 0.3f;
+  float jointFriction = 0;           // N m
+};
+struct RagdollDesc {
+  std::vector<RagdollPartDesc> parts;
+  float density = 1000, friction = 0.8f, restitution = 0.05f;
+  float linearDamping = 0.05f, angularDamping = 0.6f;
+  u64 user = 0;                      // the owning entity (contact events)
+  PhysLayer layer = PhysLayer::Dynamic;
+};
+
 // ---- debug drawing --------------------------------------------------------------------------------------------------
 struct PhysicsDebug {
   bool shapes = true, terrain = false, contacts = true, joints = true, velocities = false, sleeping = true;
@@ -245,6 +272,14 @@ class Physics {
   void setVehicleGear(BodyId chassis, int gear);   // manual gearbox: -1 reverse, 0 neutral, 1..
   bool vehicleTelemetry(BodyId chassis, VehicleTelemetry& t) const;
   int vehicleCount() const;
+  // ragdolls
+  RagdollId addRagdoll(const RagdollDesc& d);
+  void removeRagdoll(RagdollId r);
+  bool ragdollExists(RagdollId r) const;
+  bool ragdollPose(RagdollId r, std::vector<dvec3>& pos, std::vector<dquat>& rot) const;   // per part, frame space
+  void ragdollImpulse(RagdollId r, int part, vec3 impulse);   // part < 0: spread over all parts (by mass)
+  BodyId ragdollBody(RagdollId r, int part) const;
+  int ragdollCount() const;
   // characters
   Character* createCharacter(dvec3 pos, float height = 1.8f, float radius = 0.35f, u64 user = 0);
   void destroyCharacter(Character* c);

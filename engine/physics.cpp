@@ -27,9 +27,11 @@
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/PointConstraint.h>
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
+#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsStepListener.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/Ragdoll/Ragdoll.h>
 #include <Jolt/Physics/Vehicle/MotorcycleController.h>
 #include <Jolt/Physics/Vehicle/TrackedVehicleController.h>
 #include <Jolt/Physics/Vehicle/VehicleCollisionTester.h>
@@ -196,6 +198,8 @@ struct Physics::Impl : public PhysicsStepListener, public ContactListener {
   std::unordered_set<u32> vehicleBodies;                            // read by the step listener
   std::unordered_map<JointId, JointImpl> joints;
   JointId nextJoint = 1;
+  std::unordered_map<RagdollId, Ref<Ragdoll>> ragdolls;
+  RagdollId nextRagdoll = 1;
   // contacts (worker threads write under cmu; the main thread reads after the step)
   std::mutex cmu;
   std::unordered_map<u64, ContactPair> pairs;
@@ -426,6 +430,8 @@ void Physics::shutdown() {
 
 void Physics::clear() {
   if (!impl_) return;
+  for (auto& [id, r] : impl_->ragdolls) r->RemoveFromPhysicsSystem();
+  impl_->ragdolls.clear();   // (a ragdoll destroys its own bodies)
   for (auto& [id, j] : impl_->joints)
     if (j.c) impl_->sys.RemoveConstraint(j.c);
   impl_->joints.clear();
@@ -1164,6 +1170,112 @@ bool Physics::vehicleTelemetry(BodyId id, VehicleTelemetry& t) const {
 }
 
 // ---- characters -----------------------------------------------------------------------------------------------------
+// ---- ragdolls -------------------------------------------------------------------------------------------------------
+RagdollId Physics::addRagdoll(const RagdollDesc& d) {
+  if (!impl_ || d.parts.empty()) return NO_RAGDOLL;
+  Ref<RagdollSettings> rs = new RagdollSettings();
+  rs->mSkeleton = new Skeleton();
+  RVec3 origin = toR(d.parts[0].pos);
+  std::vector<Mat44> mats;
+  ObjectLayer layer = OL(d.layer == PhysLayer::Auto ? PhysLayer::Dynamic : d.layer);
+  for (size_t i = 0; i < d.parts.size(); i++) {
+    const RagdollPartDesc& p = d.parts[i];
+    int parent = p.parent >= 0 && p.parent < (int)i ? p.parent : -1;
+    rs->mSkeleton->AddJoint(std::to_string(i), parent);
+    Ref<CapsuleShape> cap = new CapsuleShape(std::max(p.halfHeight, 0.002f), std::max(p.radius, 0.004f));
+    cap->SetDensity(std::max(d.density, 1.0f));
+    RagdollSettings::Part part;
+    part.SetShape(cap);
+    part.mPosition = toR(p.pos);
+    part.mRotation = toQ(p.rot);
+    part.mMotionType = EMotionType::Dynamic;
+    part.mObjectLayer = layer;
+    part.mMotionQuality = EMotionQuality::LinearCast;   // thin limbs must not tunnel through the ground
+    part.mFriction = d.friction;
+    part.mRestitution = d.restitution;
+    part.mLinearDamping = d.linearDamping;
+    part.mAngularDamping = d.angularDamping;
+    part.mLinearVelocity = toJ(p.velocity);
+    part.mAngularVelocity = toJ(p.angularVelocity);
+    if (parent >= 0) {
+      Ref<SwingTwistConstraintSettings> c = new SwingTwistConstraintSettings();
+      c->mSpace = EConstraintSpace::LocalToBodyCOM;
+      c->mPosition1 = RVec3(p.pivotParent.x, p.pivotParent.y, p.pivotParent.z);
+      c->mTwistAxis1 = toJ(p.frameParent * vec3(1, 0, 0)).Normalized();
+      c->mPlaneAxis1 = toJ(p.frameParent * vec3(0, 1, 0)).Normalized();
+      c->mPosition2 = RVec3(p.pivotSelf.x, p.pivotSelf.y, p.pivotSelf.z);
+      c->mTwistAxis2 = toJ(p.frameSelf * vec3(1, 0, 0)).Normalized();
+      c->mPlaneAxis2 = toJ(p.frameSelf * vec3(0, 1, 0)).Normalized();
+      c->mNormalHalfConeAngle = c->mPlaneHalfConeAngle = std::clamp(p.swing, 0.01f, 3.0f);
+      c->mTwistMinAngle = std::clamp(p.twistMin, -3.1f, 0.0f);
+      c->mTwistMaxAngle = std::clamp(p.twistMax, 0.0f, 3.1f);
+      c->mMaxFrictionTorque = p.jointFriction;
+      part.mToParent = c;
+    }
+    rs->mParts.push_back(part);
+    mats.push_back(Mat44::sRotationTranslation(toQ(p.rot), Vec3(toR(p.pos) - origin)));
+  }
+  rs->Stabilize();
+  rs->DisableParentChildCollisions(mats.data(), 0.0f);   // parents, and parts touching in the starting pose
+  rs->CalculateBodyIndexToConstraintIndex();
+  RagdollId id = impl_->nextRagdoll++;
+  Ragdoll* r = rs->CreateRagdoll((CollisionGroup::GroupID)id, d.user, &impl_->sys);
+  if (!r) return NO_RAGDOLL;
+  r->AddToPhysicsSystem(EActivation::Activate);
+  impl_->ragdolls[id] = r;
+  return id;
+}
+void Physics::removeRagdoll(RagdollId id) {
+  if (!impl_) return;
+  auto it = impl_->ragdolls.find(id);
+  if (it == impl_->ragdolls.end()) return;
+  it->second->RemoveFromPhysicsSystem();
+  impl_->ragdolls.erase(it);
+}
+bool Physics::ragdollExists(RagdollId id) const { return impl_ && impl_->ragdolls.count(id); }
+int Physics::ragdollCount() const { return impl_ ? (int)impl_->ragdolls.size() : 0; }
+bool Physics::ragdollPose(RagdollId id, std::vector<dvec3>& pos, std::vector<dquat>& rot) const {
+  if (!impl_) return false;
+  auto it = impl_->ragdolls.find(id);
+  if (it == impl_->ragdolls.end()) return false;
+  const Ragdoll& r = *it->second;
+  size_t n = r.GetBodyCount();
+  pos.resize(n), rot.resize(n);
+  const BodyInterface& bi = impl_->sys.GetBodyInterface();
+  for (size_t i = 0; i < n; i++) {
+    RVec3 p;
+    Quat q;
+    bi.GetPositionAndRotation(r.GetBodyID((int)i), p, q);
+    pos[i] = toD(p);
+    rot[i] = fromQ(q);
+  }
+  return true;
+}
+void Physics::ragdollImpulse(RagdollId id, int part, vec3 imp) {
+  if (!impl_) return;
+  auto it = impl_->ragdolls.find(id);
+  if (it == impl_->ragdolls.end()) return;
+  Ragdoll& r = *it->second;
+  BodyInterface& bi = impl_->bi();
+  if (part >= 0) {
+    if (part < (int)r.GetBodyCount()) bi.AddImpulse(r.GetBodyID(part), toJ(imp));
+    return;
+  }
+  float total = 0;
+  for (size_t i = 0; i < r.GetBodyCount(); i++) total += mass(r.GetBodyID((int)i).GetIndexAndSequenceNumber());
+  if (total <= 0) return;
+  for (size_t i = 0; i < r.GetBodyCount(); i++) {
+    BodyID b = r.GetBodyID((int)i);
+    bi.AddImpulse(b, toJ(imp * (mass(b.GetIndexAndSequenceNumber()) / total)));
+  }
+}
+BodyId Physics::ragdollBody(RagdollId id, int part) const {
+  if (!impl_) return NO_BODY;
+  auto it = impl_->ragdolls.find(id);
+  if (it == impl_->ragdolls.end() || part < 0 || part >= (int)it->second->GetBodyCount()) return NO_BODY;
+  return it->second->GetBodyID(part).GetIndexAndSequenceNumber();
+}
+
 Character* Physics::createCharacter(dvec3 pos, float height, float radius, u64 user) {
   if (!impl_) return nullptr;
   float halfCyl = std::max(0.05f, height * 0.5f - radius);
