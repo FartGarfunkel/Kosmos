@@ -543,6 +543,7 @@ static void registerCommands() {
     ParticleStats ps = particlesStats();
     const WeatherState& w = weatherState();
     return json{{"particles", ps.alive}, {"capacity", ps.capacity}, {"emitters", ps.emitters}, {"slots", ps.slots}, {"spawned", ps.spawnedLastFrame},
+                {"collisions", ps.collisions}, {"subEmitted", ps.subMade},
                 {"decals", decalsCount()},
                 {"weather", {{"rain", w.rain}, {"snow", w.snow}, {"dust", w.dust}, {"storm", w.storm}, {"wet", w.wetness}, {"snowCover", w.snowCover},
                              {"wind", glm::length(w.wind)}, {"flash", w.flash}}},

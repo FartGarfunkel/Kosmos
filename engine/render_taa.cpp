@@ -129,6 +129,33 @@ void taaShutdown(Renderer::Impl& I) {
   gT = nullptr;
 }
 
+// Bodies that move through the world on their own (far planets orbiting, turning): each one's last two transforms,
+// shifted once per renderer frame (split-screen views of one frame agree), and from them the reprojection of a point
+// on it from this view's camera-relative space to last frame's camera-relative space (motion vectors).
+namespace {
+struct BodyXf { u64 frame = 0; dvec3 curP{0}, prevP{0}; dquat curR{1, 0, 0, 0}, prevR{1, 0, 0, 0}; };
+std::unordered_map<u64, BodyXf>& bodyXfs() {
+  static std::unordered_map<u64, BodyXf> m;
+  return m;
+}
+}  // namespace
+mat4 taaBodyReproj(const FrameCtx& f, u64 key, dvec3 pos, dquat rot) {
+  BodyXf& b = bodyXfs()[key];
+  if (b.frame != f.frameNo) {
+    if (b.frame + 1 == f.frameNo) b.prevP = b.curP, b.prevR = b.curR;
+    else b.prevP = pos, b.prevR = rot;
+    b.curP = pos, b.curR = rot, b.frame = f.frameNo;
+    if (bodyXfs().size() > 256)   // (forget bodies not seen for a while)
+      for (auto it = bodyXfs().begin(); it != bodyXfs().end();) it = it->second.frame + 60 < f.frameNo ? bodyXfs().erase(it) : std::next(it);
+  }
+  // prevRel = prevP - prevCam + prevR * inverse(curR) * (rel + cam - curP)
+  dmat3 A = dmat3(glm::mat3_cast(b.prevR)) * glm::transpose(dmat3(glm::mat3_cast(b.curR)));
+  dvec3 t = b.prevP - f.prevCamPos + A * (f.cam->pos - b.curP);
+  mat4 M = mat4(mat3(A));
+  M[3] = vec4(vec3(t), 1.0f);
+  return M;
+}
+
 bool taaActive(const FrameCtx& f) {
   if (!gT) return false;
   auto it = gT->views.find(f.vt);
