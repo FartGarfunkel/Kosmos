@@ -71,10 +71,13 @@ void update(double) {
   }
   double now = nowSeconds();
   std::unordered_set<u64> near;
-  for (auto& [id, e] : sc.entities()) {
-    Terrain* t = e->get<Terrain>();
+  std::vector<u32> tids;
+  for (auto& [id, e] : sc.entities()) if (e->get<Terrain>()) tids.push_back(id);
+  for (u32 id : tids) {
+    Entity* e = sc.get(id);
+    Terrain* t = e ? e->get<Terrain>() : nullptr;
     if (!t || !t->rt || !t->rt->gen().hasBiomes()) continue;
-    WorldXf xf = sc.world(e.get());
+    WorldXf xf = sc.world(e);
     std::vector<dvec3> views;
     for (auto& [frame, local] : sc.physicsViewers) if (frame == id) views.push_back(local);
     for (auto& v : sc.lodViewers) views.push_back(xf.toLocal(v));
@@ -86,7 +89,7 @@ void update(double) {
         if (glm::distance(s.pos, v) > g_spawnRange + s.radius) continue;
         near.insert(s.id);
         if (g_live.count(s.id) || s.def < 0 || s.def >= (int)D->structures.size()) continue;
-        spawnStructure(sc, e.get(), s, D->structures[s.def]);
+        spawnStructure(sc, e, s, D->structures[s.def]);
       }
       for (auto& [sid, L] : g_live)   // within the drop range: still wanted
         if (L.terrain == id)

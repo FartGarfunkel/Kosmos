@@ -40,7 +40,7 @@ struct Tree : Component {
   float timer = 0;
   dvec3 hitFrom{0};             // world point the last blow came from
   bool pushed = false, landed = false;
-  void update(Scene& sc, double dt) override;
+  void step(Scene& sc, double dt);   // (from an update hook: it makes and removes entities)
 };
 
 // ---- procedural meshes as models ------------------------------------------------------------------------------------
@@ -137,7 +137,7 @@ void worldgenSyncHidden(u32 terrain, const std::unordered_map<u64, dvec3>& ids);
 
 static bool authority() { return net::role() != NetRole::Client; }
 
-void Tree::update(Scene& sc, double dt) {
+void Tree::step(Scene& sc, double dt) {
   if (!entity || !sc.playing || !authority()) return;
   Health* h = entity->get<Health>();
   WorldXf xf = sc.world(entity);
@@ -207,8 +207,10 @@ void Tree::update(Scene& sc, double dt) {
         ItemStack st(item, 1);
         items::spawnPickup(sc, st, fx.pos + fu * (0.8 + i * 1.6) * (double)f->scale.y + up * 0.4, vec3(0));
       }
-      for (auto& [id, e] : sc.entities())   // the dust goes too
-        if (e->hasTag("tree_dust") && glm::distance(sc.world(e.get()).pos, fx.pos) < 30) sc.destroy(id);
+      std::vector<u32> dust;   // the dust goes too
+      for (auto& [id, e] : sc.entities())
+        if (e->hasTag("tree_dust") && glm::distance(sc.world(e.get()).pos, fx.pos) < 30) dust.push_back(id);
+      for (u32 id : dust) sc.destroy(id);
       sc.destroy(felled);
       felled = 0;
       state = 3;
@@ -261,9 +263,17 @@ static u32 promote(Scene& sc, Entity* te, const WgTreeLayer& L, const ScatterIns
   return id;
 }
 
-static void treesUpdate(double) {
+static void treesUpdate(double dt) {
   Engine& en = engine();
   Scene& sc = en.scene;
+  if (sc.playing && authority()) {   // felling (entities made and removed here, not inside the scene's update)
+    std::vector<u32> ids;
+    for (auto& [id, e] : sc.entities())
+      if (Tree* t = e->get<Tree>(); t && t->state != 3) ids.push_back(id);
+    for (u32 id : ids)
+      if (Entity* e = sc.get(id))
+        if (Tree* t = e->get<Tree>()) t->step(sc, dt);
+  }
   static double next = 0;
   double now = nowSeconds();
   if (now < next) return;
@@ -277,7 +287,12 @@ static void treesUpdate(double) {
     if (e->get<Terrain>()) worldgenSyncHidden(tid, hidden[tid]);
   if (!sc.playing || !authority()) return;
   // promote choppable instances near players; untouched ones go back when everyone left
-  for (auto& [tid, e] : sc.entities()) {
+  std::vector<u32> tids;
+  for (auto& [tid, e] : sc.entities()) if (e->get<Terrain>()) tids.push_back(tid);
+  for (u32 tid : tids) {
+    Entity* ep = sc.get(tid);
+    if (!ep) continue;
+    auto e = ep;   // (promote() makes entities: no iterator held)
     Terrain* t = e->get<Terrain>();
     if (!t || !t->rt || !t->rt->gen().hasBiomes()) continue;
     std::vector<dvec3> players;
@@ -290,10 +305,11 @@ static void treesUpdate(double) {
         scatterNear(*L.s, p, 8.0, near);
         for (auto& in : near)
           if (!hidden[tid].count(in.id)) {
-            promote(sc, e.get(), L, in);
+            promote(sc, e, L, in);
             hidden[tid][in.id] = in.pos;
           }
       }
+    std::vector<u32> drop;
     for (auto& [id, tr] : trees) {
       Entity* te = sc.get(id);
       if (!te || te->parent != tid || tr->state != 0) continue;
@@ -301,8 +317,9 @@ static void treesUpdate(double) {
       if (h && h->current < h->max) continue;   // touched: stays an entity
       bool near = false;
       for (dvec3 p : players) near |= glm::distance(p, te->pos) < 30;
-      if (!near) sc.destroy(id);
+      if (!near) drop.push_back(id);
     }
+    for (u32 id : drop) sc.destroy(id);
   }
 }
 
@@ -360,6 +377,41 @@ void treeRegister() {
                     float dealt = kit::damage(sc, best, d);
                     return json{{"tree", best}, {"distance", bd}, {"dealt", dealt}};
                   });
+  registerCommand("tree.goto", "tree.goto [range=300]: move the first player 4 m from the nearest choppable scatter tree (tests)", [](auto& a) {
+    Engine& en = engine();
+    Scene& sc = en.scene;
+    if (en.players.empty()) return json{{"error", "not playing"}};
+    Entity* pl = sc.get(en.players[0].entity);
+    if (!pl) return json{{"error", "no player"}};
+    double r = a.size() > 1 ? std::stod(a[1]) : 300;
+    for (auto& [tid, e] : sc.entities()) {
+      Terrain* t = e->get<Terrain>();
+      if (!t || !t->rt) continue;
+      WorldXf xf = sc.world(e.get());
+      dvec3 p = xf.toLocal(sc.world(pl).pos);
+      std::vector<WgTreeLayer> layers;
+      worldgenTreeLayers(tid, layers);
+      ScatterInstance best;
+      double bd = 1e300;
+      for (auto& L : layers) {
+        std::vector<ScatterInstance> near;
+        scatterNear(*L.s, p, r, near);
+        for (auto& in : near)
+          if (double d = glm::distance(in.pos, p); d < bd) bd = d, best = in;
+      }
+      if (bd > 1e299) continue;
+      dvec3 up = t->rt->upAt(best.pos);
+      dvec3 side = glm::normalize(glm::cross(up, std::abs(up.y) < 0.9 ? dvec3(0, 1, 0) : dvec3(1, 0, 0)));
+      dvec3 g = t->rt->groundBelow(best.pos + side * 4.0 + up * 3.0) + up * 1.2;
+      dvec3 w = xf.toWorld(g);
+      runCommand(strf("lua scene.player().worldPosition = vec3(%.6f, %.6f, %.6f)", w.x, w.y, w.z));
+      dvec3 tw = xf.toWorld(best.pos + up * 2.0);
+      en.editorCam.pos = xf.toWorld(g + side * 7.0 + up * 2.5);
+      en.editorCam.rot = glm::quatLookAt(glm::normalize(tw - en.editorCam.pos), glm::normalize(xf.rot * up));
+      return json{{"terrain", e->name}, {"distance", bd}, {"tree", {tw.x, tw.y, tw.z}}};
+    }
+    return json{{"error", "no choppable tree in range"}};
+  });
   registerCommand("tree.list", "tree.list [range=60]: Tree entities near the camera/player (state, health, source instance)", [](auto& a) {
     Engine& en = engine();
     Scene& sc = en.scene;
