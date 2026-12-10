@@ -9,7 +9,8 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 |---|---|---|
 | Built-in controllers: walking Character, Car (any Vehicle) | all | ✅ |
 | Editor: docking panels, inspector (reflection), gizmos, undo, play-in-editor, run-in-window, console | all | ✅ |
-| Live collaboration: live API, game-code hot swap, engine restart into the session | all | ✅ |
+| Live collaboration: live API, game-code hot swap, engine restart into the session | all | ✅ + MCP server, change feed, agent-safe undo |
+| Ease of use: crash restore, Problems, typed inspector, Create menu, genre templates, Help, drag-drop import | all | ✅ (auto-scaling imports ⬜, hold/toggle in the Input panel ⬜) |
 | Editor productivity: multi-select, copy/paste, snapping/grid, scene tabs, thumbnails, material editor | all | ✅ |
 | Projects, templates, prefabs, assets panel, export (Linux) | all | ✅ (nested prefab overrides ⬜, Windows ⬜) |
 | Input actions, gamepads, split-screen views | all | ✅ rebinding, pad wizard, per-player menus, on-screen keyboard, glyphs |
