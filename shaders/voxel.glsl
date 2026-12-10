@@ -36,6 +36,10 @@ uniform int uBlocks;          // terrain meshed as cubes: tops and sides keep th
 uniform vec4 uTint;
 uniform float uSelected;
 uniform int uUsePalette;      // grid: voxel values index gridPal instead of the material table
+#ifdef TERRAIN
+uniform int uMotion;          // 1: write motion vectors (location 1)
+uniform mat4 uPrevXf;         // this planet: camera-relative now -> last frame's camera-relative (render_taa.cpp)
+#endif
 
 #if defined(VERTEX) && defined(TERRAIN)
 layout(location = 0) in vec4 aPosQ;   // packed position (terrain_common.glsl)
@@ -54,6 +58,7 @@ out TV {
   flat uvec2 oct;       // per-octant fade thresholds
   flat float fade;
   flat int level;
+  vec4 curClip, prevClip;
 } vo;
 void main() {
   TerrainDraw d = tdraw[aDraw];
@@ -73,6 +78,8 @@ void main() {
   vo.fade = d.fade.x;
   vo.level = int(d.local.w);
   gl_Position = uViewProj * vec4(w, 1.0);
+  vo.curClip = uViewProjNoJitter * vec4(w, 1.0);
+  vo.prevClip = uPrevViewProj * (uPrevXf * vec4(w, 1.0));
 }
 #elif defined(VERTEX)
 layout(location = 0) in vec3 aPos;
@@ -164,8 +171,10 @@ in TV {
   flat uvec2 oct;
   flat float fade;
   flat int level;
+  vec4 curClip, prevClip;
 } fi;
 #include "terrain_material.glsl"
+layout(location = 1) out vec4 outVelocity;   // (masked unless TAA wants motion: render.cpp)
 #else
 in GS {
   vec3 worldRel;
@@ -293,5 +302,8 @@ void main() {
   else if (uDebugView == 9) col = cascadeColor(cascade) * (0.25 + 0.75 * sh) * (0.4 + 0.6 * ndl);
   if (uSelected > 0.5) col = mix(col, vec3(1.0, 0.6, 0.1), 0.25);
   outColor = vec4(col, 1.0);
+#ifdef TERRAIN
+  outVelocity = uMotion != 0 ? vec4(motionUv(fi.curClip, fi.prevClip), 0.0, 0.0) : vec4(4096.0, 4096.0, 0.0, 0.0);
+#endif
 }
 #endif

@@ -44,6 +44,7 @@ enum class EmitShape : u8 { Point, Sphere, Hemisphere, Cone, Box, Circle, Mesh }
 enum class ParticleBlend : u8 { Additive, Alpha };
 enum class ParticleFacing : u8 { Camera, Velocity, Flat };   // Flat: lies across "up" (ripples, ground dust rings)
 enum class ParticleSpace : u8 { World, Local };
+enum class SubTrigger : u8 { Death, Collision, Both };
 
 struct ParticleEmitter : Component {
   static constexpr const char* TYPE = "ParticleEmitter";
@@ -76,9 +77,15 @@ struct ParticleEmitter : Component {
   float turbulenceScale = 1;     // size of the swirls (m)
   ParticleSpace space = ParticleSpace::World;
   // collision with what the camera sees
-  bool collide = false;
+  bool collide = false;           // on screen: the depth buffer; off screen: a height map of the ground round the camera
   float bounce = 0.3f, friction = 0.2f;
   float collideKill = 0;         // share of its life a particle loses on each hit (1 = dies)
+  // sub-emitter: each particle that dies (and/or hits something) sets off `subCount` particles of another emitter (a
+  // child entity named `subEmitter`, usually with rate 0), on the GPU: fireworks, sparks that splash, debris that smokes
+  std::string subEmitter;        // the name of the emitter whose particles are made (a child of this entity, else any)
+  SubTrigger subTrigger = SubTrigger::Death;
+  int subCount = 12;             // particles per event
+  float subInherit = 0.3f;       // share of the parent particle's velocity they start with
   // look
   float lifeMin = 1, lifeMax = 2;
   float sizeMin = 0.2f, sizeMax = 0.4f;
@@ -155,6 +162,9 @@ struct Decal : Component {
   float opacity = 1;
   DecalMode mode = DecalMode::Lit;
   float emissive = 0;            // Emissive mode / glowing edges (HDR)
+  std::string normalMap;         // Lit mode: a normal map image (tangent space, +x along the box's x, +y along its -z);
+                                 // empty: the texture's own alpha as a height (bump below)
+  float bump = 0;                // Lit mode: how much the surface relief bends the light (0: flat; opt-in)
   double angleFade = 1.2;        // radians: surfaces turned further than this from -Y get none
   float fadeIn = 0, lifetime = 0, fadeOut = 1;   // seconds (lifetime 0 = forever)
   int frame = 0;                 // atlas cell for flipbook-style sheets (cols x rows)
@@ -204,6 +214,9 @@ dvec3 vfxWindAt(dvec3 worldPos);
 WeatherType vfxWeatherAt(dvec3 worldPos, float* intensity = nullptr);
 // the engine time of the last lightning flash (-10 none yet): thunder follows it (audio)
 double vfxLastLightning();
+// where the last lightning bolt struck (world; it stays on the planet it hit) and when (engine time); false before the
+// first. Each flash of the weather grows a bolt round the camera (vfx_lightning.cpp); `vfx.lightning` makes one now.
+bool vfxLastLightningStrike(dvec3& worldPos, double* time = nullptr);
 std::vector<std::string> vfxTextureNames();           // the built-in textures
 
 }  // namespace kosmos

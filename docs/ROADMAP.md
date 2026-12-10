@@ -126,35 +126,37 @@ Status: `[x]` done · `[~]` started · `[ ]` to do. Keep items short; details go
 Collected from every agent's report. Tick when fixed AND verified. Groups match the polish agents' file ownership.
 
 **A. Life, animation, AI** (`life_*`, `anim_*`, `assets`, `agents.cpp`, `kit_ai/brain/perception`)
-- [ ] Creature feet slip when blending walk/run or turning on the spot: true step planning (planted feet locked until lift)
-- [ ] Serpent bodies follow the ground along their length
-- [ ] Flyers and swimmers avoid obstacles (not only the ground)
-- [ ] Killed creatures go ragdoll (test with generated skeletons); death clip as fallback
+- [~] Creature feet slip when blending walk/run or turning on the spot: true step planning (planted feet locked until lift)
+- [x] Serpent bodies follow the ground along their length
+- [~] Flyers and swimmers avoid obstacles (not only the ground)
+- [x] Killed creatures go ragdoll (test with generated skeletons); death clip as fallback
 - [ ] A herd appeared tipped over once in Play (find and fix)
-- [ ] Brain option to not add a NavAgent (flyers/swimmers); NavAgent "arrived" log flood
-- [ ] Untamed spawned creatures not written into saves; killed list pruned
-- [ ] Animation on a dedicated server (no GPU): skeletons and clips load CPU-side so graphs, events and root motion run
-- [ ] Anim graph triggers reliable over the network
-- [ ] Root motion Apply follows the ground; the Character consumes root-motion Velocity
-- [ ] Look-at axis configurable (not only +Z); ragdoll total-mass setting; partial/powered ragdolls for hit reactions
-- [ ] Animation retargeting between skeletons
-- [ ] Perception: spatial index + budget cap; hearing from footsteps, gunshots and explosions automatically
+- [x] Brain option to not add a NavAgent (flyers/swimmers); NavAgent "arrived" log flood
+- [x] Untamed spawned creatures not written into saves; killed list pruned
+- [x] Animation on a dedicated server (no GPU): skeletons and clips load CPU-side so graphs, events and root motion run
+- [x] Anim graph triggers reliable over the network
+- [x] Root motion Apply follows the ground; the Character consumes root-motion Velocity
+- [x] Look-at axis configurable (not only +Z); ragdoll total-mass setting; partial/powered ragdolls for hit reactions
+- [x] Animation retargeting between skeletons
+- [x] Perception: spatial index + budget cap; hearing from footsteps, gunshots and explosions automatically
 - [ ] Late joiners and bandwidth with many creatures tested
 
 **B. Rendering, lighting, water, VFX, terrain** (`render*`, shaders, `vfx_*`, `water_*`)
-- [ ] Planet fly-over frame spikes (LOD selection traversal up to ~14 ms): select only when the camera moved enough, child pointers
+- [x] Planet fly-over frame spikes (LOD selection traversal up to ~14 ms): select only when the camera moved enough, child pointers
 - [ ] Grass/rock borders seen from orbit follow coarse triangles (per-pixel material on far chunks)
 - [ ] Point-light shadows (atlas); GPU culling (frustum + Hi-Z)
 - [ ] Local reflection probes; clouds in the sky light; sky light must not light caves (sky visibility/occlusion)
-- [ ] Motion vectors for particles and far planets
-- [ ] Planet globes: rings, cloud shell, air rim
+- [~] Motion vectors for particles and far planets
+- [x] Planet globes: rings, cloud shell, air rim
 - [ ] Dynamic resolution and the first-run GPU benchmark verified under real load
-- [ ] UI and colour filter correct at render scale < 1; `kctl shot` in editor Play returns the play view
-- [ ] Water: river volumes (swim/float in rivers), settings saved + a Water panel, planet-sea cascade blending, ring jump at 1.5 km, whitecap shape
-- [ ] Particles: fog/haze under clouds and below the sea surface, hidden behind clouds; GPU sub-emitters; off-screen collisions
-- [ ] Decals: a "receive decals" mask (not on characters); normal-mapped decals
-- [ ] Lightning bolt geometry with a position (audio thunder uses it)
+- [x] UI and colour filter correct at render scale < 1; `kctl shot` in editor Play returns the play view
+- [~] Water: river volumes (swim/float in rivers), settings saved + a Water panel, planet-sea cascade blending, ring jump at 1.5 km, whitecap shape
+- [~] Particles: fog/haze under clouds and below the sea surface, hidden behind clouds; GPU sub-emitters; off-screen collisions
+- [~] Decals: a "receive decals" mask (not on characters); normal-mapped decals
+- [x] Lightning bolt geometry with a position (audio thunder uses it)
 - [ ] glTexStorage2D with a zero size (GL error seen in Problems)
+- [ ] VFX shaders compile on first use and are not in the startup "N/N shaders compiled" count (a broken particle shader went unnoticed): compile them at startup or in a check
+- [ ] Decals are invisible on snow-covered ground (the snow pass draws after decals)
 
 **C. Editor, UI, options, scripting, 2D** (`editor_*`, `ui*`, `script*`, `twod*`, `project.cpp`, `projects/kosmos`)
 - [x] A Camera component (create menu item); imported models auto-scaled; Input panel hold/toggle/double-tap modes

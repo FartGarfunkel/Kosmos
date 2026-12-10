@@ -226,11 +226,14 @@ vec3 triWeights(dvec3 n) {
   vec3 w = glm::pow(glm::abs(vec3(n)), vec3(8.0f));
   return w / std::max(w.x + w.y + w.z, 1e-6f);
 }
+// (the heights are blended with weights whose squares sum to 1, as water_common.glsl waterTriWaveWeights: the waves keep
+// their height where projections overlap)
 vec2 sphereHeight(const WaveField& F, const WaveParams& P, dvec3 ps, vec3 w) {
   vec2 h(0);
-  if (w.x > 0.01f) h += heightAt(F, P, ps.y, ps.z) * w.x;
-  if (w.y > 0.01f) h += heightAt(F, P, ps.z, ps.x) * w.y;
-  if (w.z > 0.01f) h += heightAt(F, P, ps.x, ps.y) * w.z;
+  vec3 wv = w / std::sqrt(std::max(glm::dot(w, w), 1e-6f));
+  if (w.x > 0.01f) h += heightAt(F, P, ps.y, ps.z) * wv.x;
+  if (w.y > 0.01f) h += heightAt(F, P, ps.z, ps.x) * wv.y;
+  if (w.z > 0.01f) h += heightAt(F, P, ps.x, ps.y) * wv.z;
   return h;
 }
 

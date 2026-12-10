@@ -13,6 +13,7 @@ struct DecalGpu {
   vec4 params;      // x texture layer, y cos(angle fade), z mode, w emissive
   vec4 uvRect;      // atlas cell: x0, y0, width, height
   vec4 up;          // xyz the box's +Y (camera-relative orientation)
+  vec4 normal;      // x normal map layer (-1: relief from the texture's alpha), y strength (0: flat)
 };
 layout(std430, binding = 22) readonly buffer DecalBuf { DecalGpu decals[]; };
 uniform mat4 uViewProj;
@@ -68,6 +69,23 @@ void main() {
   if (mode == 1) outColor = vec4(mix(vec3(1.0), albedo, a), 1.0);                  // blend: DST_COLOR, ZERO
   else if (mode == 2) outColor = vec4(albedo * D.params.w * a, 0.0);               // added
   else {
+    // relief: the surface's tangents along the box's x and -z (the texture's u and v), the normal bent by a normal map
+    // or by the slope of the texture's alpha (a bullet hole's rim, a crack's edges, the lumps of mud)
+    if (D.normal.y > 0.0) {
+      vec3 bx = normalize(D.boxToRel[0].xyz), bz = normalize(D.boxToRel[2].xyz);
+      vec3 T = normalize(bx - N * dot(bx, N) + vec3(1e-6)), B = normalize(-bz + N * dot(bz, N) + vec3(1e-6));
+      vec3 n;
+      if (D.normal.x >= 0.0) {
+        vec2 nt = texture(uTex, vec3(uv, D.normal.x)).rg * 2.0 - 1.0;
+        n = normalize(T * nt.x * D.normal.y + B * nt.y * D.normal.y + N * sqrt(max(1.0 - dot(nt, nt), 0.0)));
+      } else {
+        vec2 e = D.uvRect.zw / 256.0;
+        float hx = texture(uTex, vec3(uv + vec2(e.x, 0.0), D.params.x)).a - texture(uTex, vec3(uv - vec2(e.x, 0.0), D.params.x)).a;
+        float hy = texture(uTex, vec3(uv + vec2(0.0, e.y), D.params.x)).a - texture(uTex, vec3(uv - vec2(0.0, e.y), D.params.x)).a;
+        n = normalize(N - (T * hx + B * hy) * D.normal.y * 1.5);
+      }
+      if (dot(n, N) > 0.05) N = n;
+    }
     vec3 lit = surfaceLight(rel, N, albedo, 0.6, gl_FragCoord.xy) + albedo * D.params.w;
     outColor = vec4(lit * a, a);                                                   // premultiplied over
   }

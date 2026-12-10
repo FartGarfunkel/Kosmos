@@ -13,6 +13,7 @@ namespace kosmos {
 void waterPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st);
 void waterDraw(Renderer::Impl& I, FrameCtx& f, RenderStats& st);
 void waterBindPost();
+bool waterParamsBound();              // the WaterParams block (8) is bound for effects drawn after post (particles)
 const PlanetDraw* waterSeaPlanet();   // the planet / flat world whose sea has the waves in this view (post.glsl uWaterPlanet)
 void waterShutdown(Renderer::Impl& I);
 

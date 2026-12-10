@@ -261,14 +261,14 @@ void oceanWaves(int i, vec3 rd, inout float sceneT, inout vec3 col) {
       waterLattice(P, q);
       vec3 g = waterGradFlat(q, strength);
       N = normalize(up - wTanU.xyz * g.x - wTanV.xyz * g.y);
-      foam = waterFoamLace(g.z * wAbsorb.w, q, uTime) * exp(-t * 0.004);
+      foam = waterWhitecap(g.z * wAbsorb.w, waterFoldFlat(q) * min(wAbsorb.w, 1.5), q, wWind.xy, uTime) * exp(-t * 0.004);
     } else {
       mat3 R = waterPlanetRot();
       vec3 lp = transpose(R) * (P - wCenter.xyz);
       vec3 n = normalize(lp);
       vec4 ns = waterNormalSphere(lp, n, strength);
       N = R * ns.xyz;
-      foam = waterFoamLace(ns.w * wAbsorb.w, waterProj(lp, int(dot(waterTriWeights(n), vec3(0, 1, 2)) + 0.5)), uTime) * exp(-t * 0.004);
+      foam = waterWhitecapSphere(ns.w * wAbsorb.w, lp, n, wWind.xy, uTime) * exp(-t * 0.004);
     }
   }
   vec3 sunDir = normalize(uSunPos - P);

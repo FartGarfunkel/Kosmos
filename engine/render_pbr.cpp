@@ -32,6 +32,7 @@ static_assert(sizeof(GpuInstance) == 96);
 struct Renderer::Impl::Batch {
   const Model* model = nullptr;
   int node = 0;
+  bool noDecals = false;      // its instances take no decals (the decal mask in the stencil: render.cpp)
   u32 first = 0, count = 0;   // instance range in the instance buffer
   float dist = 0;             // nearest instance (transparent sorting)
 };
@@ -314,15 +315,20 @@ static void buildBatches(Renderer::Impl::PbrState& S, std::vector<Renderer::Impl
   std::vector<const Renderer::Impl::PbrState::Item*> v;
   for (auto& it : S.items)
     if (keep(it)) v.push_back(&it);
-  std::stable_sort(v.begin(), v.end(), [](auto a, auto b) { return a->d->model < b->d->model; });
+  // (and by the decal flag: one batch draws with one stencil value)
+  std::stable_sort(v.begin(), v.end(), [](auto a, auto b) {
+    return a->d->model != b->d->model ? a->d->model < b->d->model : a->d->receiveDecals > b->d->receiveDecals;
+  });
   for (size_t a = 0; a < v.size();) {
     size_t b = a;
     const Model* m = v[a]->d->model;
-    while (b < v.size() && v[b]->d->model == m) b++;
+    bool rd = v[a]->d->receiveDecals;
+    while (b < v.size() && v[b]->d->model == m && v[b]->d->receiveDecals == rd) b++;
     for (int ni : m->drawNodes) {
       const ModelNode& n = m->nodes[ni];
       Renderer::Impl::Batch bt;
       bt.model = m, bt.node = ni, bt.first = (u32)S.inst.size();
+      bt.noDecals = !rd;
       bt.dist = 1e30f;
       bool skinned = n.skin >= 0 && n.skin < (int)m->skinOffset.size();
       for (size_t k = a; k < b; k++) {
@@ -637,6 +643,7 @@ void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transpa
         P.set("uInstanceBase", (int)b->first);
         bound = true;
         st.modelBatches++;
+        if (!transparent) glStencilFunc(GL_ALWAYS, b->noDecals ? 1 : 0, 1);   // the decal mask (render.cpp)
       }
       auto tex = [&](int unit, const TextureRef& t, GLuint fallback) {
         bool ok = t && t->id;
@@ -664,7 +671,7 @@ void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transpa
   if (transparent) {
     glDisable(GL_BLEND);
     glDepthMask(GL_TRUE);
-  }
+  } else glStencilFunc(GL_ALWAYS, 0, 1);
 }
 
 }  // namespace kosmos

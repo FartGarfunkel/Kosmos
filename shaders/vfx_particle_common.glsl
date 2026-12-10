@@ -28,6 +28,7 @@ struct Slot {       // one emitter (or a retired one whose particles are still o
   vec4 colA;        // rgb colour A, w curve row
   vec4 colB;        // rgb colour B, w texture layer
   vec4 flip;        // x cols, y rows, z fps, w space (0 world 1 local)
+  vec4 sub;         // sub-emitter: x target slot + 1 (0 none), y particles per event, z trigger (1 death, 2 hit), w inherit
   vec4 env;         // x share of the environment's wind field felt per particle (env_wind.glsl)
 };
 
@@ -42,7 +43,10 @@ layout(std430, binding = 14) buffer CounterBuf {
   uint drawArgs[4];   // DrawArraysIndirectCommand: count, instances, first, base instance
   uint viewArgs[4];
   uint collisions;
-  uint pad0, pad1, pad2;
+  uint subRecords;    // sub-emitter events this frame (SIM writes, SUBEMIT reads)
+  uint subMade;
+  uint pad0;
+  uint subArgs[4];    // SUBEMIT's dispatch size
 };
 
 uint pcg(uint v) {

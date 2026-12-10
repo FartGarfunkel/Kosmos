@@ -17,6 +17,7 @@ struct MeshRenderer : Component {
   const char* typeName() const override { return TYPE; }
   std::string model;           // glTF path, relative to the project root
   bool castShadows = true;
+  int decals = 0;              // 0 auto (skinned models, i.e. characters and creatures, take none), 1 receive, 2 none
   vec3 tint{1};                // multiplies the base colour
   // material override for this instance (the model's materials stay as they are for every other one)
   bool overrideMaterial = false;   // use metallic/roughness below instead of the model's factors (textures still apply)

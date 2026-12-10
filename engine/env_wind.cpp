@@ -518,7 +518,7 @@ void env::bindWind(Shader& sh, const Camera& cam, float dtBack) {
     sh.set("uEnvBoxInv", vec3(1.0f / (BX * BCELL), 1.0f / (BY * BCELLY), 1.0f / (BZ * BCELL)));
     // texels hold (E, N, U) components; the shader turns them back with this (columns E, N, U in world space)
     sh.set("uEnvFromBox", mat3(dmat3(w->xf.rot * box->E, w->xf.rot * box->N, w->xf.rot * box->U)));
-    glBindTextureUnit(24, box->tex);
+    glBindTextureUnit(30, box->tex);   // (unit 30: the wind; 24-29 are water's)
   }
   // gust noise origin: the camera in the noise frame (now, and dtBack ago for motion vectors)
   auto noiseAt = [&](double t, vec3& n1, vec3& n2, mat3& rot) {
