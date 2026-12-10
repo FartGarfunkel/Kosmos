@@ -15,6 +15,7 @@
 #include <stb_image.h>
 #include <stb_image_write.h>
 
+#include "addons.h"
 #include "editor_internal.h"
 #include "prefabs.h"
 #include "graphics.h"
@@ -371,6 +372,8 @@ std::vector<std::string> projectAssets() {
   };
   if (!paths::project().empty())
     for (auto d : {"scenes", "prefabs", "assets", "scripts", "data", "game"}) walk(paths::projectFile(d));
+  for (auto& a : addons::list())   // (polishC) enabled add-ons' files: their scripts become behaviours, assets pickable
+    if (a.enabled) walk(a.dir);
   walk(paths::data("samples"));
   return cache;
 }

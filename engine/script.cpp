@@ -16,6 +16,7 @@
 #include <chrono>
 
 #include "physics_components.h"
+#include "addons.h"
 #include "script_internal.h"
 
 namespace kosmos {
@@ -510,6 +511,7 @@ static const Behaviour* resolveBehaviour(const std::string& name) {
   double now = nowSeconds();
   if (auto m = g_missing.find(name); m != g_missing.end() && now - m->second < 1.0) return nullptr;
   std::string path = projectRel(name.substr(4));
+  if (!addons::allowed(path)) return nullptr;   // (polishC) a script of a disabled add-on does not run
   std::string abs = absPath(path);
   if (!fileExists(abs)) {
     g_missing[name] = now;
@@ -1315,6 +1317,8 @@ void registerScripting() {
     V.listeners.clear();
   });
   editorAddPanel("Scripts", panel);
+  addons::registerAddons();    // (polishC) project add-ons: addon.* commands, the Add-ons panel (addons.cpp)
+  registerLuauComponents();    // (polishC) their Luau components (script_components.cpp)
 }
 
 }  // namespace kosmos
