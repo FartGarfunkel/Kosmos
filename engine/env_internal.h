@@ -121,6 +121,7 @@ struct SourceSnap {
 struct env::SnapshotData {
   u64 frame = 0;
   double sceneTime = 0;
+  WorldXf physFrame;             // the active frame physics simulates in (frame-space positions -> world)
   std::vector<envi::WorldSnap> worlds;
   std::vector<envi::ZoneSnap> zones;
   std::vector<envi::SourceSnap> sources;
@@ -196,6 +197,7 @@ json windStats();
 void accumUpdate(const Scene& sc, Snap& s, const std::vector<std::pair<u32, dvec3>>& viewers, double dt);
 float accumSnow(const Snap& s, dvec3 worldPos, float* wet);   // < 0: not tracked here
 float iceOnWater(dvec3 worldPos);
+bool accumAny();                 // ground cover is tracked somewhere (surface shaders and the roof map run)
 void registerAccum();
 json accumStats();
 float climaticSnowpack(const WorldSnap& w, dvec3 local, double t);   // m: the snow the last hours left (deterministic)

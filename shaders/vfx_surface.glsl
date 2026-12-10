@@ -6,6 +6,7 @@
 #include "lighting.glsl"
 #include "vfx_light.glsl"
 #include "clouds_common.glsl"
+#include "env_accum.glsl"
 
 #ifdef VERTEX
 void main() {
@@ -54,9 +55,20 @@ void main() {
       exposed = 1.0 - smoothstep(0.0006, 0.0016, c.z - texture(uOcc, uv).r);
   }
   vec3 lp = uLocalRot * rel + uLocalOrigin;
-  if (uWet > 0.0 && exposed > 0.0) {
-    float w = uWet * exposed * (0.55 + 0.45 * smoothstep(-0.2, 0.6, ndu));
-    float puddle = uWet * exposed * smoothstep(0.55, 0.72, fbm3(lp * 0.35)) * smoothstep(0.9, 0.98, ndu);
+  // ground cover tracked round the view (environment: snow depth, wetness, puddles, tracks) where it is; else the
+  // weather felt at the camera
+  float wetA = uWet, snowA = uSnow, pud = 0.0;
+  vec2 acc;
+  float accF;
+  if (uEnvAccOn != 0) wetA = max(uWet, uEnvAccFar.y), snowA = max(uSnow, uEnvAccFar.x);
+  if (envAccum(rel, acc, accF)) {
+    wetA = mix(wetA, min(acc.y, 1.0), accF);
+    snowA = mix(snowA, smoothstep(0.002, 0.05, acc.x), accF);
+    pud = smoothstep(1.0, 1.25, acc.y) * accF;
+  }
+  if (wetA > 0.0 && exposed > 0.0) {
+    float w = wetA * exposed * (0.55 + 0.45 * smoothstep(-0.2, 0.6, ndu));
+    float puddle = max(wetA * smoothstep(0.55, 0.72, fbm3(lp * 0.35)), pud) * exposed * smoothstep(0.9, 0.98, ndu);
     mul *= mix(1.0, 0.5, w) * (1.0 - 0.35 * puddle);
     vec3 V = normalize(-rel);
     float fres = 0.02 + 0.98 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
@@ -64,8 +76,8 @@ void main() {
     vec3 skyR = uSkyColor * uAmbient * 6.0 * (0.08 + 0.92 * smoothstep(-0.25, 0.2, sunUp)) * 1.3;
     add += skyR * fres * (w * 0.35 + puddle * 0.9);
   }
-  if (uSnow > 0.0 && exposed > 0.0) {
-    float s = uSnow * exposed * smoothstep(0.3, 0.7, ndu + (vnoise(lp * 1.7) - 0.5) * 0.35 + (uSnow - 0.5) * 0.4);
+  if (snowA > 0.0 && exposed > 0.0) {
+    float s = snowA * exposed * smoothstep(0.3, 0.7, ndu + (vnoise(lp * 1.7) - 0.5) * 0.35 + (snowA - 0.5) * 0.4);
     if (s > 0.0) {
       vec3 snowLit = surfaceLight(rel, N, vec3(0.88, 0.9, 0.95), 0.8, gl_FragCoord.xy);
       add = add * (1.0 - s) + snowLit * s;

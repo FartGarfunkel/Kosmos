@@ -48,7 +48,7 @@ ClimateP resolveClimate(const Scene& sc, const Entity* we, const Terrain* t, boo
   const Climate* c = findClimate(sc, we);
   p.authored = c != nullptr;
   u64 tseed = t ? t->p.seed : (u64)we->id * 7919;
-  p.seed = hashCombine(tseed, c ? c->seed : 0x5eed);
+  p.seed = hashCombine(tseed, c && c->seed ? c->seed : 0x5eed);   // adding a Climate (seed 0) keeps the same weather
   if (c) {
     p.simulate = c->simulate;
     p.temperature = c->temperature, p.latitude = std::clamp(c->latitude, -89.0f, 89.0f), p.seasonSwing = c->seasonSwing;

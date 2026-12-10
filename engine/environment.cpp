@@ -245,7 +245,10 @@ AirField fieldAt(const Snap& s, dvec3 p, bool gusts) {
     case ForceWeather::Auto: break;
     case ForceWeather::Clear: f.rain = f.snow = f.storm = f.dust = 0; break;
     case ForceWeather::Rain: f.rain = w->c.forceIntensity, f.snow = f.storm = f.dust = 0; break;
-    case ForceWeather::Snow: f.snow = w->c.forceIntensity, f.rain = f.storm = f.dust = 0; break;
+    case ForceWeather::Snow:
+      f.snow = w->c.forceIntensity, f.rain = f.storm = f.dust = 0;
+      f.temperature = std::min(f.temperature, -1.0f - 5.0f * w->c.forceIntensity);   // forced snow comes with the cold
+      break;
     case ForceWeather::Storm: f.rain = f.storm = w->c.forceIntensity, f.snow = f.dust = 0; break;
     case ForceWeather::Dust: f.dust = w->c.forceIntensity, f.rain = f.snow = f.storm = 0; break;
   }
@@ -300,6 +303,7 @@ static void buildSnapshot(double dt) {
   auto s = std::make_shared<Snap>();
   s->frame = ++g_frame;
   s->sceneTime = sc.time;
+  s->physFrame = sc.activeFrame ? sc.world(sc.activeFrame) : WorldXf{};
   // viewers: cameras and players (where the detail goes)
   std::vector<dvec3> viewers;
   viewers.push_back(en.editorCam.pos);

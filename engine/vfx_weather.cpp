@@ -183,7 +183,7 @@ static bool occMatrices(const FrameCtx& f, mat4& VP) {
 void weatherOcclusion(Renderer::Impl& I, FrameCtx& f) {
   auto& w = W();
   const WeatherState& st = w.st;
-  bool need = st.rain + st.snow + st.dust > 0.001f || st.wetness > 0.01f || st.snowCover > 0.01f;
+  bool need = st.rain + st.snow + st.dust > 0.001f || st.wetness > 0.01f || st.snowCover > 0.01f || envi::accumAny();
   if (!need) {
     w.occValid = false;
     return;
@@ -312,7 +312,7 @@ void weatherOcclusion(Renderer::Impl& I, FrameCtx& f) {
 
 bool weatherSurfacesAny() {
   const WeatherState& st = W().st;
-  return (st.wetOn && st.wetness > 0.01f) || (st.coverOn && st.snowCover > 0.01f);
+  return (st.wetOn && st.wetness > 0.01f) || (st.coverOn && st.snowCover > 0.01f) || envi::accumAny();
 }
 
 // ---- surfaces: wet, snow-covered, under cloud shadows ------------------------------------------------------------------
@@ -323,7 +323,8 @@ void weatherSurface(Renderer::Impl& I, FrameCtx& f, VfxView& v) {
   if (!S->prog) return;
   bool clouds = cloudsSetShadowUniforms(*S, f);
   float wet = st.wetOn ? st.wetness : 0, cover = st.coverOn ? st.snowCover : 0;
-  if (!clouds && wet < 0.01f && cover < 0.01f) return;
+  bool acc = env::bindAccum(*S, *f.cam);   // snow depth and wetness tracked round the view (environment.h)
+  if (!clouds && !acc && wet < 0.01f && cover < 0.01f) return;
   mat4 occ(1);
   bool occOn = occMatrices(f, occ);
   const Scene& sc = engine().scene;
