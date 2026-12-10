@@ -21,6 +21,18 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-09 (night, 5): world building, editor v2, animation v2 merged
+- Merged world building (§9l), the editor (§9n) and animation (§9m). Release exports carry their licences and
+  `--release`.
+- Merge fixes:
+  - world building's viewport-tool hook was moved into the split editor (`editor_viewport.cpp`);
+  - two agents both registered `ui.click`/`ui.type`, so the editor's raw input commands are now `window.*`;
+  - two copies of the same flat-world "up" fix were merged into one helper.
+- Checked after merging: the scatter on a flat world, the UI regression test (all steps), and a fox blending
+  Walk/Run at 0.52/0.48 with a ragdoll.
+- The machine runs 6-8 agents; load average 17-35 on 12 threads. One UI test run failed on timing under that load
+  and passed when rerun.
+
 ## 2026-12-09 (night, 4): audits in, UI and 2D merged, fixes from the audits
 - All five audits are in (`docs/audit/A_rendering.md` ... `E_editor.md`). RESEARCH §29 sums them up.
 - Merged:

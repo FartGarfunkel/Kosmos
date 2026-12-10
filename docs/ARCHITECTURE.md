@@ -229,6 +229,43 @@ Update this file when a design decision changes.
   move the player, but a gamepad still plays (in editor Play too, without capturing the mouse).
 - Stick and trigger bindings have last-frame values, so they count as "pressed" once.
 
+## 9l. World building (merged 2026-12-09)
+- Scatter: layers per terrain. Placement is deterministic per tile on jobs, using godot_voxel's filter maths;
+  nothing grows where the terrain was edited.
+- Static per-tile instance buffers, per-view batches with frustum culling and distance thinning, wind in the vertex
+  shader. Small things skip shadow cascades where they'd be under a few texels.
+- Splines (centripetal Catmull-Rom, Bezier, linear) extrude road/river/rail/wall profiles and repeat posts, fences
+  and poles. They shape the terrain live through TerrainShapers (inside the generator, never logged) or bake into
+  SdfEdits.
+- RoadGenerator: an endless road built ahead of the player (3,000 km of centre line in 216 ms).
+- Floating origin for flat worlds: Jolt positions are offset by a rebasing origin; plane node keys reach about
+  ±33,000 km.
+- Terrain LOD is requested ~2.5 s ahead of fast viewers. Heightmaps (16-bit PNG/RAW) blend into flat terrain.
+
+## 9m. Animation v2 (merged 2026-12-09)
+- Graph assets (JSON, hot reload):
+  - parameters, which can fill themselves from the entity's motion, so NavAgents animate with no code;
+  - layers with bone masks (override or additive);
+  - states with a clip or a 1D/2D blend space; clips in a space share one phase;
+  - transitions with conditions, exit time, cross-fade, interruption and Any-State;
+  - events (C++, Luau) and root motion (Apply or Velocity).
+- IK after physics: two-bone (from Esoterica, MIT), FootIK with physics rays or the terrain, LookAt, IKTarget.
+- Ragdolls: Jolt Ragdoll built from the skin, with capsules fitted to the skinned vertices and joint limits taken from
+  the clips' range of motion. They start from the pose on screen and blend back.
+- ~5 µs per character (graph); 1000 foxes ≈ 2 ms per frame in parallel; FootIK +15–40 µs.
+
+## 9n. Editor v2 (merged 2026-12-09)
+- Split into `editor_*.cpp`.
+- Selection and transforms: multi-select and multi-edit, clipboard as JSON (prefab-aware), move/rotate/scale gizmos
+  with snapping and surface snap.
+- Scenes and assets: scene tabs with save prompts and autosave backups, offscreen-rendered thumbnails, per-instance
+  material overrides.
+- Tools: a CPU/GPU profiler (`KPROFILE`, Chrome trace export), a command palette, toasts, camera bookmarks, and a
+  Project Settings panel.
+- Layout: panels dock (never float over the viewport), grouped by category in View.
+- For agents: `batch` (one undo step, atomic or dry), `selection`, `ent.find`, `editor.state`, and `window.*` for real
+  input events.
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular

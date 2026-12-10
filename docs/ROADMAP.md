@@ -10,20 +10,20 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 | Built-in controllers: walking Character, Car (any Vehicle) | all | ✅ |
 | Editor: docking panels, inspector (reflection), gizmos, undo, play-in-editor, run-in-window, console | all | ✅ |
 | Live collaboration: live API, game-code hot swap, engine restart into the session | all | ✅ |
-| Editor productivity: multi-select, copy/paste, snapping/grid, scene tabs, thumbnails, material editor | all | 🔄 |
+| Editor productivity: multi-select, copy/paste, snapping/grid, scene tabs, thumbnails, material editor | all | ✅ |
 | Projects, templates, prefabs, assets panel, export (Linux) | all | ✅ (nested prefab overrides ⬜, Windows ⬜) |
 | Input actions, gamepads, split-screen views | all | ✅ player 1 keyboard+pad, per-player UI (rebinding UI ⬜, pad wizard ⬜) |
 | Scripting language (no compile step) alongside C++ hot reload | all | ✅ Luau (editor tool scripts ⬜, type checking ⬜) |
 | Game UI: HUD, menus, inventories, dialogue boxes, fonts, gamepad navigation | all | ✅ RmlUi (icons for button prompts ⬜, HarfBuzz ⬜) |
 | Save games: slots, runtime state, autosave, quick save, thumbnails, game data hooks | all | ✅ (network sessions ⬜) |
-| Profiler (CPU/GPU per system) | all | 🔶 (stats panel) |
+| Profiler (CPU/GPU per system) | all | ✅ (renderer CPU breakdown ⬜) |
 | Smooth voxel planets, flat endless worlds, block worlds, building grids, edits | S D F R M | ✅ |
-| Foliage/scatter (grass, trees, rocks), splines (roads, rivers, rails) | S D R M | 🔄 |
-| Floating origin / huge distances (thousands of km) | D M S | 🔄 |
+| Foliage/scatter (grass, trees, rocks), splines (roads, rivers, rails) | S D R M | ✅ (junctions/bridges ⬜, Bezier handles ⬜) |
+| Floating origin / huge distances (thousands of km) | D M S | ✅ flat worlds (3,058 km tested) |
 | Rendering: PBR, lights, cascaded + spot shadows, bloom, exposure, FXAA, instancing | all | ✅ (point shadows ⬜, TAA ⬜, GI ⬜) |
 | Particles/VFX, weather, volumetric clouds, decals | all | 🔄 |
 | Skeletal animation + crossfade | all | ✅ |
-| Animation state machines, blend spaces, IK, root motion, ragdolls | R M F S | 🔄 |
+| Animation state machines, blend spaces, IK, root motion, ragdolls | R M F S | ✅ (retargeting ⬜, powered ragdolls ⬜) |
 | Physics: bodies, characters, vehicles, joints, triggers, queries, buoyancy | all | ✅ |
 | Destruction (blocks fall as bodies) | F S | 🔄 |
 | Micro-voxels (2.5 cm) at scale: chunked grids, ray-marched bricks, sharp (dual contouring) meshing, .vox import | S F | 🔄 |

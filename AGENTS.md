@@ -28,6 +28,9 @@ owner keeps the editor open and sees every change an agent makes. Read `docs/REA
 | `engine/script.h`, `script*.cpp`, `script_internal.h` | Luau scripting: `lua:<path>` behaviours, sandbox and budgets, hot reload keeping `self`, reflection-driven API (entities, components, input, physics, audio, terrain, timers, events), `lua`/`script.*` commands, Scripts panel. The API reference is at the top of `script.h` |
 | `engine/ui.h`, `ui*.cpp`, `ui_internal.h` | game UI (RmlUi + FreeType): UIDocument (screen or world-space), `ui::open/setVar/onEvent/tr`, data models, gamepad navigation, per-player UI in split-screen, localisation (`data/lang`, `projects/<p>/data/lang`), hot reload, `ui.*`, UI panel. Documents live in `projects/<p>/ui/` |
 | `engine/twod.h`, `twod*.cpp` | 2D: Sprite, SpriteAnimator (Aseprite atlases), Tilemap (autotiling, digging), Camera2D, Light2D, Body2D/Collider2D/Joint2D (Box2D v3), Platformer2D, TileDigger2D, editor 2D mode, the `2d` template |
+| `engine/world.h`, `scatter.cpp`, `spline.cpp`, `road.cpp`, `origin.cpp`, `heightmap.cpp`, `render_world.cpp` | world building: Scatter (grass, trees, rocks, models; wind, colliders), Spline (roads, rivers, rails, walls, fences; terrain shaping), RoadGenerator (endless road), floating origin, heightmap terrain; `scatter.*`, `spline.*`, `road.*`, `world.*` |
+| `engine/anim.h`, `anim_graph.cpp`, `anim_ik.cpp`, `anim_ragdoll.cpp`, `anim_editor.cpp` | animation v2: `*.animgraph.json` (state machines, 1D/2D blend spaces, layers with masks, events, root motion), FootIK, LookAt, IKTarget, Ragdoll (Jolt), `anim.*`, Animation panel |
+| `engine/editor_*.cpp`, `editor_internal.h`, `profiler.cpp` | the editor in parts: `editor.cpp` (selection, undo, menus, layout), `_panels`, `_viewport` (camera, picking, gizmos, viewport tools), `_assets` (thumbnails), `_scenes` (tabs, autosave, Project Settings), `_extras` (palette, toasts, clipboard, `window.*` input commands), `_profiler`; `KPROFILE` scopes |
 | `engine/savegame.*` | save games: slots (`user()/saves/<project>/<slot>/`), thumbnails, autosave, quick save/load, hooks for game data, `save.*`, Saves panel |
 | `engine/vehicles.cpp` | built-in "Car" (drive any Vehicle: enter/exit, chase camera, HUD) and "Checkpoint" behaviours, `vehicle.*` |
 | `engine/nav.h`, `nav.cpp`, `navmesh.h`, `agents.cpp` | navigation: Recast/Detour tiled navmesh built at runtime round agents (flat worlds; tangent regions on planets), NavAgent crowds, path/ray queries, `nav.*`, Navigation panel |
@@ -92,6 +95,11 @@ build/bin/kosmos --game                 # the game alone (what "Run in window" /
   split-screen player. Gameplay reads `actions()` with `kbm = engine().gameInput`, so pads play even when the editor
   has the keyboard. `input.vpad add|<n> <button>|<n> axis <A> <v>` is a virtual gamepad for tests.
 - UI regression test: `tools/ui_test.sh <outdir> <port>`.
+- Editor for agents: `ent.find <words> [c:Comp]`, `selection get|set|add`, `batch [atomic] [dry] cmd ; cmd` (one undo step),
+  `editor.state`, `scene.tabs/open/switch`, `profile.start/stop/dump`. Raw window input for tests: `window.click x y`,
+  `window.key ctrl+d`, `window.type text` (`ui.*` is the game UI: `ui.open`, `ui.click <id>`, `ui.type`).
+- Editor shortcuts: Q/W/E/R select/move/rotate/scale, G snap, X local/global, F frame, End drop, F2 rename, Ctrl+P palette,
+  Ctrl+1..9 store camera bookmark, 1..9 recall.
 - Update hooks (`engine().addUpdateHook`) run once per frame after the world moved and before it is drawn.
 
 ## Projects, worlds, prefabs, input
