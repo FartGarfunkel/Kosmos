@@ -176,7 +176,8 @@ struct FootIK : Component {
   float maxPelvisDrop = 0.45f; // metres
   float footAlign = 1;         // 0..1: feet turn to the ground's slope
   double maxFootAngle = 0.7;   // radians
-  float bodyTilt = 0;          // 0..1: the body pitches/rolls with the ground under the feet (four legs: ~0.8)
+  float bodyTilt = -1;         // 0..1: the body pitches/rolls with the ground under the feet; < 0 automatic (polishA:
+                               // 0.8 with four or more legs, 0 with two)
   float smoothing = 14;        // 1/s: how fast the pelvis, feet and tilt follow
   float lodDistance = 60;      // metres from the camera beyond which it stays off
   // step planning: a foot the animation puts down stays where it landed (world, on the ground) until the animation
