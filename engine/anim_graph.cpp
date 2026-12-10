@@ -3,6 +3,7 @@
 // See anim.h.
 #include "anim_internal.h"
 #include "script.h"
+#include "timeline.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1383,6 +1384,7 @@ static void animFrame(double dt) {
 
 void registerAnimation() {
   registerAnimEditor();   // components, commands, the Animation panel (anim_editor.cpp)
+  registerTimeline();     // keyed properties and cutscene timelines, the Director component, the Timeline panel (timeline*.cpp)
   animRegisterRetarget();   // "retarget:<target>|<source>" models (anim_retarget.cpp)
   engine().addUpdateHook(animFrame);
 }
