@@ -191,11 +191,17 @@ struct Renderer::Impl {
   // failure there never stops the renderer from starting (the pass falls back or switches itself off)
   std::vector<Shader*> extraShaders;
   u64 frameNo = 1;                 // ++ in Renderer::endFrame
+  bool everythingCompiled = false; // every subsystem's programs compiled once (Renderer::compileEverything)
   GLuint prevInstBuf = 0, prevJointBuf = 0;   // previous model / joint matrices, parallel to instBuf / jointBuf (velocity)
   size_t prevInstCap = 0, prevJointCap = 0;
 };
 
 bool compileShader(Shader& sh, std::string& log);
+// Subsystems whose programs compile on first use (VFX, water, world meshes, voxel bricks, 2D) list them here: the
+// renderer compiles every listed program on its first frame, counts them in the start-up log ("shaders (every
+// subsystem): N/M") and puts their errors in its shader log (Problems), so a broken one shows before it is ever drawn.
+// Safe to call from static initialisers.
+void addShaderSet(std::function<void(std::vector<Shader*>&)> fn);
 // Far from a flat world's origin (driving for thousands of km) floats near the terrain origin lose metres: the sky's
 // virtual planet, "up" and the noise that textures ground and sea are anchored here instead, on a FLAT_WRAP grid
 // under the camera (ground texture and wave noise jump once per grid line, 8 km apart). render.cpp

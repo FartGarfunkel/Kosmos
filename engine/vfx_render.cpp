@@ -71,6 +71,18 @@ Shader* vfxShader(const char* name, const char* defs) {
   g.shaders.push_back(s);
   return s;
 }
+// every VFX program, compiled at start-up with the renderer's (addShaderSet): a broken one shows in the count and in
+// Problems before it is first used
+static const int kVfxSetReg = (addShaderSet([](std::vector<Shader*>& out) {
+  static const char* const list[][2] = {
+      {"clouds_comp", ""}, {"clouds_march", ""}, {"clouds_noise", "DETAIL"}, {"clouds_noise", "SHAPE"}, {"clouds_resolve", ""},
+      {"vfx_blit", ""}, {"vfx_decal", ""}, {"vfx_lightning", ""}, {"vfx_particles", ""}, {"vfx_particles", "VELOCITY"},
+      {"vfx_particles_sim", "EMIT"}, {"vfx_particles_sim", "FINISH"}, {"vfx_particles_sim", "KEYS"}, {"vfx_particles_sim", "KICK"},
+      {"vfx_particles_sim", "PREFIX"}, {"vfx_particles_sim", "SCATTER"}, {"vfx_particles_sim", "SIM"},
+      {"vfx_particles_sim", "SUBEMIT"}, {"vfx_particles_sim", "SUBKICK"}, {"vfx_surface", ""}, {"vfx_textures", ""},
+      {"vfx_textures", "CURL"}, {"vfx_trail", ""}, {"vfx_weather", ""}};
+  for (auto& e : list) out.push_back(vfxShader(e[0], e[1]));
+}), 0);
 static bool generateBuiltins();
 static void pollShaders() {
   auto& g = vfxG();

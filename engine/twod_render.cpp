@@ -99,6 +99,9 @@ R2D& R() {
   static R2D r;
   return r;
 }
+const int k2dSetReg = (addShaderSet([](std::vector<Shader*>& out) {   // (polish B: start-up compile and count, render.cpp)
+  for (Shader* s : {&R().sprite, &R().tile, &R().lines}) out.push_back(s);
+}), 0);
 
 vec3 srgbToLinear(vec3 c) { return glm::pow(glm::max(c, vec3(0)), vec3(2.2f)); }
 

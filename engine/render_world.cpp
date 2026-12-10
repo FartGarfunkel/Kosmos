@@ -44,6 +44,10 @@ WState& W() {
   return s;
 }
 
+Shader* shaders(WState& w, int i);
+const int kWorldSetReg = (addShaderSet([](std::vector<Shader*>& out) {   // (polish B: start-up compile and count, render.cpp)
+  for (int i = 0; i < 4; i++) out.push_back(shaders(W(), i));
+}), 0);
 Shader* shaders(WState& w, int i) {
   Shader* s[] = {&w.mesh, &w.model, &w.meshShadow, &w.modelShadow};
   return s[i];

@@ -224,6 +224,7 @@ class Renderer {
   void polyline(const std::vector<dvec3>& pts, vec4 color, bool closed);
   void endFrame();
   void reloadShaders();
+  void compileEverything();            // every program of every subsystem (addShaderSet), counted and logged
   void pollShaderChanges();
   const std::string& shaderLog() const { return shaderLog_; }
   RenderStats stats;

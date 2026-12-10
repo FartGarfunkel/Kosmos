@@ -197,6 +197,12 @@ bool compileShader(Shader& sh, std::string& log) {
   return true;
 }
 
+static std::vector<std::function<void(std::vector<Shader*>&)>>& shaderSets() {
+  static std::vector<std::function<void(std::vector<Shader*>&)>> v;
+  return v;
+}
+void addShaderSet(std::function<void(std::vector<Shader*>&)> fn) { shaderSets().push_back(std::move(fn)); }
+
 // ---- meshes ---------------------------------------------------------------------------------------------------------
 static void uploadMaterials(Renderer::Impl& I) {
   auto& M = materials();
@@ -415,9 +421,33 @@ dvec3 flatAnchor(const PlanetDraw& pd, dvec3 camPos) {
   return pd.terrainPos + pd.terrainRot * dvec3(snap(l.x), 0, snap(l.z));
 }
 
+void Renderer::compileEverything() {
+  auto& I = *impl_;
+  std::vector<Shader*> all = I.shaders();
+  all.insert(all.end(), I.extraShaders.begin(), I.extraShaders.end());
+  for (auto& fn : shaderSets()) fn(all);
+  std::sort(all.begin(), all.end());
+  all.erase(std::unique(all.begin(), all.end()), all.end());
+  std::string log;
+  int ok = 0;
+  for (Shader* s : all) {
+    if (!s->prog) compileShader(*s, log);
+    ok += s->prog != 0;
+  }
+  if (!log.empty()) {
+    shaderLog_ += log;
+    KERR("%s", log.c_str());
+  }
+  KLOG("shaders (every subsystem): %d/%d compiled", ok, (int)all.size());
+}
+
 void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc, const RenderSettings& rs) {
   if (!impl_) return;
   auto& I = *impl_;
+  if (!I.everythingCompiled) {   // (once, on the first frame: every subsystem has registered its programs by then)
+    I.everythingCompiled = true;
+    compileEverything();
+  }
   // render scale / dynamic resolution: the 3D image goes into a smaller internal view, upscaled at the end (render_taa.cpp)
   ViewTarget& vt = taaRenderTarget(I, vtOut, rs, stats.gpuMs);
   if (materials().version() != I.matVersion) uploadMaterials(I);
