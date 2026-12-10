@@ -289,7 +289,14 @@ bool Physics::vehicleTelemetry(BodyId id, VehicleTelemetry& t) const {
       t.wheelsOnGround++;
       s.groundUser = bi.GetUserData(w->GetContactBodyID());
       BodyLockRead lock(impl_->sys.GetBodyLockInterface(), w->GetContactBodyID());
-      if (lock.Succeeded()) s.surface = impl_->surfaceOf(lock.GetBody(), w->GetContactSubShapeID());
+      // (a ground collider rebuilt since the last step: the wheel's sub-shape id belongs to the old mesh; reading it
+      // in the new one ran off its end and crashed. Use the body's surface until the step refreshes the contact.)
+      bool stale = impl_->reshaped.count(w->GetContactBodyID().GetIndexAndSequenceNumber()) > 0;
+      if (stale) {
+        auto it = impl_->bodySurfaces.find(w->GetContactBodyID().GetIndexAndSequenceNumber());
+        s.surface = it == impl_->bodySurfaces.end() ? -1 : it->second;
+      } else if (lock.Succeeded())
+        s.surface = impl_->surfaceOf(lock.GetBody(), w->GetContactSubShapeID());
     }
     s.suspension = w->GetSuspensionLength();
     s.angularVelocity = w->GetAngularVelocity();

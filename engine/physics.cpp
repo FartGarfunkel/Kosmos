@@ -396,6 +396,7 @@ void Physics::step(float dt) {
         c->curStep = steps_ + 1;
       }
     impl_->sys.Update(h, 1, impl_->temp.get(), impl_->jobs.get());
+    impl_->reshaped.clear();   // contacts are fresh again
     impl_->checkJoints(h);
     accum_ -= h;
     n++;
@@ -498,6 +499,7 @@ bool Physics::exists(BodyId id) const { return impl_ && id != NO_BODY && impl_->
 void Physics::setShape(BodyId id, ShapePtr s) {
   if (!impl_ || id == NO_BODY || !s) return;
   impl_->bi().SetShape(BodyID(id), s->s, true, EActivation::Activate);
+  impl_->reshaped.insert(id);
 }
 bool Physics::transform(BodyId id, dvec3& pos, dquat& rot) const {
   if (!impl_ || id == NO_BODY) return false;

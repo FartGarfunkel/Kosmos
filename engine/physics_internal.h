@@ -171,6 +171,9 @@ struct Physics::Impl : public JPH::PhysicsStepListener, public JPH::ContactListe
   std::unordered_map<u32, PrevPose> prev;
   // surfaces of whole bodies (setBodySurface)
   std::unordered_map<u32, int> bodySurfaces;
+  // bodies whose shape was replaced since the last step: contacts cached by the step (wheel contact sub-shape ids)
+  // still point into the OLD shape, so their triangle can't be looked up in the new one until the next step
+  std::unordered_set<u32> reshaped;
   std::vector<std::pair<int, std::function<void(float)>>> stepHooks;
   int nextHook = 1;
 
