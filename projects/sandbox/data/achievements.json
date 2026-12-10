@@ -1,0 +1,14 @@
+{
+  "_comment": "Sandbox demo of the store (engine/store.h, docs/manual/achievements-and-stores.md). Icons are original.",
+  "achievements": [
+    {"id": "first_steps", "name": "First steps", "description": "Walk 5 metres from where you start.", "icon": "assets/ui/achievements/first_steps.png"},
+    {"id": "jumper", "name": "Jumper", "description": "Jump 25 times.", "icon": "assets/ui/achievements/jumper.png", "stat": "jumps", "goal": 25},
+    {"id": "secret_corner", "name": "Off the map", "description": "Find the hidden corner.", "hidden": true}
+  ],
+  "stats": [
+    {"name": "jumps", "type": "int"}
+  ],
+  "leaderboards": [
+    {"name": "fastest_lap", "sort": "ascending", "display": "time"}
+  ]
+}

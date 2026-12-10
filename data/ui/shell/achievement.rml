@@ -1,0 +1,21 @@
+<rml>
+<head>
+  <title>Achievement toast</title>
+  <link type="text/rcss" href="@ui/theme.rcss"/>
+  <link type="text/rcss" href="@ui/shell/shell.rcss"/>
+</head>
+<!-- (parity2) The toast when an achievement unlocks or moves on (engine/store_ui.cpp opens and closes it on player 1's
+     screen). No input. Model: achtoast = {name, desc, icon, line, done, pct}. A project may restyle it in
+     projects/<p>/ui/shell/achievement.rml, or turn it off with project.json "store": {"toast": false}. -->
+<body data-model="game" style="pointer-events: none;">
+  <div class="ach-toast fade-in" data-class-done="achtoast.done">
+    <img class="ach-icon" data-if="achtoast.icon != ''" data-attr-src="achtoast.icon"/>
+    <div class="ach-icon noicon" data-if="achtoast.icon == ''">!</div>
+    <div class="ach-text">
+      <span class="ach-line">{{ achtoast.line }}</span>
+      <span class="ach-name">{{ achtoast.name }}</span>
+      <div class="ach-bar" data-if="!achtoast.done"><div class="ach-fill" data-style-width="achtoast.pct"></div></div>
+    </div>
+  </div>
+</body>
+</rml>
