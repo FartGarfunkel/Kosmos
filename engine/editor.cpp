@@ -239,39 +239,7 @@ void editorSaveState() {
 static bool g_editorActive = false;   // false in the game alone and the dedicated server
 
 void editorInit() {
-  editorAddPanel("Input", [] {   // action bindings: edit, then save into the project
-    json& m = actions().bindings();
-    ImGui::TextDisabled("key:<SDL key name>  mouse:left|right|middle  pad:A..Start/LB/RB/Up..  axis:LX+ LY- RX+ RY- LT RT");
-    if (ImGui::BeginTable("acts", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable)) {
-      for (auto& [name, list] : m.items()) {
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(name.c_str());
-        ImGui::TableNextColumn();
-        std::string joined;
-        for (auto& b : list) joined += (joined.empty() ? "" : ", ") + b.get<std::string>();
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::InputText(("##" + name).c_str(), &joined, ImGuiInputTextFlags_EnterReturnsTrue)) {
-          json nl = json::array();
-          size_t p = 0;
-          while (p < joined.size()) {
-            size_t e = joined.find(',', p);
-            if (e == std::string::npos) e = joined.size();
-            std::string b = joined.substr(p, e - p);
-            b.erase(0, b.find_first_not_of(' '));
-            b.erase(b.find_last_not_of(' ') + 1);
-            if (!b.empty()) nl.push_back(b);
-            p = e + 1;
-          }
-          list = nl;
-        }
-      }
-      ImGui::EndTable();
-    }
-    if (ImGui::Button("Save to project")) actions().save();
-    ImGui::SameLine();
-    if (ImGui::Button("Reload")) actions().load();
-  });
+  registerInputPanel();     // editor_input.cpp: the game's bindings, press-to-bind with clash warnings
   projectSettingsApply();   // physics rate, input file, render defaults (the game alone uses them too)
   registerEditorCommands();
   registerProfilerCommands();
@@ -670,6 +638,7 @@ void editorFrame() {
   Engine& en = engine();
   ImGuizmo::BeginFrame();
   uiInjectPump();
+  inputPanelFrame();
   syncSelection();
   {
     KPROFILE("thumbnails");

@@ -1,7 +1,7 @@
 {
- "name": "Door",
+ "name": "Door on a hinge (physics)",
  "category": "Gameplay",
- "order": 33,
+ "order": 34,
  "description": "A door on a hinge between two posts. Open it from a script (other:send(\"open\")) or the console: script.send Door open.",
  "lift": 1,
  "entities": [

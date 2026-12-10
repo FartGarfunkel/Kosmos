@@ -3,7 +3,7 @@
  "order": 40,
  "base": "flat",
  "seed": 3,
- "description": "A small village on a flat world: villagers (animals for now) wander, one follows you, there are lanterns to pick up, a door, a sign and village music. A place to start an RPG: add quests and dialogue with scripts.",
+ "description": "A small village on a flat world: a chest of items, a workbench to craft at, guards with AI brains on patrol, wandering animals and a companion, a pond to swim in, coins to collect, a door, a sign and village music. Players have health and a backpack. A place to start an RPG: add quests and dialogue with scripts.",
  "items": [
   {
    "item": "platform",
@@ -22,11 +22,27 @@
    }
   },
   {
-   "item": "door",
+   "item": "kit_door",
    "at": [
     6,
     0,
     3
+   ]
+  },
+  {
+   "item": "kit_chest",
+   "at": [
+    4,
+    0,
+    8
+   ]
+  },
+  {
+   "item": "kit_workbench",
+   "at": [
+    8,
+    0,
+    8
    ]
   },
   {
@@ -37,6 +53,24 @@
     0
    ],
    "name": "Village sign"
+  },
+  {
+   "item": "kit_guard",
+   "at": [
+    -10,
+    0,
+    10
+   ],
+   "name": "Guard 1"
+  },
+  {
+   "item": "kit_guard",
+   "at": [
+    12,
+    0,
+    -12
+   ],
+   "name": "Guard 2"
   },
   {
    "item": "npc",
@@ -57,15 +91,6 @@
    "name": "Villager 2"
   },
   {
-   "item": "npc",
-   "at": [
-    8,
-    0,
-    -5
-   ],
-   "name": "Villager 3"
-  },
-  {
    "item": "npc_follower",
    "at": [
     2,
@@ -75,7 +100,16 @@
    "name": "Companion"
   },
   {
-   "item": "pickup",
+   "item": "kit_water_pool",
+   "at": [
+    -8,
+    0,
+    -8
+   ],
+   "name": "Pond"
+  },
+  {
+   "item": "kit_pickup_coin",
    "at": [
     -2,
     0,
@@ -83,7 +117,7 @@
    ]
   },
   {
-   "item": "pickup",
+   "item": "kit_pickup_coin",
    "at": [
     5,
     0,
@@ -91,7 +125,7 @@
    ]
   },
   {
-   "item": "pickup",
+   "item": "kit_pickup_wood",
    "at": [
     -9,
     0,
@@ -121,22 +155,25 @@
  ],
  "checklist": [
   {
-   "text": "Press Play (F5). Walk round the village; the villagers wander and the companion follows you.",
+   "text": "Press Play (F5). Walk round the village; the animals wander and the companion follows you.",
    "done": "playing"
   },
   {
-   "text": "Pick up the lanterns (walk into them)."
+   "text": "Open the chest: walk up to it and press E (pad X). Take some wood and stone."
   },
   {
-   "text": "Stop. Select a villager: its NavAgent sets how it moves (Wander, Patrol, Follow).",
+   "text": "Craft at the workbench (E / X there): planks, bandages, a sword."
+  },
+  {
+   "text": "Watch out for the guards: they see you, shout and chase. Swim in the pond to get away."
+  },
+  {
+   "text": "Stop. Select a guard: its Brain runs ai/guard.xml (patrol, chase, flee); Perception sets how far it sees.",
    "done": "selected"
   },
   {
    "text": "Give something a script: select it, Add component > Script, then pick a Luau script (Behaviour).",
    "done": "script"
-  },
-  {
-   "text": "Change the sign: open data/create/ui/sign.rml (or your own .rml) and save."
   },
   {
    "text": "Save the scene (Ctrl+S).",
@@ -159,6 +196,23 @@
     2,
     0
    ]
+  },
+  "kits": {
+   "player": {
+    "Health": {
+     "max": 100,
+     "current": 100,
+     "regen": 1,
+     "regenDelay": 5,
+     "respawnTime": 4
+    },
+    "Inventory": {
+     "size": 24,
+     "maxWeight": 60,
+     "autoPickup": true,
+     "title": "Backpack"
+    }
+   }
   }
  }
 }

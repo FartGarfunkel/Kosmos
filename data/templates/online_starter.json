@@ -45,22 +45,6 @@
    "item": "player_tools"
   },
   {
-   "item": "pickup",
-   "at": [
-    0,
-    0,
-    8
-   ]
-  },
-  {
-   "item": "pickup",
-   "at": [
-    0,
-    0,
-    -8
-   ]
-  },
-  {
    "item": "cube",
    "at": [
     3,
@@ -74,6 +58,30 @@
     -3,
     0,
     0
+   ]
+  },
+  {
+   "item": "kit_chest",
+   "at": [
+    0,
+    0,
+    10
+   ]
+  },
+  {
+   "item": "kit_pickup_coin",
+   "at": [
+    0,
+    0,
+    -8
+   ]
+  },
+  {
+   "item": "kit_pickup_coin",
+   "at": [
+    4,
+    0,
+    -8
    ]
   }
  ],
@@ -113,6 +121,20 @@
     0,
     0
    ]
+  },
+  "kits": {
+   "player": {
+    "Health": {
+     "max": 100,
+     "current": 100,
+     "respawnTime": 3
+    },
+    "Inventory": {
+     "size": 16,
+     "autoPickup": true,
+     "title": "Backpack"
+    }
+   }
   }
  }
 }
