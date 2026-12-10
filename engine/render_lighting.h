@@ -42,6 +42,8 @@ void skyPostUniforms(Renderer::Impl& I, const FrameCtx& f, Shader& post);   // p
 // this view (atmosphere.glsl aerialPerspective), else 0; textures stay bound from skyPrepare
 void skySetEffectUniforms(Shader& s, const FrameCtx& f);
 bool skyLutActive(const FrameCtx& f);
+bool skyCameraInAir(const FrameCtx& f);                    // the camera is inside the LUT atmosphere (under a sky)
+vec3 skySunAtCamera(const FrameCtx& f);                    // the sun's colour reaching the eye (transmittance), for flares
 vec3 skyIrradianceAt(vec3 n);                              // CPU copy of the SH (a frame late): HUDs, weather haze
 
 // ---- render_taa.cpp: jitter, velocity, TAA resolve, FSR1 upscale, dynamic resolution -------------------------------
@@ -75,11 +77,14 @@ void aoRun(Renderer::Impl& I, FrameCtx& f, RenderStats& st);          // after o
 void lookInit(Renderer::Impl& I);
 void lookShutdown(Renderer::Impl& I);
 void lookTonemapUniforms(Renderer::Impl& I, const FrameCtx& f, Shader& tonemap);   // tonemap.glsl extras
-void lookRegister();                                        // commands, the Look component (engine start)
+bool lookFog(const FrameCtx& f, vec4& fog, vec3& up);       // height fog for post.glsl (the world's Look)
 
 // ---- render_space.cpp: real stars (Galaxy), baked nebula backdrop, planet globe impostors ---------------------------
 void spaceInit(Renderer::Impl& I);
 void spaceShutdown(Renderer::Impl& I);
 void spaceDrawSky(Renderer::Impl& I, FrameCtx& f, RenderStats& st);   // into the scene before post.glsl (depth 0 only)
+bool spaceBackdropOn(const FrameCtx& f);                   // the baked backdrop replaces post.glsl's procedural band
+// the terrain loop (render.cpp), per planet: true = skip its chunks, a painted globe stands in (far, or none loaded)
+bool spaceGlobeFor(FrameCtx& f, const PlanetDraw& pd, int chunks);
 
 }  // namespace kosmos

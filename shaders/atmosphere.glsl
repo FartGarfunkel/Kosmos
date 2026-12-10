@@ -301,8 +301,10 @@ void atmosphereApply(vec3 rd, float sceneT, vec2 uv, inout vec3 col) {
   float t = sky ? 1e9 : sceneT / aRadii.z;
   vec3 tr;
   if (atmoCameraInside()) {
-    if (sky) {
-      col = col * atmoTransmittanceTo(atmoCamera(), rd) + skyViewLuminance(rd);
+    if (sky) {   // (stars and the backdrop drown in a bright sky)
+      vec3 L = skyViewLuminance(rd);
+      float drown = clamp(1.0 - dot(L, vec3(0.2126, 0.7152, 0.0722)) * 10.0, 0.0, 1.0);
+      col = col * atmoTransmittanceTo(atmoCamera(), rd) * drown * drown + L;
       return;
     }
     float k = t / aGround.w;

@@ -29,7 +29,7 @@ uniform vec2 uTan;       // tan(fov/2) * aspect, tan(fov/2)
 uniform float uNear;
 uniform float uExposure;
 uniform int uHdrOut;     // 1: write HDR and stop (bloom, exposure, tonemap and FXAA follow in tonemap.glsl/fxaa.glsl)
-uniform int uStars;
+uniform int uStars;      // bit 1: procedural star dust, bit 2: its galaxy band (render_space.cpp draws the real sky)
 uniform int uAtmos;
 uniform float uTime;
 
@@ -46,6 +46,8 @@ uniform vec4 uRayleigh[MAXP];    // rgb scattering colour, a mie
 uniform vec4 uWater[MAXP];       // rgb water colour, a = 1 if there is an ocean
 uniform vec4 uGround[MAXP];      // rgb ground albedo (the sky light's bounce), a = 1 if it has terrain
 uniform mat3 uPlanetRot[MAXP];
+uniform vec4 uFog;               // height fog (render_look.cpp): x density/m at its base, y 1/falloff, z camera height over the base, w on
+uniform vec3 uFogUp;
 
 vec2 raySphere(vec3 ro, vec3 rd, vec3 c, float r) {   // (near, far); near > far when missed
   vec3 oc = ro - c;
@@ -72,6 +74,7 @@ vec3 starField(vec3 rd) {
       col += tint * b;
     }
   }
+  if ((uStars & 2) == 0) return col * 0.5;   // (the baked backdrop and real stars carry the rest)
   // the galaxy's band
   vec3 gn = normalize(vec3(0.15, 1.0, 0.35));
   float band = exp(-pow(dot(rd, gn) / 0.22, 2.0));
@@ -126,6 +129,7 @@ void atmosphere(int i, vec3 C, float R, float Ra, vec3 ro, vec3 rd, float tMax, 
   }
   vec3 inscatter = uSunColor * (sumR * betaR * phaseR + sumM * betaM * phaseM);
   vec3 trans = exp(-(betaR * odR + betaM * 1.1 * odM));
+  if (tMax > 1e29) trans *= pow(clamp(1.0 - dot(inscatter, vec3(0.2126, 0.7152, 0.0722)) * 10.0, 0.0, 1.0), 2.0);   // (stars drown by day)
   col = col * trans + inscatter;
 }
 
@@ -271,8 +275,8 @@ void main() {
   float sceneT = depth > 0.0 ? (uNear / depth) / (-rdv.z) : 1e30;
   vec3 ro = vec3(0.0);
 
-  if (depth <= 0.0) {   // nothing drawn here: space
-    col = uStars != 0 ? starField(rd) : vec3(0.0);
+  if (depth <= 0.0) {   // nothing drawn here: space (the real stars and backdrop are already in uColor)
+    col += uStars != 0 ? starField(rd) : vec3(0.0);
 #ifndef CAPTURE   // (the sun lights surfaces directly: not part of the sky light)
     vec2 ts = raySphere(ro, rd, uSunPos, uSunRadius);
     if (ts.x < ts.y && ts.x > 0.0) { col = uSunColor * 6.0; sceneT = ts.x; }
@@ -298,6 +302,20 @@ void main() {
       atmosphere(i, C, FLAT_R, FLAT_R + uPlanetB[i].x, ro, rd, min(sceneT, 2.0e6), col);
     } else atmosphere(i, uPlanet[i].xyz, uPlanet[i].w, uPlanetB[i].x, ro, rd, sceneT, col);
   }
+#ifndef CAPTURE
+  // height fog: thick in the valleys, thinning upward, coloured by the sky right behind what it hides (so far land
+  // fades into the horizon's exact colour, at noon and at sunset)
+  if (uFog.w > 0.5) {
+    float dy = dot(rd, uFogUp);
+    float t = min(sceneT, 2.0e5);
+    float k = uFog.y, h0 = uFog.z;
+    float od = abs(dy) > 1e-4 ? uFog.x * exp(-h0 * k) * (1.0 - exp(-t * dy * k)) / (dy * k) : uFog.x * exp(-h0 * k) * t;
+    float amt = 1.0 - exp(-max(od, 0.0));
+    vec3 hr = normalize(rd - uFogUp * dy + uFogUp * 0.035);
+    vec3 fogCol = uLutPlanet >= 0 && atmoActive() ? skyViewLuminance(hr) : skyAverage();
+    col = mix(col, fogCol, amt);
+  }
+#endif
 #ifdef CAPTURE
   outColor = vec4(min(col, vec3(64.0)), 1.0);
 #else

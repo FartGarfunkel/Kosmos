@@ -196,7 +196,9 @@ void taaGeometryTargets(Renderer::Impl& I, FrameCtx& f) {
     v.indirect = makeTarget(GL_RGBA16F, vt.size, GL_NEAREST);
     v.attachedFbo = 0;
   }
-  if (v.attachedFbo != vt.fbo) {   // (the view's framebuffer is re-made on resize)
+  GLint att = 0;   // (the view's framebuffer is re-made on resize, and GL reuses names: ask what is attached)
+  glGetNamedFramebufferAttachmentParameteriv(vt.fbo, GL_COLOR_ATTACHMENT1, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &att);
+  if (v.attachedFbo != vt.fbo || (GLuint)att != v.velocity) {
     glNamedFramebufferTexture(vt.fbo, GL_COLOR_ATTACHMENT1, v.velocity, 0);
     glNamedFramebufferTexture(vt.fbo, GL_COLOR_ATTACHMENT2, v.indirect, 0);
     GLenum bufs[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2};
@@ -369,16 +371,6 @@ void taaUpscale(Renderer::Impl& I, FrameCtx& f, ViewTarget& out) {
   // the 2D and world-UI passes depth-test against the view's depth: bring it up to size (nearest: no blended depths)
   glBlitNamedFramebuffer(lo.fbo, out.fbo, 0, 0, lo.size.x, lo.size.y, 0, 0, out.size.x, out.size.y, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
   gT->tEasu.end();
-}
-
-// (until render_look.cpp gathers them)
-void lightingInit(Renderer::Impl& I) {
-  skyInit(I);
-  taaInit(I);
-}
-void lightingShutdown(Renderer::Impl& I) {
-  taaShutdown(I);
-  skyShutdown(I);
 }
 
 }  // namespace kosmos

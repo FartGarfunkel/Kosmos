@@ -170,6 +170,7 @@ struct RenderSettings {
 // Low / Medium / High / Ultra: every quality field above (and shadows, bloom). Keeps the look fields (exposure, colour,
 // fog). render_look.cpp; `render.quality <0-3|auto>`, and a GPU benchmark picks one on first run.
 void applyQualityPreset(RenderSettings& rs, int level);
+void registerLighting();   // render_look.cpp: the Look component, render.quality / render.passes, the Lighting panel
 
 struct RenderStats {
   int drawCalls = 0, chunksDrawn = 0, chunksCulled = 0;

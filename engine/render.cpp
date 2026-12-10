@@ -480,6 +480,7 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
     mat3 R = mat3(glm::mat3_cast(pd.terrainRot));
     td.clear();
     pd.terrain->collect(td);
+    if (spaceGlobeFor(f, pd, (int)td.size())) continue;   // far away: a painted globe instead (render_space.cpp)
     for (auto& t : td) {
       dvec3 originW = pd.terrainPos + pd.terrainRot * t.origin - cam.pos;
       mat4 M = mat4(R);
@@ -531,6 +532,7 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   lightingMrt(false, false);           // (passes below write colour only)
   vfxAfterOpaque(I, f, stats);         // decals, wet ground / snow cover / cloud shadows, particle simulation
   aoRun(I, f, stats);                  // GTAO + contact shadows on the opaque image (render_ao.cpp)
+  spaceDrawSky(I, f, stats);           // real stars + nebula backdrop into the empty sky (render_space.cpp)
   pbrDrawModels(I, f, stats, true);    // then alpha-blended, far to near
   if (rs.wireframe) glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 

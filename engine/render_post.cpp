@@ -133,6 +133,7 @@ void postRun(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     glBindTextureUnit(0, vt.hdrTex);
     glBindTextureUnit(1, vt.depth);
     glProgramUniform2i(H.prog, H.loc("uSize"), vt.size.x, vt.size.y);
+    H.set("uSkyWeight", skyCameraInAir(f) ? 1.0f : 0.25f);   // under a sky it counts fully (render_sky.cpp)
     glDispatchCompute((vt.size.x / 2 + 15) / 16, (vt.size.y / 2 + 15) / 16, 1);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
     Shader& A = I.expAvg;
@@ -141,6 +142,7 @@ void postRun(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     A.set("uMinExp", std::exp2(rs.exposureMinEV));
     A.set("uMaxExp", std::exp2(rs.exposureMaxEV));
     A.set("uAdapt", 1.0f - std::exp(-dt * rs.adaptSpeed));
+    A.set("uAdaptK", 0.85f);
     glDispatchCompute(1, 1, 1);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
   }
@@ -176,6 +178,7 @@ void postRun(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   T.set("uBloomOn", bloom ? 1 : 0);
   T.set("uBloomStrength", rs.bloomStrength);
   T.set("uTime", (float)std::fmod(f.sc->time, 10000.0));
+  lookTonemapUniforms(I, f, T);   // tonemapper, grade, sun rays, flare, vignette (render_look.cpp)
   glDrawArrays(GL_TRIANGLES, 0, 3);
   if (fxaa) {
     glBindFramebuffer(GL_FRAMEBUFFER, vt.outFbo);

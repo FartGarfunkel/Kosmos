@@ -31,7 +31,7 @@ void PassTimer::begin() {
     passTimers().push_back(this);
   }
   // pairs issued at least two uses ago (asking about the newest can flush the pipeline on some drivers)
-  for (int d = 2; d <= 3; d++) {
+  for (int d = 2; d <= 4; d++) {
     int k = (i + 4 - d) % 4;
     if (!pend[k]) continue;
     GLint avail = 0;
@@ -311,6 +311,24 @@ bool skyLutActive(const FrameCtx& f) {
   return gS && gS->cur && gS->cur->lut;
 }
 
+bool skyCameraInAir(const FrameCtx& f) { return skyLutActive(f) && gS->cur->atmo.camRot[3].x > 0.5f; }
+
+// the sun's light through the air to the camera: the transmittance LUT's value is on the GPU, so use the analytic
+// optical depth of the same density model (good enough for a flare's tint)
+vec3 skySunAtCamera(const FrameCtx& f) {
+  if (!f.hasSun) return vec3(0);
+  vec3 c = f.sunStar.color;
+  if (!skyLutActive(f)) return c;
+  const AtmoUbo& u = gS->cur->atmo;
+  vec3 camU = vec3(u.cam);
+  float h = glm::length(camU);
+  float mu = glm::dot(camU / h, f.sunDir);
+  float alt = std::max(h - u.radii.x, 0.0f);
+  float airmass = 1.0f / std::max(mu + 0.15f * std::pow(std::max(93.885f - glm::degrees(std::acos(std::clamp(mu, -1.0f, 1.0f))), 0.1f), -1.253f), 0.03f);
+  vec3 tau = (vec3(u.rayleigh) * 20.0f * std::exp(-alt / 20.0f) + vec3(u.mieExt) * 6.0f * std::exp(-alt / 6.0f)) * std::min(airmass, 40.0f);
+  return c * glm::exp(-tau);
+}
+
 void skySetEffectUniforms(Shader& s, const FrameCtx& f) {
   bool on = skyLutActive(f) && gS->cur->atmo.camRot[3].x > 0.5f;
   s.set("uApOn", on ? 1 : 0);
@@ -325,7 +343,8 @@ void skyPostUniforms(Renderer::Impl& I, const FrameCtx& f, Shader& Pp) {
   vec3 sunCol = sun ? sun->color * sun->intensity : vec3(0);
   Pp.set("uExposure", rs.exposure);
   Pp.set("uHdrOut", 1);
-  Pp.set("uStars", rs.stars ? 1 : 0);
+  // 1: the procedural star dust, 2: its galaxy band too (when the baked backdrop is not there, render_space.cpp)
+  Pp.set("uStars", rs.stars ? (spaceBackdropOn(f) ? 1 : 3) : 0);
   Pp.set("uAtmos", rs.atmosphere ? 1 : 0);
   Pp.set("uTime", (float)std::fmod(sc.time, 10000.0));
   Pp.set("uSunPos", sun ? vec3(sun->center - cam.pos) : vec3(0, 1e9f, 0));
@@ -359,6 +378,11 @@ void skyPostUniforms(Renderer::Impl& I, const FrameCtx& f, Shader& Pp) {
   }
   Pp.set("uPlanetCount", (int)pl.size());
   Pp.set("uLutPlanet", lutIndex);
+  vec4 fog(0);
+  vec3 fogUp(0, 1, 0);
+  if (!lookFog(f, fog, fogUp)) fog = vec4(0);
+  Pp.set("uFog", fog);
+  Pp.set("uFogUp", fogUp);
   if (!pl.empty()) {
     GLsizei n = (GLsizei)pl.size();
     glProgramUniform4fv(Pp.prog, Pp.loc("uPlanet"), n, &A[0].x);
