@@ -9,5 +9,6 @@
   "saves": {"mode": "load", "list": [], "empty": true, "arm": ""},
   "credits": {"sections": []},
   "dialogue": {"open": false, "speaker": "", "text": "", "full": "", "portrait": "", "bg": "", "typing": false, "choices": []},
-  "quests": {"active": [], "done": [], "journal": [], "empty": true}
+  "quests": {"active": [], "done": [], "journal": [], "empty": true},
+  "floats": []
 }
