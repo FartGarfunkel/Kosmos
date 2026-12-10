@@ -259,6 +259,17 @@ static const std::vector<Preset>& presets() {
           p.colorCurve = colorCurve({{0, vec3(1, 0.95f, 0.8f)}, {0.6f, vec3(1, 0.55f, 0.2f)}, {1, vec3(0.8f, 0.2f, 0.05f)}});
           p.alphaCurve = scalarCurve({{0, 1}, {0.7f, 1}, {1, 0}});
         }}},
+      // (polishD, combat: kit_melee.cpp) a spray of dark red drops that fall and stop on the ground
+      {"blood", "a spray of blood drops (melee hits on flesh; decals are kit_melee.cpp's)", true,
+       {[](ParticleEmitter& p) {
+          base(p);
+          p.rate = 0, p.burstCount = 40, p.duration = 0.08f, p.loop = false, p.shape = EmitShape::Hemisphere, p.radius = 0.04f;
+          p.speedMin = 1.2f, p.speedMax = 4.0f, p.spread = 0.5f, p.lifeMin = 0.5f, p.lifeMax = 1.1f, p.sizeMin = 0.012f, p.sizeMax = 0.03f;
+          p.gravityScale = 1, p.drag = 0.4f, p.collide = true, p.bounce = 0.0f, p.friction = 1.0f, p.texture = "spark";
+          p.facing = ParticleFacing::Velocity, p.stretch = 0.015f, p.blend = ParticleBlend::Alpha, p.lit = true, p.intensity = 1;
+          p.colorA = vec3(0.35f, 0.01f, 0.01f), p.colorB = vec3(0.22f, 0.0f, 0.0f), p.softness = 0;
+          p.alphaCurve = scalarCurve({{0, 1}, {0.8f, 1}, {1, 0}});
+        }}},
       {"dust", "lit dust kicked up from the ground (set ratePerMeter for wheels)", false,
        {[](ParticleEmitter& p) {
           base(p);
