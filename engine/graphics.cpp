@@ -562,7 +562,7 @@ static void panelRendering() {
   ImGui::Text("lights %d (%d in view, %d with shadows: %d tiles, %d redrawn)  |  shadow draws %d  |  exposure %.2f", s.lights,
               s.lightsVisible, s.spotShadows, s.shadowTiles, s.shadowTilesDrawn, s.shadowDraws, s.exposure);
   const char* views[] = {"Lit", "Normals", "LOD levels", "Ambient occlusion", "Materials", "Faces", "Albedo", "Metallic / roughness",
-                         "Light count (clusters)", "Shadow cascades"};
+                         "Light count (clusters)", "Shadow cascades", "Indirect light (GI)", "GI sky share"};
   ImGui::Combo("Debug view", &rs.debugView, views, IM_ARRAYSIZE(views));
 
   if (ImGui::CollapsingHeader("Sun shadows", ImGuiTreeNodeFlags_DefaultOpen)) {

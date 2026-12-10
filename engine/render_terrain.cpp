@@ -611,6 +611,53 @@ void drawTerrainShadows(Renderer::Impl& I, FrameCtx& f, const mat4& lightVP, Ren
   glBindVertexArray(I.vao);
 }
 
+// (polishB) terrain chunks into a GI cascade's voxels (render_gi.cpp): every collected chunk in `keep`, with voxel.glsl's
+// TERRAIN VOXELIZE variant and the main pass's material uniforms
+int gTerrainVoxCmds = 0, gTerrainVoxItems = 0;   // (the last call's counts: render.gi)
+void terrainVoxelize(Renderer::Impl& I, FrameCtx& f, Shader& Sh, const mat4* VPs, int nVP, const std::function<bool(vec3, float)>& keep) {
+  State& S = st();
+  gTerrainVoxCmds = 0, gTerrainVoxItems = (int)S.items.size();
+  if (!S.prepared || S.items.empty() || !Sh.prog) return;
+  const Camera& cam = *f.cam;
+  glUseProgram(Sh.prog);
+  Sh.set("uMode", 0);
+  Sh.set("uUsePalette", 0);
+  Sh.set("uMotion", 0);
+  terrainBindMaterials(I, Sh);
+  bindDraws();
+  for (int pi = 0; pi < (int)S.planets.size(); pi++) {
+    const PlanetDraw& pd = *S.planets[pi].pd;
+    S.cmds.clear();
+    std::vector<std::pair<u32, size_t>> runs;
+    for (u32 page = 0; page < S.pages.size(); page++) {
+      size_t before = S.cmds.size();
+      for (u32 i = 0; i < S.items.size(); i++) {
+        const Item& it = S.items[i];
+        if (it.planet != pi || S.chunks[it.h].page != page || !keep(it.c, it.r)) continue;
+        chunkCmds(S.chunks[it.h], i, false, S.cmds);
+      }
+      if (S.cmds.size() > before) runs.push_back({page, S.cmds.size() - before});
+    }
+    gTerrainVoxCmds += (int)S.cmds.size();
+    if (S.cmds.empty()) continue;
+    dvec3 upW = pd.terrainRot * dvec3(0, 1, 0);
+    Sh.set("uPlanetCenter", pd.flat ? vec3(flatAnchor(pd, cam.pos) - upW * 1.0e7 - cam.pos) : vec3(pd.center - cam.pos));
+    glProgramUniform3fv(Sh.prog, Sh.loc("uPalette"), 5, &pd.palette[0].x);
+    Sh.set("uBlocks", pd.terrain->params().style == TerrainStyle::Blocks ? 1 : 0);
+    Sh.set("uTerrainRot", S.planets[pi].R);
+    size_t off = pushCmds(S.cmds);
+    for (int v = 0; v < nVP; v++) {   // (the same commands for every view of the cascade)
+      Sh.set("uViewProj", VPs[v]);
+      size_t first = 0;
+      for (auto& [page, n] : runs) {
+        issue(page, first, n, off + first * sizeof(DrawCmd));
+        first += n;
+      }
+    }
+  }
+  glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
+}
+
 u64 terrainShadowHash(const std::function<bool(vec3, float)>& keep) {
   State& S = st();
   u64 h = 1469598103934665603ull;

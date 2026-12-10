@@ -271,14 +271,14 @@ void main() {
   if (metal > 0.5 || m == M_WATER) {   // shiny: GGX for the sun, the sky light's reflection
     vec3 f0 = m == M_WATER ? vec3(0.02) : albedo;
     sunLight = brdf(N, V, L, m == M_WATER ? albedo : albedo * 0.2, f0, rough, metal) * sunCol * sh;
-    ambient = (m == M_WATER ? albedo : albedo * (1.0 - metal)) * skyIrradiance(N);
+    ambient = (m == M_WATER ? albedo : albedo * (1.0 - metal)) * skyIrradianceAt(fi.worldRel, N);
     ambient += skySpecularAt(fi.worldRel, R, rough) * envBRDF(f0, rough, NoV) * specularHorizon(R, normalize(fi.normal));
     col = sunLight + ambient;
   } else {
     sunLight = albedo * sunCol * ndl * sh * ao;
     if (foliage)   // light through blades and leaves
       sunLight += albedo * sunCol * sh * max(dot(-normalize(fi.normal), L), 0.0) * 0.35 * vec3(0.9, 1.0, 0.6);
-    ambient = albedo * skyIrradiance(N) * ao;
+    ambient = albedo * skyIrradianceAt(fi.worldRel, N) * ao;
     if (!foliage) ambient += skySpecularAt(fi.worldRel, R, max(rough, 0.3)) * envBRDF(vec3(0.04), max(rough, 0.3), NoV) * specularHorizon(R, N) * ao;
     col = sunLight + ambient;
   }
@@ -291,6 +291,8 @@ void main() {
   if (dv == 1) col = N * 0.5 + 0.5;
   else if (dv == 6) col = albedo;
   else if (dv == 9) col = cascadeColor(cascade) * (0.25 + 0.75 * sh) * (0.4 + 0.6 * ndl);
+  else if (dv == 10) col = gGiIrr;   // (the indirect light alone: render_gi.cpp)
+  else if (dv == 11) col = vec3(gGiVis);   // (its sky share)
   if (uSelected > 0.5) col += vec3(1.0, 0.6, 0.1) * 0.04 * (0.5 + 0.5 * sin(uWind2.x * 4.0));   // selected: a soft pulse
   outColor = vec4(col, 1.0);
 }

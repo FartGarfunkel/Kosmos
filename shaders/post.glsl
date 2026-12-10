@@ -454,6 +454,15 @@ void main() {
     }
   }
 #endif
+#ifndef CAPTURE
+  // (polishB) air that sees no sky - caves, closed rooms - holds no sunlit haze: the GI's sky share at the surface
+  // (render_gi.cpp) fades the atmosphere's in-scattering and the height fog out where it is (near) zero
+  float giAir = 1.0;
+  if (depth > 0.0 && uGiParams.x > 0.0) {
+    vec3 ge;
+    if (giIrradiance(rd * sceneT, -rd, ge)) giAir = smoothstep(0.02, 0.25, gGiVis);
+  }
+#endif
   // planets were sorted far to near on the CPU
   for (int i = 0; i < uPlanetCount; i++) {
     bool isFlat = uPlanetB[i].z > 1.5;   // ("flat" is a GLSL keyword)
@@ -468,13 +477,29 @@ void main() {
 #ifdef CAPTURE
       atmosphereApply(rd, sceneT, vUV, false, col);
 #else
+      vec3 c0 = col;
       atmosphereApply(rd, sceneT, vUV, true, col);
+      col = mix(c0, col, giAir);
 #endif
     } else if (isFlat) {
       vec3 up = uPlanetRot[i] * vec3(0, 1, 0);
       vec3 C = uPlanet[i].xyz - up * FLAT_R;
+#ifndef CAPTURE
+      vec3 c0 = col;
+#endif
       atmosphere(i, C, FLAT_R, FLAT_R + uPlanetB[i].x, ro, rd, min(sceneT, 2.0e6), col);
-    } else atmosphere(i, uPlanet[i].xyz, uPlanet[i].w, uPlanetB[i].x, ro, rd, sceneT, col);
+#ifndef CAPTURE
+      col = mix(c0, col, giAir);
+#endif
+    } else {
+#ifndef CAPTURE
+      vec3 c0 = col;
+#endif
+      atmosphere(i, uPlanet[i].xyz, uPlanet[i].w, uPlanetB[i].x, ro, rd, sceneT, col);
+#ifndef CAPTURE
+      col = mix(c0, col, giAir);
+#endif
+    }
   }
   if (hdriSky && sceneT >= 1e29) {   // the HDRI where nothing else is
 #ifdef CAPTURE
@@ -491,7 +516,7 @@ void main() {
     float t = min(sceneT, 2.0e5);
     float k = uFog.y, h0 = uFog.z;
     float od = abs(dy) > 1e-4 ? uFog.x * exp(-h0 * k) * (1.0 - exp(-t * dy * k)) / (dy * k) : uFog.x * exp(-h0 * k) * t;
-    float amt = 1.0 - exp(-max(od, 0.0));
+    float amt = (1.0 - exp(-max(od, 0.0))) * giAir;
     vec3 hr = normalize(rd - uFogUp * dy + uFogUp * 0.035);
     vec3 fogCol = uLutPlanet >= 0 && atmoActive() ? skyViewLuminance(hr) : skyAverage();
     col = mix(col, fogCol, amt);

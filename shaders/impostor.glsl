@@ -113,7 +113,7 @@ void main() {
   float ndl = max(dot(N, L), 0.0);
   int cascade;
   float sh = ndl > 0.0 ? sunShadow(vRel, N, ndl, cascade) : 1.0;
-  vec3 ambient = a.rgb * skyIrradiance(N);
+  vec3 ambient = a.rgb * skyIrradianceAt(vRel, N);
   vec3 col = a.rgb * sunCol * ndl * sh + ambient;
   outColor = vec4(col, 1.0);
   outIndirect = indirectOut(ambient, col - ambient, col);

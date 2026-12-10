@@ -73,7 +73,9 @@ void renderTargetRender(const std::string& name, const Camera& cam, ivec2 size, 
   gInside = true;
   Rtt& t = ensure(name, size);
   t.view.resize(t.size);
-  renderer().render(t.view, cam, fs, rs);
+  RenderSettings rsv = rs;
+  rsv.giDrive = false;   // (the GI stays round the player's camera)
+  renderer().render(t.view, cam, fs, rsv);
   // into the named texture: top row first (as loaded images), left-right swapped for a mirror
   int x0 = mirror ? t.size.x : 0, x1 = mirror ? 0 : t.size.x;
   glBlitNamedFramebuffer(t.view.outFbo, t.fbo, 0, 0, t.size.x, t.size.y, x0, t.size.y, x1, 0, GL_COLOR_BUFFER_BIT, GL_LINEAR);
