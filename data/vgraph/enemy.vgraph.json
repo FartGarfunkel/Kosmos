@@ -1,0 +1,633 @@
+{
+ "format": "kosmos.vgraph/1",
+ "template": {
+  "title": "Enemy that chases",
+  "description": "A guard that wanders, chases the player when it sees them (AI kit: Perception, NavAgent), hits when close, and adds 10 to the score when it dies.",
+  "entity": {
+   "name": "Enemy (visual script)",
+   "components": {
+    "Health": {
+     "armour": 2.0,
+     "current": 30.0,
+     "dead": false,
+     "deathSound": "synth:villager_death",
+     "destroyAfter": 8.0,
+     "fallDamage": 0.0,
+     "fallSpeed": 9.0,
+     "hurtSound": "synth:villager_hurt",
+     "invulnTime": 0.25,
+     "invulnerable": false,
+     "knockbackScale": 1.0,
+     "max": 30.0,
+     "numbers": true,
+     "regen": 0.0,
+     "regenDelay": 3.0,
+     "resist": "",
+     "respawnTime": 0.0,
+     "zones": "head:1.75 neck:1.5 arm:0.85 hand:0.7 leg:0.85 foot:0.7 tail:0.7 wing:0.85"
+    },
+    "NavAgent": {
+     "acceleration": 10.0,
+     "arrivalDistance": 0.6000000238418579,
+     "avoidance": true,
+     "height": 1.7999999523162842,
+     "maxClimb": 0.44999998807907104,
+     "maxSlope": 45.0,
+     "mode": "Wander",
+     "patrol": "",
+     "pause": 1.5,
+     "radius": 0.4000000059604645,
+     "speed": 3.2,
+     "target": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "targetEntity": 0,
+     "wanderRadius": 10
+    },
+    "Perception": {
+     "eyeHeight": 1.600000023841858,
+     "faction": "guards",
+     "fov": 140.0,
+     "hearing": 15.0,
+     "hostileTo": "",
+     "memory": 8.0,
+     "sight": 18.0,
+     "tickRate": 5.0
+    }
+   }
+  },
+  "children": [
+   {
+    "components": {
+     "RigidBody": {
+      "color": [
+       0.949999988079071,
+       0.800000011920929,
+       0.6499999761581421
+      ],
+      "density": 600.0,
+      "friction": 0.6000000238418579,
+      "isSensor": false,
+      "layer": "Auto",
+      "motion": "Dynamic",
+      "restitution": 0.20000000298023224,
+      "shape": "Box",
+      "size": [
+       0.15000000596046448,
+       0.15000000596046448,
+       0.15000000596046448
+      ]
+     }
+    },
+    "enabled": true,
+    "name": "head",
+    "pos": [
+     0.0,
+     1.62,
+     -0.03
+    ],
+    "rot": [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   {
+    "components": {
+     "RigidBody": {
+      "color": [
+       0.75,
+       0.20000000298023224,
+       0.15000000596046448
+      ],
+      "density": 600.0,
+      "friction": 0.6000000238418579,
+      "isSensor": false,
+      "layer": "Auto",
+      "motion": "Dynamic",
+      "restitution": 0.20000000298023224,
+      "shape": "Box",
+      "size": [
+       0.2800000011920929,
+       0.699999988079071,
+       0.20000000298023224
+      ]
+     }
+    },
+    "enabled": true,
+    "name": "body",
+    "pos": [
+     0.0,
+     0.75,
+     0.0
+    ],
+    "rot": [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  ]
+ },
+ "vars": [
+  {
+   "name": "chaseRange",
+   "type": "number",
+   "default": 15,
+   "scope": "entity"
+  },
+  {
+   "name": "hitRange",
+   "type": "number",
+   "default": 2,
+   "scope": "entity"
+  },
+  {
+   "name": "damage",
+   "type": "number",
+   "default": 5,
+   "scope": "entity"
+  }
+ ],
+ "nodes": [
+  {
+   "id": 2,
+   "type": "event.timer",
+   "x": 0,
+   "y": 0,
+   "params": {
+    "seconds": 0.5
+   }
+  },
+  {
+   "id": 3,
+   "type": "flow.branch",
+   "x": 260,
+   "y": 0
+  },
+  {
+   "id": 4,
+   "type": "value.player",
+   "x": 0,
+   "y": 160
+  },
+  {
+   "id": 5,
+   "type": "call:ai.canSee",
+   "x": 240,
+   "y": 160
+  },
+  {
+   "id": 6,
+   "type": "emethod:distance",
+   "x": 240,
+   "y": 260
+  },
+  {
+   "id": 7,
+   "type": "math.lt",
+   "x": 480,
+   "y": 220
+  },
+  {
+   "id": 8,
+   "type": "var.get",
+   "x": 240,
+   "y": 340,
+   "params": {
+    "name": "chaseRange"
+   }
+  },
+  {
+   "id": 9,
+   "type": "logic.and",
+   "x": 700,
+   "y": 160
+  },
+  {
+   "id": 18,
+   "type": "set:NavAgent.mode",
+   "x": 520,
+   "y": -20,
+   "values": {
+    "value": "Follow"
+   }
+  },
+  {
+   "id": 20,
+   "type": "eget:id",
+   "x": 760,
+   "y": 260
+  },
+  {
+   "id": 22,
+   "type": "set:NavAgent.targetEntity",
+   "x": 960,
+   "y": -20
+  },
+  {
+   "id": 25,
+   "type": "set:NavAgent.mode",
+   "x": 520,
+   "y": 90,
+   "values": {
+    "value": "Wander"
+   }
+  },
+  {
+   "id": 28,
+   "type": "event.timer",
+   "x": 0,
+   "y": 460,
+   "params": {
+    "seconds": 1.0
+   }
+  },
+  {
+   "id": 29,
+   "type": "flow.branch",
+   "x": 260,
+   "y": 460
+  },
+  {
+   "id": 30,
+   "type": "value.player",
+   "x": 0,
+   "y": 600
+  },
+  {
+   "id": 31,
+   "type": "emethod:distance",
+   "x": 240,
+   "y": 600
+  },
+  {
+   "id": 32,
+   "type": "math.lt",
+   "x": 480,
+   "y": 600
+  },
+  {
+   "id": 33,
+   "type": "var.get",
+   "x": 240,
+   "y": 680,
+   "params": {
+    "name": "hitRange"
+   }
+  },
+  {
+   "id": 39,
+   "type": "call:health.damage",
+   "x": 740,
+   "y": 460
+  },
+  {
+   "id": 40,
+   "type": "var.get",
+   "x": 520,
+   "y": 700,
+   "params": {
+    "name": "damage"
+   }
+  },
+  {
+   "id": 45,
+   "type": "event.died",
+   "x": 0,
+   "y": 800
+  },
+  {
+   "id": 46,
+   "type": "act.notify",
+   "x": 260,
+   "y": 800,
+   "values": {
+    "text": "Enemy defeated!",
+    "seconds": 2
+   }
+  },
+  {
+   "id": 47,
+   "type": "custom.broadcast",
+   "x": 520,
+   "y": 800,
+   "params": {
+    "name": "scoreChanged"
+   },
+   "values": {
+    "value": 10
+   }
+  }
+ ],
+ "links": [
+  {
+   "id": 10,
+   "from": [
+    2,
+    "then"
+   ],
+   "to": [
+    3,
+    "in"
+   ]
+  },
+  {
+   "id": 11,
+   "from": [
+    4,
+    "value"
+   ],
+   "to": [
+    5,
+    "b"
+   ]
+  },
+  {
+   "id": 12,
+   "from": [
+    4,
+    "value"
+   ],
+   "to": [
+    6,
+    "to"
+   ]
+  },
+  {
+   "id": 13,
+   "from": [
+    6,
+    "result"
+   ],
+   "to": [
+    7,
+    "a"
+   ]
+  },
+  {
+   "id": 14,
+   "from": [
+    8,
+    "value"
+   ],
+   "to": [
+    7,
+    "b"
+   ]
+  },
+  {
+   "id": 15,
+   "from": [
+    5,
+    "result"
+   ],
+   "to": [
+    9,
+    "a"
+   ]
+  },
+  {
+   "id": 16,
+   "from": [
+    7,
+    "value"
+   ],
+   "to": [
+    9,
+    "b"
+   ]
+  },
+  {
+   "id": 17,
+   "from": [
+    9,
+    "value"
+   ],
+   "to": [
+    3,
+    "condition"
+   ]
+  },
+  {
+   "id": 19,
+   "from": [
+    3,
+    "true"
+   ],
+   "to": [
+    18,
+    "in"
+   ]
+  },
+  {
+   "id": 21,
+   "from": [
+    4,
+    "value"
+   ],
+   "to": [
+    20,
+    "entity"
+   ]
+  },
+  {
+   "id": 23,
+   "from": [
+    18,
+    "then"
+   ],
+   "to": [
+    22,
+    "in"
+   ]
+  },
+  {
+   "id": 24,
+   "from": [
+    20,
+    "value"
+   ],
+   "to": [
+    22,
+    "value"
+   ]
+  },
+  {
+   "id": 26,
+   "from": [
+    3,
+    "false"
+   ],
+   "to": [
+    25,
+    "in"
+   ]
+  },
+  {
+   "id": 34,
+   "from": [
+    28,
+    "then"
+   ],
+   "to": [
+    29,
+    "in"
+   ]
+  },
+  {
+   "id": 35,
+   "from": [
+    30,
+    "value"
+   ],
+   "to": [
+    31,
+    "to"
+   ]
+  },
+  {
+   "id": 36,
+   "from": [
+    31,
+    "result"
+   ],
+   "to": [
+    32,
+    "a"
+   ]
+  },
+  {
+   "id": 37,
+   "from": [
+    33,
+    "value"
+   ],
+   "to": [
+    32,
+    "b"
+   ]
+  },
+  {
+   "id": 38,
+   "from": [
+    32,
+    "value"
+   ],
+   "to": [
+    29,
+    "condition"
+   ]
+  },
+  {
+   "id": 41,
+   "from": [
+    29,
+    "true"
+   ],
+   "to": [
+    39,
+    "in"
+   ]
+  },
+  {
+   "id": 42,
+   "from": [
+    30,
+    "value"
+   ],
+   "to": [
+    39,
+    "e"
+   ]
+  },
+  {
+   "id": 43,
+   "from": [
+    40,
+    "value"
+   ],
+   "to": [
+    39,
+    "amount"
+   ]
+  },
+  {
+   "id": 48,
+   "from": [
+    45,
+    "then"
+   ],
+   "to": [
+    46,
+    "in"
+   ]
+  },
+  {
+   "id": 49,
+   "from": [
+    46,
+    "then"
+   ],
+   "to": [
+    47,
+    "in"
+   ]
+  }
+ ],
+ "comments": [
+  {
+   "id": 1,
+   "x": -20,
+   "y": -60,
+   "w": 1260,
+   "h": 420,
+   "text": "Twice a second: chase the player if it can see them and they are near, else wander (AI kit: Perception + NavAgent)",
+   "color": [
+    0.6,
+    0.25,
+    0.25
+   ]
+  },
+  {
+   "id": 27,
+   "x": -20,
+   "y": 400,
+   "w": 1260,
+   "h": 300,
+   "text": "Every second: hit the player when close",
+   "color": [
+    0.6,
+    0.25,
+    0.25
+   ]
+  },
+  {
+   "id": 44,
+   "x": -20,
+   "y": 740,
+   "w": 980,
+   "h": 200,
+   "text": "When it dies: tell everyone (the score counter listens)",
+   "color": [
+    0.6,
+    0.25,
+    0.25
+   ]
+  }
+ ]
+}

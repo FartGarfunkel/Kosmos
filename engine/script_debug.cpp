@@ -19,6 +19,7 @@
 
 #include "editor_internal.h"
 #include "script_internal.h"
+#include "vgraph.h"
 
 namespace kosmos {
 int codeCursorLine(std::string& path);   // editor_assets.cpp: the Code panel's active file and cursor line (0: none)
@@ -246,6 +247,8 @@ json stateJson() {
       const Frame& f = d.frames[std::clamp(d.sel, 0, (int)d.frames.size() - 1)];
       j["file"] = d.frames[0].file;
       j["line"] = d.frames[0].line;
+      if (int n = vgraph::nodeAtLine(d.frames[0].file, d.frames[0].line))   // a visual script: which node
+        j["vgraphNode"] = {{"id", n}, {"title", vgraph::nodeTitle(d.frames[0].file, n)}};
       j["frame"] = d.sel;
       json loc = json::object(), up = json::object();
       for (auto& l : f.locals) loc[l["name"].get<std::string>()] = l["value"];
@@ -353,6 +356,11 @@ bool pausedUi() {   // one frame of the paused window; false: run on
   ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "Paused (%s)", d.reason.c_str());
   ImGui::SameLine();
   if (top) ImGui::Text("at %s:%d in %s", top->file.c_str(), top->line, top->func.c_str());
+  if (top)
+    if (int n = vgraph::nodeAtLine(top->file, top->line)) {   // a visual script's generated Luau: the node it is at
+      ImGui::SameLine();
+      ImGui::TextColored(ImVec4(0.55f, 0.82f, 1, 1), "  visual script node: %s (#%d)", vgraph::nodeTitle(top->file, n).c_str(), n);
+    }
   bool shift = ImGui::GetIO().KeyShift;
   if (ImGui::Button("Continue (F5)") || ImGui::IsKeyPressed(ImGuiKey_F5)) resumeWith(Step::None);
   ImGui::SameLine();
@@ -465,7 +473,8 @@ void pauseHere(lua_State* L, const std::string& reason) {
   KLOG("debugger: paused at %s:%d (%s)", d.frames[0].file.c_str(), d.frames[0].line, reason.c_str());
   setCommandGate([](const std::string& name) -> std::string {
     static const char* ok[] = {"help", "shot", "wait", "quit", "problems", "log", "ent.get", "ent.find", "editor.state", "script.list",
-                               "script.errors", "stats", "twod.stats", "window.click", "window.key", "window.move", "window.text"};
+                               "script.errors", "stats", "twod.stats", "window.click", "window.key", "window.move", "window.text",
+                               "vgraph.break", "vgraph.info", "vgraph.trace"};   // (visual scripts: breakpoints on nodes)
     if (name.rfind("debug.", 0) == 0) return "";
     for (const char* o : ok)
       if (name == o) return "";

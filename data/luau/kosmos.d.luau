@@ -367,3 +367,49 @@ declare cursor: {
 	set: (image: string?, hotX: number?, hotY: number?) -> boolean,
 	define: (name: string, image: string, hotX: number?, hotY: number?) -> boolean,
 }
+
+-- dialogue and quests (kit_dialogue.cpp, kit_quest.cpp; declared by polishC for visual scripting)
+declare dialogue: {
+	start: (graph: string, player: Entity?, node: string?, speaker: Entity?) -> boolean,
+	choose: (index: number, player: Entity?) -> boolean,
+	flag: (player: Entity, name: string, value: any?) -> any,
+	action: (name: string, fn: (...any) -> ()) -> (),
+	condition: (name: string, fn: (...any) -> boolean) -> (),
+}
+declare quests: {
+	start: (player: Entity, quest: string) -> boolean,
+	progress: (player: Entity, quest: string, objective: string, amount: number?) -> boolean,
+	advance: (player: Entity, quest: string) -> boolean,
+	complete: (player: Entity, quest: string) -> boolean,
+	fail: (player: Entity, quest: string) -> boolean,
+	state: (player: Entity, quest: string) -> string,
+	stage: (player: Entity, quest: string) -> number,
+}
+declare combat: {
+	attack: (e: Entity) -> boolean,
+	block: (e: Entity, on: boolean?) -> (),
+	dodge: (e: Entity, direction: vec3?) -> boolean,
+	stamina: (e: Entity) -> number,
+}
+declare weapons: {
+	fire: (e: Entity, target: (Entity | vec3)?) -> boolean,
+	reload: (e: Entity) -> boolean,
+	mode: (e: Entity) -> string,
+	state: (e: Entity) -> { [string]: any },
+}
+
+-- the game UI from scripts (vgraph_editor.cpp): data model values, documents, messages. player: 1-based, nil = everyone
+declare ui: {
+	set: (path: string, value: any, player: number?) -> (),
+	get: (path: string, player: number?) -> any,
+	open: (document: string, player: number?) -> number,
+	close: (document: string, player: number?) -> (),
+	toggle: (document: string, player: number?) -> (),
+	notify: (text: string, seconds: number?, player: number?) -> (),
+	caption: (text: string, speaker: string?, seconds: number?, player: number?) -> (),
+}
+-- visual scripts' generated Luau calls this as their wires run (the editor's live highlighting; nothing in a game)
+declare vgraph: {
+	trace: (graph: number, wire: number) -> (),
+}
+

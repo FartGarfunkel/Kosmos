@@ -1,0 +1,7 @@
+{
+ "name": "Pickup that gives an item",
+ "category": "Visual scripts",
+ "order": 51,
+ "description": "Something lying around: use it (E / pad X) and it goes into your backpack. Item and Count in the Inspector. (A node graph: open it in View > Visual Script.)",
+ "command": "vgraph.create pickup"
+}

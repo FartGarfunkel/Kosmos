@@ -1,0 +1,7 @@
+{
+ "name": "Score counter",
+ "category": "Visual scripts",
+ "order": 54,
+ "description": "Adds up every 'scoreChanged' broadcast (enemies send 10 when they die), shows it (hud.score) and unlocks the achievement score50 at the goal. (A node graph: open it in View > Visual Script.)",
+ "command": "vgraph.create score"
+}

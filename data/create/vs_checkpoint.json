@@ -1,0 +1,7 @@
+{
+ "name": "Checkpoint",
+ "category": "Visual scripts",
+ "order": 53,
+ "description": "Walk through it and you come back to life here (it moves the scene's Spawn point). Needs a SpawnPoint entity called Spawn. (A node graph: open it in View > Visual Script.)",
+ "command": "vgraph.create checkpoint"
+}

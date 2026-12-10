@@ -1,0 +1,445 @@
+{
+ "format": "kosmos.vgraph/1",
+ "template": {
+  "title": "Door that opens when used",
+  "description": "A door: press E (pad X) at it and it slides open; again and it shuts. Lift: how high (Inspector).",
+  "entity": {
+   "name": "Door (visual script)",
+   "components": {
+    "RigidBody": {
+     "shape": "Box",
+     "size": [
+      0.6,
+      1.1,
+      0.08
+     ],
+     "color": [
+      0.4,
+      0.28,
+      0.16
+     ],
+     "motion": "Static",
+     "isSensor": false,
+     "density": 600.0,
+     "friction": 0.6,
+     "restitution": 0.2,
+     "layer": "Auto"
+    },
+    "Interactable": {
+     "action": "interact",
+     "consume": false,
+     "cooldown": 0.3,
+     "enabled": true,
+     "hold": 0.0,
+     "needLook": true,
+     "needs": "",
+     "offset": [
+      0,
+      0,
+      0
+     ],
+     "prompt": "Open",
+     "range": 2.5,
+     "uses": 0
+    }
+   }
+  }
+ },
+ "vars": [
+  {
+   "name": "lift",
+   "type": "number",
+   "default": 2.4,
+   "scope": "entity"
+  },
+  {
+   "name": "open",
+   "type": "bool",
+   "default": false,
+   "scope": "entity"
+  },
+  {
+   "name": "closedAt",
+   "type": "vec3",
+   "default": [
+    0,
+    0,
+    0
+   ],
+   "scope": "entity"
+  }
+ ],
+ "nodes": [
+  {
+   "id": 2,
+   "type": "event.start",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": 3,
+   "type": "var.set",
+   "x": 240,
+   "y": 0,
+   "params": {
+    "name": "closedAt"
+   }
+  },
+  {
+   "id": 4,
+   "type": "eget:position",
+   "x": 0,
+   "y": 90
+  },
+  {
+   "id": 8,
+   "type": "event.interact",
+   "x": 0,
+   "y": 260
+  },
+  {
+   "id": 9,
+   "type": "flow.branch",
+   "x": 240,
+   "y": 260
+  },
+  {
+   "id": 10,
+   "type": "var.get",
+   "x": 0,
+   "y": 360,
+   "params": {
+    "name": "open"
+   }
+  },
+  {
+   "id": 13,
+   "type": "var.get",
+   "x": 240,
+   "y": 640,
+   "params": {
+    "name": "closedAt"
+   }
+  },
+  {
+   "id": 14,
+   "type": "var.get",
+   "x": 240,
+   "y": 760,
+   "params": {
+    "name": "lift"
+   }
+  },
+  {
+   "id": 15,
+   "type": "value.vec3",
+   "x": 480,
+   "y": 720
+  },
+  {
+   "id": 16,
+   "type": "vec.add",
+   "x": 700,
+   "y": 640
+  },
+  {
+   "id": 20,
+   "type": "act.moveTo",
+   "x": 920,
+   "y": 500,
+   "values": {
+    "property": "position",
+    "seconds": 1,
+    "ease": "quadInOut"
+   }
+  },
+  {
+   "id": 23,
+   "type": "var.set",
+   "x": 1200,
+   "y": 500,
+   "params": {
+    "name": "open"
+   },
+   "values": {
+    "value": true
+   }
+  },
+  {
+   "id": 25,
+   "type": "set:Interactable.prompt",
+   "x": 1200,
+   "y": 620,
+   "values": {
+    "value": "Close"
+   }
+  },
+  {
+   "id": 27,
+   "type": "act.sound",
+   "x": 1460,
+   "y": 500,
+   "values": {
+    "clip": "synth:door_open"
+   }
+  },
+  {
+   "id": 29,
+   "type": "act.moveTo",
+   "x": 920,
+   "y": 240,
+   "values": {
+    "property": "position",
+    "seconds": 1,
+    "ease": "quadInOut"
+   }
+  },
+  {
+   "id": 32,
+   "type": "var.set",
+   "x": 1200,
+   "y": 240,
+   "params": {
+    "name": "open"
+   },
+   "values": {
+    "value": false
+   }
+  },
+  {
+   "id": 34,
+   "type": "set:Interactable.prompt",
+   "x": 1200,
+   "y": 360,
+   "values": {
+    "value": "Open"
+   }
+  },
+  {
+   "id": 36,
+   "type": "act.sound",
+   "x": 1460,
+   "y": 240,
+   "values": {
+    "clip": "synth:door_close"
+   }
+  }
+ ],
+ "links": [
+  {
+   "id": 5,
+   "from": [
+    2,
+    "then"
+   ],
+   "to": [
+    3,
+    "in"
+   ]
+  },
+  {
+   "id": 6,
+   "from": [
+    4,
+    "value"
+   ],
+   "to": [
+    3,
+    "value"
+   ]
+  },
+  {
+   "id": 11,
+   "from": [
+    8,
+    "then"
+   ],
+   "to": [
+    9,
+    "in"
+   ]
+  },
+  {
+   "id": 12,
+   "from": [
+    10,
+    "value"
+   ],
+   "to": [
+    9,
+    "condition"
+   ]
+  },
+  {
+   "id": 17,
+   "from": [
+    14,
+    "value"
+   ],
+   "to": [
+    15,
+    "y"
+   ]
+  },
+  {
+   "id": 18,
+   "from": [
+    13,
+    "value"
+   ],
+   "to": [
+    16,
+    "a"
+   ]
+  },
+  {
+   "id": 19,
+   "from": [
+    15,
+    "value"
+   ],
+   "to": [
+    16,
+    "b"
+   ]
+  },
+  {
+   "id": 21,
+   "from": [
+    9,
+    "false"
+   ],
+   "to": [
+    20,
+    "in"
+   ]
+  },
+  {
+   "id": 22,
+   "from": [
+    16,
+    "value"
+   ],
+   "to": [
+    20,
+    "to"
+   ]
+  },
+  {
+   "id": 24,
+   "from": [
+    20,
+    "then"
+   ],
+   "to": [
+    23,
+    "in"
+   ]
+  },
+  {
+   "id": 26,
+   "from": [
+    23,
+    "then"
+   ],
+   "to": [
+    25,
+    "in"
+   ]
+  },
+  {
+   "id": 28,
+   "from": [
+    25,
+    "then"
+   ],
+   "to": [
+    27,
+    "in"
+   ]
+  },
+  {
+   "id": 30,
+   "from": [
+    9,
+    "true"
+   ],
+   "to": [
+    29,
+    "in"
+   ]
+  },
+  {
+   "id": 31,
+   "from": [
+    13,
+    "value"
+   ],
+   "to": [
+    29,
+    "to"
+   ]
+  },
+  {
+   "id": 33,
+   "from": [
+    29,
+    "then"
+   ],
+   "to": [
+    32,
+    "in"
+   ]
+  },
+  {
+   "id": 35,
+   "from": [
+    32,
+    "then"
+   ],
+   "to": [
+    34,
+    "in"
+   ]
+  },
+  {
+   "id": 37,
+   "from": [
+    34,
+    "then"
+   ],
+   "to": [
+    36,
+    "in"
+   ]
+  }
+ ],
+ "comments": [
+  {
+   "id": 1,
+   "x": -20,
+   "y": -60,
+   "w": 620,
+   "h": 200,
+   "text": "When the game starts: remember where the door is when it is shut",
+   "color": [
+    0.3,
+    0.45,
+    0.6
+   ]
+  },
+  {
+   "id": 7,
+   "x": -20,
+   "y": 190,
+   "w": 1700,
+   "h": 720,
+   "text": "When a player uses it: open it if it is shut, shut it if it is open",
+   "color": [
+    0.55,
+    0.4,
+    0.25
+   ]
+  }
+ ]
+}

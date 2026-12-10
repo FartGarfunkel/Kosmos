@@ -1,0 +1,7 @@
+{
+ "name": "Enemy that chases",
+ "category": "Visual scripts",
+ "order": 52,
+ "description": "A guard that wanders, chases the player when it sees them (AI kit: Perception, NavAgent), hits when close, and adds 10 to the score when it dies. (A node graph: open it in View > Visual Script.)",
+ "command": "vgraph.create enemy"
+}
