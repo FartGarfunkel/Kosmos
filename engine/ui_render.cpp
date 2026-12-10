@@ -12,6 +12,7 @@
 #include "graphics.h"
 #include "options.h"
 #include "ui_internal.h"
+#include "video.h"   // (polishA)
 
 namespace kosmos::uii {
 
@@ -95,8 +96,18 @@ static bool glyphImage(const std::string& name, std::vector<u8>& px, int n) {
   return true;
 }
 
+void GlRenderer::ReleaseTexture(Rml::TextureHandle t) {   // (polishA)
+  if (!video::uiOwns((u32)t)) RenderInterface_GL3::ReleaseTexture(t);
+}
+
 // ---- images: PNG/JPG/TGA/BMP through stb, premultiplied as RmlUi expects -------------------------------------------
 Rml::TextureHandle GlRenderer::LoadTexture(Rml::Vector2i& dims, const Rml::String& source) {
+  u32 vt = 0;
+  ivec2 vs{0};
+  if (source.find("?video:") != std::string::npos && video::uiTexture(source, vt, vs)) {   // (polishA) a video's picture
+    dims = Rml::Vector2i(vs.x, vs.y);
+    return (Rml::TextureHandle)vt;
+  }
   if (size_t g = source.find("glyph:"); g != std::string::npos) {
     std::vector<u8> px;
     if (!glyphImage(source.substr(g + 6), px, 64)) {

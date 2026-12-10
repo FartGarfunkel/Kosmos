@@ -35,6 +35,9 @@ struct Renderer::Impl::Batch {
   bool noDecals = false;      // its instances take no decals (the decal mask in the stencil: render.cpp)
   u32 first = 0, count = 0;   // instance range in the instance buffer
   float dist = 0;             // nearest instance (transparent sorting)
+  u32 screenTex = 0;          // (polishA) a video on its material(s) (ModelDraw::screenTex)
+  int screenMat = -1;
+  float screenGlow = 1;
 };
 struct Renderer::Impl::PbrState {
   std::vector<GpuLight> lights;
@@ -335,20 +338,25 @@ static void buildBatches(Renderer::Impl::PbrState& S, std::vector<Renderer::Impl
   for (auto& it : S.items)
     if (keep(it)) v.push_back(&it);
   // (and by the decal flag: one batch draws with one stencil value)
+  // (and by the video on it, polishA: one batch binds one picture)
   std::stable_sort(v.begin(), v.end(), [](auto a, auto b) {
-    return a->d->model != b->d->model ? a->d->model < b->d->model : a->d->receiveDecals > b->d->receiveDecals;
+    return a->d->model != b->d->model ? a->d->model < b->d->model
+           : a->d->receiveDecals != b->d->receiveDecals ? a->d->receiveDecals > b->d->receiveDecals
+                                                        : a->d->screenTex < b->d->screenTex;
   });
   for (size_t a = 0; a < v.size();) {
     size_t b = a;
     const Model* m = v[a]->d->model;
     bool rd = v[a]->d->receiveDecals;
-    while (b < v.size() && v[b]->d->model == m && v[b]->d->receiveDecals == rd) b++;
+    u32 scr = v[a]->d->screenTex;
+    while (b < v.size() && v[b]->d->model == m && v[b]->d->receiveDecals == rd && v[b]->d->screenTex == scr) b++;
     for (int ni : m->drawNodes) {
       const ModelNode& n = m->nodes[ni];
       Renderer::Impl::Batch bt;
       bt.model = m, bt.node = ni, bt.first = (u32)S.inst.size();
       bt.noDecals = !rd;
       bt.dist = 1e30f;
+      bt.screenTex = scr, bt.screenMat = v[a]->d->screenMat, bt.screenGlow = v[a]->d->screenGlow;
       bool skinned = n.skin >= 0 && n.skin < (int)m->skinOffset.size();
       for (size_t k = a; k < b; k++) {
         const auto& it = *v[k];
@@ -680,9 +688,16 @@ void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transpa
       };
       ivec4 flags(tex(0, mat.baseTex, I.whiteTex), tex(1, mat.mrTex, I.whiteTex), tex(2, mat.normalTex, I.normalTex), tex(3, mat.occlusionTex, I.whiteTex));
       int emTex = tex(4, mat.emissiveTex, I.whiteTex);
-      P.set("uBaseColor", mat.baseColor);
+      vec4 baseColor = mat.baseColor;
+      vec3 emissive = emTex || glm::length2(mat.emissive) > 0 ? mat.emissive : vec3(0);
+      if (b->screenTex && (b->screenMat < 0 || b->screenMat == pr.material)) {   // (polishA) a video screen (video.h)
+        // (a glowing screen is mostly its own light: a dark base keeps the scene's light from washing it out)
+        glBindTextureUnit(0, b->screenTex), flags.x = 1, baseColor = b->screenGlow > 0 ? vec4(vec3(0.08f), 1) : vec4(1);
+        glBindTextureUnit(4, b->screenTex), emTex = 1, emissive = vec3(b->screenGlow);
+      }
+      P.set("uBaseColor", baseColor);
       P.set("uMaterial", vec4(mat.metallic, mat.roughness, mat.occlusionStrength, mat.normalScale));
-      P.set("uEmissive", vec4(emTex || glm::length2(mat.emissive) > 0 ? mat.emissive : vec3(0), mat.alphaCutoff));
+      P.set("uEmissive", vec4(emissive, mat.alphaCutoff));
       P.set("uTexFlags", flags);
       P.set("uFlags", ivec4(emTex, (int)mat.alpha, mat.unlit ? 1 : 0, mat.doubleSided ? 1 : 0));
       if (mat.doubleSided == culling) {

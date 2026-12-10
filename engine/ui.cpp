@@ -9,6 +9,7 @@
 
 #include "options.h"
 #include "ui_internal.h"
+#include "video.h"   // (polishA)
 
 namespace kosmos {
 namespace uii {
@@ -1132,6 +1133,7 @@ void registerUi() {
     en.addViewHook(colourFilterHook);   // after the UI: the filter covers the scene and the player's UI
     en.addShutdownHook(shutdownUi);
     registerGlyphs();
+    registerVideoElement();   // (polishA) <video> (video.cpp)
   }
   registerUiEditor();
   registerUiSounds();   // ui.sounds, ui.sound (ui_sounds.cpp)

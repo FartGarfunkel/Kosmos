@@ -8,6 +8,7 @@
 #include <algorithm>
 
 #include "app.h"
+#include "video.h"   // (polishA)
 
 namespace kosmos {
 
@@ -148,6 +149,8 @@ void graphicsBuildFrame(const Scene& sc, FrameScene& fs) {
           blendShapeWeights(*e, *d.model, w);
           if (!w.empty()) d.morphBase = (int)fs.morphWeights.size(), fs.morphWeights.insert(fs.morphWeights.end(), w.begin(), w.end());
         }
+        if (VideoPlayer* vp = e->get<VideoPlayer>(); vp && vp->id)   // (polishA) an in-world screen (video.h)
+          if (u32 t = video::texture(vp->id, true)) d.screenTex = t, d.screenMat = vp->material, d.screenGlow = vp->glow;
         fs.models.push_back(d);
       }
     }
@@ -621,6 +624,7 @@ static void panelRendering() {
 
 void registerGraphicsComponents() {
   registerAssetIds();   // (polishA) stable asset ids, import settings, the Import panel (asset_ids.cpp)
+  registerVideo();      // (polishA) VideoPlayer, video.* (video.cpp)
   {
     ComponentType t{"MeshRenderer", "Rendering", "Draws a glTF model (.gltf/.glb). Copies of one model are drawn instanced.", {},
                     [] { return std::make_unique<MeshRenderer>(); }};
