@@ -18,6 +18,7 @@
 #include "world.h"
 #include "voxel_grid.h"
 #include "kits.h"
+#include "life.h"
 
 #include <SDL.h>
 #include <glad/gl.h>
@@ -166,6 +167,7 @@ bool Engine::init(int argc, char** argv) {
   registerAnimation();            // anim.h: anim graphs (state machines, blend spaces, events, root motion), IK, ragdolls, Animation panel
   registerVoxelTools();   // voxel_grid.h: voxel.* commands, the Voxels panel, destruction and debris each frame
   registerKits();                 // kits.h: interaction, health/damage, items/crafting, stats/effects/dice, water, AI (after scripting and UI)
+  registerLife();                 // life.h: procedural flora and creatures, Fauna spawning, the Life panel (after kits and animation)
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));

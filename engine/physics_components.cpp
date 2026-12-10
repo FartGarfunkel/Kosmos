@@ -64,13 +64,7 @@ void feelEvent(const FeelEvent& e) {
   std::erase_if(ls, [](const FeelListener& l) { return l.module && l.alive.expired(); });
   for (auto& l : ls) l.fn(e);
   if (!settings().value("feelSounds", true) || !audio::running()) return;
-  std::string step = "synth:" + surfaceSound(e.surface) + ".step";
-  if (e.kind == "step") audio::playAt(step, e.pos, e.quiet ? 0.3f : 0.55f);
-  else if (e.kind == "jump") audio::playAt(step, e.pos, 0.3f);
-  else if (e.kind == "land" || e.kind == "impact") {
-    audio::playAt(step, e.pos, std::min(1.0f, 0.35f + e.speed * 0.07f));
-    if (e.speed > 6) audio::playAt("synth:thud", e.pos, std::min(1.0f, (e.speed - 6) * 0.12f));
-  } else if (e.kind == "splash") audio::playAt(e.speed > 5 ? "synth:splash" : "synth:splash_small", e.pos, std::min(1.0f, 0.3f + e.speed * 0.1f));
+  audio::feelSound(e.kind, e.pos, e.speed, e.surface, e.quiet, e.entity);   // recipes by surface and speed (audio_game.cpp)
 }
 
 // ---- ladders (what Physics::ladderQuery sees: rebuilt after every step, frame space) --------------------------------

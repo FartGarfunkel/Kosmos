@@ -21,6 +21,18 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-10 (2): procedural life merged
+- Merged procedural flora and fauna (§9y). Checked after the merge:
+  - `life.populate all 12` grew alien trees, bushes, flowers and grass on the flat world;
+  - 19 creatures spawned and ran (herd, passive, predator, flyers, swimmers);
+  - 33/33 shaders, no GL errors.
+
+## 2026-12-10: water merged; the horizon seam was the camera below the reference sphere
+- Merged water (§9x) with no conflicts. Checked: 33/33 shaders compiled; `water.check` CPU vs GPU waves 9 mm RMS;
+  FFT 0.07 ms.
+- The seam two agents saw came from cameras below the planet's base radius (basins), not from the aerial-perspective
+  hand-off. Fixed and verified at three sun angles.
+
 ## 2026-12-09 (night, 15): one physical environment
 - Owner: physics must apply to water, flags, cloth, hair and everything, with real weather and wind.
 - Already covered or in progress: ocean waves and floating (water agent), cloth/flags/ropes (soft-body work),

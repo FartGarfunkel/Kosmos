@@ -1,5 +1,10 @@
 {
- "_doc": "Kosmos's own synth sounds, in the format of sfx.json \"names\" (live ops: tone, nh, voice, swell, pad, air, crackle, creak, clank; see engine/synth.h). Entries here add to and override sfx.json. Loops (jetpack, multitool) are flat (att/rel 0): the engine folds their tail into their head. Saved -> hot-reloaded.",
+ "_doc": "Kosmos's own synth sounds, in the format of sfx.json \"names\" (live ops: tone, nh, voice, swell, pad, air, crackle, creak, clank; see engine/synth.h). Entries here add to and override sfx.json. Loops (jetpack, multitool) are flat (att/rel 0): the engine folds their tail into their head. Saved -> hot-reloaded. \"recipes\": buffer recipes like sfx.json's (ice.step/place/dig: footsteps on ice).",
+ "recipes": {
+  "ice.step": {"len": 0.14, "gain": 0.42, "pv": 0.04, "takes": [[["noise", 0, 0.004, "bp", 5600, 2.0, 0.9], ["grains", 0.003, 0.06, 14, 2800, 8000, 3, 0.45, {"dMin": 0.002, "dMax": 0.006}], ["modes", 0, [[2380, 0.025, 0.4], [3910, 0.015, 0.25]], 0.4], ["thump", 0, 120, 80, 0.03, 0.08]], [["noise", 0, 0.004, "bp", 5600, 2.0, 0.9], ["grains", 0.003, 0.06, 14, 2800, 8000, 3, 0.45, {"dMin": 0.002, "dMax": 0.006}], ["modes", 0, [[2380, 0.025, 0.4], [3910, 0.015, 0.25]], 0.4], ["thump", 0, 120, 80, 0.03, 0.08]], [["noise", 0, 0.004, "bp", 5600, 2.0, 0.9], ["grains", 0.003, 0.06, 14, 2800, 8000, 3, 0.45, {"dMin": 0.002, "dMax": 0.006}], ["modes", 0, [[2380, 0.025, 0.4], [3910, 0.015, 0.25]], 0.4], ["thump", 0, 120, 80, 0.03, 0.08]], [["noise", 0, 0.004, "bp", 5600, 2.0, 0.9], ["grains", 0.003, 0.06, 14, 2800, 8000, 3, 0.45, {"dMin": 0.002, "dMax": 0.006}], ["modes", 0, [[2380, 0.025, 0.4], [3910, 0.015, 0.25]], 0.4], ["thump", 0, 120, 80, 0.03, 0.08]], [["noise", 0, 0.004, "bp", 5600, 2.0, 0.9], ["grains", 0.003, 0.06, 14, 2800, 8000, 3, 0.45, {"dMin": 0.002, "dMax": 0.006}], ["modes", 0, [[2380, 0.025, 0.4], [3910, 0.015, 0.25]], 0.4], ["thump", 0, 120, 80, 0.03, 0.08]]]},
+  "ice.place": {"len": 0.3, "gain": 0.45, "pv": 0.05, "takes": [[["noise", 0, 0.006, "bp", 4200, 1.6, 0.7], ["modes", 0, [[1830, 0.06, 0.5], [2950, 0.035, 0.3], [4720, 0.02, 0.18]], 0.5], ["thump", 0, 140, 80, 0.05, 0.35]], [["noise", 0, 0.006, "bp", 4200, 1.6, 0.7], ["modes", 0, [[1830, 0.06, 0.5], [2950, 0.035, 0.3], [4720, 0.02, 0.18]], 0.5], ["thump", 0, 140, 80, 0.05, 0.35]], [["noise", 0, 0.006, "bp", 4200, 1.6, 0.7], ["modes", 0, [[1830, 0.06, 0.5], [2950, 0.035, 0.3], [4720, 0.02, 0.18]], 0.5], ["thump", 0, 140, 80, 0.05, 0.35]], [["noise", 0, 0.006, "bp", 4200, 1.6, 0.7], ["modes", 0, [[1830, 0.06, 0.5], [2950, 0.035, 0.3], [4720, 0.02, 0.18]], 0.5], ["thump", 0, 140, 80, 0.05, 0.35]]]},
+  "ice.dig": {"len": 0.22, "gain": 0.4, "pv": 0.05, "takes": [[["grains", 0, 0.18, 40, 2200, 7500, 2.5, 0.45, {"dMin": 0.002, "dMax": 0.008}], ["noise", 0, 0.15, "hp", 3800, 0.7, 0.2]], [["grains", 0, 0.18, 40, 2200, 7500, 2.5, 0.45, {"dMin": 0.002, "dMax": 0.008}], ["noise", 0, 0.15, "hp", 3800, 0.7, 0.2]], [["grains", 0, 0.18, 40, 2200, 7500, 2.5, 0.45, {"dMin": 0.002, "dMax": 0.008}], ["noise", 0, 0.15, "hp", 3800, 0.7, 0.2]], [["grains", 0, 0.18, 40, 2200, 7500, 2.5, 0.45, {"dMin": 0.002, "dMax": 0.008}], ["noise", 0, 0.15, "hp", 3800, 0.7, 0.2]]]}
+ },
  "names": {
   "jetpack": {"gap": 0, "peak": 0.55, "live": [[
    ["air", {"dur": 3, "type": "lowpass", "fr": [[0, 420], [1, 420]], "q": 0, "gain": 0.55, "att": 0, "rel": 0, "brown": true, "am": [11, 0.12]}],
@@ -25,6 +30,9 @@
   ]]},
   "multitool_off": {"gap": 0.1, "peak": 0.35, "live": [[
    ["tone", 0, 700, 0.18, "triangle", 0.3, 200]
+  ]]},
+  "test_noise": {"gap": 0, "peak": 0.5, "live": [[
+   ["air", {"delay": 0, "dur": 3, "type": "lowpass", "fr": [[0, 18000], [1, 18000]], "q": 0.5, "gain": 0.5, "att": 0, "rel": 0}]
   ]]},
   "pickup_chime": {"gap": 0.08, "peak": 0.35, "live": [[
    ["tone", 0, 880, 0.25, "sine", 0.25, 0], ["tone", 0.07, 1320, 0.3, "sine", 0.2, 0]

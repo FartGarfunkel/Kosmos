@@ -11,6 +11,7 @@
 namespace kosmos::snd {
 
 static constexpr double DPI = 3.14159265358979323846;
+static constexpr float TAUF = 6.28318530717958647692f;
 
 u32 seedFromString(const std::string& str) {
   std::string s = str;
@@ -880,6 +881,87 @@ std::vector<float> renderBabble(const std::string& text, const BabbleVoice& v, f
   return d;
 }
 
+// ---- creature calls and birdsong (Kosmos, original) ---------------------------------------------------------------------
+// creature:<kind>:<pitch>:<formant>:<rough>:<breath>:<seed>, kind idle|call|angry|hurt|death: a glottal saw with a pitch
+// contour through three vowel formants (scaled by the tract size), growl as a subharmonic flutter, breath noise
+std::vector<float> renderCreature(const std::string& spec, int take, u32 seed) {
+  std::vector<std::string> f;
+  for (size_t a = 0;;) { size_t b = spec.find(':', a); f.push_back(spec.substr(a, b == std::string::npos ? b : b - a)); if (b == std::string::npos) break; a = b + 1; }
+  auto num = [&](size_t i, float d) { return i < f.size() && !f[i].empty() ? std::strtof(f[i].c_str(), nullptr) : d; };
+  const std::string kind = f.empty() ? "idle" : f[0];
+  const float f0 = std::clamp(num(1, 200), 30.f, 3000.f), fk = std::clamp(num(2, 1), 0.3f, 4.f), rough = std::clamp(num(3, 0), 0.f, 1.f),
+              breath = std::clamp(num(4, 0.2f), 0.f, 1.f);
+  Rng r(seedFromString(spec) + (u32)take * 7919u + seed * 0x9E3779B9u);
+  struct K { float dur; std::vector<std::pair<float, float>> pc; char v0, v1; float vibR, vibD, att, rel, rough; };
+  K k = kind == "call" ? K{0.9f, {{0, 0.9f}, {0.25f, 1.25f}, {0.7f, 1.15f}, {1, 0.8f}}, 'o', 'u', 5, 0.02f, 0.05f, 0.25f, 0}
+      : kind == "angry" ? K{0.6f, {{0, 0.85f}, {0.2f, 1.0f}, {1, 0.8f}}, 'a', 'o', 0, 0, 0.02f, 0.12f, 0.6f}
+      : kind == "hurt" ? K{0.28f, {{0, 1.6f}, {0.15f, 1.8f}, {1, 1.0f}}, 'e', 'a', 0, 0, 0.005f, 0.08f, 0.1f}
+      : kind == "death" ? K{1.1f, {{0, 1.2f}, {0.3f, 1.0f}, {1, 0.55f}}, 'o', 'u', 3, 0.03f, 0.03f, 0.5f, 0.2f}
+                        : K{0.35f, {{0, 1.0f}, {0.3f, 1.08f}, {1, 0.92f}}, 'a', 'o', 0, 0, 0.02f, 0.1f, 0};
+  k.dur *= 0.85f + 0.3f * r();
+  const float pj = 0.94f + 0.12f * r();
+  auto fmt = [](char c, int i) {
+    static const float F[5][3] = {{800, 1200, 2500}, {500, 1850, 2600}, {320, 2300, 3000}, {500, 900, 2400}, {360, 720, 2300}};
+    const char* vs = "aeiou";
+    const char* p = std::strchr(vs, c);
+    return F[p ? p - vs : 0][i];
+  };
+  std::vector<float> d((size_t)((k.dur + 0.1) * SR), 0.f);
+  Osc src;
+  src.type = 2;
+  Biquad bp[3];
+  double sub = 0;
+  const float gr = std::min(1.f, rough + k.rough);
+  for (size_t i = 0; i < d.size(); i++) {
+    const float t = (float)i / SR, u = std::min(1.f, t / k.dur);
+    float pm = k.pc.back().second;
+    for (size_t j = 1; j < k.pc.size(); j++)
+      if (u <= k.pc[j].first) { float a = (u - k.pc[j - 1].first) / std::max(1e-4f, k.pc[j].first - k.pc[j - 1].first); pm = k.pc[j - 1].second + (k.pc[j].second - k.pc[j - 1].second) * a; break; }
+    float fr = f0 * pm * pj * (1 + k.vibD * std::sin(TAUF * k.vibR * t)) * (1 + 0.004f * r.pm());
+    if ((i & 31) == 0)
+      for (int b = 0; b < 3; b++) {
+        float F = (fmt(k.v0, b) + (fmt(k.v1, b) - fmt(k.v0, b)) * u) * fk;
+        bp[b].setWA("bandpass", std::min(F, 16000.f), F / (70.f + 50.f * b));
+      }
+    float x = src.next(fr);
+    sub += fr * 0.5 / SR;
+    x *= 1 - gr * 0.65f * (0.5f + 0.5f * (float)std::sin(TAUF * sub));   // growl: a flutter at half the pitch
+    x += r.pm() * (breath * 0.5f + gr * 0.25f);
+    float y = bp[0].run(x) + 0.6f * bp[1].run(x) + 0.25f * bp[2].run(x);
+    const float env = std::min(1.f, t / k.att) * (t > k.dur - k.rel ? std::max(0.f, (k.dur - t) / k.rel) : 1.f);
+    d[i] = y * env;
+  }
+  float m = 0;
+  for (float x : d) m = std::max(m, std::abs(x));
+  if (m > 1e-6f) for (float& x : d) x *= 0.85f / m;
+  return d;
+}
+// bird:<species>: a species' song (its notes, range and trill from the species number), each take a variation
+std::vector<float> renderBird(int species, int take, u32 seed) {
+  Rng sp((u32)species * 2654435761u + 17), r((u32)species * 7919u + (u32)take * 104729u + seed);
+  const float base = 2200 + sp() * 3800, span = 0.15f + sp() * 0.6f;
+  const int notes = 2 + (int)(sp() * 6);
+  const float noteDur = 0.04f + sp() * 0.1f, gap = 0.02f + sp() * 0.07f, trillR = 25 + sp() * 60, trillD = sp() < 0.5f ? 0.f : 0.04f + sp() * 0.1f;
+  const int shape = (int)(sp() * 3);   // 0 falling, 1 rising, 2 up-down
+  const int n = std::max(1, notes + (int)(r.pm() * 1.5f));
+  std::vector<float> d((size_t)((n * (noteDur + gap) + 0.15) * SR), 0.f);
+  double ph = 0, t0 = 0.01;
+  for (int k = 0; k < n; k++) {
+    const float dur = noteDur * (0.8f + 0.4f * r()), f0 = base * (1 + r.pm() * 0.08f) * (1 + span * (shape == 1 ? 0 : 1) * 0.5f);
+    const float f1 = shape == 0 ? f0 * (1 - span * 0.5f) : shape == 1 ? f0 * (1 + span * 0.6f) : f0;
+    const size_t a = (size_t)(t0 * SR), b = std::min(d.size(), (size_t)((t0 + dur) * SR));
+    for (size_t i = a; i < b; i++) {
+      const float u = (float)(i - a) / std::max<size_t>(1, b - a);
+      float f = shape == 2 ? f0 * (1 + span * 0.5f * std::sin((float)DPI * u)) : f0 + (f1 - f0) * u;
+      f *= 1 + trillD * std::sin(TAUF * trillR * (float)(i - a) / SR);
+      ph += f / SR;
+      d[i] += std::sin(TAUF * (float)ph) * std::sin((float)DPI * u) * 0.6f;
+    }
+    t0 += dur + gap * (0.7f + 0.6f * r());
+  }
+  return d;
+}
+
 // ---- the sound library ------------------------------------------------------------------------------------------------
 namespace {
 struct Tables {
@@ -955,6 +1037,8 @@ i64 synthTablesMTime() {
 bool synthInfo(const std::string& name, SynthInfo& o) {
   o = SynthInfo();
   if (name.rfind("babble:", 0) == 0 || name.rfind("note:", 0) == 0) { o.jitter = false; o.gap = 0; return true; }
+  if (name.rfind("creature:", 0) == 0) { o.takes = 4; o.jitter = false; o.gap = 0.05f; o.pv = 0.04f; o.creature = true; return true; }
+  if (name.rfind("bird:", 0) == 0) { o.takes = 8; o.jitter = false; o.gap = 0; o.pv = 0.03f; o.gain = 0.5f; return true; }
   auto t = tables();
   if (const json* e = findName(*t, name)) {
     o.gap = e->value("gap", 0.04f);
@@ -990,11 +1074,22 @@ bool synthInfo(const std::string& name, SynthInfo& o) {
 }
 
 std::vector<float> synthRender(const std::string& name, int take, u32 seed) {
-  if (name.rfind("babble:", 0) == 0) {   // babble:[pitch:]text
+  if (name.rfind("creature:", 0) == 0) return renderCreature(name.substr(9), take, seed);
+  if (name.rfind("bird:", 0) == 0) return renderBird(std::atoi(name.c_str() + 5), take, seed);
+  if (name.rfind("babble:", 0) == 0) {   // babble:[pitch:]text or babble:v<pitch>,<formant>,<triangle>,<seed>:text
     std::string rest = name.substr(7);
     BabbleVoice v;
     v.seed = (int)(seed % 1000);
     size_t c = rest.find(':');
+    if (c != std::string::npos && rest[0] == 'v' && c < 40) {
+      float a[4] = {220, 1, 0, 0};
+      std::sscanf(rest.c_str() + 1, "%f,%f,%f,%f", &a[0], &a[1], &a[2], &a[3]);
+      v.pitch = std::clamp(a[0], 40.f, 2000.f);
+      v.formant = std::clamp(a[1], 0.3f, 4.f);
+      v.triangle = a[2] > 0.5f;
+      v.seed = (int)a[3];
+      return renderBabble(rest.substr(c + 1), v);
+    }
     if (c != std::string::npos && c > 0 && c < 8) {
       char* end = nullptr;
       float p = std::strtof(rest.c_str(), &end);

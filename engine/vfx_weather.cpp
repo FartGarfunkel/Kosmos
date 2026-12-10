@@ -98,6 +98,8 @@ dvec3 vfxWindAt(dvec3 p) {
   u32 frame = sc.planetAt(p);
   return windOf(sc, frame, p, zonesAt(sc, frame, p), engine().time);
 }
+double vfxLastLightning() { return W().flashT; }
+
 WeatherType vfxWeatherAt(dvec3 p, float* intensity) {
   const Scene& sc = engine().scene;
   WeatherType best = WeatherType::Clear;

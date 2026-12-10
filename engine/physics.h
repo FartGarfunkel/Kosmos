@@ -361,6 +361,9 @@ struct Water {              // the ocean of the active frame (buoyancy + drag fo
   dvec3 up{0, 1, 0};
   double radius = 0;
   float density = 1000, linearDrag = 0.5f, angularDrag = 0.05f;
+  // the waves (water_sim.cpp waterSurfaceAt): the surface point, normal and water velocity over a frame-space point;
+  // null or false = the still sea above. Called from physics jobs: must only read.
+  bool (*waves)(dvec3 framePos, dvec3& surface, vec3& normal, vec3& velocity) = nullptr;
 };
 
 class Physics {

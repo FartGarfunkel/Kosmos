@@ -98,14 +98,20 @@ void Physics::Impl::OnStep(const PhysicsStepListenerContext& ctx) {
     if (!w.on) continue;
     dvec3 rel = toD(com) - w.center;
     double r = w.flat ? glm::dot(toD(com), w.up) : glm::length(rel);   // height (flat) or distance from the centre
-    if ((!w.flat && r < 1e-3) || r - b.GetWorldSpaceBounds().GetExtent().Length() > w.radius) continue;
+    if ((!w.flat && r < 1e-3) || r - b.GetWorldSpaceBounds().GetExtent().Length() > w.radius + (w.waves ? 6.0 : 0.0)) continue;   // (+ crests)
     float vol = b.GetShape()->GetVolume();
     if (vol <= 0) continue;
     dvec3 n = w.flat ? w.up : rel / r;
     float buoy = w.density * vol * mp->GetInverseMass();   // = water density / body density
     float gs = vehicleBodies.count(id.GetIndexAndSequenceNumber()) ? 1.0f : gf;
     dvec3 surf = w.flat ? toD(com) - w.up * (r - w.radius) : w.center + n * w.radius;
-    b.ApplyBuoyancyImpulse(toR(surf), toJ(n), buoy, w.linearDrag, w.angularDrag, Vec3::sZero(), toJ(g) * gs, ctx.mDeltaTime);
+    vec3 flow(0);
+    if (w.waves) {   // ride the waves that are drawn (water_sim.cpp): their surface, slope and motion under the body
+      dvec3 ws;
+      vec3 wn;
+      if (w.waves(toD(com), ws, wn, flow)) surf = ws, n = dvec3(wn);
+    }
+    b.ApplyBuoyancyImpulse(toR(surf), toJ(n), buoy, w.linearDrag, w.angularDrag, toJ(flow), toJ(g) * gs, ctx.mDeltaTime);
   }
 }
 
@@ -598,16 +604,21 @@ void Physics::addAngularImpulse(BodyId id, vec3 i) {
 }
 bool Physics::buoyancy(BodyId id, dvec3 surf, vec3 up, float density, vec3 flow, float dt, float linDrag, float angDrag) {
   if (!impl_ || id == NO_BODY || dt <= 0) return false;
-  BodyLockWrite lock(impl_->sys.GetBodyLockInterface(), BodyID(id));
-  if (!lock.Succeeded() || !lock.GetBody().IsDynamic()) return false;
-  Body& b = lock.GetBody();
-  float vol = b.GetShape()->GetVolume();
-  if (vol <= 0) return false;
-  float buoy = density * vol * b.GetMotionProperties()->GetInverseMass();   // water density / body density
-  Vec3 g = toJ(gravityOf(this, impl_->toD(b.GetCenterOfMassPosition()))) * b.GetMotionProperties()->GetGravityFactor();
-  if (impl_->vehicleBodies.count(id)) g = toJ(gravityOf(this, impl_->toD(b.GetCenterOfMassPosition())));   // (vehicles apply their own gravity)
-  bool in = b.ApplyBuoyancyImpulse(impl_->toR(surf), toJ(up).NormalizedOr(Vec3::sAxisY()), buoy, linDrag, angDrag, toJ(flow), g, dt);
-  if (in && !b.IsActive()) impl_->bi().ActivateBody(BodyID(id));
+  bool in = false, wake = false;
+  {
+    BodyLockWrite lock(impl_->sys.GetBodyLockInterface(), BodyID(id));
+    if (!lock.Succeeded() || !lock.GetBody().IsDynamic()) return false;
+    Body& b = lock.GetBody();
+    float vol = b.GetShape()->GetVolume();
+    if (vol <= 0) return false;
+    float buoy = density * vol * b.GetMotionProperties()->GetInverseMass();   // water density / body density
+    Vec3 g = toJ(gravityOf(this, impl_->toD(b.GetCenterOfMassPosition()))) * b.GetMotionProperties()->GetGravityFactor();
+    if (impl_->vehicleBodies.count(id)) g = toJ(gravityOf(this, impl_->toD(b.GetCenterOfMassPosition())));   // (vehicles apply their own gravity)
+    in = b.ApplyBuoyancyImpulse(impl_->toR(surf), toJ(up).NormalizedOr(Vec3::sAxisY()), buoy, linDrag, angDrag, toJ(flow), g, dt);
+    wake = in && !b.IsActive();
+  }
+  // (woken after the lock is released: the locking BodyInterface inside a BodyLockWrite deadlocked: "Resource deadlock avoided")
+  if (wake) impl_->bi().ActivateBody(BodyID(id));
   return in;
 }
 vec3 Physics::inertiaTimes(BodyId id, vec3 w) const {

@@ -158,11 +158,54 @@ struct ModelBuild {
   std::vector<AnimClip> clips;
   std::vector<std::string> files;
   std::string error;
+  std::vector<ModelImage> images;    // procedural models: pictures uploaded with the model
+  std::vector<int> materialImage;
 };
 
 static u32 packSnorm4(vec4 v) {
   auto q = [](float f, float s, u32 mask) { return (u32)((int)std::round(std::clamp(f, -1.0f, 1.0f) * s) & mask); };
   return q(v.x, 511, 1023) | (q(v.y, 511, 1023) << 10) | (q(v.z, 511, 1023) << 20) | (q(v.w, 1, 3) << 30);
+}
+u32 packModelNormal(vec3 n) { return packSnorm4(vec4(n, 0)); }
+u32 packModelTangent(vec4 t) { return packSnorm4(t); }
+
+// procedural model providers by scheme ("life" for "life:creature/12")
+static std::mutex gProvMu;
+static std::unordered_map<std::string, ModelProvider>& providers() {
+  static std::unordered_map<std::string, ModelProvider> p;
+  return p;
+}
+void assetsAddModelProvider(const std::string& scheme, ModelProvider fn) {
+  std::lock_guard lk(gProvMu);
+  providers()[scheme] = std::move(fn);
+}
+static ModelProvider providerFor(const std::string& path) {
+  size_t c = path.find(':');
+  if (c == std::string::npos || c < 2) return nullptr;   // "C:/..." is a drive, not a scheme
+  std::lock_guard lk(gProvMu);
+  auto it = providers().find(path.substr(0, c));
+  return it == providers().end() ? nullptr : it->second;
+}
+static void buildProcedural(const ModelProvider& fn, const std::string& path, ModelBuild& b) {
+  ModelData d;
+  std::string err;
+  if (!fn(path, d, err)) {
+    b.error = err.empty() ? "no such procedural model" : err;
+    return;
+  }
+  b.verts = std::move(d.verts);
+  b.indices = std::move(d.indices);
+  b.meshes = std::move(d.meshes);
+  b.materials = std::move(d.materials);
+  b.materialImage = std::move(d.materialImage);
+  b.images = std::move(d.images);
+  b.nodes = std::move(d.nodes);
+  b.drawNodes = std::move(d.drawNodes);
+  b.skins = std::move(d.skins);
+  b.clips = std::move(d.clips);
+  for (auto& n : b.nodes) n.children.clear();
+  for (size_t i = 0; i < b.nodes.size(); i++)
+    if (b.nodes[i].parent >= 0 && b.nodes[i].parent < (int)b.nodes.size()) b.nodes[b.nodes[i].parent].children.push_back((int)i);
 }
 
 static std::vector<float> unpack(const cgltf_accessor* a, int comps) {
@@ -519,6 +562,19 @@ static void finishModel(Model& m, ModelBuild& b) {
   m.triangleCount = (u32)(b.indices.size() / 3);
   m.meshes = std::move(b.meshes);
   m.materials = std::move(b.materials);
+  for (size_t i = 0; i < b.images.size(); i++) {   // procedural pictures: uploaded now, given to their materials
+    const ModelImage& mi = b.images[i];
+    if (mi.w <= 0 || mi.h <= 0 || mi.rgba.size() < (size_t)mi.w * mi.h * 4) continue;
+    auto t = std::make_shared<Texture>();
+    t->path = m.path + "#image" + std::to_string(i);
+    t->srgb = mi.srgb;
+    Image img;
+    img.w = mi.w, img.h = mi.h, img.px = mi.rgba;
+    img.wrapS = img.wrapT = mi.clamp ? GL_CLAMP_TO_EDGE : GL_REPEAT;
+    uploadTexture(*t, img, assets().anisotropy);
+    for (size_t k = 0; k < b.materialImage.size() && k < m.materials.size(); k++)
+      if (b.materialImage[k] == (int)i) m.materials[k].baseTex = t;
+  }
   m.nodes = std::move(b.nodes);
   m.drawNodes = std::move(b.drawNodes);
   m.skins = std::move(b.skins);
@@ -597,7 +653,8 @@ static void loadModelAsync(ModelRef m, std::string file) {
   jobs().submit([m, file] {
     double t0 = nowSeconds();
     auto b = std::make_shared<ModelBuild>();
-    parseModel(m->path, file, *b);
+    if (ModelProvider prov = providerFor(m->path)) buildProcedural(prov, m->path, *b);
+    else parseModel(m->path, file, *b);
     double ms = (nowSeconds() - t0) * 1000;
     jobs().runOnMain([m, b, ms] {
       finishModel(*m, *b);

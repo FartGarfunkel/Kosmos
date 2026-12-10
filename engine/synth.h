@@ -117,10 +117,15 @@ struct Reverb {   // Freeverb-style: 8 combs + 4 allpasses a side
 struct BabbleVoice { float pitch = 220, formant = 1; bool triangle = false; int seed = 0; };
 std::vector<float> renderBabble(const std::string& text, const BabbleVoice& v, float rate = 26, int maxBlips = 90,
                                 double* seconds = nullptr);
+// a creature's call ("idle:200:1:0:0.2:7": kind, pitch Hz, formant scale, growl 0..1, breath 0..1, seed; kinds idle call
+// angry hurt death) and a bird's song (a species number); also playable as synth:creature:<spec>, synth:bird:<n>
+std::vector<float> renderCreature(const std::string& spec, int take, u32 seed);
+std::vector<float> renderBird(int species, int take, u32 seed);
 
 // ---- the sound library ----------------------------------------------------------------------------------------------
 // Names: a "names" entry of the tables, a recipe key ("stone.step", "fx.click"; "<mat>.<kind>" falls back to stone),
-// "babble:[pitch:]<text>", "note:<n>[:<mat>]".
+// "babble:[pitch:]<text>", "babble:v<pitch>,<formant>,<triangle 0|1>,<seed>:<text>", "note:<n>[:<mat>]",
+// "creature:<kind>:<pitch>:<formant>:<growl>:<breath>:<seed>", "bird:<species>".
 struct SynthInfo {
   float gain = 1, pv = 0, gap = 0.04f;   // level, pitch variation (+-), shortest gap between two plays (s)
   int takes = 1;                          // variants: each play picks one
