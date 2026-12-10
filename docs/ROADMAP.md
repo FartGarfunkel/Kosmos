@@ -35,7 +35,7 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 | Micro-voxels (2.5 cm) at scale: chunked grids, ray-marched bricks, sharp (dual contouring) meshing, .vox import | S F | ✅ (edit operations over the network ⬜) |
 | Navigation (navmesh, crowds) | R M S | ✅ flat worlds, 🔶 planets (long trips) |
 | AI behaviour trees / state machines / perception | R M S F | ✅ (spatial index for perception ⬜) |
-| Audio: 3D, buses, synth, procedural music | all | ✅ (occlusion ⬜) |
+| Audio: 3D, buses, synth, procedural music, acoustics, occlusion, effects, interactive music, synthesised vehicles/weather | all | ✅ |
 | Networking: sessions, replication, edits, dedicated server | all online | ✅ |
 | Netcode for shooters: prediction, lag compensation, RPCs, scoping | F M | ✅ (vehicle prediction ⬜, IPv6 UDP ⬜) |
 | MMO stack: zone servers, database, login, chat, interest-managed spawns | M | ⬜ |

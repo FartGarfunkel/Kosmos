@@ -509,6 +509,22 @@ Update this file when a design decision changes.
   kills and tames persist.
 - 100 creatures: ~2 ms CPU per frame across systems, 0.95 ms GPU.
 
+## 9z. Audio v2 (merged 2026-12-10)
+- Acoustics: 16 rays round the listener (4 per frame) estimate outdoors, forest, room, hall, cave or vehicle.
+  - Early reflection taps per wall feed Godot's Freeverb.
+  - ReverbZone components override; underwater low-passes by depth.
+- Occlusion: listener→source rays on a shared budget, wall thickness from a return ray (up to −15 dB, cutoff down to
+  700 Hz), and side probes for doorways.
+- Effects ported from Godot (MIT), chained per bus or per sound: reverb, EQ, filters, compressor, limiter, delay,
+  chorus, phaser, distortion. The pitch shift is our own.
+- Interactive music:
+  - beat/bar/end-synced changes; intensity layers (drive, combat) in every composed piece; stingers in key;
+  - AdaptiveMusic picks exploration music by place and switches to combat from Perception targets.
+- Synthesised: engines (firing pulses and resonances), tyres by surface, wind, rain (open or on a roof), thrusters;
+  footsteps per surface with no repeats; ambience by ground, time and weather; thunder after lightning at 343 m/s;
+  creature calls, birdsong, babble.
+- `audio::say/line` show captions and duck music. 64 voices + effects ≈ 4-5% of one core.
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular
