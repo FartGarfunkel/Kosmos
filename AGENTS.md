@@ -52,6 +52,7 @@ owner keeps the editor open and sees every change an agent makes. Read `docs/REA
 | `engine/softbody.*`, `physics_softbody.cpp` | soft bodies on Jolt: cloth, flags, ropes, rope bridges, jelly, rubber, glTF meshes; pins, attach, wind drag/lift from `env::`; `softbody.*` |
 | `engine/vehicle_damage.*`, `vehicle_parts.cpp`, `vehicle_nodebeam.cpp`, `vehicle_editor.cpp`, `vehicle_internal.h` | vehicle damage (mesh dents by impact energy and footprint, or a node-beam lattice), 28 part slots with effects, fluids, repair and swapping through the kits, saved and synced; Vehicle panel; `vehicle.crash/parts/repair/swap/...` |
 | `engine/flight*.cpp`, `flight.h`, `data/flight/*.json` | flight: seamless frames (`frames::switchTo`, planet ↔ space ↔ star with velocity carried exactly), ships (handlings as data, assist/Newtonian, atmosphere and wind, gear, pulse drive, cockpit/chase cameras, HUD), walk-in interiors as separate physics worlds with gravity plates (`flight_realm.cpp`), jetpack, zero-G dampers, mag boots, network flight; `ship.*`, `frame.*`, `realm.*`, `suit.*` |
+| `engine/net_admin.cpp`, `net_bots.cpp` | admin kit (permission levels by identity, chat `/` commands, bans by identity/name/address, token-protected `net.rcon`); bot clients for load tests (`net.bots`) |
 | `engine/savegame.*` | save games: slots (`user()/saves/<project>/<slot>/`), thumbnails, autosave, quick save/load, hooks for game data, `save.*`, Saves panel |
 | `engine/vehicles.cpp` | built-in "Car" (drive any Vehicle: enter/exit, chase camera, HUD) and "Checkpoint" behaviours, `vehicle.*` |
 | `engine/nav.h`, `nav.cpp`, `navmesh.h`, `agents.cpp` | navigation: Recast/Detour tiled navmesh built at runtime round agents (flat worlds; tangent regions on planets), NavAgent crowds, path/ray queries, `nav.*`, Navigation panel |
@@ -168,6 +169,8 @@ build/bin/kosmos --game                 # the game alone (what "Run in window" /
   Defold, Spartan, Unreal...) is ideas only.
 - Never push, tag or release without the owner's OK. Commit locally with clear messages.
 - Owner's rules (from DokuQuest; confirm if unsure): full controller support everywhere; no hunger mechanic.
+- Kits are server-owned on client players: client scripts can't give, heal or apply effects unless the game allows it
+  (`kit::allowClientOps`). Network protocol is version 4.
 - Owner's rule (2026-12-10): work in order. The MUST items of docs/ROADMAP.md Known gaps group I go in, in rank
   order, before less important gaps (SHOULD items, polish). A bug that breaks an existing feature is fixed at once.
 - Owner's rule (2026-12-10): "things that are rough will have to be fixed". A known gap is a bug: fix it before

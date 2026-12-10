@@ -8,6 +8,7 @@
 
 #include "kit_internal.h"
 #include "nav.h"
+#include "physics_components.h"
 
 namespace kosmos {
 using namespace kiti;
@@ -150,6 +151,33 @@ void factionsReloadIfChanged() {
   if (filesStamp(files) != g_stamp) loadFactions();
 }
 
+// actors in 16 m cells (world space), rebuilt every frame perception runs: a look asks only the cells in its range
+struct ActorGrid {
+  static constexpr double CELL = 16;
+  std::unordered_map<u64, std::vector<u32>> cells;
+  static u64 key(i64 x, i64 y, i64 z) { return hashCombine(hashCombine((u64)x, (u64)y), (u64)z); }
+  void build(Scene& sc, const std::vector<u32>& actors) {
+    for (auto& [k, v] : cells) v.clear();
+    for (u32 c : actors)
+      if (Entity* ce = sc.get(c)) {
+        dvec3 p = sc.world(ce).pos / CELL;
+        cells[key((i64)std::floor(p.x), (i64)std::floor(p.y), (i64)std::floor(p.z))].push_back(c);
+      }
+    if (cells.size() > 4096) std::erase_if(cells, [](auto& kv) { return kv.second.empty(); });
+  }
+  template <class Fn> void near(dvec3 at, double r, Fn fn) const {
+    dvec3 lo = (at - r) / CELL, hi = (at + r) / CELL;
+    for (i64 x = (i64)std::floor(lo.x); x <= (i64)std::floor(hi.x); x++)
+      for (i64 y = (i64)std::floor(lo.y); y <= (i64)std::floor(hi.y); y++)
+        for (i64 z = (i64)std::floor(lo.z); z <= (i64)std::floor(hi.z); z++)
+          if (auto it = cells.find(key(x, y, z)); it != cells.end())
+            for (u32 c : it->second) fn(c);
+  }
+};
+ActorGrid g_grid;
+double g_budgetMs = 1.5;   // ai.perception budget: looks per frame stop here (the rest look next frame, most overdue first)
+int g_deferred = 0, g_scanned = 0;
+
 void perceptionFrame(Scene& sc, double dt) {
   if (!sc.playing) {
     noises().clear();
@@ -158,9 +186,13 @@ void perceptionFrame(Scene& sc, double dt) {
   if (dt <= 0) return;
   double t0 = nowSeconds();
   g_looks = 0;
+  g_deferred = 0;
+  g_scanned = 0;
   g_clock += dt;
   std::erase_if(noises(), [](const Noise& n) { return g_clock - n.time > 30; });
   const std::vector<u32>& actors = frameLists(sc).actors;
+  // who looks this frame: the due ones, most overdue first, as long as the budget lasts
+  std::vector<std::pair<double, u32>> due;
   for (auto& [id, e] : sc.entities()) {
     Perception* p = e->get<Perception>();
     if (!p || !e->enabled || !ownsHere(sc, id)) continue;
@@ -169,12 +201,34 @@ void perceptionFrame(Scene& sc, double dt) {
       p->target = 0;
       continue;
     }
-    if (g_clock < p->nextTick) continue;
+    if (g_clock >= p->nextTick) due.push_back({p->nextTick, id});
+  }
+  if (due.empty()) {
+    g_ms = (nowSeconds() - t0) * 1000;
+    g_msAvg = g_msAvg * 0.95 + g_ms * 0.05;
+    return;
+  }
+  std::sort(due.begin(), due.end());
+  g_grid.build(sc, actors);
+  std::vector<u32> cand;
+  for (size_t di = 0; di < due.size(); di++) {
+    if (g_budgetMs > 0 && di > 0 && (nowSeconds() - t0) * 1000 > g_budgetMs) {
+      g_deferred = (int)(due.size() - di);
+      break;
+    }
+    u32 id = due[di].second;
+    Entity* e = sc.get(id);
+    Perception* p = e ? e->get<Perception>() : nullptr;
+    if (!p) continue;
     g_looks++;
-    double last = p->nextTick;
+    double last = p->lastLook >= 0 ? p->lastLook : g_clock - 1.0;   // (noises since the last look; was: since this look fell due)
+    p->lastLook = g_clock;
     p->nextTick = g_clock + 1.0 / std::max(0.2f, p->tickRate) * (0.85 + 0.3 * ((id * 2654435761u) % 1000) / 1000.0);
     dvec3 eye = eyeOf(sc, *e, p);
-    for (u32 c : actors) {   // sight
+    cand.clear();
+    g_grid.near(eye, p->sight * 1.5 + 3, [&](u32 c) { cand.push_back(c); });   // (beyond that the old loop skipped them too)
+    g_scanned += (int)cand.size();
+    for (u32 c : cand) {   // sight
       if (c == id) continue;
       Entity* ce = sc.get(c);
       if (!ce) continue;
@@ -241,7 +295,10 @@ void perceptionFrame(Scene& sc, double dt) {
   g_ms = (nowSeconds() - t0) * 1000;
   g_msAvg = g_msAvg * 0.95 + g_ms * 0.05;
 }
-json perceptionStats() { return json{{"looksLastFrame", g_looks}, {"ms", g_ms}, {"msAvg", g_msAvg}}; }
+json perceptionStats() {
+  return json{{"looksLastFrame", g_looks}, {"deferred", g_deferred}, {"candidates", g_scanned}, {"ms", g_ms}, {"msAvg", g_msAvg}, {"budgetMs", g_budgetMs},
+              {"noises", noises().size()}};
+}
 
 void registerPerception() {
   ComponentType t{"Perception", "AI", "Sight (range, cone, line of sight), hearing, memory and a faction: what an NPC knows about others. Brains read it.", {}, [] { return std::make_unique<Perception>(); }};
@@ -251,6 +308,28 @@ void registerPerception() {
               KFIELD(Perception, hostileTo, FieldType::String, 0, 0, "more hostile factions, space-separated"), KFIELD(Perception, tickRate, FieldType::Float, 0.2f, 60, "looks per second")};
   registerComponentType(t);
   loadFactions();
+  // hearing without code: footsteps, landings, jumps, impacts, skids and splashes (feel events), ranged hits (a
+  // gunshot where the shooter stands, the hit where it lands) and explosions (kit::explode) are noises AI hears
+  onFeelEvent([](const FeelEvent& ev) {
+    Scene& sc = engine().scene;
+    if (!sc.playing) return;
+    float r = 0;
+    if (ev.kind == "step") r = ev.quiet ? 2.5f : 4 + std::min(ev.speed, 8.0f) * 0.75f;
+    else if (ev.kind == "land") r = 4 + std::min(ev.speed, 20.0f) * 1.2f;
+    else if (ev.kind == "jump") r = 4;
+    else if (ev.kind == "impact") r = 3 + std::min(ev.speed, 20.0f) * 1.5f;
+    else if (ev.kind == "skid") r = 12;
+    else if (ev.kind == "splash") r = 6 + std::min(ev.speed, 10.0f);
+    if (r > 0) ai::noise(sc, ev.pos, r, ev.entity, ev.kind == "step" ? "footstep" : ev.kind);
+  });
+  kit::onDamage([](Scene& sc, Entity& target, DamageInfo& d) {
+    if (!sc.playing || d.amount <= 0 || !d.source || d.cancel) return;
+    Entity* src = sc.get(d.source);
+    if (!src) return;
+    dvec3 from = kit::actorCenter(sc, *src), at = d.hasPoint ? d.point : kit::actorCenter(sc, target);
+    if (glm::distance(from, at) > 4.0) ai::noise(sc, from, 40, d.source, "gunshot");   // (a hit from afar: something was fired)
+    ai::noise(sc, at, 8, d.source, "hit");
+  });
   registerCommand("ai.noise", "ai.noise <x y z | player> [radius] [kind]: a noise AI can hear", [](auto& a) {
     Scene& sc = engine().scene;
     dvec3 w(0);
@@ -261,6 +340,10 @@ void registerPerception() {
     else return fail("ai.noise <x y z | player> [radius] [kind]");
     ai::noise(sc, w, a.size() > i ? (float)num(a[i], 10) : 10.0f, src, a.size() > i + 1 ? a[i + 1] : "noise");
     return json{{"ok", true}};
+  });
+  registerCommand("ai.senses", "ai.senses [budget ms]: perception this frame (looks, deferred by the budget, candidates from the spatial index, noises); sets the per-frame budget", [](auto& a) {
+    if (a.size() > 1) g_budgetMs = (float)std::max(0.0, num(a[1], g_budgetMs));
+    return perceptionStats();
   });
   registerCommand("ai.sees", "ai.sees <viewer> <target>: can the viewer see the target now", [](auto& a) {
     Entity* v = kit::entityArg(a.size() > 1 ? a[1] : "");

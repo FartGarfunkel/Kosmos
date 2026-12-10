@@ -89,6 +89,20 @@ struct PoseState {
   vec2 look{0};                      // smoothed yaw, pitch (radians)
 };
 
+// a long body lying on the ground (serpents): each joint of the spine and tail sits on the ground under it (life_anim.cpp)
+struct BodyGround {
+  const Model* model = nullptr;
+  u64 version = 0;
+  std::vector<int> fwd, back;        // pelvis .. head, pelvis .. tail tip (nodes)
+  struct Joint {
+    dvec3 rayBase{1e30}, point{0}, normal{0, 1, 0};
+    float age = 1e9f, need = 0;
+    bool hit = false, phys = false;
+  };
+  std::vector<Joint> fj, bj;
+  bool init = false;
+};
+
 }  // namespace lifeimpl
 
 // a creature's runtime (not saved): what its update, behaviour nodes and pose layer share
@@ -109,6 +123,11 @@ struct CreatureRt {
   float circleAngle = 0;
   double steerUntil = 0;
   vec3 airVel{0};                    // terrain-local m/s
+  // obstacle feelers (flyers, swimmers): rays ahead a few times a second; a blocked way turns toward the clearest
+  vec3 avoidDir{0};                  // terrain-local unit (0 = the way is clear)
+  double avoidUntil = 0, nextFeel = 0;
+  float feelClear = 1e9f;            // metres free straight ahead at the last look
+  int avoids = 0;                    // times it turned away (life.debug)
   // animation inputs
   bool eating = false, resting = false;
   double eatUntil = 0;
@@ -121,6 +140,7 @@ struct CreatureRt {
   float lookWeight = 0;
   float bank = 0;                    // radians (flyers roll into turns)
   lifeimpl::PoseState pose;
+  lifeimpl::BodyGround ground;       // serpents: the body on the ground (pose layer)
   double nextThink = 0;
   double nextWater = 0;              // walkers check for deep water a few times a second
   // anim parameters as last set (only changes are sent)

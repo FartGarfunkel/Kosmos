@@ -99,6 +99,7 @@ u32 spawnAsset(const std::string& path, dvec3 world, u32 hitEntity) {
     // the asset cache resolves model paths from the engine root (projects/<p>/assets/... for a project's own)
     if (Component* c = sc.addComponent(e, "MeshRenderer")) setFieldByName(c, "model", assetRef(path));
     else KWARN("MeshRenderer is not in this build");
+    if (float s = modelAutoScale(path); s != 1.0f) e->scale = vec3(s);   // made in other units (editor_import.cpp)
     selectOnly(e->id);
     return e->id;
   }

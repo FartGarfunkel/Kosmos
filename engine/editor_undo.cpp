@@ -7,8 +7,9 @@
 //      * the live API command has finished;
 //      * the group ends;
 //      * the next step opens.
-//    Closing keeps the before/after JSON of the entities that changed, nothing else. A Body or DayCycle moves its
-//    own entity every frame, so their transforms are left out.
+//    Closing keeps the before/after JSON of the entities that changed, nothing else. What moves by itself every
+//    frame is left out (a Body's spin, an orbit on rails, a DayCycle sun's position); the rest of their transform is
+//    undoable like any other entity's.
 //  - Each step has an author: 0 = the person at the editor, 1 = an AI agent (live API commands; live.cpp tags them).
 //    A batch is one step. Quick repeats of the same edit on the same entities by the person merge into one step.
 //  - Undo is selective. Ctrl+Z undoes the person's own last step, even with agent steps after it. An agent's `undo`
@@ -53,14 +54,18 @@ u64 g_eventSeq = 0;
 json head(const Scene& sc) { return json{{"name", sc.name}, {"starId", std::to_string(sc.starId)}, {"activeFrame", sc.activeFrame}}; }
 int tabUid() { return E.tabs.empty() || E.activeTab >= (int)E.tabs.size() ? -1 : E.tabs[E.activeTab].uid; }
 
-// an entity's JSON without what moves by itself (orbits on rails, a sun on its day cycle)
+// an entity's JSON without what moves by itself, and only that: a Body's rotation (its Spin turns it every frame), its
+// position when it orbits a parent body on rails, a DayCycle sun's position. What the person set stays undoable: moving
+// a star or an off-rails planet, turning a day-cycle sun, and every orbit/spin/day-cycle field (they are components).
 json entityState(const Entity& e) {
   SaveScope mem(SaveFor::Memory);   // undo stays in this process: big immutable data (baked terrain) is kept by reference
   json j = entityToJson(e);
-  if (e.get<Body>() || e.get<DayCycle>()) {
-    j.erase("pos");
+  if (const Body* b = e.get<Body>()) {
     j.erase("rot");
+    const Entity* par = engine().scene.get(e.parent);
+    if (b->onRails && par && par->get<Body>()) j.erase("pos");
   }
+  if (e.get<DayCycle>()) j.erase("pos");
   return j;
 }
 std::unordered_map<u32, json> snapshot() {

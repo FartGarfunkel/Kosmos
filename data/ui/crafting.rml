@@ -26,13 +26,13 @@
       <div class="recipe" data-for="r, i : crafting.recipes" data-class-cannot="!r.can">
         <span class="name"><span class="swatch" data-style-background-color="r.outputs[0].color"></span>{{ r.name }}<span data-if="r.outputs[0].n &gt; 1"> x{{ r.outputs[0].n }}</span></span>
         <span class="needs"><span class="need" data-for="n : r.inputs" data-class-short="n.have &lt; n.n">{{ n.n }} {{ n.name }} ({{ n.have }})   </span><span data-if="r.time &gt; 0" class="dim">{{ r.time }} s</span></span>
-        <button data-attr-id="'craft' + i" data-event-click="emit('craft', r.id)">Craft</button>
+        <button data-attr-id="'craft' + i" data-event-click="emit('craft', r.id)">[[kit.craft]]</button>
       </div>
-      <div class="queue" data-for="q : crafting.queue">Making {{ q.name }}: {{ q.pct }}%</div>
+      <div class="queue" data-for="q : crafting.queue">[[kit.making]] {{ q.name }}: {{ q.pct }}%</div>
       <div class="msg">{{ crafting.message }}</div>
       <div class="hints">
-        <span data-if="ui.gamepad"><span class="key">A</span>craft<span class="key">B</span>[[ui.close]]</span>
-        <span data-if="!ui.gamepad"><span class="key">Click</span>craft<span class="key">Esc</span>[[ui.close]]</span>
+        <span data-if="ui.gamepad"><span class="key">A</span>[[kit.craft_hint]]<span class="key">B</span>[[ui.close]]</span>
+        <span data-if="!ui.gamepad"><span class="key">[[kit.click]]</span>[[kit.craft_hint]]<span class="key">Esc</span>[[ui.close]]</span>
       </div>
     </div>
   </div>

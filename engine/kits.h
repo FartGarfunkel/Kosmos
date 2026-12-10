@@ -68,6 +68,21 @@ bool actorShape(const Scene& sc, const Entity& e, ActorShape& out);   // world s
 dvec3 actorCenter(const Scene& sc, const Entity& e);                // world space, the middle of its shape
 // floating text in the world (damage numbers, "Halt!"), drawn on every local player's view
 void floatText(dvec3 worldPos, const std::string& text, vec4 color = vec4(1), float seconds = 1.2f, float rise = 0.8f);
+
+// Network sessions (kit_net.cpp): the server decides every entity's Health, Inventory, Equipment and Stats, the
+// clients' own players' too. A client's calls (damage, use, equip, craft, pick up...) become requests ("kits.op") the
+// server checks and runs; the results come back as field patches and events ("hurt", "pickup"...) on the player's
+// machine. By default a client may: hurt others as one of its own entities (within reach, at most maxDamage), hurt or
+// kill its own player, explode near itself, interact/pick up/take within reach, and use, equip, drop, move, sort and
+// craft its own items. Everything else (heal, revive, effects, give, spawn items, modifiers) is the server's alone
+// unless the game allows it here (return true to allow an op from that client: {"op", "target", ...}).
+void allowClientOps(std::function<bool(int peer, const json& op)> fn);
+struct ClientLimits {
+  float maxDamage = 500;            // per request
+  double reach = 300;               // m from the acting entity to its target (hitscan range)
+  double slack = 2.5;               // m added to interaction/pickup ranges (the server sees the player a moment late)
+};
+ClientLimits& clientLimits();
 }  // namespace kit
 
 // ---- 1. interaction -----------------------------------------------------------------------------------------------------
@@ -445,6 +460,7 @@ struct Perception : Component {
   std::vector<Known> known;
   u32 target = 0;                   // the nearest visible (or remembered) hostile
   double nextTick = 0;
+  double lastLook = -1;              // perception clock of the last look (noises since then are heard)
   const Known* find(u32 e) const;
 };
 struct BrainRt;
@@ -455,6 +471,7 @@ struct Brain : Component {
   bool enabled = true;
   float tickRate = 10;              // ticks per second
   bool debug = false;               // log node status changes
+  bool navAgent = true;             // add a NavAgent when it has none (off: flyers, swimmers, things that move themselves)
   std::string status;               // read-only: running / success / failure / error...
   std::string node;                 // read-only: the action running now
   json blackboard = json::object(); // saved: the blackboard's plain values (numbers, strings, bools)

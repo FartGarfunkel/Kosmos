@@ -26,15 +26,16 @@ void main() {
   bool valid = ci < X * Y * Z;
   int cx = ci % X, cy = (ci / X) % Y, cz = ci / (X * Y);
   float n = uClusterParams.x, lr = uClusterParams.y;
-  float d0 = n * exp(lr * float(cz) / float(Z));
-  float d1 = cz == Z - 1 ? 1e7 : n * exp(lr * float(cz + 1) / float(Z));
+  bool ortho = uMisc.w == 1;   // orthographic (2D): linear slices over [n, n + lr], uTan holds the half extents
+  float d0 = ortho ? n + lr * float(cz) / float(Z) : n * exp(lr * float(cz) / float(Z));
+  float d1 = ortho ? n + lr * float(cz + 1) / float(Z) : cz == Z - 1 ? 1e7 : n * exp(lr * float(cz + 1) / float(Z));
   vec2 t0 = (vec2(cx, cy) / vec2(X, Y)) * 2.0 - 1.0, t1 = (vec2(cx + 1, cy + 1) / vec2(X, Y)) * 2.0 - 1.0;
   // the box round the cluster's 8 corners (view space looks down -z)
   vec3 lo = vec3(1e30), hi = vec3(-1e30);
   for (int k = 0; k < 8; k++) {
     float d = (k & 4) != 0 ? d1 : d0;
     vec2 t = vec2((k & 1) != 0 ? t1.x : t0.x, (k & 2) != 0 ? t1.y : t0.y);
-    vec3 p = vec3(t * uTan * d, -d);
+    vec3 p = ortho ? vec3(t * uTan, -d) : vec3(t * uTan * d, -d);
     lo = min(lo, p);
     hi = max(hi, p);
   }

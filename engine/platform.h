@@ -63,6 +63,7 @@ struct Gamepad {
   bool pressed(int b) const { return btn[b] && !prev[b]; }
   vec2 stick(int which) const { return which ? vec2(axis[PAD_RX], axis[PAD_RY]) : vec2(axis[PAD_LX], axis[PAD_LY]); }
   void rumble(float low, float high, int ms);   // scaled by the player's rumble setting (0 = off)
+  float rumbleScale = 1;           // that setting (its player's: Input::cfgOf)
 };
 
 // A joystick SDL's controller database doesn't know: the setup wizard maps it, then it is a Gamepad.
@@ -73,6 +74,7 @@ struct RawJoystick {
 };
 
 // Player input preferences (settings "input" + "mouseSensitivity"), read by Input and Actions. Input::loadConfig().
+// Split-screen players 2-4 have their own (settings "localPlayers"/"<n>"/"input"): the pad they play with follows them.
 struct InputConfig {
   float stickDeadzone = 0.17f;     // radial, rescaled to 0..1 past it
   float triggerDeadzone = 0.04f;
@@ -102,7 +104,11 @@ struct Input {
   int sharedPad = -1;
   u64 frame = 0;                   // counts beginFrame calls (actions' toggle/double-tap state is kept per frame)
   double dt = 0;
-  InputConfig cfg;
+  InputConfig cfg;                 // player 1's (keyboard, mouse and their pad)
+  InputConfig playerCfg[4];        // split-screen players' own, by local player index ([0] is unused: cfg)
+  int padOwner[16] = {};           // the local player each pad belongs to (0: player 1 or nobody); kept by the options layer
+  int playerOfPad(int pad) const { return pad >= 0 && pad < 16 ? padOwner[pad] : 0; }
+  const InputConfig& cfgOf(int pad) const { int p = playerOfPad(pad); return p > 0 && p < 4 ? playerCfg[p] : cfg; }
   int lastPad = -1;                // the pad that did something last
   bool lastWasPad = false;         // the last input came from a pad (prompts show pad glyphs)
   bool setupActive = false;        // the controller setup wizard runs: pads drive nothing, the wizard reads raw values
@@ -126,7 +132,7 @@ struct Input {
  private:
   bool relative_ = false;
   double lastBegin_ = 0;
-  void readPad(Gamepad& p);
+  void readPad(Gamepad& p, const InputConfig& c);
   void openController(int deviceIndex);
 };
 
@@ -165,20 +171,23 @@ class Actions {
   // response curve and invert, plus the mouse (pad -1 with kbm) with its sensitivity and invert
   vec2 look(const Input& in, int pad, bool kbm, float dt) const;
   json& bindings() { dirty_ = true; return map_; }   // engine + project: {"action": ["key:W", "axis:LY-"], ...} (editor)
-  bool save();                        // into the project's data/input.json (keeps its "options")
+  const json& options() const { return opts_; }   // engine + project: {"action": {"mode": "toggle", "holdTime": 0.5, ...}}
+  json& editOptions() { dirty_ = true; modeState_.clear(); return opts_; }   // (the editor's Input panel)
+  bool save();                        // into the project's data/input.json: bindings, and options that differ from the engine's
   std::string projectFile = "data/input.json";   // the project's bindings, relative to it (Project Settings)
 
   // what players see and change (Options > Controls)
   const ActionInfo& info(const std::string& action) const;
   std::vector<std::string> names() const;                                 // every action, in the files' order
-  std::vector<std::string> bound(const std::string& action) const;        // effective: the player's, else the game's
+  // player: the local player (0 = player 1; split-screen players 2-4 rebind their own pad: settings "localPlayers")
+  std::vector<std::string> bound(const std::string& action, int player = 0) const;   // effective: the player's, else the game's
   std::vector<std::string> defaults(const std::string& action) const;     // the game's (engine + project)
-  bool customised(const std::string& action) const;                       // the player rebound it
-  void rebind(const std::string& action, const std::vector<std::string>& binds);   // saved in settings
-  void resetBindings(const std::string& action = "");                     // "": every action
-  std::string mode(const std::string& action) const;                      // the player's choice, else the file's
-  void setMode(const std::string& action, const std::string& mode);       // "" = back to the file's
-  std::vector<std::string> clashes(const std::string& action, const std::string& bind) const;   // others in an overlapping set
+  bool customised(const std::string& action, int player = 0) const;       // the player rebound it
+  void rebind(const std::string& action, const std::vector<std::string>& binds, int player = 0);   // saved in settings
+  void resetBindings(const std::string& action = "", int player = 0);     // "": every action
+  std::string mode(const std::string& action, int player = 0) const;      // the player's choice, else the file's
+  void setMode(const std::string& action, const std::string& mode, int player = 0);   // "" = back to the file's
+  std::vector<std::string> clashes(const std::string& action, const std::string& bind, int player = 0) const;   // others in an overlapping set
   // action sets
   void setActiveSets(int pad, const std::vector<std::string>& sets);      // pad -2: everyone; {} = every set
   bool setActive(const std::string& set, int pad) const;
@@ -187,13 +196,13 @@ class Actions {
   struct Compiled { std::vector<Bind> binds; ActionInfo info; std::string mode; };
   json map_ = json::object(), opts_ = json::object();
   std::vector<std::string> order_;
-  mutable std::unordered_map<std::string, Compiled> comp_;
+  mutable std::unordered_map<std::string, Compiled> comp_[4];   // per local player (their own bindings and modes)
   mutable bool dirty_ = true;
   std::map<int, std::vector<std::string>> sets_;
   struct ModeState { u64 frame = ~0ull; float value = 0, prevValue = 0; bool latched = false, active = false; double lastTap = -10, downAt = 0; };
   mutable std::map<std::pair<std::string, int>, ModeState> modeState_;
   void compile() const;
-  const Compiled* find(const std::string& action) const;
+  const Compiled* find(const std::string& action, int player = 0) const;
   float rawValue(const Compiled& c, const Input& in, int pad, bool prev, bool kbm) const;
   float one(const Bind& b, const Compiled& c, const Input& in, int pad, bool prev, bool kbm) const;
   const ModeState* modeValue(const std::string& action, const Compiled& c, const Input& in, int pad, bool kbm) const;

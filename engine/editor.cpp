@@ -14,6 +14,7 @@
 #include <filesystem>
 
 #include "editor_internal.h"
+#include "script.h"
 
 namespace kosmos {
 
@@ -94,8 +95,22 @@ std::vector<ExtPanel>& extPanels() {
   static std::vector<ExtPanel> v;
   return v;
 }
+// Subsystem panels start closed (View opens one, docked as a tab in its group's place): open by default, the twenty or
+// so of them squeezed into the right dock as unreadable tabs. Layouts saved before that (no "editorPanelsV") had every
+// one marked open by that default; they are read as closed once, the person's built-in panels as they were.
+static constexpr int kPanelsVersion = 2;
 static json& savedPanels() {
-  static json j = settings().value("editorPanels:" + paths::projectName(), json::object());
+  static json j = [] {
+    json s = settings().value("editorPanels:" + paths::projectName(), json::object());
+    if (s.is_object() && s.value("editorPanelsV", 0) < kPanelsVersion) {
+      json kept = json::object();
+      for (const char* n : {"Hierarchy", "Inspector", "Tools", "Universe", "Console", "Stats", "Render", "Files", "Assets", "Code", "Profiler",
+                            "Project Settings", "Problems", "History", "Getting Started", "Help"})
+        if (s.contains(n)) kept[n] = s[n];
+      s = kept;
+    }
+    return s;
+  }();
   return j;
 }
 // the View menu's groups (a panel can name its own when it is added)
@@ -124,7 +139,7 @@ void editorAddViewportTool(std::function<bool(const ViewportInfo&)> fn) { editor
 void editorAddPanel(const std::string& name, std::function<void()> draw, const std::string& category) {
   auto& v = extPanels();
   std::erase_if(v, [&](auto& p) { return p.name == name; });
-  bool open = savedPanels().is_object() ? savedPanels().value(name, true) : true;
+  bool open = savedPanels().is_object() ? savedPanels().value(name, false) : false;   // (closed until View opens it)
   v.push_back({name, std::move(draw), open, currentModule(), category});
 }
 void editorDropModulePanels(int module) {
@@ -220,6 +235,7 @@ void editorSaveState() {
   json p = json::object();
   for (auto& [n, m] : kPanels) p[n] = E.*m;
   for (auto& x : extPanels()) p[x.name] = x.open;
+  p["editorPanelsV"] = kPanelsVersion;
   settings()["editorPanels:" + paths::projectName()] = p;
   json s;
   s["gizmoLocal"] = E.gizmoLocal;
@@ -544,6 +560,7 @@ static void menuBar() {
     if (ImGui::MenuItem("Reload game module")) en.reloadGameModule();
     ImGui::EndMenu();
   }
+  script::toolsMenu();   // tool scripts (tools/*.lua)
   helpMenu();
   bool dirty = sceneDirty();
   ImGui::TextDisabled("   %s  |  %s%s  |  %s", en.project.value("name", paths::projectName()).c_str(), en.scene.name.c_str(), dirty ? " *" : "",
@@ -745,6 +762,7 @@ void editorFrame() {
   {
     KPROFILE("overlays");
     drawOverlays();
+    cameraEditorOverlays();
   }
   FrameScene fs;
   {
@@ -759,6 +777,7 @@ void editorFrame() {
   } else {
     renderer().render(en.editorView, en.editorCam, fs, en.rs);
     en.drawViewHooks(en.editorView, en.editorCam, nullptr);
+    cameraPreviewRender(fs);   // a selected Camera entity's view (scene_camera.cpp)
   }
 }
 

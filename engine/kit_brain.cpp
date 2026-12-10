@@ -535,7 +535,7 @@ bool build(Scene& sc, Entity& e, Brain& b) {
     return false;
   }
   rt.mtime = fileMTime(rt.file);
-  if (!e.get<NavAgent>()) sc.add<NavAgent>(&e)->mode = NavMode::Idle;
+  if (b.navAgent && !e.get<NavAgent>()) sc.add<NavAgent>(&e)->mode = NavMode::Idle;   // (MoveTo/Follow/Flee nodes walk through it)
   rt.bb = BT::Blackboard::create();
   for (auto& [k, v] : b.blackboard.items()) bbSet(rt.bb, k, v);
   fillBlackboard(sc, e, rt);
@@ -782,6 +782,7 @@ void registerBrains() {
   ComponentType t{"Brain", "AI", "Runs a BehaviorTree.CPP v4 XML tree (ai/*.xml) with Kosmos nodes (MoveTo, Follow, Patrol, Flee, Attack, Say...) on a tick budget.", {}, [] { return std::make_unique<Brain>(); }};
   t.fields = {KFIELD(Brain, tree, FieldType::String, 0, 0, "BT.CPP v4 XML (project-relative; data/ai/ is the fallback)"), KFIELD(Brain, enabled, FieldType::Bool),
               KFIELD(Brain, tickRate, FieldType::Float, 0.5f, 60, "ticks per second"), KFIELD(Brain, debug, FieldType::Bool, 0, 0, "log what it does"),
+              KFIELD(Brain, navAgent, FieldType::Bool, 0, 0, "add a NavAgent when it has none (off: flyers, swimmers, anything that moves itself)"),
               KFIELD(Brain, status, FieldType::String, 0, 0, "read-only"), KFIELD(Brain, node, FieldType::String, 0, 0, "read-only: the running action")};
   registerComponentType(t);
   builtins();

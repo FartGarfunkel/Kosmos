@@ -10,6 +10,8 @@ namespace kosmos {
 
 namespace {
 bool g_showSlots = true, g_showZones = false;
+u32 g_guided = 0;          // the vehicle the panel shows (guides are drawn before the frame renders: an update hook)
+u64 g_guidedFrame = 0;
 
 Entity* panelVehicle() {
   Scene& sc = engine().scene;
@@ -63,7 +65,15 @@ void vehiclePanel() {
   ImGui::Checkbox("crumple zones", &g_showZones);
   ImGui::SameLine();
   ImGui::Checkbox("heat map", &d->heatmap);
-  drawGuides(sc, *e, d);
+  static bool hooked = false;
+  if (!hooked) {
+    hooked = true;
+    engine().addUpdateHook([](double) {
+      Entity* v = engine().scene.get(g_guided);
+      if (v && engine().frame <= g_guidedFrame + 2) drawGuides(engine().scene, *v, damageOf(*v));
+    });
+  }
+  g_guided = e->id, g_guidedFrame = en.frame;
   // ---- damage
   if (ImGui::CollapsingHeader("Damage", ImGuiTreeNodeFlags_DefaultOpen)) {
     int mode = (int)d->mode;

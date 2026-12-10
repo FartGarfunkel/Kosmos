@@ -296,6 +296,11 @@ struct SaveScope {
   SaveScope& operator=(const SaveScope&) = delete;
 };
 u64 newGuid();   // a random non-zero 64-bit entity id
+// (polishA) entities that are not written into file and world-store saves because they come back by themselves (a
+// Fauna's untamed creatures). Network copies and memory snapshots (undo, play/stop) keep everything. A filter returns
+// true to leave an entity (and everything under it) out.
+void addSaveFilter(std::function<bool(const Entity&)> leaveOut);
+bool savesEntity(const Scene& sc, const Entity& e);   // false: it or an ancestor is left out of a save made now (saveFor())
 
 // ---- the scene ------------------------------------------------------------------------------------------------------
 class Scene {

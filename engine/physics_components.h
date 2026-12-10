@@ -49,6 +49,8 @@ struct Joint : Component {
   vec3 anchor{0};                               // this entity's local space
   vec3 otherAnchor{0};                          // Distance: the other end (other entity's space; world: this entity's)
   vec3 axis{0, 1, 0};                           // hinge / slider / cone axis, this entity's local space
+  float zeroAngle = 0;                          // (polishC) hinge: the angle the scene's pose reads (degrees; a door
+                                                // saved half open: 45); limits and position targets count from 0
   bool limits = false;
   float limitMin = -45, limitMax = 45;          // hinge, cone: degrees; slider, distance: metres
   float springFrequency = 0, springDamping = 0.5f;
