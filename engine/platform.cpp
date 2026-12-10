@@ -6,6 +6,8 @@
 
 #include <cstring>
 #include <filesystem>
+#include <cerrno>
+#include <csignal>
 #ifdef _WIN32
 #include <process.h>
 #include <windows.h>
@@ -769,7 +771,32 @@ bool Module::load(const std::string& path) {
   handle_ = dlopen(loadedCopy_.c_str(), RTLD_NOW | RTLD_LOCAL);
   if (!handle_) KERR("dlopen: %s", dlerror());
 #endif
+  if (!handle_) {   // (a failed copy used to stay behind, and the next frame tried again: 4 MB a frame, 13 GB once)
+    fs::remove(loadedCopy_, ec);
+    failedPath_ = path;
+    failedMTime_ = mtime_;
+    KWARN("module %s did not load: it will be tried again when it is rebuilt", path.c_str());
+  } else failedMTime_ = 0;
   return handle_ != nullptr;
+}
+
+void Module::cleanStaleCopies() {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  fs::path dir = fs::path(paths::user()) / "hot";
+  int removed = 0;
+  for (auto& e : fs::directory_iterator(dir, ec)) {
+    // names are <stem>.<generation>.<pid><ext>: a copy whose process is gone can go
+    std::string n = e.path().stem().string();
+    size_t dot = n.rfind('.');
+    long pid = dot == std::string::npos ? 0 : std::atol(n.c_str() + dot + 1);
+    bool alive = pid > 0;
+#ifndef _WIN32
+    alive = alive && (kill((pid_t)pid, 0) == 0 || errno == EPERM);
+#endif
+    if (pid > 0 && !alive) removed += fs::remove(e.path(), ec) ? 1 : 0;
+  }
+  if (removed) KLOG("hot: removed %d module copies left by closed programs", removed);
 }
 
 void Module::unload() {

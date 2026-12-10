@@ -26,27 +26,6 @@ SeaInfo seaOf(const Scene& sc) {
 }
 std::unordered_map<u32, bool>& wet() { static std::unordered_map<u32, bool> m; return m; }
 
-float bodyVolume(const Entity& e, float& halfH) {
-  if (RigidBody* rb = e.get<RigidBody>()) {
-    vec3 s = rb->size;
-    if (rb->shape == PropShape::Box) {
-      halfH = std::max({s.x, s.y, s.z}) * 0.8f;
-      return 8 * s.x * s.y * s.z;
-    }
-    if (rb->shape == PropShape::Sphere) {
-      halfH = s.x;
-      return 4.18879f * s.x * s.x * s.x;
-    }
-    halfH = s.y + s.x;
-    return 3.14159f * s.x * s.x * 2 * s.y + 4.18879f * s.x * s.x * s.x;
-  }
-  if (Grid* g = e.get<Grid>()) {
-    halfH = 0.5f;
-    return std::max(0.01f, g->voxelSize * g->voxelSize * g->voxelSize) * 8;   // (rough: grids float through Jolt's sea)
-  }
-  halfH = 0.3f;
-  return 0.1f;
-}
 }  // namespace
 
 namespace kit {
@@ -142,44 +121,13 @@ void waterFrame(Scene& sc, double dt) {
         P.transform(h.body, p, q);
         WaterQuery wq = kit::waterAt(sc, fx.toWorld(p));
         if (wq.volume != vid) continue;
-        float hh = 0.3f, vol = bodyVolume(*be, hh);
-        float sub = (float)std::clamp((wq.depth + hh) / (2.0 * hh), 0.0, 1.0);
-        if (sub <= 0) continue;
-        dvec3 g = P.gravityAt(p);
-        dvec3 upF = toF * wq.up;
-        dvec3 buoy = upF * (double)(v->density * vol * sub) * glm::length(g);   // N
-        vec3 vel = P.velocity(h.body), rel = vel - vec3(toF * dvec3(wq.flow));
-        float k = std::min(1.0f, v->drag * sub * (float)dt);
-        vec3 imp = vec3(buoy * dt) - rel * (m * k);
-        P.addImpulse(h.body, imp);
+        // Jolt's buoyancy on the submerged part of the body's shape: lift, drag and angular drag toward the flow
+        P.buoyancy(h.body, fx.toLocal(wq.surface), vec3(toF * wq.up), v->density, vec3(toF * dvec3(wq.flow)), (float)dt, 0.5f * v->drag, 0.05f);
       }
     }
-  // characters float and swim; things entering and leaving water
-  for (auto& lp : en.players) {
-    Character* ch = en.character(lp.entity, false);
-    Entity* e = sc.get(lp.entity);
-    if (!ch || !e || !ch->enabled()) continue;
-    if (Health* h = e->get<Health>(); h && h->dead) continue;
-    dvec3 c = fx.toWorld(ch->position());
-    WaterQuery wq = kit::waterAt(sc, c);
-    if (!wq.inWater) continue;
-    WaterVolume* v = wq.volume ? sc.get(wq.volume)->get<WaterVolume>() : nullptr;
-    if (v && !v->affectCharacters) continue;
-    float submerged = (float)std::clamp((wq.depth + ch->height * 0.5) / ch->height, 0.0, 1.0);
-    if (submerged < 0.55f || ch->onGround()) continue;   // wading: walk as usual
-    vec3 vel = ch->velocity(), up = vec3(toF * wq.up);
-    float vUp = glm::dot(vel, up);
-    bool kbm = kbmFor(lp.pad);
-    float want = (float)std::clamp((wq.depth - 0.35) * 2.5, -2.0, 2.0);   // float with the head out
-    if (actions().down("jump", en.input, lp.pad, kbm)) want = 3.0f;          // swim up
-    if (actions().down("crouch", en.input, lp.pad, kbm)) want = -2.5f;       // dive
-    float g = (float)glm::length(P.gravityAt(ch->position()));
-    vel += up * g * (float)dt;                                   // buoyancy holds the body up (cancels gravity)...
-    vel += up * (want - vUp) * std::min(1.0f, 5.0f * (float)dt);   // ...and a spring floats it to the surface
-    vec3 flowF = vec3(toF * dvec3(wq.flow)), horiz = vel - up * glm::dot(vel, up);
-    if (glm::length(flowF) > 0) vel += (flowF - horiz) * std::min(1.0f, wq.drag * 0.3f * (float)dt);   // drift with the current
-    ch->setVelocity(vel);
-  }
+  // characters swim by themselves (physics_character.cpp, in their fixed steps through physics().waterQuery, which
+  // controllers.cpp points at kit::waterAt): predicted online like the rest of their movement. Here: entering and
+  // leaving water
   std::vector<u32> watch = frameLists(sc).actors;
   for (auto& [id, e] : sc.entities())
     if (RigidBody* rb = e->get<RigidBody>(); rb && rb->motion == Motion::Dynamic && rb->body != NO_BODY) watch.push_back(id);

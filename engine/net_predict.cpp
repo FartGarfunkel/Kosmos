@@ -17,7 +17,7 @@
 namespace kosmos {
 
 // ---- command buttons --------------------------------------------------------------------------------------------------
-static std::vector<std::string> g_buttons = {"jump", "run", "crouch", "use", "alt_use", "interact", "handbrake", "next_tool", "prev_tool"};
+static std::vector<std::string> g_buttons = {"jump", "run", "crouch", "use", "alt_use", "interact", "handbrake", "next_tool", "prev_tool", "crawl", "swim_up", "swim_down"};
 namespace net {
 std::vector<std::string>& commandButtons() { return g_buttons; }
 int buttonBit(const std::string& action) {
@@ -95,6 +95,7 @@ struct Hist {
   NetCmd cmd;
   dvec3 pos{0};
   vec3 vel{0};
+  CharacterState cs;   // a character's timers and stance after the command (a replay starts from the acked one's)
 };
 struct Pred {
   u32 seq = 0, acked = 0, latch = 0, lastButtons = 0;
@@ -142,11 +143,20 @@ void setServerMovement(bool on) {
   KLOG("net: movement is %s", on ? "server-authoritative (predicted)" : "client-authoritative (speed-checked)");
 }
 
+static bool physicsMover(const NetMover& m) { return (bool)m.sample; }   // a vehicle: its body moves it
 static dvec3 truePos(Entity& e) {
+  if (const NetMover* m = moverOf(e); m && m->sample) {
+    NetMoverState st;
+    if (m->sample(e, st)) return st.pos;
+  }
   Character* c = engine().character(e.id, false);
   return c ? c->position() : e.pos;
 }
 static vec3 trueVel(Entity& e) {
+  if (const NetMover* m = moverOf(e); m && m->sample) {
+    NetMoverState st;
+    if (m->sample(e, st)) return st.vel;
+  }
   Character* c = engine().character(e.id, false);
   return c ? c->velocity() : vec3(0);
 }
@@ -204,15 +214,17 @@ static void quantizeCmd(NetCmd& c) {
 
 // ---- client: one tick ------------------------------------------------------------------------------------------------
 static void tickOne(Entity& e, Script& s, Pred& P, const NetMover& m, float dt) {
-  if (Character* ch = engine().character(e.id, true)) ch->manual = true;
+  if (!physicsMover(m))
+    if (Character* ch = engine().character(e.id, true)) ch->manual = true;
   NetCmd c = gather(e, s, P, m);
   quantizeCmd(c);
   c.seq = ++P.seq;
-  e.pos = P.curPos;   // (a mover without a character works from the entity's true place)
+  if (!physicsMover(m)) e.pos = P.curPos;   // (a mover without a character works from the entity's true place)
   P.prevPos = P.curPos;
   m.step(sc(), e, s, c, dt);
   P.curPos = truePos(e);
-  P.hist.push_back({c, P.curPos, trueVel(e)});
+  Character* chs = physicsMover(m) ? nullptr : engine().character(e.id, false);
+  P.hist.push_back({c, P.curPos, trueVel(e), chs ? chs->state() : CharacterState{}});
   while (P.hist.size() > 256) P.hist.pop_front();   // (a server that stopped answering: keep the newest)
   P.ticked = true;
 }
@@ -221,6 +233,7 @@ static void drawPredicted(Entity& e, Pred& P) {
   double step = 1.0 / std::clamp(S().tickRate, 10.0, 240.0);
   double a = std::clamp(P.acc / step, 0.0, 1.0);
   P.render = glm::mix(P.prevPos, P.curPos, a) + P.offset;
+  if (const NetMover* m = moverOf(e); m && physicsMover(*m)) P.render = e.pos;   // (drawn where its body is)
   e.pos = P.render;
 }
 
@@ -279,7 +292,7 @@ void predictAfterUpdate(double) {
       continue;
     }
     Pred& P = it->second;
-    e->pos = P.render;
+    if (const NetMover* m = moverOf(*e); !m || !physicsMover(*m)) e->pos = P.render;
     if (P.ticked && !P.hist.empty()) {   // the newest commands (all the server lacks, up to `redundancy`)
       P.ticked = false;
       size_t k = std::min<size_t>(P.hist.size(), (size_t)std::clamp(st.redundancy, 1, 32));
@@ -353,8 +366,8 @@ void onCommands(Peer& p, Reader& r) {
     Script* s = e ? e->get<Script>() : nullptr;
     const NetMover* m = e ? moverOf(*e) : nullptr;
     if (!e || !no || no->owner != p.id || !s || !m || !m->step || !movedByServer(*e)) continue;
-    Character* ch = engine().character(id, true);
-    if (ch) ch->manual = true;
+    if (!physicsMover(*m))
+      if (Character* ch = engine().character(id, true)) ch->manual = true;
     Srv& sv = g_srv[id];
     p.cmdsIn += (u64)k;
     for (NetCmd& c : cmds) {
@@ -400,11 +413,24 @@ void writePredAcks(Peer& p, Writer& w) {
     if (!e || !no || no->owner != p.id) continue;
     dvec3 pos = truePos(*e);
     vec3 v = trueVel(*e);
+    NetMoverState ms;
+    const NetMover* m = moverOf(*e);
+    bool full = m && m->sample && m->sample(*e, ms);   // a physics mover: its state for the command it last used
+    if (full && ms.seq == 0) continue;
     body.var(id);
-    body.var(sv.lastSeq);
+    body.var(full ? ms.seq : sv.lastSeq);
     body.var(e->parent);
+    if (full) pos = ms.pos, v = ms.vel;
     body.f64(pos.x), body.f64(pos.y), body.f64(pos.z);   // (exact: millimetres would feed back as errors through replays)
     body.f32(v.x), body.f32(v.y), body.f32(v.z);
+    body.u8_(full ? 1 : 0);
+    if (full) {
+      putQuat(body, ms.rot);
+      body.f32(ms.angVel.x), body.f32(ms.angVel.y), body.f32(ms.angVel.z);
+      size_t k = std::min<size_t>(ms.extra.size(), 32);
+      body.u8_((u8)k);
+      for (size_t i = 0; i < k; i++) body.f32(ms.extra[i]);
+    }
     n++;
   }
   w.var(n);
@@ -422,6 +448,14 @@ void readPredAcks(Reader& r) {
     vec3 vel;
     pos.x = r.f64(), pos.y = r.f64(), pos.z = r.f64();
     vel.x = r.f32(), vel.y = r.f32(), vel.z = r.f32();
+    NetMoverState ms;
+    bool full = r.u8_() != 0;
+    if (full) {
+      ms.rot = getQuat(r);
+      ms.angVel.x = r.f32(), ms.angVel.y = r.f32(), ms.angVel.z = r.f32();
+      int k = r.u8_();
+      for (int i = 0; i < k && i < 32 && r.ok; i++) ms.extra.push_back(r.f32());
+    }
     if (!r.ok) return;
     auto it = g_pred.find(id);
     Entity* e = sc().get(id);
@@ -436,6 +470,17 @@ void readPredAcks(Reader& r) {
     P.acked = seq;
     Hist h = P.hist.front();
     P.hist.pop_front();
+    if (const NetMover* pm = moverOf(*e); pm && pm->reconcile && full) {   // a physics mover eases toward the server
+      ms.seq = seq, ms.pos = pos, ms.vel = vel;
+      double err = glm::distance(h.pos, pos);
+      g_stats.acks++;
+      g_stats.errSum += err;
+      g_stats.errMax = std::max(g_stats.errMax, err);
+      g_stats.recent.push_back({now, (float)err});
+      while (!g_stats.recent.empty() && now - g_stats.recent.front().first > 5) g_stats.recent.pop_front();
+      pm->reconcile(*e, ms);
+      continue;
+    }
     double err = glm::distance(h.pos, pos);
     g_stats.acks++;
     g_stats.errSum += err;
@@ -453,6 +498,7 @@ void readPredAcks(Reader& r) {
     Character* ch = engine().character(id, true);
     if (ch) {
       ch->manual = true;
+      ch->setState(h.cs);   // (as it was after the acked command: stance, coyote and jump-buffer timers, swimming)
       ch->setPosition(pos);
       ch->setVelocity(vel);
       ch->refresh();
@@ -467,6 +513,7 @@ void readPredAcks(Reader& r) {
       P.curPos = truePos(*e);
       k.pos = P.curPos;
       k.vel = trueVel(*e);
+      if (ch) k.cs = ch->state();
     }
     g_stats.replays++;
     g_stats.replayedCmds += P.hist.size();

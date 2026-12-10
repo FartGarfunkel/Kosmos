@@ -19,8 +19,8 @@ layout(std140, binding = 0) uniform Materials {
 layout(std140, binding = 7) uniform GridPalette { vec4 gridPal[256]; };
 layout(std430, binding = 10) readonly buffer BrickPool { uint pool[]; };     // 128 words (512 voxels) per brick
 layout(std430, binding = 11) readonly buffer BrickInfo { uvec4 binfo[]; };   // xy: 2^3-cell occupancy, z: main material
-layout(binding = 12) uniform usampler3D uBrickMap;    // 0 empty, 0x80000000|m uniform, else brick slot + 1
-layout(binding = 13) uniform usampler3D uRegionMap;   // 32^3 regions: any brick
+layout(binding = 18) uniform usampler3D uBrickMap;     // 0 empty, 0x80000000|m uniform, else brick slot + 1
+layout(binding = 19) uniform usampler3D uRegionMap;   // 32^3 regions: any brick
 
 uniform mat4 uViewProj;      // camera-relative world -> clip (shadow: the light's)
 uniform mat4 uInvViewProj;
@@ -63,6 +63,7 @@ layout(depth_less) out float gl_FragDepth;   // the hit is never in front of the
 #endif
 #ifndef SHADOW
 layout(location = 0) out vec4 outColor;
+layout(location = 2) out vec4 outIndirect;   // the sky light share, for the AO pass (lighting.glsl, render_ao.cpp)
 #endif
 
 uint brickEntry(ivec3 c) { return texelFetch(uBrickMap, c >> 3, 0).r; }
@@ -231,13 +232,20 @@ void main() {
   float ndl = max(dot(N, L), 0.0);
   int cascade = -1;
   float sh = ndl > 0.0 && day > 0.0 ? sunShadow(worldRel, N, ndl, cascade) : 1.0;
-  vec3 sky = uSkyColor * (0.55 + 0.45 * slope) * (0.08 + 0.92 * smoothstep(-0.25, 0.2, sunUp));
-  vec3 bounce = albedo * uSunColor * 0.04 * max(-slope, 0.0) * day;
-  vec3 col = albedo * (sunCol * ndl * sh + sky * uAmbient * 6.0 + vec3(0.015)) * mix(0.35, 1.0, ao) + bounce;
-  col += albedo * emissive * 4.0;
+  // sun + the sky light (as voxel.glsl: its lower half is the sunlit ground, the bounce), darkened by the voxel AO
+  float aoK = mix(0.35, 1.0, ao);
   float rough = uUsePalette != 0 ? 0.8 : matColor[mat].a;
+  float rr = clamp(max(rough, 0.3), 0.0, 1.0);
+  vec3 V = normalize(-worldRel);
+  vec3 sunLight = albedo * sunCol * ndl * sh * aoK;
+  vec3 ambient = albedo * skyIrradiance(N) * aoK;
+  vec3 R = reflect(-V, N);
+  ambient += skySpecular(R, rr) * envBRDF(vec3(0.04), rr, max(dot(N, V), 1e-4)) * specularHorizon(R, N) * aoK;
+  vec3 col = sunLight + ambient;
+  col += albedo * emissive * 4.0;
   int nLights;
-  col += localLights(gl_FragCoord.xy, worldRel, N, normalize(-worldRel), albedo, vec3(0.04), max(rough, 0.3), 0.0, nLights) * mix(0.6, 1.0, ao);
+  col += localLights(gl_FragCoord.xy, worldRel, N, V, albedo, vec3(0.04), rr, 0.0, nLights) * mix(0.6, 1.0, ao);
+  outIndirect = indirectOut(ambient, sunLight, col);
   if (uDebugView == 1) col = N * 0.5 + 0.5;
   else if (uDebugView == 2) col = hash33(vec3(float(level) * 7.0 + 40.0, 3.0, 1.0)) * (0.4 + 0.6 * ndl);
   else if (uDebugView == 3) col = vec3(ao);

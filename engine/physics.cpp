@@ -1,27 +1,8 @@
-// physics.cpp: Jolt Physics wrapper. See physics.h. Sections: layers, the world (gravity, buoyancy, contacts),
-// characters, bodies, queries, joints, vehicles, debug drawing, shapes.
-#include "physics.h"
+// physics.cpp: Jolt Physics wrapper. See physics.h. Sections: layers, the world (gravity, buoyancy, Coriolis, contacts),
+// stepping (fixed steps, drawn-pose interpolation, step hooks), bodies, surfaces, queries, joints, ragdolls, debug
+// drawing, shapes. Characters are in physics_character.cpp, vehicles in physics_vehicle.cpp (physics_internal.h).
+#include "physics_internal.h"
 
-#include <Jolt/Jolt.h>
-// (Jolt.h first)
-#include <Jolt/Core/Factory.h>
-#include <Jolt/Core/JobSystemThreadPool.h>
-#include <Jolt/Core/TempAllocator.h>
-#include <Jolt/Physics/Body/BodyCreationSettings.h>
-#include <Jolt/Physics/Character/CharacterVirtual.h>
-#include <Jolt/Physics/Collision/CastResult.h>
-#include <Jolt/Physics/Collision/CollideShape.h>
-#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
-#include <Jolt/Physics/Collision/ContactListener.h>
-#include <Jolt/Physics/Collision/RayCast.h>
-#include <Jolt/Physics/Collision/ShapeCast.h>
-#include <Jolt/Physics/Collision/Shape/BoxShape.h>
-#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
-#include <Jolt/Physics/Collision/Shape/MeshShape.h>
-#include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
-#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
-#include <Jolt/Physics/Collision/Shape/SphereShape.h>
-#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Constraints/ConeConstraint.h>
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/Constraints/FixedConstraint.h>
@@ -29,55 +10,20 @@
 #include <Jolt/Physics/Constraints/PointConstraint.h>
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
 #include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
-#include <Jolt/Physics/PhysicsSettings.h>
-#include <Jolt/Physics/PhysicsStepListener.h>
-#include <Jolt/Physics/PhysicsSystem.h>
-#include <Jolt/Physics/Ragdoll/Ragdoll.h>
-#include <Jolt/Physics/Vehicle/MotorcycleController.h>
-#include <Jolt/Physics/Vehicle/TrackedVehicleController.h>
-#include <Jolt/Physics/Vehicle/VehicleCollisionTester.h>
-#include <Jolt/Physics/Vehicle/VehicleConstraint.h>
-#include <Jolt/Physics/Vehicle/WheeledVehicleController.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Renderer/DebugRendererSimple.h>
-
-#include <algorithm>
-#include <climits>
-#include <unordered_set>
 
 using namespace JPH;
 
 namespace kosmos {
 
-class PhysShape {
- public:
-  RefConst<Shape> s;
-};
-
-// Floating origin (Physics::setOrigin): Jolt positions = frame positions - g_origin. Only toR/toD (positions) apply it;
-// directions, velocities and differences never do.
-static dvec3 g_origin{0};
-static inline RVec3 toR(dvec3 v) {
-  v -= g_origin;
-  return RVec3(v.x, v.y, v.z);
-}
-static inline Vec3 toJ(vec3 v) { return Vec3(v.x, v.y, v.z); }
-static inline Vec3 toJ(dvec3 v) { return Vec3((float)v.x, (float)v.y, (float)v.z); }
-static inline dvec3 toD(RVec3Arg v) { return dvec3(v.GetX(), v.GetY(), v.GetZ()) + g_origin; }
-static inline vec3 toF(Vec3Arg v) { return vec3(v.GetX(), v.GetY(), v.GetZ()); }
-static inline Quat toQ(dquat q) { return Quat((float)q.x, (float)q.y, (float)q.z, (float)q.w).Normalized(); }
-static inline dquat fromQ(QuatArg q) { return dquat(q.GetW(), q.GetX(), q.GetY(), q.GetZ()); }
-// gravityAt, never NaN/inf (a body exactly at a planet's centre has no "down")
-static dvec3 gravityOf(const Physics* P, dvec3 p) {
+dvec3 g_physOrigin{0};
+dvec3 gravityOf(const Physics* P, dvec3 p) {
   dvec3 g = P->gravityAt(p);
   return std::isfinite(g.x) && std::isfinite(g.y) && std::isfinite(g.z) ? g : dvec3(0);
 }
 
 // ---- layers ---------------------------------------------------------------------------------------------------------
-// Object layer = PhysLayer value; one extra layer (NONE) collides with nothing (disabled characters).
-constexpr int NUM_LAYERS = (int)PhysLayer::Count + 1;
-constexpr ObjectLayer L_NONE = (ObjectLayer)PhysLayer::Count;
-static inline ObjectLayer OL(PhysLayer l) { return (ObjectLayer)l; }
 static int bpOf(ObjectLayer l) {   // broad phase: 0 static, 1 moving, 2 triggers, 3 debris
   if (l == OL(PhysLayer::Static)) return 0;
   if (l == OL(PhysLayer::Trigger)) return 2;
@@ -92,90 +38,28 @@ const char* contactKindName(ContactKind k) {
   static const char* n[] = {"Begin", "End", "Hit", "TriggerEnter", "TriggerExit", "JointBreak"};
   return n[std::min((int)k, 5)];
 }
-
-struct LayerMasks {
-  u32 mask[NUM_LAYERS] = {};
-  u32 bpMask[4] = {};
-  void set(int a, int b, bool on) {
-    if (on) mask[a] |= 1u << b, mask[b] |= 1u << a;
-    else mask[a] &= ~(1u << b), mask[b] &= ~(1u << a);
-    for (auto& m : bpMask) m = 0;
-    for (int l = 1; l < NUM_LAYERS; l++) bpMask[bpOf((ObjectLayer)l)] |= 1u << l;
-  }
-  void defaults() {
-    for (auto& m : mask) m = 0;
-    using P = PhysLayer;
-    auto on = [&](P a, std::initializer_list<P> bs) { for (P b : bs) set((int)a, (int)b, true); };
-    on(P::Static, {P::Dynamic, P::Character, P::Vehicle, P::Debris});
-    on(P::Dynamic, {P::Dynamic, P::Character, P::Vehicle, P::Trigger, P::Debris});
-    on(P::Character, {P::Character, P::Vehicle, P::Trigger});
-    on(P::Vehicle, {P::Vehicle, P::Trigger, P::Debris});
-  }
-};
-class BPLayers final : public BroadPhaseLayerInterface {
- public:
-  uint GetNumBroadPhaseLayers() const override { return 4; }
-  BroadPhaseLayer GetBroadPhaseLayer(ObjectLayer l) const override { return BroadPhaseLayer((BroadPhaseLayer::Type)bpOf(l)); }
-#if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
-  const char* GetBroadPhaseLayerName(BroadPhaseLayer l) const override {
-    static const char* n[] = {"STATIC", "MOVING", "TRIGGER", "DEBRIS"};
-    return n[l.GetValue() & 3];
-  }
-#endif
-};
-class ObjVsBP final : public ObjectVsBroadPhaseLayerFilter {
- public:
-  const LayerMasks* m = nullptr;
-  bool ShouldCollide(ObjectLayer o, BroadPhaseLayer b) const override { return (m->mask[o] & m->bpMask[b.GetValue() & 3]) != 0; }
-};
-class ObjPairs final : public ObjectLayerPairFilter {
- public:
-  const LayerMasks* m = nullptr;
-  bool ShouldCollide(ObjectLayer a, ObjectLayer b) const override { return (m->mask[a] >> b) & 1u; }
-};
-// query filters
-class QLayers final : public ObjectLayerFilter {
- public:
-  u32 bits;
-  explicit QLayers(u32 b) : bits(b) {}
-  bool ShouldCollide(ObjectLayer l) const override { return l != L_NONE && ((bits >> l) & 1u); }
-};
-class QBodies final : public BodyFilter {
- public:
-  BodyID ignore;
-  bool sensors;
-  explicit QBodies(const QueryFilter& f) : ignore(f.ignore == NO_BODY ? BodyID() : BodyID(f.ignore)), sensors(f.sensors) {}
-  bool ShouldCollide(const BodyID& id) const override { return id != ignore; }
-  bool ShouldCollideLocked(const Body& b) const override { return sensors || !b.IsSensor(); }
-};
-
-// ---- the world --------------------------------------------------------------------------------------------------------
-struct CharacterImpl;
-struct VehicleImpl {
-  Ref<VehicleConstraint> c;
-  BodyID body;
-  VehicleType type = VehicleType::Wheeled;
-  float throttle = 0, steer = 0, brake = 0, handbrake = 0;
-};
-struct JointImpl {
-  Ref<TwoBodyConstraint> c;   // null once broken
-  JointType type = JointType::Fixed;
-  BodyID a, b;
-  Vec3 la = Vec3::sZero(), lb = Vec3::sZero();   // anchors in each body's frame (b invalid: lbW is the world point)
-  RVec3 lbW = RVec3::sZero();
-  float breakForce = 0, breakTorque = 0;
-  u64 user = 0;
-};
-struct ContactPair {
-  int n = 0;
-  u64 ua = 0, ub = 0;
-  bool sensor = false;
-};
-static u64 pairKey(BodyID a, BodyID b) {
-  u32 x = a.GetIndexAndSequenceNumber(), y = b.GetIndexAndSequenceNumber();
-  if (x > y) std::swap(x, y);
-  return ((u64)x << 32) | y;
+void LayerMasks::set(int a, int b, bool on) {
+  if (on) mask[a] |= 1u << b, mask[b] |= 1u << a;
+  else mask[a] &= ~(1u << b), mask[b] &= ~(1u << a);
+  for (auto& m : bpMask) m = 0;
+  for (int l = 1; l < NUM_LAYERS; l++) bpMask[bpOf((ObjectLayer)l)] |= 1u << l;
 }
+void LayerMasks::defaults() {
+  for (auto& m : mask) m = 0;
+  using P = PhysLayer;
+  auto on = [&](P a, std::initializer_list<P> bs) { for (P b : bs) set((int)a, (int)b, true); };
+  on(P::Static, {P::Dynamic, P::Character, P::Vehicle, P::Debris});
+  on(P::Dynamic, {P::Dynamic, P::Character, P::Vehicle, P::Trigger, P::Debris});
+  on(P::Character, {P::Character, P::Vehicle, P::Trigger});
+  on(P::Vehicle, {P::Vehicle, P::Trigger, P::Debris});
+}
+BroadPhaseLayer BPLayers::GetBroadPhaseLayer(ObjectLayer l) const { return BroadPhaseLayer((BroadPhaseLayer::Type)bpOf(l)); }
+#if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
+const char* BPLayers::GetBroadPhaseLayerName(BroadPhaseLayer l) const {
+  static const char* n[] = {"STATIC", "MOVING", "TRIGGER", "DEBRIS"};
+  return n[l.GetValue() & 3];
+}
+#endif
 
 class DbgRenderer final : public DebugRendererSimple {
  public:
@@ -186,207 +70,182 @@ class DbgRenderer final : public DebugRendererSimple {
   void DrawText3D(RVec3Arg, const string_view&, ColorArg, float) override {}
 };
 
-struct Physics::Impl : public PhysicsStepListener, public ContactListener {
-  LayerMasks masks;
-  BPLayers bp;
-  ObjVsBP ovb;
-  ObjPairs op;
-  PhysicsSystem sys;
-  std::unique_ptr<TempAllocatorImpl> temp;
-  std::unique_ptr<JobSystemThreadPool> jobs;
-  std::vector<CharacterImpl*> chars;
-  std::unordered_map<u32, std::unique_ptr<VehicleImpl>> vehicles;   // by chassis body
-  std::unordered_set<u32> vehicleBodies;                            // read by the step listener
-  std::unordered_map<JointId, JointImpl> joints;
-  JointId nextJoint = 1;
-  std::unordered_map<RagdollId, Ref<Ragdoll>> ragdolls;
-  RagdollId nextRagdoll = 1;
-  // contacts (worker threads write under cmu; the main thread reads after the step)
-  std::mutex cmu;
-  std::unordered_map<u64, ContactPair> pairs;
-  std::vector<ContactEvent> pending, events;
-  std::vector<std::pair<RVec3, Vec3>> dbgContacts;
-  std::unique_ptr<DbgRenderer> dbg;
-  Physics* owner = nullptr;
+// ---- the world --------------------------------------------------------------------------------------------------------
+// gravity toward the planet (scaled per body by its gravity factor), Coriolis for fast bodies in a spinning frame, and
+// buoyancy in the ocean
+void Physics::Impl::OnStep(const PhysicsStepListenerContext& ctx) {
+  const BodyLockInterface& li = ctx.mPhysicsSystem->GetBodyLockInterfaceNoLock();
+  BodyIDVector ids;
+  ctx.mPhysicsSystem->GetActiveBodies(EBodyType::RigidBody, ids);
+  const Water w = owner->water;
+  const Vec3 spin = toJ(owner->frameSpin);
+  const float cor2 = owner->coriolisSpeed * owner->coriolisSpeed;
+  const bool coriolis = owner->coriolisSpeed > 0 && spin.LengthSq() > 1e-12f;
+  for (const BodyID& id : ids) {
+    BodyLockWrite lock(li, id);
+    if (!lock.Succeeded()) continue;
+    Body& b = lock.GetBody();
+    if (!b.IsDynamic()) continue;
+    MotionProperties* mp = b.GetMotionProperties();
+    RVec3 com = b.GetCenterOfMassPosition();
+    dvec3 g = gravityOf(owner, toD(com));
+    float gf = mp->GetGravityFactor();
+    if (gf != 0) b.AddForce(toJ(g) * gf / mp->GetInverseMass());
+    if (coriolis) {   // -2 w x v (the frame turns under a fast body: it is not dragged round with the ground)
+      Vec3 v = b.GetLinearVelocity();
+      if (v.LengthSq() > cor2) b.AddForce(-2.0f * spin.Cross(v) / mp->GetInverseMass());
+    }
+    if (!w.on) continue;
+    dvec3 rel = toD(com) - w.center;
+    double r = w.flat ? glm::dot(toD(com), w.up) : glm::length(rel);   // height (flat) or distance from the centre
+    if ((!w.flat && r < 1e-3) || r - b.GetWorldSpaceBounds().GetExtent().Length() > w.radius) continue;
+    float vol = b.GetShape()->GetVolume();
+    if (vol <= 0) continue;
+    dvec3 n = w.flat ? w.up : rel / r;
+    float buoy = w.density * vol * mp->GetInverseMass();   // = water density / body density
+    float gs = vehicleBodies.count(id.GetIndexAndSequenceNumber()) ? 1.0f : gf;
+    dvec3 surf = w.flat ? toD(com) - w.up * (r - w.radius) : w.center + n * w.radius;
+    b.ApplyBuoyancyImpulse(toR(surf), toJ(n), buoy, w.linearDrag, w.angularDrag, Vec3::sZero(), toJ(g) * gs, ctx.mDeltaTime);
+  }
+}
 
-  BodyInterface& bi() { return sys.GetBodyInterface(); }
-  VehicleImpl* vehicle(BodyId id) {
-    auto it = vehicles.find(id);
-    return it == vehicles.end() ? nullptr : it->second.get();
-  }
-  bool valid(BodyID id) const {
-    if (id.IsInvalid()) return false;
-    BodyLockRead lock(sys.GetBodyLockInterface(), id);
-    return lock.Succeeded();
-  }
+int Physics::Impl::surfaceOf(const Body& b, const SubShapeID& sub) const {
+  if (const auto* m = dynamic_cast<const SurfaceMat*>(b.GetShape()->GetMaterial(sub))) return m->index;
+  auto it = bodySurfaces.find(b.GetID().GetIndexAndSequenceNumber());
+  return it == bodySurfaces.end() ? -1 : it->second;
+}
 
-  // gravity toward the planet (scaled per body by its gravity factor) and buoyancy in the ocean
-  void OnStep(const PhysicsStepListenerContext& ctx) override {
-    const BodyLockInterface& li = ctx.mPhysicsSystem->GetBodyLockInterfaceNoLock();
-    BodyIDVector ids;
-    ctx.mPhysicsSystem->GetActiveBodies(EBodyType::RigidBody, ids);
-    const Water w = owner->water;
-    for (const BodyID& id : ids) {
-      BodyLockWrite lock(li, id);
-      if (!lock.Succeeded()) continue;
-      Body& b = lock.GetBody();
-      if (!b.IsDynamic()) continue;
-      MotionProperties* mp = b.GetMotionProperties();
-      RVec3 com = b.GetCenterOfMassPosition();
-      dvec3 g = gravityOf(owner, toD(com));
-      float gf = mp->GetGravityFactor();
-      if (gf != 0) b.AddForce(toJ(g) * gf / mp->GetInverseMass());
-      if (!w.on) continue;
-      dvec3 rel = toD(com) - w.center;
-      double r = w.flat ? glm::dot(toD(com), w.up) : glm::length(rel);   // height (flat) or distance from the centre
-      if ((!w.flat && r < 1e-3) || r - b.GetWorldSpaceBounds().GetExtent().Length() > w.radius) continue;
-      float vol = b.GetShape()->GetVolume();
-      if (vol <= 0) continue;
-      dvec3 n = w.flat ? w.up : rel / r;
-      float buoy = w.density * vol * mp->GetInverseMass();   // = water density / body density
-      float gs = vehicleBodies.count(id.GetIndexAndSequenceNumber()) ? 1.0f : gf;
-      dvec3 surf = w.flat ? toD(com) - w.up * (r - w.radius) : w.center + n * w.radius;
-      b.ApplyBuoyancyImpulse(toR(surf), toJ(n), buoy, w.linearDrag, w.angularDrag, Vec3::sZero(), toJ(g) * gs,
-                             ctx.mDeltaTime);
-    }
+// contacts: Begin/End per body pair (counting sub-shape contacts), Hit for fast new contacts
+void Physics::Impl::OnContactAdded(const Body& b1, const Body& b2, const ContactManifold& m, ContactSettings& cs) {
+  bool sensor = b1.IsSensor() || b2.IsSensor();
+  RVec3 p = m.GetWorldSpaceContactPointOn1(0);
+  Vec3 n = m.mWorldSpaceNormal;
+  float approach = 0, imp = 0;
+  if (!sensor) {
+    approach = std::max(0.0f, -(b2.GetPointVelocity(p) - b1.GetPointVelocity(p)).Dot(n));
+    float i1 = b1.IsDynamic() ? b1.GetMotionProperties()->GetInverseMass() : 0.0f;
+    float i2 = b2.IsDynamic() ? b2.GetMotionProperties()->GetInverseMass() : 0.0f;
+    if (i1 + i2 > 0) imp = approach * (1 + cs.mCombinedRestitution) / (i1 + i2);
   }
-
-  // contacts: Begin/End per body pair (counting sub-shape contacts), Hit for fast new contacts
-  void OnContactAdded(const Body& b1, const Body& b2, const ContactManifold& m, ContactSettings& cs) override {
-    bool sensor = b1.IsSensor() || b2.IsSensor();
-    RVec3 p = m.GetWorldSpaceContactPointOn1(0);
-    Vec3 n = m.mWorldSpaceNormal;
-    float approach = 0, imp = 0;
-    if (!sensor) {
-      approach = std::max(0.0f, -(b2.GetPointVelocity(p) - b1.GetPointVelocity(p)).Dot(n));
-      float i1 = b1.IsDynamic() ? b1.GetMotionProperties()->GetInverseMass() : 0.0f;
-      float i2 = b2.IsDynamic() ? b2.GetMotionProperties()->GetInverseMass() : 0.0f;
-      if (i1 + i2 > 0) imp = approach * (1 + cs.mCombinedRestitution) / (i1 + i2);
-    }
-    ContactEvent e;
-    e.bodyA = b1.GetID().GetIndexAndSequenceNumber();
-    e.bodyB = b2.GetID().GetIndexAndSequenceNumber();
-    e.userA = b1.GetUserData();
-    e.userB = b2.GetUserData();
-    e.point = toD(p);
-    e.normal = toF(n);
-    e.speed = approach;
-    std::lock_guard lk(cmu);
-    if (owner->debugContacts) dbgContacts.push_back({p, n});
-    ContactPair& pr = pairs[pairKey(b1.GetID(), b2.GetID())];
-    if (pr.n++ == 0) {
-      pr.ua = e.userA, pr.ub = e.userB, pr.sensor = sensor;
-      e.kind = sensor ? ContactKind::TriggerEnter : ContactKind::Begin;
-      pending.push_back(e);
-    }
-    if (!sensor && approach >= owner->hitSpeed) {
-      e.kind = ContactKind::Hit;
-      e.impulse = imp;
-      pending.push_back(e);
-    }
-  }
-  void OnContactPersisted(const Body&, const Body&, const ContactManifold& m, ContactSettings&) override {
-    if (!owner->debugContacts) return;
-    std::lock_guard lk(cmu);
-    dbgContacts.push_back({m.GetWorldSpaceContactPointOn1(0), m.mWorldSpaceNormal});
-  }
-  void OnContactRemoved(const SubShapeIDPair& sp) override {
-    std::lock_guard lk(cmu);
-    auto it = pairs.find(pairKey(sp.GetBody1ID(), sp.GetBody2ID()));
-    if (it == pairs.end() || --it->second.n > 0) return;
-    ContactEvent e;
-    e.kind = it->second.sensor ? ContactKind::TriggerExit : ContactKind::End;
-    e.bodyA = sp.GetBody1ID().GetIndexAndSequenceNumber();
-    e.bodyB = sp.GetBody2ID().GetIndexAndSequenceNumber();
-    e.userA = it->second.ua;
-    e.userB = it->second.ub;
+  ContactEvent e;
+  e.bodyA = b1.GetID().GetIndexAndSequenceNumber();
+  e.bodyB = b2.GetID().GetIndexAndSequenceNumber();
+  e.userA = b1.GetUserData();
+  e.userB = b2.GetUserData();
+  e.point = toD(p);
+  e.normal = toF(n);
+  e.speed = approach;
+  if (!sensor) e.surfaceA = surfaceOf(b1, m.mSubShapeID1), e.surfaceB = surfaceOf(b2, m.mSubShapeID2);
+  std::lock_guard lk(cmu);
+  if (owner->debugContacts) dbgContacts.push_back({p, n});
+  ContactPair& pr = pairs[pairKey(b1.GetID(), b2.GetID())];
+  if (pr.n++ == 0) {
+    pr.ua = e.userA, pr.ub = e.userB, pr.sensor = sensor;
+    e.kind = sensor ? ContactKind::TriggerEnter : ContactKind::Begin;
     pending.push_back(e);
-    pairs.erase(it);
   }
+  if (!sensor && approach >= owner->hitSpeed) {
+    e.kind = ContactKind::Hit;
+    e.impulse = imp;
+    pending.push_back(e);
+  }
+}
+void Physics::Impl::OnContactPersisted(const Body&, const Body&, const ContactManifold& m, ContactSettings&) {
+  if (!owner->debugContacts) return;
+  std::lock_guard lk(cmu);
+  dbgContacts.push_back({m.GetWorldSpaceContactPointOn1(0), m.mWorldSpaceNormal});
+}
+void Physics::Impl::OnContactRemoved(const SubShapeIDPair& sp) {
+  std::lock_guard lk(cmu);
+  auto it = pairs.find(pairKey(sp.GetBody1ID(), sp.GetBody2ID()));
+  if (it == pairs.end() || --it->second.n > 0) return;
+  ContactEvent e;
+  e.kind = it->second.sensor ? ContactKind::TriggerExit : ContactKind::End;
+  e.bodyA = sp.GetBody1ID().GetIndexAndSequenceNumber();
+  e.bodyB = sp.GetBody2ID().GetIndexAndSequenceNumber();
+  e.userA = it->second.ua;
+  e.userB = it->second.ub;
+  pending.push_back(e);
+  pairs.erase(it);
+}
 
-  void checkJoints(float h);
-  void removeVehicle(BodyId id);
-  void removeJointsOn(BodyID b);
-};
+// the moving bodies' poses before a step: drawn poses interpolate from them to where the step leaves them
+void Physics::Impl::capturePrev() {
+  BodyIDVector ids;
+  sys.GetActiveBodies(EBodyType::RigidBody, ids);
+  const BodyInterface& b = sys.GetBodyInterfaceNoLock();
+  u64 s = owner->stepCount();
+  for (const BodyID& id : ids) {
+    RVec3 p;
+    Quat q;
+    b.GetPositionAndRotation(id, p, q);
+    PrevPose& pp = prev[id.GetIndexAndSequenceNumber()];
+    pp.pos = toD(p);
+    pp.rot = fromQ(q);
+    pp.step = s;
+  }
+  if (prev.size() > ids.size() * 2 + 256)   // drop bodies that went to sleep long ago
+    std::erase_if(prev, [&](auto& kv) { return kv.second.step + 2 < s; });
+}
 
-// ---- characters -----------------------------------------------------------------------------------------------------
-struct CharacterImpl : public Character {
-  Ref<CharacterVirtual> cv;
-  Physics::Impl* P = nullptr;
-  vec3 move{0};
-  bool jumpQueued = false, on = true;
-  float jet = 0;
-  vec3 upv{0, 1, 0};
-  void update(float, vec3 mv, bool j, float jt) override {
-    move = mv;
-    jumpQueued |= j;
-    jet = jt;
-  }
-  void substep(float dt) {
-    dvec3 pos = toD(cv->GetPosition());
-    dvec3 g = gravityOf(P->owner, pos);
-    double gl = glm::length(g);
-    upv = gl > 1e-6 ? vec3(-g / gl) : (glm::length(upv) > 0.5f ? upv : vec3(0, 1, 0));
-    Vec3 up = toJ(upv);
-    cv->SetUp(up);
-    cv->SetRotation(Quat::sFromTo(Vec3::sAxisY(), up));
-    cv->UpdateGroundVelocity();
-    Vec3 vel = cv->GetLinearVelocity();
-    Vec3 vertical = up * vel.Dot(up);
-    Vec3 horiz = vel - vertical;
-    Vec3 want = toJ(move);
-    want -= up * want.Dot(up);
-    bool ground = cv->GetGroundState() == CharacterVirtual::EGroundState::OnGround;
-    Vec3 nv;
-    if (ground && (vertical - cv->GetGroundVelocity()).Dot(up) < 0.1f) {
-      nv = cv->GetGroundVelocity() + want;
-      if (jumpQueued) nv += up * jumpSpeed;
-    } else {
-      float k = std::min(1.0f, dt * 2.5f);   // some air control
-      nv = vertical + horiz + (want - horiz) * k;
+
+// ---- surfaces ---------------------------------------------------------------------------------------------------------
+// One SurfaceMat per voxel material index, embedded in a static array (never freed: mesh shapes on worker threads point
+// at them). Their numbers live in g_surfaces, swapped whole on reload (readers take the shared_ptr).
+static constexpr int MAX_SURF = Materials::MAX;
+static std::array<SurfaceMat, MAX_SURF>& surfMats() {
+  static std::array<SurfaceMat, MAX_SURF>* a = [] {
+    auto* arr = new std::array<SurfaceMat, MAX_SURF>();
+    for (int i = 0; i < MAX_SURF; i++) (*arr)[i].index = i, (*arr)[i].SetEmbedded();
+    return arr;
+  }();
+  return *a;
+}
+const SurfaceMat* surfaceMat(int i) { return i >= 0 && i < MAX_SURF ? &surfMats()[i] : nullptr; }
+int surfaceIndexOf(const Body& b, const SubShapeID& sub) {
+  const PhysicsMaterial* m = b.GetShape()->GetMaterial(sub);
+  auto& a = surfMats();
+  if (m < (const PhysicsMaterial*)&a[0] || m > (const PhysicsMaterial*)&a[MAX_SURF - 1]) return -1;
+  return static_cast<const SurfaceMat*>(m)->index;
+}
+// the table: a fixed array of plain values written on the main thread at reload; readers (contact callbacks on
+// worker threads) read single floats, so a reload mid-step only mixes old and new numbers for one step
+static std::array<PhysSurface, MAX_SURF> g_surf;
+static std::atomic<int> g_surfCount{0};
+const PhysSurface& surface(int i) {
+  static const PhysSurface def;
+  return i >= 0 && i < g_surfCount.load(std::memory_order_relaxed) ? g_surf[i] : def;
+}
+int surfaceIndex(const std::string& name) {
+  for (int i = 0; i < g_surfCount; i++)
+    if (g_surf[i].name == name) return i;
+  return -1;
+}
+int surfaceCount() { return g_surfCount; }
+void loadSurfaces() {
+  json j;
+  auto l = std::make_unique<std::vector<PhysSurface>>();
+  if (loadJson(paths::data("materials.json"), j) && j.contains("materials"))
+    for (auto& e : j["materials"]) {
+      PhysSurface s;
+      s.name = e.value("name", "?");
+      s.friction = e.value("friction", s.friction);
+      s.restitution = e.value("restitution", s.restitution);
+      s.grip = e.value("grip", s.grip);
+      s.traction = e.value("traction", s.traction);
+      s.speed = e.value("speed", s.speed);
+      s.sound = e.value("sound", s.sound);
+      l->push_back(s);
+      if ((int)l->size() >= MAX_SURF) break;
     }
-    // gravity: standing on the ground, only the part into the ground (the part along a slope slid characters
-    // downhill ~0.16*sin(slope) m/s: the "sinking" while standing still); falling or jumping, all of it
-    Vec3 gJ = toJ(g);
-    if (ground && !jumpQueued) {
-      Vec3 n = cv->GetGroundNormal();
-      if (n.LengthSq() > 0.5f) gJ = n * gJ.Dot(n);
-    }
-    nv += gJ * dt;
-    if (jet > 0) nv += up * jet * dt;
-    cv->SetLinearVelocity(nv);
-    CharacterVirtual::ExtendedUpdateSettings s;
-    s.mStickToFloorStepDown = -up * 0.5f;
-    s.mWalkStairsStepUp = up * 0.4f;
-    ObjectLayer L = OL(PhysLayer::Character);
-    cv->ExtendedUpdate(dt, toJ(g), s, P->sys.GetDefaultBroadPhaseLayerFilter(L), P->sys.GetDefaultLayerFilter(L), {}, {}, *P->temp);
-    jumpQueued = false;
+  int n = std::min((int)l->size(), MAX_SURF);
+  for (int i = 0; i < n; i++) {   // (strings are only read on the main thread)
+    g_surf[i].name = (*l)[i].name, g_surf[i].sound = (*l)[i].sound;
+    g_surf[i].friction = (*l)[i].friction, g_surf[i].restitution = (*l)[i].restitution;
+    g_surf[i].grip = (*l)[i].grip, g_surf[i].traction = (*l)[i].traction, g_surf[i].speed = (*l)[i].speed;
   }
-  dvec3 position() const override { return toD(cv->GetPosition()); }
-  void setPosition(dvec3 p) override { cv->SetPosition(toR(p)); }
-  vec3 velocity() const override { return toF(cv->GetLinearVelocity()); }
-  void setVelocity(vec3 v) override { cv->SetLinearVelocity(toJ(v)); }
-  bool onGround() const override { return cv->GetGroundState() == CharacterVirtual::EGroundState::OnGround; }
-  vec3 up() const override { return upv; }
-  void setEnabled(bool e) override {
-    if (e == on) return;
-    on = e;
-    BodyID ib = cv->GetInnerBodyID();
-    if (!ib.IsInvalid()) P->bi().SetObjectLayer(ib, e ? OL(PhysLayer::Character) : L_NONE);
-    move = vec3(0);
-    jumpQueued = false;
-    jet = 0;
-    cv->SetLinearVelocity(Vec3::sZero());
-  }
-  bool enabled() const override { return on; }
-  void simulate(float dt) override {
-    if (on && dt > 0) substep(dt);
-  }
-  void refresh() override {
-    ObjectLayer L = OL(PhysLayer::Character);
-    cv->RefreshContacts(P->sys.GetDefaultBroadPhaseLayerFilter(L), P->sys.GetDefaultLayerFilter(L), {}, {}, *P->temp);
-  }
-};
+  g_surfCount = n;
+}
 
 static void joltTrace(const char* fmt, ...) {
   va_list ap;
@@ -422,6 +281,17 @@ bool Physics::init() {
   impl_->sys.SetPhysicsSettings(ps);
   impl_->sys.AddStepListener(impl_);
   impl_->sys.SetContactListener(impl_);
+  // per-triangle surfaces (terrain): friction and restitution from the triangle's surface, else the body's
+  impl_->sys.SetCombineFriction([](const Body& b1, const SubShapeID& s1, const Body& b2, const SubShapeID& s2) {
+    int a = surfaceIndexOf(b1, s1), b = surfaceIndexOf(b2, s2);
+    float f1 = a >= 0 ? surface(a).friction : b1.GetFriction(), f2 = b >= 0 ? surface(b).friction : b2.GetFriction();
+    return std::sqrt(std::max(0.0f, f1 * f2));
+  });
+  impl_->sys.SetCombineRestitution([](const Body& b1, const SubShapeID& s1, const Body& b2, const SubShapeID& s2) {
+    int a = surfaceIndexOf(b1, s1), b = surfaceIndexOf(b2, s2);
+    return std::max(a >= 0 ? surface(a).restitution : b1.GetRestitution(), b >= 0 ? surface(b).restitution : b2.GetRestitution());
+  });
+  loadSurfaces();
   accum_ = 0;
   KLOG("physics: Jolt ready (%d threads, double precision)", th);
   return true;
@@ -460,8 +330,10 @@ void Physics::clear() {
   impl_->pending.clear();
   impl_->events.clear();
   impl_->dbgContacts.clear();
+  impl_->prev.clear();
+  impl_->bodySurfaces.clear();
   gen_++;
-  g_origin = dvec3(0);   // an empty world starts at the frame's origin again
+  g_physOrigin = dvec3(0);   // an empty world starts at the frame's origin again
 }
 
 static std::vector<std::function<void(dvec3, dvec3)>>& rebaseListeners() {
@@ -469,9 +341,9 @@ static std::vector<std::function<void(dvec3, dvec3)>>& rebaseListeners() {
   return v;
 }
 void Physics::addRebaseListener(std::function<void(dvec3, dvec3)> fn) { rebaseListeners().push_back(std::move(fn)); }
-dvec3 Physics::origin() const { return g_origin; }
+dvec3 Physics::origin() const { return g_physOrigin; }
 void Physics::setOrigin(dvec3 o) {
-  dvec3 from = g_origin;
+  dvec3 from = g_physOrigin;
   if (o == from) return;
   if (impl_) {   // move the simulated world by -(o - from): every body, character and world-anchored joint
     dvec3 dd = o - from;
@@ -489,7 +361,7 @@ void Physics::setOrigin(dvec3 o) {
     std::lock_guard lk(impl_->cmu);
     impl_->dbgContacts.clear();
   }
-  g_origin = o;
+  g_physOrigin = o;
   for (auto& fn : rebaseListeners()) fn(from, o);
 }
 
@@ -499,14 +371,23 @@ void Physics::step(float dt) {
   const int maxSteps = std::max(4, (int)std::ceil(stepRate / 30.0f));   // catch up to 1/30 s per frame
   accum_ += std::min(dt, 0.1f);
   impl_->events.clear();
+  static u64 surfVersion = 0;   // materials.json was saved: the surfaces follow
+  if (materials().version() != surfVersion) surfVersion = materials().version(), loadSurfaces();
   int n = 0;
   while (accum_ >= h && n < maxSteps) {
     if (n == 0) {
       std::lock_guard lk(impl_->cmu);
       impl_->dbgContacts.clear();
     }
+    for (auto& [id, fn] : impl_->stepHooks) fn(h);
+    impl_->capturePrev();
     for (auto* c : impl_->chars)
-      if (c->on && !c->manual) c->substep(h);
+      if (c->on && !c->manual) {
+        c->prevPos = c->position();
+        c->substep(h);
+        c->curPos = c->position();
+        c->curStep = steps_ + 1;
+      }
     impl_->sys.Update(h, 1, impl_->temp.get(), impl_->jobs.get());
     impl_->checkJoints(h);
     accum_ -= h;
@@ -531,6 +412,39 @@ void Physics::step(float dt) {
     impl_->events.push_back(e);
   }
   impl_->pending.clear();
+}
+
+float Physics::alpha() const {
+  float h = 1.0f / std::clamp(stepRate, 10.0f, 1000.0f);
+  return std::clamp((float)accum_ / h, 0.0f, 1.0f);
+}
+bool Physics::drawTransform(BodyId id, dvec3& pos, dquat& rot) const {
+  if (!transform(id, pos, rot)) return false;
+  if (!interpolate) return true;
+  auto it = impl_->prev.find(id);
+  if (it == impl_->prev.end() || it->second.step + 1 != steps_) return true;   // didn't move in the last step
+  double a = alpha();
+  pos = glm::mix(it->second.pos, pos, a);
+  rot = glm::slerp(it->second.rot, rot, a);
+  return true;
+}
+void Physics::nudge(BodyId id, dvec3 dpos, dquat drot) {
+  if (!impl_ || id == NO_BODY || !exists(id)) return;
+  dvec3 p;
+  dquat q;
+  transform(id, p, q);
+  impl_->bi().SetPositionAndRotation(BodyID(id), toR(p + dpos), toQ(glm::normalize(drot * q)), EActivation::Activate);
+  auto it = impl_->prev.find(id);
+  if (it != impl_->prev.end()) it->second.pos += dpos, it->second.rot = glm::normalize(drot * it->second.rot);
+}
+int Physics::addStepHook(std::function<void(float)> fn) {
+  if (!impl_) return 0;
+  int id = impl_->nextHook++;
+  impl_->stepHooks.push_back({id, std::move(fn)});
+  return id;
+}
+void Physics::removeStepHook(int id) {
+  if (impl_) std::erase_if(impl_->stepHooks, [&](auto& h) { return h.first == id; });
 }
 
 const std::vector<ContactEvent>& Physics::events() const {
@@ -589,6 +503,7 @@ bool Physics::transform(BodyId id, dvec3& pos, dquat& rot) const {
 }
 void Physics::setTransform(BodyId id, dvec3 pos, dquat rot, bool wake) {
   if (!impl_ || id == NO_BODY) return;
+  impl_->prev.erase(id);   // moved by hand: drawn where it is (no sweep from the old place)
   impl_->bi().SetPositionAndRotation(BodyID(id), toR(pos), toQ(rot), wake ? EActivation::Activate : EActivation::DontActivate);
 }
 vec3 Physics::velocity(BodyId id) const { return impl_ && id != NO_BODY ? toF(impl_->sys.GetBodyInterface().GetLinearVelocity(BodyID(id))) : vec3(0); }
@@ -602,6 +517,80 @@ void Physics::addImpulse(BodyId id, vec3 i) {
 void Physics::addForce(BodyId id, vec3 f) {
   if (impl_ && id != NO_BODY) impl_->bi().AddForce(BodyID(id), toJ(f));
 }
+void Physics::setAngularVelocity(BodyId id, vec3 w) {
+  if (impl_ && id != NO_BODY) impl_->bi().SetAngularVelocity(BodyID(id), toJ(w));
+}
+void Physics::addTorque(BodyId id, vec3 t) {
+  if (impl_ && id != NO_BODY) impl_->bi().AddTorque(BodyID(id), toJ(t));
+}
+void Physics::addForceAt(BodyId id, vec3 f, dvec3 p) {
+  if (impl_ && id != NO_BODY) impl_->bi().AddForce(BodyID(id), toJ(f), toR(p));
+}
+void Physics::addImpulseAt(BodyId id, vec3 i, dvec3 p) {
+  if (impl_ && id != NO_BODY) impl_->bi().AddImpulse(BodyID(id), toJ(i), toR(p));
+}
+void Physics::addAngularImpulse(BodyId id, vec3 i) {
+  if (impl_ && id != NO_BODY) impl_->bi().AddAngularImpulse(BodyID(id), toJ(i));
+}
+bool Physics::buoyancy(BodyId id, dvec3 surf, vec3 up, float density, vec3 flow, float dt, float linDrag, float angDrag) {
+  if (!impl_ || id == NO_BODY || dt <= 0) return false;
+  BodyLockWrite lock(impl_->sys.GetBodyLockInterface(), BodyID(id));
+  if (!lock.Succeeded() || !lock.GetBody().IsDynamic()) return false;
+  Body& b = lock.GetBody();
+  float vol = b.GetShape()->GetVolume();
+  if (vol <= 0) return false;
+  float buoy = density * vol * b.GetMotionProperties()->GetInverseMass();   // water density / body density
+  Vec3 g = toJ(gravityOf(this, toD(b.GetCenterOfMassPosition()))) * b.GetMotionProperties()->GetGravityFactor();
+  if (impl_->vehicleBodies.count(id)) g = toJ(gravityOf(this, toD(b.GetCenterOfMassPosition())));   // (vehicles apply their own gravity)
+  bool in = b.ApplyBuoyancyImpulse(toR(surf), toJ(up).NormalizedOr(Vec3::sAxisY()), buoy, linDrag, angDrag, toJ(flow), g, dt);
+  if (in && !b.IsActive()) impl_->bi().ActivateBody(BodyID(id));
+  return in;
+}
+vec3 Physics::inertiaTimes(BodyId id, vec3 w) const {
+  if (!impl_ || id == NO_BODY) return vec3(0);
+  BodyLockRead lock(impl_->sys.GetBodyLockInterface(), BodyID(id));
+  if (!lock.Succeeded() || !lock.GetBody().IsDynamic()) return vec3(0);
+  const Body& b = lock.GetBody();
+  Mat44 inv = b.GetInverseInertia();   // world space
+  return toF(inv.Inversed3x3() * toJ(w));
+}
+void Physics::setBodySurface(BodyId id, int surf) {
+  if (!impl_ || id == NO_BODY || !exists(id)) return;
+  if (surf < 0) {
+    impl_->bodySurfaces.erase(id);
+    return;
+  }
+  impl_->bodySurfaces[id] = surf;
+  const PhysSurface& s = surface(surf);
+  impl_->bi().SetFriction(BodyID(id), s.friction);
+  impl_->bi().SetRestitution(BodyID(id), s.restitution);
+}
+int Physics::bodySurface(BodyId id) const {
+  if (!impl_) return -1;
+  auto it = impl_->bodySurfaces.find(id);
+  return it == impl_->bodySurfaces.end() ? -1 : it->second;
+}
+int Physics::surfaceAt(BodyId id, u32 sub) const {
+  if (!impl_ || id == NO_BODY) return -1;
+  BodyLockRead lock(impl_->sys.GetBodyLockInterface(), BodyID(id));
+  if (!lock.Succeeded()) return -1;
+  SubShapeID ss;
+  ss.SetValue(sub);
+  return impl_->surfaceOf(lock.GetBody(), ss);
+}
+bool Physics::waterAt(dvec3 p, WaterSample& o) const {
+  o = WaterSample{};
+  if (waterQuery) return waterQuery(p, o);
+  const Water& w = water;
+  if (!w.on) return false;
+  dvec3 up = w.flat ? w.up : (glm::length(p - w.center) > 1e-6 ? glm::normalize(p - w.center) : dvec3(0, 1, 0));
+  double h = w.flat ? glm::dot(p, w.up) : glm::length(p - w.center);
+  o.depth = w.radius - h;
+  o.in = o.depth > 0;
+  o.up = vec3(up);
+  o.density = w.density;
+  return true;
+}
 float Physics::mass(BodyId id) const {
   if (!impl_ || id == NO_BODY) return 0;
   BodyLockRead lock(impl_->sys.GetBodyLockInterface(), BodyID(id));
@@ -614,7 +603,7 @@ bool Physics::isActive(BodyId id) const { return impl_ && id != NO_BODY && impl_
 void Physics::wakeIn(dvec3 mn, dvec3 mx) {
   if (!impl_) return;
   ObjectLayer L = OL(PhysLayer::Dynamic);
-  impl_->bi().ActivateBodiesInAABox(AABox(toJ(mn - g_origin), toJ(mx - g_origin)), impl_->sys.GetDefaultBroadPhaseLayerFilter(L), impl_->sys.GetDefaultLayerFilter(L));
+  impl_->bi().ActivateBodiesInAABox(AABox(toJ(mn - g_physOrigin), toJ(mx - g_physOrigin)), impl_->sys.GetDefaultBroadPhaseLayerFilter(L), impl_->sys.GetDefaultLayerFilter(L));
 }
 void Physics::setLayer(BodyId id, PhysLayer l) {
   if (impl_ && id != NO_BODY && l != PhysLayer::Auto && l < PhysLayer::Count) impl_->bi().SetObjectLayer(BodyID(id), OL(l));
@@ -930,254 +919,6 @@ void Physics::Impl::checkJoints(float h) {
     pending.push_back(e);
   }
 }
-
-// ---- vehicles -------------------------------------------------------------------------------------------------------
-static void scaleCurve(LinearCurve& c, float k) {
-  for (auto& p : c.mPoints) p.mY *= k;
-}
-
-BodyId Physics::addVehicle(const VehicleDesc& d) {
-  if (!impl_) return NO_BODY;
-  BodyInterface& bi = impl_->bi();
-  vec3 hs = glm::max(d.halfSize, vec3(0.05f));
-  RefConst<Shape> box = new BoxShape(toJ(hs), std::min(cDefaultConvexRadius, glm::min(hs.x, glm::min(hs.y, hs.z)) * 0.5f));
-  auto sr = OffsetCenterOfMassShapeSettings(toJ(d.comOffset), box).Create();
-  if (sr.HasError()) return NO_BODY;
-  BodyCreationSettings s(sr.Get(), toR(d.pos), toQ(d.rot), EMotionType::Dynamic, OL(PhysLayer::Vehicle));
-  s.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
-  s.mMassPropertiesOverride.mMass = std::max(1.0f, d.mass);
-  s.mGravityFactor = 0;   // the vehicle applies gravityAt itself (OverrideGravity, every step)
-  s.mFriction = d.friction;
-  s.mUserData = d.user;
-  Body* body = bi.CreateBody(s);
-  if (!body) return NO_BODY;
-  BodyID id = body->GetID();
-  bi.AddBody(id, EActivation::Activate);
-
-  VehicleConstraintSettings vs;
-  vs.mUp = Vec3::sAxisY();
-  vs.mForward = Vec3(0, 0, -1);
-  vs.mMaxPitchRollAngle = std::clamp(d.maxPitchRoll, 0.1f, JPH_PI);
-  const Vec3 down(0, -1, 0);
-  auto baseWheel = [&](WheelSettings* w, Vec3 pos) {
-    w->mPosition = pos;
-    w->mSuspensionDirection = down;
-    w->mSteeringAxis = Vec3::sAxisY();
-    w->mWheelUp = Vec3::sAxisY();
-    w->mWheelForward = Vec3(0, 0, -1);
-    w->mSuspensionMinLength = std::min(d.suspMin, d.suspMax);
-    w->mSuspensionMaxLength = std::max(d.suspMin, d.suspMax);
-    w->mSuspensionSpring = SpringSettings(ESpringMode::FrequencyAndDamping, d.suspFrequency, d.suspDamping);
-    w->mRadius = d.wheelRadius;
-    w->mWidth = d.wheelWidth;
-  };
-  float wheelMass = std::clamp(d.mass * 0.015f, 6.0f, 150.0f);
-  auto wvWheel = [&](Vec3 pos, bool steer, bool handbrake) {
-    auto* w = new WheelSettingsWV;
-    baseWheel(w, pos);
-    w->mInertia = 0.5f * wheelMass * d.wheelRadius * d.wheelRadius;
-    w->mMaxSteerAngle = steer ? d.maxSteer : 0.0f;
-    w->mMaxBrakeTorque = d.brakeTorque;
-    w->mMaxHandBrakeTorque = handbrake ? d.handbrakeTorque : 0.0f;
-    scaleCurve(w->mLongitudinalFriction, d.grip);
-    scaleCurve(w->mLateralFriction, d.grip);
-    vs.mWheels.push_back(w);
-    return w;
-  };
-  auto setEngine = [&](VehicleEngineSettings& e, VehicleTransmissionSettings& t) {
-    e.mMaxTorque = d.maxTorque;
-    e.mMinRPM = d.minRpm;
-    e.mMaxRPM = std::max(d.maxRpm, d.minRpm + 100);
-    t.mMode = d.autoGear ? ETransmissionMode::Auto : ETransmissionMode::Manual;
-    if (!d.gears.empty()) {
-      t.mGearRatios.clear();
-      for (float g : d.gears) t.mGearRatios.push_back(g);
-    }
-    t.mReverseGearRatios = {d.reverseGear < 0 ? d.reverseGear : -d.reverseGear};
-    t.mShiftUpRPM = d.shiftUpRpm;
-    t.mShiftDownRPM = d.shiftDownRpm;
-    t.mClutchStrength = d.clutchStrength;
-  };
-  float collideRadiusFraction = 0.1f;
-  if (d.type == VehicleType::Motorcycle) {
-    const float caster = 0.45f;
-    auto* front = wvWheel(Vec3(0, d.wheelY, -d.frontAxle), true, false);
-    front->mSuspensionDirection = Vec3(0, -1, -std::tan(caster)).Normalized();
-    front->mSteeringAxis = front->mWheelUp = -front->mSuspensionDirection;
-    wvWheel(Vec3(0, d.wheelY, d.rearAxle), false, true);
-    auto* c = new MotorcycleControllerSettings;
-    setEngine(c->mEngine, c->mTransmission);
-    c->mDifferentials.resize(1);
-    c->mDifferentials[0].mLeftWheel = -1;
-    c->mDifferentials[0].mRightWheel = 1;
-    c->mDifferentials[0].mDifferentialRatio = d.finalDrive;
-    vs.mController = c;
-    collideRadiusFraction = 1.0f;   // rounded tyre
-  } else if (d.type == VehicleType::Tracked) {
-    int n = std::clamp(d.axles, 3, 12);
-    auto* c = new TrackedVehicleControllerSettings;
-    setEngine(c->mEngine, c->mTransmission);
-    for (int t = 0; t < 2; t++) {   // 0 left (-X), 1 right (+X)
-      VehicleTrackSettings& tr = c->mTracks[t];
-      tr.mWheels.clear();
-      for (int i = 0; i < n; i++) {
-        float z = glm::mix(-d.frontAxle, d.rearAxle, i / float(n - 1));
-        bool idler = i == 0 || i == n - 1;
-        auto* w = new WheelSettingsTV;
-        baseWheel(w, Vec3(t == 0 ? -d.trackWidth : d.trackWidth, d.wheelY + (idler ? 0.25f * d.wheelRadius : 0.0f), z));
-        if (idler) w->mSuspensionMaxLength = w->mSuspensionMinLength;
-        w->mLongitudinalFriction *= d.grip;
-        w->mLateralFriction *= d.grip;
-        tr.mWheels.push_back((uint)vs.mWheels.size());
-        vs.mWheels.push_back(w);
-      }
-      tr.mDrivenWheel = tr.mWheels.back();   // the rear sprocket
-      tr.mMaxBrakeTorque = d.brakeTorque * 10;
-      tr.mDifferentialRatio = d.finalDrive;
-    }
-    vs.mController = c;
-  } else {
-    int axles = std::clamp(d.axles, 1, 8);
-    std::vector<int> driven;
-    for (int a = 0; a < axles; a++) {
-      float z = axles == 1 ? 0.0f : glm::mix(-d.frontAxle, d.rearAxle, a / float(axles - 1));
-      bool steer = a == 0 || (axles >= 4 && a == 1);
-      bool rear = a == axles - 1 || (axles >= 3 && a == axles - 2);
-      for (int side = 0; side < 2; side++) wvWheel(Vec3(side == 0 ? -d.trackWidth : d.trackWidth, d.wheelY, z), steer, rear);
-      bool drive = d.drive == DriveType::AllWheel || (d.drive == DriveType::FrontWheel && a == 0) || (d.drive == DriveType::RearWheel && rear);
-      if (drive) driven.push_back(a);
-      if (d.antiRoll > 0) {
-        VehicleAntiRollBar bar;
-        bar.mLeftWheel = 2 * a;
-        bar.mRightWheel = 2 * a + 1;
-        bar.mStiffness = d.antiRoll;
-        vs.mAntiRollBars.push_back(bar);
-      }
-    }
-    auto* c = new WheeledVehicleControllerSettings;
-    setEngine(c->mEngine, c->mTransmission);
-    for (int a : driven) {
-      VehicleDifferentialSettings ds;
-      ds.mLeftWheel = 2 * a;
-      ds.mRightWheel = 2 * a + 1;
-      ds.mDifferentialRatio = d.finalDrive;
-      ds.mLimitedSlipRatio = d.limitedSlip;
-      ds.mEngineTorqueRatio = 1.0f / driven.size();
-      c->mDifferentials.push_back(ds);
-    }
-    c->mDifferentialLimitedSlipRatio = d.limitedSlip;
-    vs.mController = c;
-  }
-
-  auto v = std::make_unique<VehicleImpl>();
-  v->body = id;
-  v->type = d.type;
-  v->c = new VehicleConstraint(*body, vs);
-  v->c->SetVehicleCollisionTester(new VehicleCollisionTesterCastCylinder(OL(PhysLayer::Vehicle), collideRadiusFraction));
-  Physics* P = this;
-  v->c->OverrideGravity(toJ(gravityOf(this, d.pos)));
-  v->c->SetPreStepCallback([P](VehicleConstraint& vc, const PhysicsStepListenerContext&) {   // gravity of a round planet
-    vc.OverrideGravity(toJ(gravityOf(P, toD(vc.GetVehicleBody()->GetCenterOfMassPosition()))));
-  });
-  if (d.type == VehicleType::Tracked) static_cast<TrackedVehicleController*>(v->c->GetController())->SetDriverInput(0, 1, 1, 0);
-  impl_->sys.AddConstraint(v->c);
-  impl_->sys.AddStepListener(v->c);
-  u32 key = id.GetIndexAndSequenceNumber();
-  impl_->vehicleBodies.insert(key);
-  impl_->vehicles[key] = std::move(v);
-  return key;
-}
-
-void Physics::Impl::removeVehicle(BodyId id) {
-  auto it = vehicles.find(id);
-  if (it == vehicles.end()) return;
-  sys.RemoveStepListener(it->second->c);
-  sys.RemoveConstraint(it->second->c);
-  vehicles.erase(it);
-  vehicleBodies.erase(id);
-}
-bool Physics::isVehicle(BodyId id) const { return impl_ && impl_->vehicles.count(id); }
-int Physics::vehicleCount() const { return impl_ ? (int)impl_->vehicles.size() : 0; }
-
-void Physics::setVehicleInput(BodyId id, float th, float st, float br, float hb) {
-  VehicleImpl* v = impl_ ? impl_->vehicle(id) : nullptr;
-  if (!v) return;
-  th = std::clamp(th, -1.0f, 1.0f), st = std::clamp(st, -1.0f, 1.0f), br = std::clamp(br, 0.0f, 1.0f), hb = std::clamp(hb, 0.0f, 1.0f);
-  bool changed = th != v->throttle || st != v->steer || br != v->brake || hb != v->handbrake;
-  v->throttle = th, v->steer = st, v->brake = br, v->handbrake = hb;
-  VehicleController* c = v->c->GetController();
-  if (v->type == VehicleType::Tracked) {
-    float fwd = th, left = 1, right = 1, brake = std::max(br, hb);
-    if (std::abs(st) > 0.05f) {
-      Vec3 vel = impl_->bi().GetLinearVelocity(v->body);
-      float speed = vel.Dot(impl_->bi().GetRotation(v->body) * Vec3(0, 0, -1));
-      if (brake == 0 && std::abs(th) < 0.05f && std::abs(speed) < 1.5f) {   // pivot turn on the spot
-        fwd = std::abs(st);
-        (st > 0 ? right : left) = -1;
-      } else (st > 0 ? right : left) = 1.0f - 0.5f * std::abs(st);
-    }
-    static_cast<TrackedVehicleController*>(c)->SetDriverInput(fwd, left, right, brake);
-  } else static_cast<WheeledVehicleController*>(c)->SetDriverInput(th, st, br, hb);
-  if (changed && (th != 0 || st != 0 || hb < 0.5f)) impl_->bi().ActivateBody(v->body);
-}
-
-void Physics::setVehicleGear(BodyId id, int gear) {
-  VehicleImpl* v = impl_ ? impl_->vehicle(id) : nullptr;
-  if (!v) return;
-  VehicleTransmission& t = v->type == VehicleType::Tracked ? static_cast<TrackedVehicleController*>(v->c->GetController())->GetTransmission()
-                                                            : static_cast<WheeledVehicleController*>(v->c->GetController())->GetTransmission();
-  t.Set(std::clamp(gear, -1, (int)t.mGearRatios.size()), 1.0f);
-  impl_->bi().ActivateBody(v->body);
-}
-
-bool Physics::vehicleTelemetry(BodyId id, VehicleTelemetry& t) const {
-  VehicleImpl* v = impl_ ? impl_->vehicle(id) : nullptr;
-  if (!v) return false;
-  const BodyInterface& bi = impl_->sys.GetBodyInterface();
-  t.speed = bi.GetLinearVelocity(v->body).Dot(bi.GetRotation(v->body) * Vec3(0, 0, -1));
-  const VehicleController* c = v->c->GetController();
-  const VehicleEngine* eng;
-  const VehicleTransmission* tr;
-  if (v->type == VehicleType::Tracked) {
-    eng = &static_cast<const TrackedVehicleController*>(c)->GetEngine();
-    tr = &static_cast<const TrackedVehicleController*>(c)->GetTransmission();
-  } else {
-    eng = &static_cast<const WheeledVehicleController*>(c)->GetEngine();
-    tr = &static_cast<const WheeledVehicleController*>(c)->GetTransmission();
-  }
-  t.rpm = eng->GetCurrentRPM();
-  t.gear = tr->GetCurrentGear();
-  t.shifting = tr->IsSwitchingGear();
-  t.throttle = v->throttle, t.steer = v->steer, t.brake = v->brake, t.handbrake = v->handbrake;
-  t.wheelsOnGround = 0;
-  t.wheels.clear();
-  const Wheels& ws = v->c->GetWheels();
-  for (uint i = 0; i < ws.size(); i++) {
-    const Wheel* w = ws[i];
-    WheelState s;
-    s.contact = w->HasContact();
-    if (s.contact) {
-      t.wheelsOnGround++;
-      s.groundUser = bi.GetUserData(w->GetContactBodyID());
-    }
-    s.suspension = w->GetSuspensionLength();
-    s.angularVelocity = w->GetAngularVelocity();
-    s.radius = w->GetSettings()->mRadius;
-    s.width = w->GetSettings()->mWidth;
-    if (v->type != VehicleType::Tracked) {
-      s.slipLong = static_cast<const WheelWV*>(w)->mLongitudinalSlip;
-      s.slipLat = static_cast<const WheelWV*>(w)->mLateralSlip;
-    }
-    Mat44 m = v->c->GetWheelLocalTransform(i, Vec3::sAxisY(), Vec3::sAxisX());
-    s.localPos = toF(m.GetTranslation());
-    Quat q = m.GetQuaternion().Normalized();
-    s.localRot = quat(q.GetW(), q.GetX(), q.GetY(), q.GetZ());
-    t.wheels.push_back(s);
-  }
-  return true;
-}
-
-// ---- characters -----------------------------------------------------------------------------------------------------
 // ---- ragdolls -------------------------------------------------------------------------------------------------------
 RagdollId Physics::addRagdoll(const RagdollDesc& d) {
   if (!impl_ || d.parts.empty()) return NO_RAGDOLL;
@@ -1283,35 +1024,6 @@ BodyId Physics::ragdollBody(RagdollId id, int part) const {
   if (it == impl_->ragdolls.end() || part < 0 || part >= (int)it->second->GetBodyCount()) return NO_BODY;
   return it->second->GetBodyID(part).GetIndexAndSequenceNumber();
 }
-
-Character* Physics::createCharacter(dvec3 pos, float height, float radius, u64 user) {
-  if (!impl_) return nullptr;
-  float halfCyl = std::max(0.05f, height * 0.5f - radius);
-  Ref<CharacterVirtualSettings> s = new CharacterVirtualSettings();
-  s->mShape = new CapsuleShape(halfCyl, radius);
-  s->mInnerBodyShape = s->mShape;
-  s->mInnerBodyLayer = OL(PhysLayer::Character);
-  s->mMaxSlopeAngle = DegreesToRadians(50.0f);
-  s->mSupportingVolume = Plane(Vec3::sAxisY(), halfCyl);   // contacts on the lower hemisphere carry us
-  s->mMass = 80;
-  s->mMaxStrength = 400;
-  s->mCharacterPadding = 0.02f;
-  s->mPenetrationRecoverySpeed = 1.0f;
-  auto* c = new CharacterImpl();
-  c->P = impl_;
-  c->height = height;
-  c->radius = radius;
-  c->cv = new CharacterVirtual(s, toR(pos), Quat::sIdentity(), user, &impl_->sys);
-  impl_->chars.push_back(c);
-  return c;
-}
-void Physics::destroyCharacter(Character* c) {
-  if (!impl_ || !c) return;
-  auto& v = impl_->chars;
-  v.erase(std::remove(v.begin(), v.end(), (CharacterImpl*)c), v.end());
-  delete c;
-}
-
 int Physics::bodyCount() const { return impl_ ? (int)impl_->sys.GetNumBodies() : 0; }
 int Physics::activeCount() const { return impl_ ? (int)impl_->sys.GetNumActiveBodies(EBodyType::RigidBody) : 0; }
 
@@ -1346,7 +1058,7 @@ void Physics::debugDraw(const PhysicsDebug& o, const DebugLineFn& line) {
     ds.mDrawShapeColor = o.sleeping ? BodyManager::EShapeColor::SleepColor : BodyManager::EShapeColor::MotionTypeColor;
     ds.mDrawVelocity = o.velocities;
     NearFilter f;
-    f.c = toJ(o.center - g_origin);
+    f.c = toJ(o.center - g_physOrigin);
     f.r2 = (float)(o.radius * o.radius);
     f.terrain = o.terrain;
     impl_->sys.DrawBodies(ds, &r, &f);
@@ -1374,10 +1086,20 @@ ShapePtr makeMeshShape(const MeshData& m) {
   VertexList verts;
   verts.reserve(m.verts.size());
   for (auto& v : m.verts) verts.push_back(Float3(v.x, v.y, v.z));
+  // each triangle carries its voxel material's surface (the one most of its corners have): friction, grip, sounds.
+  // A mesh holds up to 32 materials; past that the rest share the first.
   IndexedTriangleList tris;
   tris.reserve(m.solidIndexCount / 3);
-  for (u32 i = 0; i + 2 < m.solidIndexCount; i += 3) tris.push_back(IndexedTriangle(m.indices[i], m.indices[i + 1], m.indices[i + 2], 0));
-  MeshShapeSettings s(std::move(verts), std::move(tris));
+  PhysicsMaterialList mats;
+  int slot[256];
+  std::fill(std::begin(slot), std::end(slot), -1);
+  for (u32 i = 0; i + 2 < m.solidIndexCount; i += 3) {
+    u8 a = m.verts[m.indices[i]].mat, b = m.verts[m.indices[i + 1]].mat, c = m.verts[m.indices[i + 2]].mat;
+    u8 mat = (b == c) ? b : a;
+    if (slot[mat] < 0 && mats.size() < 32) slot[mat] = (int)mats.size(), mats.push_back(surfaceMat(std::min<int>(mat, Materials::MAX - 1)));
+    tris.push_back(IndexedTriangle(m.indices[i], m.indices[i + 1], m.indices[i + 2], (uint32)std::max(0, slot[mat])));
+  }
+  MeshShapeSettings s(std::move(verts), std::move(tris), std::move(mats));
   s.Sanitize();
   auto r = s.Create();
   if (r.HasError()) return nullptr;

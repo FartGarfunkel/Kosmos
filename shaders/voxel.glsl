@@ -117,6 +117,7 @@ in GS {
   flat uint skirt;
 } fi;
 layout(location = 0) out vec4 outColor;
+layout(location = 2) out vec4 outIndirect;   // lighting.glsl (render_ao.cpp)
 
 vec3 materialColor(uint m, vec3 lp, float slope) {
   vec4 p = matParams[m];
@@ -168,7 +169,8 @@ void main() {
   else albedo = materialColor(fi.mats.x, lp, slope) * w.x + materialColor(fi.mats.y, lp, slope) * w.y + materialColor(fi.mats.z, lp, slope) * w.z;
   float emissive = uUsePalette != 0 ? 0.0 : matColor2[fi.mats.x].a * w.x + matColor2[fi.mats.y].a * w.y + matColor2[fi.mats.z].a * w.z;
 
-  // light: sun (fades at dusk, reddens near the horizon) + sky ambient + ground bounce, all darkened by AO
+  // light: sun (fades at dusk, reddens near the horizon) + the sky light (its lower half is the sunlit ground: the
+  // bounce), all darkened by the mesher's AO
   vec3 L = normalize(uSunDir);
   float sunUp = dot(up, L);
   float day = smoothstep(-0.12, 0.08, sunUp);
@@ -176,15 +178,20 @@ void main() {
   float ndl = max(dot(N, L), 0.0);
   int cascade = -1;
   float sh = ndl > 0.0 && day > 0.0 ? sunShadow(fi.worldRel, N, ndl, cascade) : 1.0;
-  vec3 sky = uSkyColor * (0.55 + 0.45 * slope) * (0.08 + 0.92 * smoothstep(-0.25, 0.2, sunUp));
-  vec3 bounce = albedo * uSunColor * 0.04 * max(-slope, 0.0) * day;
-  float ao = fi.ao;
-  vec3 col = albedo * (sunCol * ndl * sh + sky * uAmbient * 6.0 + vec3(0.015)) * mix(0.35, 1.0, ao) + bounce;
-  col += albedo * emissive * 4.0;
-  // point and spot lights of this pixel's cluster (the ground is a rough dielectric)
+  float ao = fi.ao, aoK = mix(0.35, 1.0, ao);
   float rough = matColor[fi.mats.x].a * w.x + matColor[fi.mats.y].a * w.y + matColor[fi.mats.z].a * w.z;
+  vec3 V = normalize(-fi.worldRel);
+  vec3 sunLight = albedo * sunCol * ndl * sh * aoK;
+  vec3 ambient = albedo * skyIrradiance(N) * aoK;
+  vec3 R = reflect(-V, N);   // (the ground is a rough dielectric: a faint sheen of sky at grazing angles)
+  float rr = clamp(max(rough, 0.3), 0.0, 1.0);
+  ambient += skySpecular(R, rr) * envBRDF(vec3(0.04), rr, max(dot(N, V), 1e-4)) * specularHorizon(R, N) * aoK;
+  vec3 col = sunLight + ambient;
+  col += albedo * emissive * 4.0;
+  // point and spot lights of this pixel's cluster
   int nLights;
-  col += localLights(gl_FragCoord.xy, fi.worldRel, N, normalize(-fi.worldRel), albedo, vec3(0.04), max(rough, 0.3), 0.0, nLights) * mix(0.6, 1.0, ao);
+  col += localLights(gl_FragCoord.xy, fi.worldRel, N, V, albedo, vec3(0.04), rr, 0.0, nLights) * mix(0.6, 1.0, ao);
+  outIndirect = indirectOut(ambient, sunLight, col);
 
   if (uDebugView == 1) col = N * 0.5 + 0.5;
   else if (uDebugView == 2) col = hash33(vec3(float(uLevel) * 7.0, 3.0, 1.0)) * (0.4 + 0.6 * ndl);

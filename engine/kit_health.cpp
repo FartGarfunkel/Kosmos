@@ -399,16 +399,7 @@ void healthFrame(Scene& sc, double dt) {
     float regen = h->regen + statOr(sc, id, "healthRegen", 0);
     if (regen > 0 && h->sinceHit >= h->regenDelay && h->current < h->max) h->current = std::min(h->max, h->current + regen * (float)dt);
     if (h->current > h->max) h->current = h->max;
-    // falls: a character landing faster than fallSpeed
-    if (h->fallDamage > 0)
-      if (Character* ch = engine().character(id, false); ch && ch->enabled()) {
-        float vDown = -glm::dot(ch->velocity(), ch->up());
-        if (!ch->onGround()) h->fallV = std::max(h->fallV * 0.98f, vDown);
-        else {
-          if (h->fallV > h->fallSpeed) kit::damage(sc, id, (h->fallV - h->fallSpeed) * h->fallDamage, "fall");
-          h->fallV = 0;
-        }
-      }
+    // falls: the character's "landed" event (controllers.cpp, with the landing speed into the ground) does the damage
   }
   for (u32 id : gone) sc.destroy(id);
   // agents pushed by knockback slide over the navmesh
@@ -428,6 +419,12 @@ void healthFrame(Scene& sc, double dt) {
 }
 
 void registerHealth() {
+  kit::on("landed", [](Scene& sc, const kit::Event& ev) {   // a character landing faster than fallSpeed gets hurt
+    Entity* e = sc.get(ev.entity);
+    Health* h = e ? e->get<Health>() : nullptr;
+    float v = ev.args.value("speed", 0.0f);
+    if (h && !h->dead && h->fallDamage > 0 && v > h->fallSpeed) kit::damage(sc, ev.entity, (v - h->fallSpeed) * h->fallDamage, "fall");
+  });
   ComponentType t{"Health", "Gameplay", "Hit points, regeneration, armour, resistances by damage type, hit zones, death and respawn. Damage: kit::damage, health.damage, Luau health.damage.", {}, [] { return std::make_unique<Health>(); }};
   t.fields = {KFIELD(Health, max, FieldType::Float, 1, 100000),
               KFIELD(Health, current, FieldType::Float, 0, 100000),

@@ -13,6 +13,10 @@ struct Instance {
 };
 layout(std430, binding = 4) readonly buffer InstanceBuf { Instance inst[]; };
 layout(std430, binding = 5) readonly buffer JointBuf { mat4 joints[]; };
+// last frame's model matrices (relative to last frame's camera) and joint palettes, parallel to the two above:
+// motion vectors for TAA (render_pbr.cpp / render_taa.cpp)
+layout(std430, binding = 24) readonly buffer PrevInstanceBuf { mat4 prevModel[]; };
+layout(std430, binding = 25) readonly buffer PrevJointBuf { mat4 prevJoints[]; };
 
 uniform mat4 uViewProj;
 uniform int uInstanceBase;
@@ -47,10 +51,11 @@ out VS {
   flat vec4 tint;
   flat uint flags;
   flat uvec2 mat;
+  vec4 curClip, prevClip;   // un-jittered, for motion vectors
 } vo;
 void main() {
   Instance I = inst[uInstanceBase + gl_InstanceID];
-  vec4 p = vec4(aPos, 1.0);
+  vec4 p = vec4(aPos, 1.0), pp = p;
   vec3 n = aNormal.xyz, t = aTangent.xyz;
   if (I.info.x != 0xffffffffu) {
     uint b = I.info.x;
@@ -59,6 +64,13 @@ void main() {
     p = S * p;
     n = mat3(S) * n;
     t = mat3(S) * t;
+#ifndef SHADOW
+    if (uJitter.z > 0.5) {
+      mat4 Sp = aWeights.x * prevJoints[b + aJoints.x] + aWeights.y * prevJoints[b + aJoints.y] +
+                aWeights.z * prevJoints[b + aJoints.z] + aWeights.w * prevJoints[b + aJoints.w];
+      pp = Sp * pp;
+    }
+#endif
   }
   vec4 w = I.model * p;
   // normal matrix of rotation * scale: divide each column by its squared length (no inverse per vertex)
@@ -74,6 +86,10 @@ void main() {
   vo.flags = I.info.y;
   vo.mat = I.info.zw;
   gl_Position = uViewProj * w;
+#ifndef SHADOW
+  vo.curClip = uViewProjNoJitter * w;
+  vo.prevClip = uJitter.z > 0.5 ? uPrevViewProj * (prevModel[uInstanceBase + gl_InstanceID] * pp) : vo.curClip;
+#endif
 }
 #endif
 
@@ -86,6 +102,7 @@ in VS {
   flat vec4 tint;
   flat uint flags;
   flat uvec2 mat;
+  vec4 curClip, prevClip;
 } fi;
 
 #ifdef SHADOW
@@ -94,6 +111,8 @@ void main() {
 }
 #else
 layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outVelocity;   // lighting.glsl (render_taa.cpp)
+layout(location = 2) out vec4 outIndirect;   // lighting.glsl (render_ao.cpp)
 
 void main() {
   vec4 base = uBaseColor * fi.tint;
@@ -149,16 +168,14 @@ void main() {
   int cascade = -1;
   float sh = NoL > 0.0 && day > 0.0 ? sunShadow(fi.worldRel, Ng, NoL, cascade) : (NoL > 0.0 ? 1.0 : 0.0);
   vec3 col = brdf(N, V, L, albedo, f0, rough, metal) * sunCol * sh;
+  vec3 sunLight = col;
 
-  // sky ambient (hemisphere, matches the terrain) + a sky reflection for the specular part
-  float skyAmt = 0.08 + 0.92 * smoothstep(-0.25, 0.2, sunUp);
-  vec3 sky = uSkyColor * skyAmt * uAmbient * 6.0;
+  // the sky light (skylight.glsl): diffuse from its harmonics, reflections from its prefiltered cubemap
   float NoV = max(dot(N, V), 1e-4);
   vec3 R = reflect(-V, N);
-  float horizon = smoothstep(-0.25, 0.3, dot(R, up));
-  vec3 env = sky * mix(0.25, 1.3, mix(horizon, 0.6, rough * rough));
-  col += (dif * sky * (0.55 + 0.45 * dot(N, up)) + vec3(0.015) * dif) * ao;
-  col += env * envBRDF(f0, rough, NoV) * ao;
+  vec3 ambient = dif * skyIrradiance(N) * ao;
+  ambient += skySpecular(R, rough) * envBRDF(f0, rough, NoV) * specularAO(NoV, ao, rough) * specularHorizon(R, Ng);
+  col += ambient;
 
   int count;
   col += localLights(gl_FragCoord.xy, fi.worldRel, N, V, albedo, f0, rough, metal, count);
@@ -174,6 +191,8 @@ void main() {
   else if (dv == 9) col = cascadeColor(cascade) * (0.25 + 0.75 * sh) * (0.4 + 0.6 * max(NoL, 0.0));
   if ((fi.flags & 1u) != 0u) col = mix(col, vec3(1.0, 0.6, 0.1), 0.25);
   outColor = vec4(col, base.a);
+  outIndirect = indirectOut(dv == 0 && uFlags.z == 0 ? ambient : vec3(0.0), sunLight, col);
+  outVelocity = vec4(motionUv(fi.curClip, fi.prevClip), 0.0, 1.0);
 }
 #endif
 #endif

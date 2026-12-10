@@ -9,6 +9,9 @@
 // step), queries (multi-hit rays, sphere/box casts, overlaps), joints (fixed, point, hinge, slider, distance, cone;
 // motors, limits, breakable), wheeled/motorcycle/tracked vehicles (Jolt VehicleConstraint; gravity per vehicle from
 // gravityAt, so they drive round planets), buoyancy in a spherical ocean, and debug drawing.
+// Feel: drawn poses interpolate between fixed steps (drawTransform, Character::drawPosition: no judder at 144 Hz);
+// surfaces (friction, grip, traction, sounds) come from data/materials.json, per terrain triangle; characters walk with
+// DokuQuest's movement feel, swim in waterQuery's water and climb ladderQuery's ladders (physics_character.cpp).
 // Scene components that use all this (Vehicle, Joint; RigidBody layer/sensor) are in physics_components.h.
 #pragma once
 #include "voxel.h"
@@ -80,6 +83,7 @@ struct ContactEvent {
   float speed = 0;             // approach speed along the normal, m/s
   float impulse = 0;           // Hit: estimated impulse (N s); JointBreak: the force (N) or torque (N m) that broke it
   u32 joint = 0;               // JointBreak: the joint
+  int surfaceA = -1, surfaceB = -1;   // Begin, Hit: the surfaces that touched (surface(), sound tags for impacts)
 };
 
 // ---- joints ---------------------------------------------------------------------------------------------------------
@@ -134,6 +138,11 @@ struct VehicleDesc {
   DriveType drive = DriveType::RearWheel;
   float limitedSlip = 1.4f;              // differential limited-slip ratio (large = open)
   float maxPitchRoll = 3.1416f;          // radians; < pi keeps it from rolling over
+  // what the wheels roll on: not characters (a kinematic capsule launched cars) or small debris (rubble dipped the
+  // chassis); the chassis still hits both
+  u32 wheelLayers = (1u << 1) | (1u << 2) | (1u << 4);   // Static | Dynamic | Vehicle
+  int velocitySteps = 0;                 // solver velocity iterations for this body (0 = default; trucks, tanks: 15+)
+  bool towed = false;                    // a trailer: no engine on the wheels (they roll free)
 };
 struct WheelState {
   bool contact = false;
@@ -144,6 +153,7 @@ struct WheelState {
   float angularVelocity = 0;             // rad/s
   float slipLong = 0, slipLat = 0;       // wheeled vehicles: longitudinal slip ratio, lateral slip angle (rad)
   float radius = 0.3f, width = 0.2f;
+  int surface = -1;                      // what it rolls on (surface(); tyre sounds and dust)
 };
 struct VehicleTelemetry {
   float speed = 0;                       // m/s along the chassis forward (negative = reversing)
@@ -155,28 +165,108 @@ struct VehicleTelemetry {
   std::vector<WheelState> wheels;
 };
 
+// ---- surfaces (physics materials) -----------------------------------------------------------------------------------
+// One per voxel material (same index as materials()), from the physics fields of data/materials.json (+ the project's):
+// friction, restitution, grip (tyres), traction and speed (feet: ice ~0.15 traction, mud ~0.6 speed) and a sound tag
+// (footsteps, impacts, tyres pick their sounds by it). Terrain triangles carry their voxel's surface; other bodies take
+// one with Physics::setBodySurface (the SurfaceMaterial component). Reloaded with materials.json.
+struct PhysSurface {
+  std::string name, sound = "default";
+  float friction = 0.6f, restitution = 0.1f, grip = 1, traction = 1, speed = 1;
+};
+const PhysSurface& surface(int index);              // index < 0 or unknown: the default surface
+int surfaceIndex(const std::string& name);      // -1 if unknown
+int surfaceCount();
+void loadSurfaces();                            // (re)reads data/materials.json; physics() calls it when materials reload
+
+// ---- water and ladders (what characters swim in and climb) ----------------------------------------------------------
+struct WaterSample {
+  bool in = false;          // under the surface
+  double depth = 0;         // metres below the surface (negative: above it)
+  vec3 up{0, 1, 0};         // the surface's up (frame space)
+  vec3 flow{0};             // current, m/s (frame space)
+  float density = 1000;
+};
+struct LadderSample {
+  bool on = false;
+  vec3 up{0, 1, 0};         // the ladder's climbing direction (frame space)
+  vec3 out{0, 0, 1};        // from the ladder toward where you stand (its face)
+  float speed = 2.6f;       // climbing speed, m/s
+  double top = 0;           // metres along `up` from the query point to the ladder's top
+};
+
 // ---- characters -----------------------------------------------------------------------------------------------------
+// Movement feel after DokuQuest (blocks were metres there, so its speeds carry over; its gravity was 28 m/s^2, so
+// jumps are set by height here and gravity comes from gravityAt). All of it runs in fixed physics steps from the
+// input alone (no frame time), so network prediction replays it exactly.
+struct CharacterParams {
+  float height = 1.8f, radius = 0.35f;              // standing capsule
+  float crouchHeight = 1.25f, crawlHeight = 0.7f;   // crouched / prone capsules (feet stay put)
+  float eye = 1.62f, crouchEye = 1.12f, crawlEye = 0.42f, swimEye = 1.45f;   // eye heights over the feet
+  float accel = 14, airAccel = 3, waterAccel = 6;   // 1/s: how fast the velocity turns toward what is asked
+  float jumpHeight = 1.1f;                          // metres (jump held to the top)
+  float jumpCutGravity = 2.6f;                      // gravity x while rising with jump let go (short hops)
+  float fallGravity = 1.35f;                        // gravity x while falling (snappier arcs; 1 = plain physics)
+  float coyoteTime = 0.13f, jumpBuffer = 0.14f;     // seconds
+  float maxFall = 60;                               // m/s
+  float stepHeight = 0.4f, maxSlopeDeg = 50;
+  bool edgeGuard = true;                            // crouching: don't walk off edges
+  float floatDepth = 0.55f;                         // treading water: the capsule centre this far under the surface
+  float swimUp = 2.2f, swimDown = 2.5f;             // m/s with jump / crouch held in the water
+  float mass = 80, strength = 400;                  // kg, N (pushing bodies)
+};
+struct CharacterInput {     // one step of what the player wants
+  vec3 move{0};             // wanted velocity along the ground (m/s, frame space; the up part is dropped). Swimming: along `look`
+  vec3 look{0, 0, -1};      // where the eyes look (frame space): swimming follows it, ladders climb down when you look down
+  bool jump = false;        // held. A fresh press jumps (coyote time, buffering); letting go while rising cuts the jump
+  bool jumpPressed = false; // went down this step (from the command, so replays agree)
+  bool crouch = false;      // held: the crouched capsule (never stands up into a ceiling), edge guard
+  bool crawl = false;       // pressed: prone on / off
+  bool swimUp = false, swimDown = false;   // held in the water (besides jump / crouch)
+  float jet = 0;            // upward thrust (m/s^2) while held (jetpack), 0 = none
+};
+enum class Stance : u8 { Stand, Crouch, Crawl };
+struct CharacterState {     // what a step changes besides position and velocity (network replays restore it)
+  float coyote = 0, buffer = 0, air = 0, swimPhase = 0, platformYaw = 0;
+  Stance stance = Stance::Stand;
+  bool prone = false, jumped = false, jumpHeld = false, swimming = false, ladder = false, underwater = false;
+  u32 landings = 0, jumps = 0;
+  float landSpeed = 0;      // the last landing's speed into the ground, m/s
+};
 class Character {   // walking capsule
  public:
   virtual ~Character() = default;
-  // move: desired horizontal velocity (m/s, any direction: the up part is dropped). jump: jump this frame.
-  // jet: upward thrust acceleration (m/s^2) while held (jetpack), 0 = none.
+  virtual void setInput(const CharacterInput& in) = 0;   // presses latch until a step uses them
+  // old API: move = velocity, jump = pressed this frame (no jump cut), jet = thrust
   virtual void update(float dt, vec3 moveVelocity, bool jump, float jet) = 0;
-  virtual dvec3 position() const = 0;      // capsule centre
+  virtual void setParams(const CharacterParams& p) = 0;  // a new height/radius rebuilds the shapes
+  virtual const CharacterParams& params() const = 0;
+  virtual dvec3 position() const = 0;      // the standing capsule's centre (crouched, the feet stay at the same place)
+  virtual dvec3 drawPosition() const = 0;  // between the last two physics steps: what to draw at 144 Hz (no judder)
   virtual void setPosition(dvec3 p) = 0;
   virtual vec3 velocity() const = 0;
   virtual void setVelocity(vec3 v) = 0;
   virtual bool onGround() const = 0;
   virtual vec3 up() const = 0;
+  virtual dvec3 feet() const = 0;          // the bottom of the capsule
+  virtual float eyeHeight() const = 0;     // eyes over the feet for the stance (cameras ease toward it)
+  virtual const CharacterState& state() const = 0;
+  virtual void setState(const CharacterState& s) = 0;
+  virtual int groundSurface() const = 0;   // the surface under the feet (-1 none)
+  virtual u64 groundUser() const = 0;      // the entity under the feet (0: terrain or nothing)
+  virtual vec3 groundVelocity() const = 0;
+  virtual float waterDepth() const = 0;    // capsule centre below the surface (negative: above), -1e9 = no water
+  virtual BodyId bodyId() const = 0;       // the inner body (ignore it in camera rays)
   // disabled: not simulated and collides with nothing (e.g. while driving a vehicle); position still settable
   virtual void setEnabled(bool on) = 0;
   virtual bool enabled() const = 0;
   // stepped by hand (network prediction, server-side commands): step() leaves it alone; simulate() moves it one step
-  // now with the last update() input; refresh() re-reads its ground contacts after setPosition (before a replay)
+  // now with the last input; refresh() re-reads its ground contacts after setPosition (before a replay)
   bool manual = false;
   virtual void simulate(float dt) = 0;
   virtual void refresh() = 0;
-  float height = 1.8f, radius = 0.35f, jumpSpeed = 5.0f;
+  float height = 1.8f, radius = 0.35f;     // current capsule (crouching makes it shorter)
+  float jumpSpeed = 0;                     // > 0: a fixed jump speed (m/s) instead of params().jumpHeight
 };
 
 // ---- ragdolls -------------------------------------------------------------------------------------------------------
@@ -232,8 +322,19 @@ class Physics {
   u32 generation() const { return gen_; }    // bumps on clear(): ids kept from before are stale
   void step(float dt);                       // fixed substeps at stepRate (Hz)
   float stepRate = 60;                       // project setting (Project Settings > physics rate)
-  float stepRemainder() const { return (float)accum_; }   // simulated time owed (s): extrapolate drawn poses by it
+  float stepRemainder() const { return (float)accum_; }   // simulated time owed (s)
+  float alpha() const;                       // stepRemainder / step: how far between the last two steps to draw (0..1)
   u64 stepCount() const { return steps_; }
+  // Smooth motion: what to draw between the last two fixed steps (interpolated, one step behind; a body that was moved
+  // by hand or just woke is drawn where it is). Characters: Character::drawPosition().
+  bool drawTransform(BodyId id, dvec3& pos, dquat& rot) const;
+  // move a body by an offset and a turn (about its position) together with the pose it is drawn from: corrections
+  // (network vehicles) that don't break the interpolation
+  void nudge(BodyId id, dvec3 dpos, dquat drot);
+  bool interpolate = true;                   // off: draw the raw step poses (to compare)
+  // called before every fixed step on the main thread with the step length (vehicle input queues, hover forces)
+  int addStepHook(std::function<void(float h)> fn);
+  void removeStepHook(int id);
   BodyId add(const BodyDesc& d);
   void remove(BodyId id);                    // also removes its vehicle and any joint on it (stale ids are ignored)
   bool exists(BodyId id) const;
@@ -243,6 +344,20 @@ class Physics {
   vec3 velocity(BodyId id) const;
   vec3 angularVelocity(BodyId id) const;
   void setVelocity(BodyId id, vec3 v);
+  void setAngularVelocity(BodyId id, vec3 w);
+  void addTorque(BodyId id, vec3 torque);    // for this step
+  void addForceAt(BodyId id, vec3 force, dvec3 point);   // for this step, at a frame-space point
+  void addImpulseAt(BodyId id, vec3 impulse, dvec3 point);   // N s at a frame-space point (knockback, explosions)
+  void addAngularImpulse(BodyId id, vec3 impulse);           // N m s
+  // Jolt's buoyancy for a body in water with a flat surface (surfacePoint, up): lift by the submerged volume, drag
+  // (linear and angular) toward the water's flow. Call once per step while it is in the water (WaterVolume boxes).
+  // false if it is not under the surface at all.
+  bool buoyancy(BodyId id, dvec3 surfacePoint, vec3 up, float density, vec3 flow, float dt, float linearDrag = 0.5f, float angularDrag = 0.05f);
+  vec3 inertiaTimes(BodyId id, vec3 w) const;   // I * w (world): torques that turn a body at any mass
+  // surfaces: friction, restitution and the sound tag of a whole body (terrain triangles have their own)
+  void setBodySurface(BodyId id, int surface);
+  int bodySurface(BodyId id) const;          // -1: none
+  int surfaceAt(BodyId id, u32 subShape) const;   // a contact's surface: the triangle's (terrain) or the body's
   void addImpulse(BodyId id, vec3 impulse);
   void addForce(BodyId id, vec3 force);      // for this step
   float mass(BodyId id) const;
@@ -279,6 +394,9 @@ class Physics {
   void setVehicleInput(BodyId chassis, float throttle, float steer, float brake, float handbrake);
   void setVehicleGear(BodyId chassis, int gear);   // manual gearbox: -1 reverse, 0 neutral, 1..
   bool vehicleTelemetry(BodyId chassis, VehicleTelemetry& t) const;
+  // the drivetrain's own state, for networking: [engine rpm, gear, clutch, wheel spins...]; set adds nothing else
+  bool vehicleState(BodyId chassis, std::vector<float>& out) const;
+  void setVehicleState(BodyId chassis, const std::vector<float>& in);
   int vehicleCount() const;
   // ragdolls
   RagdollId addRagdoll(const RagdollDesc& d);
@@ -305,7 +423,16 @@ class Physics {
   bool debugContacts = false;                // record contact points during steps (debugDraw shows them)
   // gravity at a position of the active frame. Default: none (space). Planets set it.
   std::function<dvec3(dvec3)> gravityAt = [](dvec3) { return dvec3(0); };
+  // The frame turns (a planet's spin, rad/s, frame space): bodies faster than coriolisSpeed also feel the Coriolis
+  // force -2 w x v (ships and rockets leaving a spinning planet fly true; slow things don't need it). 0 = off.
+  vec3 frameSpin{0};
+  float coriolisSpeed = 40;
   Water water;
+  // what characters swim in: null = the sea (water). The kits' WaterVolume plugs its waterAt in here.
+  std::function<bool(dvec3 framePos, WaterSample& out)> waterQuery;
+  bool waterAt(dvec3 framePos, WaterSample& out) const;   // waterQuery, else the sea
+  // ladders characters climb (physics_components sets it from Ladder components)
+  std::function<bool(dvec3 framePos, LadderSample& out)> ladderQuery;
   struct Impl;
  private:
   Impl* impl_ = nullptr;

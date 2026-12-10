@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <thread>
 #ifndef _WIN32
 #include <signal.h>
 #include <spawn.h>
@@ -154,6 +155,7 @@ bool Engine::init(int argc, char** argv) {
   registerPhysicsComponents();
   registerGraphicsComponents();   // MeshRenderer, Light, Animator, model./light./anim. commands, Rendering panel
   registerVfx();                  // vfx.h: particles, weather, clouds, decals; vfx.* commands; Particles + Weather panels
+  registerLighting();             // render.h: Look component (grade, fog), quality presets + first-run benchmark, Lighting panel
   registerNavComponents();
   registerScripting();            // script.h: Luau scripts ("lua:<path>" behaviours), lua/script.* commands, Scripts panel
   registerTwoD();                 // twod.h: sprites, tilemaps, 2D camera/lights/physics (Box2D), platformer, 2D editor
@@ -187,6 +189,7 @@ bool Engine::init(int argc, char** argv) {
     }
   }
   editorInit();
+  Module::cleanStaleCopies();   // module copies from programs that crashed or were killed
   loadGameModule();
   release = argFlag(argc, argv, "--release");
   if (release) autoRestart = false;
@@ -208,6 +211,13 @@ bool Engine::init(int argc, char** argv) {
 }
 
 void Engine::shutdown() {
+  // a watchdog: shutting down must never hang (a test instance once stayed alive for hours after "quit"). A restart's
+  // execv and a normal exit both end the process (and this thread) long before it fires.
+  std::thread([] {
+    std::this_thread::sleep_for(std::chrono::seconds(15));
+    KERR("shutdown took over 15 s: exiting anyway");
+    std::_Exit(3);
+  }).detach();
   if (playing()) stop();
   for (auto& [m, fn] : impl->shutdowns) fn();
   liveStop();
@@ -401,7 +411,7 @@ int Engine::run(int argc, char** argv) {
   double last = nowSeconds();
   while (!quit) {
     double t = nowSeconds();
-    dt = std::min(t - last, 0.1);
+    dt = fixedDt > 0 ? fixedDt : std::min(t - last, 0.1);
     last = t;
     time += dt;
     frameOnce();
@@ -675,7 +685,7 @@ void Engine::updatePlay(double dtp) {
       c->setVelocity(vec3(0));
       KWARN("character %u was inside the ground: put back on the surface", id);
     }
-    if (Entity* e = scene.get(id)) e->pos = c->position();
+    if (Entity* e = scene.get(id); e && !c->manual) e->pos = c->drawPosition();   // between steps: no judder at any refresh rate
     scene.physicsViewers.push_back({scene.activeFrame, c->position()});
   }
   for (auto& [id, e] : scene.entities()) {
@@ -683,7 +693,7 @@ void Engine::updatePlay(double dtp) {
     if (auto* rb = e->get<RigidBody>(); rb && rb->motion == Motion::Dynamic) b = rb->body;
     if (auto* g = e->get<Grid>(); g && g->physicsMode == GridPhysics::Dynamic) b = g->body;
     if (b == NO_BODY) continue;
-    physics().transform(b, e->pos, e->rot);
+    physics().drawTransform(b, e->pos, e->rot);   // interpolated between the last two steps
     if (physics().isActive(b)) scene.physicsViewers.push_back({scene.activeFrame, e->pos});
   }
   KPROFILE("physics after step");
@@ -793,6 +803,7 @@ void Engine::loadGameModule() {
     KWARN("game module %s not built yet: press F7 (Game > Build game code)", path.c_str());
     return;
   }
+  if (impl->game.failedBefore(path)) return;   // (the same file failed already: wait for a rebuild)
   if (!impl->game.load(path)) {
     gameModuleStatus = "not loaded: " + path;
     return;

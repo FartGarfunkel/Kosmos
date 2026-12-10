@@ -21,7 +21,7 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 | Smooth voxel planets, flat endless worlds, block worlds, building grids, edits | S D F R M | ✅ |
 | Foliage/scatter (grass, trees, rocks), splines (roads, rivers, rails) | S D R M | ✅ (junctions/bridges ⬜, Bezier handles ⬜) |
 | Floating origin / huge distances (thousands of km) | D M S | ✅ flat worlds (3,058 km tested) |
-| Rendering: PBR, lights, cascaded + spot shadows, bloom, exposure, FXAA, instancing | all | ✅ (point shadows ⬜, TAA ⬜, GI ⬜) |
+| Rendering: PBR, lights, cascaded + spot shadows, bloom, exposure, FXAA, instancing | all | ✅ + sky light/IBL, LUT atmosphere, TAA/FSR1, GTAO, AgX, presets (point shadows ⬜, real-time GI ⬜, reflection probes ⬜) |
 | Particles/VFX, weather, volumetric clouds, decals | all | ✅ (sub-emitters ⬜, fog on particles ⬜) |
 | Skeletal animation + crossfade | all | ✅ |
 | Animation state machines, blend spaces, IK, root motion, ragdolls | R M F S | ✅ (retargeting ⬜, powered ragdolls ⬜) |

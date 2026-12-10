@@ -142,8 +142,12 @@ void dropModuleBehaviours(int m) {
 
 // ---- components -----------------------------------------------------------------------------------------------------
 dvec3 Body::gravityAt(dvec3 local) const {
-  double r2 = std::max(glm::length2(local), radius * radius * 0.25);
-  return -glm::normalize(local) * (mu / r2);
+  double r = glm::length(local);
+  if (r < 1e-9) return dvec3(0);
+  // outside: inverse square; inside (dug down into it): a body of even density pulls less the deeper you go, falling
+  // off linearly to nothing at the centre (it used to grow toward 4x at half depth)
+  double g = r >= radius || radius <= 0 ? mu / (r * r) : mu * r / (radius * radius * radius);
+  return -local / r * g;
 }
 
 void Body::update(Scene& s, double dt) {

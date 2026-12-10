@@ -525,7 +525,13 @@ struct RsOpt { const char* name; char kind; size_t off; };
 static const RsOpt kRs[] = {RS(skirts, 'b'), RS(atmosphere, 'b'), RS(stars, 'b'), RS(exposure, 'f'), RS(ambient, 'f'), RS(shadows, 'b'),
                             RS(shadowRes, 'i'), RS(shadowDistance, 'f'), RS(cascadeSplit, 'f'), RS(shadowBias, 'f'), RS(shadowSoftness, 'f'),
                             RS(terrainShadowCascades, 'i'), RS(bloom, 'b'), RS(bloomStrength, 'f'), RS(bloomRadius, 'f'), RS(autoExposure, 'b'),
-                            RS(exposureKey, 'f'), RS(exposureMinEV, 'f'), RS(exposureMaxEV, 'f'), RS(adaptSpeed, 'f'), RS(fxaa, 'b')};
+                            RS(exposureKey, 'f'), RS(exposureMinEV, 'f'), RS(exposureMaxEV, 'f'), RS(adaptSpeed, 'f'), RS(fxaa, 'b'),
+                            // lighting, sky, anti-aliasing, look (render_lighting.h)
+                            RS(quality, 'i'), RS(skyLight, 'b'), RS(skyLightRes, 'i'), RS(lutAtmosphere, 'b'), RS(taa, 'b'),
+                            RS(taaSharpness, 'f'), RS(renderScale, 'f'), RS(dynamicResolution, 'b'), RS(gpuBudgetMs, 'f'), RS(ao, 'b'),
+                            RS(aoRadius, 'f'), RS(aoStrength, 'f'), RS(aoQuality, 'i'), RS(contactShadows, 'b'), RS(tonemapper, 'i'),
+                            RS(agxContrast, 'f'), RS(sunRays, 'b'), RS(sunRaysStrength, 'f'), RS(lensFlare, 'b'), RS(vignette, 'f'),
+                            RS(grading, 'b'), RS(heightFog, 'b'), RS(galaxyStars, 'b'), RS(nebula, 'b'), RS(globes, 'b')};
 #undef RS
 json renderSettingsToJson(const RenderSettings& rs) {   // the look (debug views and wireframe stay out)
   json j = json::object();

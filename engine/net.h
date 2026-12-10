@@ -66,10 +66,23 @@ struct NetCmd {
 // input, no randomness). `gather` (optional) adds to a command what the actions don't say (the default takes move
 // from the move_* actions, view from the entity's rotation and pitch from Script props "pitch").
 // The engine's "Character" registers one; a game's own player behaviour registers its own to be predicted.
+// Movers whose motion the physics step makes (vehicles: step() only hands the command to the body) add `sample` and
+// `reconcile`: the server acknowledges with sample()'s state (with the command it belongs to), and the client, instead
+// of rewinding and replaying, compares it with what it had for that command and eases its body toward it. Their
+// entities are drawn where their bodies are (the predictor leaves the entity's pose alone).
+struct NetMoverState {
+  u32 seq = 0;                // the command this state follows (0: the last one run)
+  dvec3 pos{0};
+  dquat rot{1, 0, 0, 0};
+  vec3 vel{0}, angVel{0};
+  std::vector<float> extra;   // the mover's own state (a vehicle: engine rpm, gear, clutch, wheel spins), at most 32
+};
 struct NetMover {
   std::string behaviour;
   std::function<void(Scene&, Entity&, Script&, const NetCmd&, float dt)> step;
   std::function<void(Entity&, Script&, NetCmd&)> gather;
+  std::function<bool(Entity&, NetMoverState&)> sample;
+  std::function<void(Entity&, const NetMoverState& server)> reconcile;
 };
 
 // a remote call or an entity event as it arrives
