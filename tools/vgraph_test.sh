@@ -64,7 +64,7 @@ $K vgraph.open scripts/vgt_door.vgraph.json >/dev/null
 NODE=$($K vgraph.info | jq_ "[n['id'] for n in d['nodes'] if n['type']=='act.moveTo'][0]")
 ok "breakpoint set on the node" "$($K vgraph.break $NODE | jq_ "d['line'] > 0")" "True"
 ($K interact.do $D >/dev/null &)   # (its answer waits while the debugger holds the script)
-for i in $(seq 1 40); do [ "$($K debug.state | jq_ "d['paused']")" == "True" ] && break; sleep 0.25; done
+for i in $(seq 1 40); do [ "$($K debug.state | jq_ "d.get('paused')")" == "True" ] && break; sleep 0.25; done
 ok "paused at that node" "$($K debug.state | jq_ "d.get('vgraphNode', {}).get('id')")" "$NODE"
 ok "in the generated Luau" "$($K debug.state | jq_ "d['file']")" "scripts/vgt_door.vgraph.lua"
 $K shot $SH/vgraph_debug.png --window >/dev/null; sleep 1
