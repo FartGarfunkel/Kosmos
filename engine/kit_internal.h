@@ -60,6 +60,12 @@ void registerDialogue();                                // kit_dialogue.cpp
 void registerQuests();                                  // kit_quest.cpp
 void registerDialogueEditor();                          // kit_dialogue_editor.cpp: the Dialogue & Quests panel
 void dialogueFrame(Scene& sc, double dt);
+void registerCombat();                                  // kit_combat.cpp
+void registerWeapons();                                 // kit_weapons.cpp
+void combatFrame(Scene& sc, double dt);
+void weaponsFrame(Scene& sc, double dt);
+void combatOp(Scene& sc, u32 entity, const json& op);   // a client's press, on the server
+void weaponOp(Scene& sc, u32 entity, const json& op, int from);
 void questFrame(Scene& sc, double dt);
 // network sessions (kit_net.cpp): the server decides every entity's kit state (Health, Inventory, Equipment, Stats),
 // a client's own players too (anti-cheat); clients ask it with "kits.op" and get its values back as field patches.

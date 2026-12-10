@@ -597,6 +597,66 @@ std::vector<std::string> all();
 void openLog(int localPlayer);
 }  // namespace quests
 
+// ---- 8. combat and weapons (kit_combat.cpp: melee, guard, stamina; kit_weapons.cpp: guns) ----------------------------
+// A Combatant fights: melee moves, stamina, block/parry, dodge, posture (stagger). Players with one use the actions
+// attack (left mouse / RT), block (right mouse / LT), dodge (Left Alt / pad B), reload (R / pad Left) and fire_mode (X).
+// What the main hand holds decides the fight:
+//   - an item with "weapon": {"kind": "hitscan" | "projectile", "damage", "type", "rate" (shots/s), "mode": "semi" |
+//     "auto" | "burst", "burst": 3, "mag": 12, "ammo": item id, "reload": s, "spread": degrees, "spreadMove": extra
+//     degrees while moving, "recoil": degrees, "range": m, "pellets": n, "speed": m/s, "gravity": 0..1, "explode":
+//     {"radius", "damage", "dig"}, "knockback", "pierce", "sound", "modes": ["semi", "auto"]} is a gun;
+//   - an item with "moveset": "sword" | "dagger" | "axe" | "greatsword" | "spear" | "mace" | "tool" and an optional
+//     "weapon": {"damage": n} is a melee weapon; nothing in hand fights with fists.
+// Melee: DokuQuest's moves (attack_moves.cpp, the owner's own: per move its length, the window the blow is live in,
+// when the next press is taken, damage and impact multipliers, targets per blow, reach), chained into combos (a
+// sprinting press: the dash move; in the air: the air move); the blow sweeps an arc in front of the attacker.
+// Guard (DokuQuest combat_rpg.cpp numbers): stamina 100, regen 28/s after 0.45 s; a raised guard keeps 35% of a blow
+// from the front for 14 stamina; raised in the last 0.18 s it is a parry (nothing taken, the attacker staggered);
+// dodging costs 30 and gives 0.4 s untouchable; every blow taken fills posture (2 per damage): full = staggered (1 s,
+// takes 1.5x). Events: attackStart, attackHit, blocked, parried, guardBroken, staggered, dodged, shot, shotHit,
+// reloadStart, reloaded, dryFire (entity = the one acting).
+// Network sessions: everything is decided on the server (a client's presses are requests: "combat.act", "weapons.fire");
+// shots are traced there rewound to what the shooter saw (net::rewindRaycast). The shooter's own machine shows its
+// shot at once (sound, tracer, recoil) with the same spread; others get the tracer ("weapons.fx").
+struct Combatant : Component {
+  static constexpr const char* TYPE = "Combatant";
+  const char* typeName() const override { return TYPE; }
+  float stamina = 100, maxStamina = 100, staminaRegen = 28, staminaDelay = 0.45f;
+  float posture = 0, maxPosture = 100, postureDecay = 12;   // per second
+  float blockKeep = 0.35f, blockCost = 14, parryWindow = 0.18f, parryCost = 18, dodgeCost = 30, dodgeTime = 0.4f;
+  float fistDamage = 6;             // bare hands (a melee item's weapon.damage replaces it)
+  bool hud = true;                  // stamina and ammo on the player's HUD
+  // runtime (the server's; replicated for HUDs)
+  int move = 0;                     // the melee move running (0 none)
+  float moveT = 0, comboT = 9, dodgeT = 0, staggerT = 0, blockT = 0, sinceSpend = 9;
+  int combo = 0;
+  bool blocking = false, queued = false;
+  std::vector<u32> hitThisMove;
+};
+struct WeaponState {                // a gun's state for HUDs (weapons::state)
+  bool armed = false, reloading = false;
+  int mag = 0, magSize = 0, reserve = 0;
+  float reloadLeft = 0, reloadTime = 0;
+  std::string item, mode, ammo;
+};
+namespace combat {
+bool attack(Scene& sc, u32 entity);                    // a press: starts (or queues) the next melee move
+void block(Scene& sc, u32 entity, bool raised);
+bool dodge(Scene& sc, u32 entity, dvec3 worldDir);
+float stamina(Scene& sc, u32 entity);
+std::string moveName(int move);
+}  // namespace combat
+namespace weapons {
+const json* def(Scene& sc, u32 entity);                // the held gun's "weapon" data (null: none)
+// pull the trigger (down: held this frame, pressed: went down). origin/dir: the eye ray (world); 0 dir = the entity's view
+bool trigger(Scene& sc, u32 entity, bool down, bool pressed, dvec3 origin = dvec3(0), dvec3 dir = dvec3(0));
+bool reload(Scene& sc, u32 entity);
+void nextMode(Scene& sc, u32 entity);
+WeaponState state(Scene& sc, u32 entity);
+// one shot as the server traces it (no ammo or rate checks: game code, turrets, NPC brains). -> the entity hit
+u32 shoot(Scene& sc, u32 shooter, const json& weapon, dvec3 origin, dvec3 dir, u32 seq = 0);
+}  // namespace weapons
+
 void registerKits();   // Engine::init: every kit's components, commands, hooks, Luau libraries and the Gameplay panel
 
 }  // namespace kosmos
