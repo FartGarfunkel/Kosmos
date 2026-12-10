@@ -190,6 +190,19 @@ Update this file when a design decision changes.
 - project.json `"saves"`: `autosaveMinutes` (5), `autosaveSlots` (3, rotating `autosave-N`), `autosaveInEditor`,
   `quickKeys` (actions `quick_save` F5 / `quick_load` F9).
 
+## 9h. Scripting (merged 2026-12-09)
+- Luau 0.749 (MIT, Common/Ast/Bytecode/Compiler/VM), built with double-precision vectors. Chosen over Lua 5.4 + sol2
+  for its sandbox, interrupt-based budgets, speed and types. Bindings are generic through reflection, so new
+  components are reachable from scripts with no new code.
+- Each script returns a table of callbacks (start, update, lateUpdate, contact, stop, reload, custom messages).
+  `self.props` lives in `Script::props`, so it is saved, survives hot reload and Stop/Play, and is replicated.
+- Safety:
+  - read-only globals, per-script environments, no io, a limited os;
+  - files only inside the project;
+  - a budget per call (2M steps or 250 ms; a runaway script is switched off until it is edited);
+  - a 1 GB memory cap.
+- Cost: about 0.4-0.7 µs per scripted entity per frame (1000 entities: 0.4-0.6 ms).
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular

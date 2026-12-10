@@ -13,7 +13,7 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 | Editor productivity: multi-select, copy/paste, snapping/grid, scene tabs, thumbnails, material editor | all | 🔄 |
 | Projects, templates, prefabs, assets panel, export (Linux) | all | ✅ (nested prefab overrides ⬜, Windows ⬜) |
 | Input actions, gamepads, split-screen views | all | ✅ (per-player UI ⬜) |
-| Scripting language (no compile step) alongside C++ hot reload | all | 🔄 |
+| Scripting language (no compile step) alongside C++ hot reload | all | ✅ Luau (editor tool scripts ⬜, type checking ⬜) |
 | Game UI: HUD, menus, inventories, dialogue boxes, fonts, gamepad navigation | all | 🔄 |
 | Save games: slots, runtime state, autosave, quick save, thumbnails, game data hooks | all | ✅ (network sessions ⬜) |
 | Profiler (CPU/GPU per system) | all | 🔶 (stats panel) |

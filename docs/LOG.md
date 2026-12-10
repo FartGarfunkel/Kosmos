@@ -35,6 +35,9 @@ game projects only hold small test scenes, and every feature is general engine c
   player. Kosmos has snapshot slots. Both belong in the engine; the audit (below) designs the persistence layer.
   Ported DokuQuest's zip backups and imports, plus renaming (`save.backup`, `save.import`, `save.rename`, and buttons
   in the Saves panel). Tested: back up, delete, import, then load.
+- Merged Luau scripting (ARCHITECTURE §9h). Its agent also fixed a real bug: a second Play never restarted any
+  behaviour, because `Script::started` stayed true. Tested the demo scene together with save/load and a second Play.
+- Open: on a fresh user folder, subsystem panels (Input, Navigation) open as floating windows over the viewport.
 - Five read-only auditors compare Kosmos, DokuQuest and the reference engines area by area: rendering, world and
   persistence, simulation, networking, and editor and usability. Their reports become RESEARCH §29 and the next work
   orders.
