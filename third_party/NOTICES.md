@@ -8,3 +8,5 @@ must ship this file.
 |---|---|---|---|
 | `engine/savegame.cpp` (backup, importBackup) | DokuQuest `src/ui/worlds.cpp` (backupWorldFolder, importWorldZip) | owner's own | the owner |
 | shaders/sprite.glsl (`lightNormalCompute`, normal-map unpack rotated by the item's axes) | Godot `drivers/gles3/shaders/canvas.glsl` (`light_normal_compute`, normal-map handling in the fragment stage) | MIT | (c) 2014-present Godot Engine contributors; (c) 2007-2014 Juan Linietsky, Ariel Manzur |
+| `engine/scatter.cpp` (`LinearFalloffRange`, the noise filter with falloff, `snapToGround`'s first solid-to-air crossing search) | godot_voxel `terrain/instancing/voxel_instance_generator.cpp` (`LinearFalloffRange`, noise filter, `snap_surface_points_from_generator_sdf`) | MIT | (c) 2016-2024 Marc Gilleron |
+| `engine/spline.cpp` (`Spline::bake`: parallel-transport up vectors, closed-curve twist spread) | Godot `scene/resources/curve.cpp` (`Curve3D::_bake`, step 2) | MIT | (c) 2014-present Godot Engine contributors; (c) 2007-2014 Juan Linietsky, Ariel Manzur |
