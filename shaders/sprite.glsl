@@ -89,7 +89,29 @@ layout(std140, binding = 5) uniform Lights2D {
   vec4 uAmbient;           // rgb, w light count
   vec4 uDirDir;            // xy travel direction, z height, w on
   vec4 uDirCol;            // rgb
+  vec4 uLShadow[MAX_LIGHTS];   // x shadow map row (-1: none), y softness, z strength (twod_shadow.cpp)
+  vec4 uShadowInfo;        // x rows, y 1 / width
 };
+layout(binding = 2) uniform sampler2D uShadow2D;   // polar: x the angle around the light, a row per light; nearest occluder (m)
+
+// Ported in idea from Godot's canvas.glsl light shadow lookup (MIT, Copyright (c) 2014-present Godot Engine
+// contributors, (c) 2007-2014 Juan Linietsky, Ariel Manzur): the fragment's angle picks the texel, its distance is
+// compared with the stored one, and neighbouring angles are filtered for a soft edge (PCF).
+float shadow2D(int i, vec2 d) {
+  vec4 sh = uLShadow[i];
+  if (sh.x < 0.0) return 1.0;
+  float dist = length(d);
+  float u = atan(d.y, d.x) / 6.28318531 + 0.5;
+  float v = (sh.x + 0.5) / uShadowInfo.x;
+  float spread = uShadowInfo.y + sh.y * 0.012;     // in turns: about 4 degrees at softness 1
+  float bias = 0.02 + dist * 0.004;
+  float lit = 0.0;
+  for (int k = -4; k <= 4; k++) {
+    float occ = texture(uShadow2D, vec2(u + float(k) * spread * 0.25, v)).r;
+    lit += smoothstep(-bias, bias, occ - dist);
+  }
+  return mix(1.0, lit / 9.0, sh.z);
+}
 
 vec3 toSrgb(vec3 c) {
   c = clamp(c, 0.0, 1.0);
@@ -131,7 +153,7 @@ void main() {
       float dist = length(d);
       float r = uLPos[i].w;
       if (dist >= r) continue;
-      float att = pow(1.0 - dist / r, uLCol[i].w);
+      float att = pow(1.0 - dist / r, uLCol[i].w) * shadow2D(i, -d);
       vec3 l = normalize(vec3(d, uLPos[i].z));
       light += uHasNormal != 0 ? lightNormalCompute(l, n, uLCol[i].rgb * att) : uLCol[i].rgb * att;
     }

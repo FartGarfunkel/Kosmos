@@ -70,6 +70,7 @@ struct TileDef {
   bool connectSolid = false;        // any solid tile counts as "same"
   vec4 light{0};                    // rgb (0 = none), radius in tiles: the tile glows
   float friction = 0.6f;
+  bool oneWay = false;              // a platform: bodies pass up through it and land on top
 };
 struct Tileset {
   std::string path;                 // the JSON
@@ -154,6 +155,7 @@ struct Tilemap : Component {
   vec3 color{1};
   float alpha = 1;
   bool collision = true;            // solid tiles collide (2D physics)
+  bool occluder = false;            // solid tiles cast 2D shadows (lights with shadows on)
   bool lit = true;
   float parallax = 1;
   struct Chunk {
@@ -222,6 +224,23 @@ struct Light2D : Component {
   float height = 1;                 // above the plane (normal maps): small = grazing light
   double angle = -1.2;              // directional: the light travels this way (radians; -90 deg = straight down)
   bool flicker = false;
+  bool shadows = false;             // point: LightOccluder2D shapes (and occluder tilemaps) cast shadows
+  float shadowSoftness = 0.3f;      // 0 hard .. 1 very soft edges
+  float shadowStrength = 1;         // 1: no light in the shadow; less lets some through
+};
+
+// a shape that blocks 2D light: its Collider2D's outline, or its own (Light2D.shadows). Ideas after Godot's
+// LightOccluder2D; the outline is in the entity's space and follows it.
+struct LightOccluder2D : Component {
+  static constexpr const char* TYPE = "LightOccluder2D";
+  const char* typeName() const override { return TYPE; }
+  bool useCollider = true;          // the outline of this entity's Collider2D (else `points`)
+  std::vector<vec2> points;         // its own outline (entity space; edit in the 2D view)
+  bool closed = true;               // the last point joins the first
+  bool litItself = true;            // closed: its own shape stays lit (only edges facing away from a light cast)
+  void save(json& j) const override;
+  void load(Scene&, const json& j) override;
+  void onEdited(Scene&, const Field& f) override;
 };
 
 enum class Body2DType : u8 { Static, Kinematic, Dynamic };
@@ -238,7 +257,7 @@ struct Body2D : Component {
   void onEdited(Scene&, const Field&) override;
 };
 
-enum class Shape2D : u8 { Box, Circle, Capsule };
+enum class Shape2D : u8 { Box, Circle, Capsule, Polygon };
 struct Collider2D : Component {
   static constexpr const char* TYPE = "Collider2D";
   const char* typeName() const override { return TYPE; }
@@ -249,11 +268,24 @@ struct Collider2D : Component {
   float density = 1, friction = 0.6f, restitution = 0;
   bool sensor = false;              // reports TriggerEnter/Exit, no collision
   int category = 1, mask = -1;      // collision bits: A and B collide when (A.category & B.mask) and (B.category & A.mask)
+  bool oneWay = false;              // a one-way platform: bodies pass through from below and land on top (local +y)
+  std::vector<vec2> points;         // polygon: the outline (entity space, any winding; concave is split into convex parts)
   // runtime
   u32 handle = 0;
   void onRemove(Scene&) override;
   void onEdited(Scene&, const Field&) override;
+  void save(json& j) const override;
+  void load(Scene&, const json& j) override;
 };
+
+// ---- polygons (twod_poly.cpp) -----------------------------------------------------------------------------------------
+// a simple polygon (no self-crossing, any winding) as convex parts of at most maxVerts points each (ear clipping, then
+// Hertel-Mehlhorn merging); empty if it has under 3 usable points
+std::vector<std::vector<vec2>> convexParts(const std::vector<vec2>& poly, int maxVerts = 8);
+bool polygonSimple(const std::vector<vec2>& poly);        // no two edges cross
+// the world outline of a collider (box, circle, capsule, polygon) / an occluder: closed loops of points
+std::vector<dvec2> colliderOutline(const Scene& sc, const Entity& e, const Collider2D& c);
+std::vector<dvec2> occluderOutline(const Scene& sc, const Entity& e, const LightOccluder2D& o, bool& closed);
 
 enum class Joint2DType : u8 { Distance, Revolute, Prismatic, Weld, Wheel };
 struct Joint2D : Component {
@@ -311,6 +343,7 @@ bool debugDrawing();
 // ---- rendering (twod_render.cpp) -------------------------------------------------------------------------------------
 struct Render2DStats {
   int sprites = 0, spritesDrawn = 0, chunks = 0, chunksDrawn = 0, tilesDrawn = 0, batches = 0, lights = 0;
+  int shadowLights = 0, occluderEdges = 0;   // lights casting shadows in the last view, occluder edges this frame
   int chunkUploads = 0;
   double cpuMs = 0, gpuMs = 0;
 };
@@ -318,6 +351,14 @@ const Render2DStats& render2DStats();
 void line2D(dvec3 a, dvec3 b, vec4 color);                // overlay line drawn on top of 2D (this frame, every view)
 void rect2D(dvec3 center, vec2 half, double angle, vec4 color);
 void releaseGpuBuffer(u32 buf);                           // a chunk's buffer, freed while GL is alive
+namespace shadow2d {                                      // twod_shadow.cpp (twod_render.cpp uses it)
+constexpr int MAX_ROWS = 16;                              // shadowed lights per view
+void gather(const Scene& sc);                             // occluder edges this frame
+int edgeCount();
+// one polar distance row per light ({world position, radius}) that has occluders in reach: rows[i] (-1: none);
+// returns the map's texture (0: no shadows this view). Leaves the caller's framebuffer and viewport as they were.
+u32 render(const std::vector<std::pair<dvec2, float>>& lights, std::vector<int>& rows);
+}  // namespace shadow2d
 
 // ---- editor (twod_editor.cpp) ---------------------------------------------------------------------------------------
 bool editor2DMode();                                      // the viewport shows the scene in 2D
