@@ -1,5 +1,6 @@
 // character.cpp: (polishA) modular characters: see character.h.
 #include "character.h"
+#include "creature_move.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -484,6 +485,7 @@ void lookFrom(CharacterLook& L, const json& j) {
 }  // namespace
 
 void registerCharacters() {
+  registerCreatureMover();   // creature_move.cpp: imported creatures moving, on the ground or crawling
   {
     ComponentType t{"SkinnedPart", "Animation", "A skinned part (clothes, hair, a mask) on another entity's skeleton: bones bound by name; follows its blend shapes.",
                     {}, [] { return std::make_unique<SkinnedPart>(); }};
