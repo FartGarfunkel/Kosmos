@@ -78,7 +78,7 @@ std::string assetRefPath(const std::string& abs) {
   return abs.rfind(r + "/", 0) == 0 ? abs.substr(r.size() + 1) : abs;
 }
 static std::string assetAbs(const std::string& v) {
-  if (v.empty() || v[0] == '/') return v;
+  if (v.empty() || isAbsPath(v)) return v;   // (platform)
   if (fileExists(paths::root() + "/" + v)) return paths::root() + "/" + v;
   if (fileExists(paths::projectFile(v))) return paths::projectFile(v);
   return paths::root() + "/" + v;

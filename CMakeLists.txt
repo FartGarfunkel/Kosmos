@@ -17,6 +17,11 @@ set(CMAKE_INSTALL_RPATH "$ORIGIN")
 set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
 
 find_package(Threads REQUIRED)
+if(MINGW)
+  # (every target, Jolt included) GCC cannot align the Win64 stack to 32 bytes for AVX values (GCC bug 54412): aligned
+  # vector moves of a DVec3 on the stack crashed (#GP). The assembler makes them unaligned moves (same speed today).
+  add_compile_options(-Wa,-muse-unaligned-vector-move)
+endif()
 add_subdirectory(third_party)
 if(WIN32)
   # Windows (MinGW-w64 cross build: cmake/mingw-w64.cmake): kosmos.exe, kosmos_engine.dll, game_<project>.dll (no "lib")
@@ -86,7 +91,8 @@ endif()
 if(MINGW)
   # a DLL exports at most 65535 names: game modules see the engine, ImGui and SDL; the other libraries stay inside
   target_link_options(kosmos_engine PRIVATE -Wl,--export-all-symbols
-    "-Wl,--exclude-libs,libJolt.a:libbox2d.a:librmlui.a:libfreetype.a:libluau.a:librecastnav.a:libbehaviortree_cpp.a:libminiz.a:libminiupnpc.a:libenet.a:libkosmos_miniaudio.a")
+    "-Wl,--exclude-libs,libJolt.a:libbox2d.a:librmlui.a:libfreetype.a:libluau.a:librecastnav.a:libbehaviortree_cpp.a:libminiz.a:libminiupnpc.a:libenet.a:libkosmos_miniaudio.a"
+    "-Wl,--exclude-libs,libgcc.a:libgcc_eh.a:libstdc++.a:libsupc++.a")   # (each module has its own C++ runtime)
 endif()
 target_link_libraries(kosmos_engine PRIVATE behaviortree_cpp)   # gameplay kits: AI brains (engine/kit_ai.cpp)
 

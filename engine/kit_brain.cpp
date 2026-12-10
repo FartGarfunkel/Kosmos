@@ -491,7 +491,7 @@ void builtins() {
 // ---- building and ticking ------------------------------------------------------------------------------------------------------
 std::string treePath(const std::string& rel) {
   if (rel.empty()) return "";
-  if (rel[0] == '/') return rel;
+  if (isAbsPath(rel)) return rel;   // (platform)
   if (!paths::project().empty() && fileExists(paths::projectFile(rel))) return paths::projectFile(rel);
   if (fileExists(paths::data(rel))) return paths::data(rel);
   std::string base = rel.substr(rel.find_last_of('/') + 1);

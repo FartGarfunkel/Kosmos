@@ -51,7 +51,7 @@ std::string trim(std::string s) {
 }
 std::string resolvePath(const std::string& f) {   // a path from a message -> an existing absolute file (else as given)
   if (f.empty()) return f;
-  if (f[0] == '/' && fileExists(f)) return f;
+  if (isAbsPath(f) && fileExists(f)) return f;   // (platform)
   for (std::string c : {paths::projectFile(f), paths::root() + "/" + f, paths::data(f), paths::shader(f), paths::exeDir() + "/../" + f})
     if (fileExists(c)) {
       std::error_code ec;
@@ -226,7 +226,7 @@ bool looksLikeFile(const std::string& v) {
   return false;
 }
 bool fileFound(const std::string& v) {
-  if (v[0] == '/') return fileExists(v);
+  if (isAbsPath(v)) return fileExists(v);   // (platform)
   return fileExists(paths::projectFile(v)) || fileExists(paths::root() + "/" + v) || fileExists(paths::data(v)) || fileExists(paths::asset(v));
 }
 

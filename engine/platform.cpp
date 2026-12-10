@@ -77,6 +77,8 @@ bool Window::open(const char* title, int w, int h, bool hidden) {
   if (GLAD_GL_KHR_debug) {
     glEnable(GL_DEBUG_OUTPUT);
     glDebugMessageCallback(glDebugCb, nullptr);
+    // (platform) notifications (shader stats...) are dropped anyway: not generated at all (Wine logs every callback)
+    glDebugMessageControl(GL_DONT_CARE, GL_DONT_CARE, GL_DEBUG_SEVERITY_NOTIFICATION, 0, nullptr, GL_FALSE);
   }
   setVsync(true);
   return true;

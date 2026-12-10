@@ -98,6 +98,10 @@ std::string projectFile(std::string_view rel);
 std::string projectName();
 std::string mountPack(const std::string& pakFile, const std::string& userDir);   // export.cpp: data.pak -> root folder
 }  // namespace paths
+// "/x", "\\x" or "C:\\x" / "C:/x" (platform: Windows paths are absolute too)
+inline bool isAbsPath(std::string_view p) {
+  return !p.empty() && (p[0] == '/' || p[0] == '\\' || (p.size() > 2 && p[1] == ':' && (p[2] == '/' || p[2] == '\\')));
+}
 bool readFile(const std::string& path, std::string& out);
 bool writeFile(const std::string& path, std::string_view data);   // makes parent folders
 bool fileExists(const std::string& path);

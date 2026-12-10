@@ -193,7 +193,7 @@ bool exportProject(const ExportOptions& o, std::string& err) {
 std::string paths::mountPack(const std::string& pak, const std::string& userDir) {
   std::error_code ec;
   if (!fs::exists(pak, ec)) return "";
-  std::string stamp = std::to_string(fs::file_size(pak, ec)) + "-" + std::to_string(fileMTime(pak));
+  std::string stamp = strf("%llx-%llx", (unsigned long long)fs::file_size(pak, ec), (unsigned long long)fileMTime(pak));
   fs::path base = fs::path(userDir) / "pak", dir = base / stamp;
   if (fs::exists(dir / ".complete", ec)) return dir.string();
   for (auto& e : fs::directory_iterator(base, ec)) fs::remove_all(e.path(), ec);   // (an older version of the game)

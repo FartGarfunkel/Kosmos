@@ -29,7 +29,7 @@ static std::string resolvePath(const std::string& p) {
   if (p.rfind("@engine/", 0) == 0) return paths::data("ui/" + p.substr(8));
   if (p.rfind("@ui/", 0) == 0) return resolvePath("ui/" + p.substr(4));   // the project's ui/ first, else the engine's
   if (p.rfind("@project/", 0) == 0) return paths::projectFile(p.substr(9));
-  if (!p.empty() && p[0] == '/') return p;
+  if (isAbsPath(p)) return p;   // (platform)
   if (!paths::project().empty()) {
     std::string f = paths::projectFile(p);
     if (fileExists(f)) return f;
@@ -99,12 +99,16 @@ class SystemIf : public Rml::SystemInterface {
     return n;
   }
   void JoinPath(Rml::String& out, const Rml::String& docPath, const Rml::String& path) override {
-    if (!path.empty() && (path[0] == '@' || path[0] == '/')) {
+    if (!path.empty() && (path[0] == '@' || isAbsPath(path))) {   // (platform)
       out = path;
       return;
     }
     Rml::SystemInterface::JoinPath(out, docPath, path);
     if (!docPath.empty() && docPath[0] == '/' && (out.empty() || out[0] != '/')) out = "/" + out;   // keep absolute folders absolute
+#ifdef _WIN32
+    // (platform) RmlUi's join of "Z:\\dir\\doc.rml" + "x.rcss" gives "Z:/dir/x.rcss"... or drops the drive: put it back
+    if (docPath.size() > 2 && docPath[1] == ':' && !isAbsPath(out)) out = docPath.substr(0, 2) + (out.empty() || out[0] == '/' ? "" : "/") + out;
+#endif
   }
   bool LogMessage(Rml::Log::Type t, const Rml::String& m) override {
     if (t == Rml::Log::LT_DEBUG) return true;

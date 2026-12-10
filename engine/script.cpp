@@ -160,7 +160,7 @@ std::string projectRel(const std::string& path) {
   return p;
 }
 static std::string absPath(const std::string& rel) {
-  if (!rel.empty() && rel[0] == '/') return rel;
+  if (isAbsPath(rel)) return rel;   // (platform)
   std::string p = paths::projectFile(rel);
   if (fileExists(p)) return p;
   std::string r = paths::root() + "/" + rel;   // engine-provided scripts (data/scripts/...)

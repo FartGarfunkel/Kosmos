@@ -11,6 +11,9 @@
 
 #include "net_internal.h"
 #include "worldstore.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace kosmos {
 
@@ -37,9 +40,11 @@ int runServer() {
     } else KLOG("server: a new world at %s (the current scene, saved every %.0f s and on quit)", d.c_str(), world::options().autosaveSeconds);
     en.scene.path.clear();   // (scene.save must not write over a file: the store keeps the world)
   }
-#ifndef _WIN32
   signal(SIGTERM, onStopSignal);
   signal(SIGINT, onStopSignal);
+#ifdef _WIN32
+  // (platform) Windows: Ctrl+C, Ctrl+Break and closing the console window stop the server the same way
+  SetConsoleCtrlHandler([](DWORD) -> BOOL { onStopSignal(0); return TRUE; }, TRUE);
 #endif
   // the world runs as in play mode, without a player of its own. Physics runs on the spawn planet.
   u32 planet = en.spawnPlanet;
