@@ -5,10 +5,10 @@
 //   vec3 envWind(vec3 rel)       the wind now (m/s, world axes)
 //   vec3 envWindPrev(vec3 rel)   the wind dtBack seconds ago (motion vectors)
 //   vec4 envWindMean(vec3 rel)   xyz the mean wind, w gustiness 0..1
-// uEnvOn: 0 no air here (space), 1 the camera's mean only, 2 the 3D box. Texture unit 24.
+// uEnvOn: 0 no air here (space), 1 the camera's mean only, 2 the 3D box. Texture unit 30 (24-29 are water's).
 #ifndef ENV_WIND
 #define ENV_WIND
-layout(binding = 24) uniform sampler3D uEnvTex;
+layout(binding = 30) uniform sampler3D uEnvTex;
 uniform int uEnvOn;
 uniform mat3 uEnvToBox;       // camera-relative world -> box axes (east, up, north)
 uniform vec3 uEnvBoxMin;      // the box corner in those axes, camera-relative
