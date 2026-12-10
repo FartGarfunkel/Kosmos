@@ -240,6 +240,9 @@ struct CharacterParams {
   float maxFall = 60;                               // m/s
   float stepHeight = 0.4f, maxSlopeDeg = 50;
   bool edgeGuard = true;                            // crouching: don't walk off edges
+  bool autoCrawl = true;                            // walking into a low gap ducks (crouch, else crawl) by itself
+  bool ledgeGrab = true;                            // falling or jumping at a wall with a top in reach: hang on it
+  float ledgeReach = 2.1f;                          // metres over the feet the hands reach (the ledge's top)
   float floatDepth = 0.55f;                         // treading water: the capsule centre this far under the surface
   float swimUp = 2.2f, swimDown = 2.5f;             // m/s with jump / crouch held in the water
   float mass = 80, strength = 400;                  // kg, N (pushing bodies)
@@ -279,6 +282,10 @@ struct CharacterState {     // what a step changes besides position and velocity
   bool zeroG = false;       // flying in zero-G (this step)
   bool mag = false;         // the mag boots hold (this step)
   vec3 thrust{0};           // zero-G: the push this step (m/s^2, frame space: effects, sounds)
+  bool hanging = false;     // holding a ledge (jump / forward climbs up, crouch lets go)
+  float climbT = 0;         // climbing over a ledge: seconds left
+  vec3 ledge{0}, ledgeOut{0};   // the ledge's top edge point (frame space) and the way from the wall toward the player
+  Stance autoStance = Stance::Stand;   // what a low gap ahead asked for (auto-crawl)
 };
 class Character {   // walking capsule
  public:

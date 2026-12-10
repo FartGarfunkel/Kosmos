@@ -90,6 +90,9 @@ CharacterParams characterParamsFrom(const json& p) {
   f("stepHeight", c.stepHeight), f("maxSlope", c.maxSlopeDeg), f("floatDepth", c.floatDepth), f("swimUp", c.swimUp), f("swimDown", c.swimDown);
   f("mass", c.mass), f("strength", c.strength);
   if (auto it = p.find("edgeGuard"); it != p.end() && it->is_boolean()) c.edgeGuard = it->get<bool>();
+  if (auto it = p.find("autoCrawl"); it != p.end() && it->is_boolean()) c.autoCrawl = it->get<bool>();
+  if (auto it = p.find("ledgeGrab"); it != p.end() && it->is_boolean()) c.ledgeGrab = it->get<bool>();
+  f("ledgeReach", c.ledgeReach);
   return c;
 }
 
@@ -393,6 +396,83 @@ static bool kitWater(dvec3 p, WaterSample& o) {
   o.flow = vec3(toF * dvec3(q.flow));
   o.density = q.density;
   return true;
+}
+
+// Other machines' players (a server running a client's player from its commands; a client seeing everyone else):
+// drawn between their last two steps instead of at the raw step positions (commands arrive in bursts), and their
+// footsteps and landings sound like a local player's.
+struct RemoteFeel {
+  dvec3 prev{0}, cur{0};
+  double changed = 0;
+  bool init = false;
+  float stride = 0;
+  u32 landings = 0;
+  dvec3 lastDrawn{0};
+};
+void remotePlayers(double dt) {
+  Engine& en = engine();
+  Scene& sc = en.scene;
+  static std::unordered_map<u32, RemoteFeel> st;
+  if (!sc.playing || net::role() == NetRole::Off) {
+    st.clear();
+    return;
+  }
+  std::erase_if(st, [&](auto& kv) { return !sc.get(kv.first); });
+  double now = nowSeconds(), tick = 1.0 / std::max(10.0, net::tickRate());
+  for (auto& [id, e] : sc.entities()) {
+    Script* s = e->get<Script>();
+    if (!s || (s->behaviour != "Player" && s->behaviour != "Character") || !e->enabled) continue;
+    bool local = false;
+    for (auto& lp : en.players) local |= lp.entity == id;
+    if (local) continue;
+    RemoteFeel& R = st[id];
+    Character* ch = en.character(id, false);
+    if (ch && ch->manual) {   // the server moves it one command at a time: draw it between the last two
+      dvec3 p = ch->position();
+      if (!R.init || glm::distance(p, R.cur) > 5) R.prev = R.cur = p, R.init = true;
+      else if (p != R.cur) R.prev = R.cur, R.cur = p, R.changed = now;
+      e->pos = glm::mix(R.prev, R.cur, std::clamp((now - R.changed) / tick, 0.0, 1.0));
+    }
+    // footsteps from how it moves (a client sees remote players as interpolated poses: no character there)
+    WorldXf fx = sc.world(e->parent);
+    dvec3 up = ch ? fx.rot * dvec3(ch->up()) : glm::normalize(fx.rot * (glm::length(e->pos) > 1 ? glm::normalize(e->pos) : dvec3(0, 1, 0)));
+    dvec3 w = fx.toWorld(e->pos);
+    bool grounded = ch ? ch->onGround() : true;
+    if (!ch) {   // near the ground under it?
+      RayHit h;
+      QueryFilter f;
+      f.layers = layerBit(PhysLayer::Static) | layerBit(PhysLayer::Dynamic) | layerBit(PhysLayer::Vehicle);
+      grounded = e->parent == sc.activeFrame && physics().raycast(e->pos, vec3(glm::inverse(fx.rot) * -up), 1.3, h, f);
+    }
+    if (R.lastDrawn != dvec3(0) && dt > 0) {
+      dvec3 d = w - R.lastDrawn;
+      double flat = glm::length(d - up * glm::dot(d, up));
+      if (grounded && flat < 2.0) {
+        R.stride += (float)flat;
+        if (R.stride > 1.4f) {
+          R.stride -= 1.4f;
+          FeelEvent ev;
+          ev.kind = "step";
+          ev.entity = id;
+          ev.pos = w - up * 0.9;
+          ev.speed = (float)(flat / dt);
+          ev.surface = ch ? ch->groundSurface() : -1;
+          feelEvent(ev);
+        }
+      }
+      if (ch && ch->state().landings != R.landings && ch->state().landSpeed > 2.5f) {
+        FeelEvent ev;
+        ev.kind = "land";
+        ev.entity = id;
+        ev.pos = w - up * 0.9;
+        ev.speed = ch->state().landSpeed;
+        ev.surface = ch->groundSurface();
+        feelEvent(ev);
+      }
+    }
+    if (ch) R.landings = ch->state().landings;
+    R.lastDrawn = w;
+  }
 }
 
 void registerBuiltinBehaviours() {

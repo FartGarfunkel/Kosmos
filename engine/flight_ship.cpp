@@ -27,6 +27,7 @@
 #include "flight.h"
 #include "net.h"
 #include "physics_components.h"
+#include "streaming.h"
 #include "voxel_grid.h"
 
 namespace kosmos {
@@ -498,6 +499,12 @@ void shipStep(Scene& sc, Entity& e, Ship& S, BodyId b, float h) {
     dvec3 horiz = flatten(V, air.up);
     double sink = std::clamp(hGround * 0.5, (double)N.sinkSlow, (double)N.sinkFast);
     if (S.gearDown > 0) sink = N.sinkSlow * 0.5;
+    // the ground under it must be in (its baked chunks and colliders: streaming.h) before it comes down onto it
+    if (hGround < 40 && !streaming::ready(e.parent, gh.body != NO_BODY ? gh.pos : com - air.up * hGround, 14)) {
+      sink = 0;
+      S.say = "Landing: waiting for the ground";
+      S.sayT = sc.time;
+    }
     vDes = horiz * std::exp(-1.5 * h) - air.up * sink;
     S.thr += (0.15f - S.thr) * std::min(1.0f, h * 4);
   } else if (S.phase == ShipPhase::Pulse) {
@@ -628,6 +635,49 @@ void syncOwnBody(Scene& s, Entity& e, Ship& S) {
 
 }  // namespace
 
+// the deployable ramp: out while it stands on its gear (down to the ground under it), in when it flies
+struct RampRt {
+  std::vector<ivec3> cells;
+  bool out = false;
+};
+std::unordered_map<u32, RampRt> g_ramps;
+void rampUpdate(Scene& s, Entity& e, Ship& S) {
+  Grid* g = e.get<Grid>();
+  if (!S.ramp || !g || !shipFlownHere(e)) return;
+  RampRt& R = g_ramps[e.id];
+  bool standing = (S.phase == ShipPhase::Landed || S.phase == ShipPhase::Parked) && S.gearDown >= 3;
+  BodyId b = shipBody(e);
+  if (standing && !R.out && b != NO_BODY && glm::length(physics().velocity(b)) < 0.5f) {
+    Physics& P = physics();
+    float v = g->grid.voxel;
+    ivec3 f = ivec3(glm::round(S.rampFrom));
+    int width = std::max(1, (int)S.rampWidth);
+    int metal = std::max(1, materials().find("dark_metal"));
+    dvec3 up = e.rot * dvec3(0, 1, 0);
+    QueryFilter qf;
+    qf.layers = layerBit(PhysLayer::Static) | layerBit(PhysLayer::Dynamic);
+    qf.ignore = b;
+    for (int st = 0; st < (int)S.rampMax; st++) {
+      ivec3 c = f + ivec3(0, -st, 2 * st);
+      for (int x = 0; x < width; x++)
+        for (int dz = 0; dz < 2; dz++)
+          if (!g->grid.get(c + ivec3(x, 0, dz))) g->grid.set(c + ivec3(x, 0, dz), (u8)metal), R.cells.push_back(c + ivec3(x, 0, dz));
+      // the ground at the next step's place: close under this step's top, the ramp has arrived
+      dvec3 top = e.pos + e.rot * (dvec3(f.x + width * 0.5, c.y + 1, c.z + 2.5) * (double)v);
+      RayHit h;
+      if (P.raycast(top + up * 0.5, vec3(-up), 0.5 + v * 1.5, h, qf)) break;
+    }
+    R.out = true;
+    KLOG("ship: %s's ramp out (%d voxels)", e.name.c_str(), (int)R.cells.size());
+  } else if (!standing && R.out && (S.phase == ShipPhase::Flying || S.phase == ShipPhase::Landing) && S.gearDown == 0) {
+    for (ivec3 c : R.cells) g->grid.set(c, 0);
+    R.cells.clear();
+    R.out = false;
+    KLOG("ship: %s's ramp stowed", e.name.c_str());
+  }
+  (void)s;
+}
+
 // after the physics step: bodies, the force hook (re-made after a physics restart), entity poses
 void flightShipsAfterStep(Scene& s, double dt) {
   Physics& P = physics();
@@ -664,6 +714,7 @@ void flightShipsAfterStep(Scene& s, double dt) {
     Ship* S = e->get<Ship>();
     if (!S) continue;
     syncOwnBody(s, *e, *S);
+    rampUpdate(s, *e, *S);
     if (BodyId hull = shipBody(*e); hull != NO_BODY && P.maxSpeed(hull) < S->pulseSpeed * 1.5f) P.setMaxSpeed(hull, S->pulseSpeed * 1.5f + 1000);   // (Jolt's default 500)
     BodyId b = S->body != NO_BODY && S->gen == P.generation() ? S->body : NO_BODY;
     if (b == NO_BODY) continue;
@@ -741,6 +792,10 @@ void registerShipComponent() {
       inGroup(KFIELD(Ship, dragArea, FieldType::Float, 0, 10, "drag coefficient x area per tonne (m^2)"), "Air"),
       inGroup(KFIELD(Ship, lift, FieldType::Float, 0, 5, "wing lift per tonne (N per (m/s)^2 at sea level)"), "Air"),
       KFIELD(Ship, pulseSpeed, FieldType::Float, 300, 200000, "pulse drive top speed (m/s)"),
+      inGroup(KFIELD(Ship, ramp, FieldType::Bool, 0, 0, "a deployable ramp of hull voxels (Grid hulls)"), "Ramp"),
+      inGroup(KFIELD(Ship, rampFrom, FieldType::Vec3, 0, 0, "the first step's voxel (its left end)"), "Ramp"),
+      inGroup(KFIELD(Ship, rampWidth, FieldType::Float, 1, 64, "voxels"), "Ramp"),
+      inGroup(KFIELD(Ship, rampMax, FieldType::Float, 1, 64, "most steps"), "Ramp"),
       KFIELD(Ship, color, FieldType::Color),
   };
   registerComponentType(t);
@@ -795,9 +850,12 @@ u32 spawnShip(Scene& sc, u32 frame, dvec3 pos, dquat rot, const std::string& kin
         }
     }
     (void)glass;
-    // the ramp: steps of one voxel (0.25 m, under the walk's step height) down from the door to the ground
-    for (int s = 0; s < 8; s++)
-      for (int x = -6; x <= 5; x++) g->grid.set({x, -1 - s, Z1 + 1 + s * 2}, (u8)dark), g->grid.set({x, -1 - s, Z1 + 2 + s * 2}, (u8)dark);
+    // the ramp: steps of one voxel (0.25 m, under the walk's step height) from the door down to the ground, laid out
+    // when it stands on its gear (as many as the ground there needs), stowed in flight
+    S->ramp = true;
+    S->rampFrom = vec3(-6, -1, Z1 + 1);
+    S->rampWidth = 12;
+    S->rampMax = 20;
     // the cockpit: a console and the pilot's seat
     for (int x = -4; x <= 3; x++)
       for (int y = 1; y <= 3; y++) g->grid.set({x, y, -24}, (u8)dark);
@@ -820,12 +878,6 @@ u32 spawnShip(Scene& sc, u32 frame, dvec3 pos, dquat rot, const std::string& kin
     S->gearSpread = vec3(2.6f, 0, 5.0f);
     S->dragArea = 0.25f;
     S->lift = 0.05f;
-    // a ladder from the ramp's foot to the ground (the ground under a parked ship is seldom level)
-    Entity* lad = sc.create("Ramp ladder", e->id);
-    Ladder* L = sc.add<Ladder>(lad);
-    L->size = vec3(0.45f, 1.4f, 0.05f);
-    L->reach = 0.7f;
-    lad->pos = dvec3(0, -1.75 - 1.4, (Z1 + 16) * vx + 0.08);
     // the seat you sit in to fly
     Entity* seat = sc.create("Pilot seat", e->id);
     seat->pos = dvec3(S->seat);

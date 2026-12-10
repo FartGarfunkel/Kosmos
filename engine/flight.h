@@ -120,6 +120,11 @@ struct Ship : Component {
   bool interior = false;               // a walkable inside (its own physics world: flight_realm.cpp)
   vec3 interiorMin{-2, 0, -4}, interiorMax{2, 3, 4};   // the inside (ship-local box): who is in it is aboard
   float interiorGravity = 9.81f;       // gravity plates (m/s^2 along the ship's -Y; 0 = weightless inside)
+  // a deployable ramp (Grid hulls): standing on its gear, steps (one voxel high, two deep, `rampWidth` wide) go out from
+  // rampFrom (the first step's voxel, x at its left) down and back until they reach the ground; lifting off stows them
+  bool ramp = false;
+  vec3 rampFrom{0};
+  float rampWidth = 12, rampMax = 16;
   float dragArea = 0.6f;               // drag coefficient x frontal area per tonne (m^2)
   float lift = 0.15f;                  // wing lift per tonne at full air density (N per (m/s)^2)
   float pulseSpeed = 20000;            // the pulse drive's top speed (m/s)

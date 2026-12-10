@@ -221,6 +221,7 @@ struct CharacterImpl : public Character {
   bool setStance(Stance s);              // false: no room (a ceiling)
   void substep(float dt);
   void zeroGStep(float dt, dvec3 g);     // flying in zero-G (SuitParams)
+  void ledgeStep(float dt, bool pressed); // hanging on a ledge, climbing over it
   // CharacterBase
   void setInput(const CharacterInput& i) override;
   void update(float dt, vec3 mv, bool j, float jt) override;

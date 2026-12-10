@@ -10,6 +10,7 @@
 #include <algorithm>
 
 #include "flight.h"
+#include "physics_components.h"
 #include "net_internal.h"
 #include "streaming.h"
 #include "terrain_edits.h"
@@ -471,6 +472,7 @@ void entityFrame(Entity& e, double dt) {
   if (st.role == NetRole::Off) return;
   if (predictsHere(e)) return predictEntityFrame(e, dt);   // ours, moved by commands at the tick (net_predict.cpp)
   if (ownsHere(e)) return;
+  if (st.role == NetRole::Client && simulatedHere(e)) return;   // pulled along by what we predict (a hitched trailer)
   if (movedByServer(e)) {   // a client's player the server moves from its commands: the truth is right here
     if (isPlayer(e) && !engine().server && engine().playing()) {
       WorldXf w = sc().world(&e);

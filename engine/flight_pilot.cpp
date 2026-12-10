@@ -15,6 +15,7 @@
 #include "kits.h"
 #include "net.h"
 #include "physics_components.h"
+#include "streaming.h"
 #include "vehicles.h"
 
 namespace kosmos {
@@ -464,6 +465,7 @@ void shipLeave(Scene& sc, Entity& ship) {
       }
       ch->setPosition(out);
       ch->setEnabled(true);
+      if (frames::kind(sc, ship.parent) == FrameKind::Planet) streaming::hold(pe->id, "out of a ship");
       ch->setVelocity(b != NO_BODY ? physics().velocity(b) : vec3(0));
     }
     if (Script* ps = pe->get<Script>()) {
