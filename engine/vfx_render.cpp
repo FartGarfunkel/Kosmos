@@ -334,13 +334,16 @@ void vfxAfterOpaque(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   g.tOcclusion.end();
   vfxRestoreSceneState(f);
   pbrBindFrame(I);
-  g.tDecals.begin();
-  decalsDraw(I, f, v);
-  g.tDecals.end();
-  vfxRestoreSceneState(f);
+  // wet ground / snow cover / cloud shadows first, then decals over them (a scorch mark or a footprint made on snowy
+  // ground shows on the snow; drawn the other way round the snow pass painted over every decal)
   g.tSurface.begin();
   weatherSurface(I, f, v);
   g.tSurface.end();
+  vfxRestoreSceneState(f);
+  pbrBindFrame(I);
+  g.tDecals.begin();
+  decalsDraw(I, f, v);
+  g.tDecals.end();
   vfxRestoreSceneState(f);
   if (f.rs->wireframe) glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
   smooth(g.cpuOpaqueMs, c0);
