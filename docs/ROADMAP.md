@@ -297,3 +297,11 @@ Assignment plan (2026-12-10 night; each agent stabilises its written work first,
 - [x] (pushed 2026-12-11) README for GitHub: what Kosmos is, features, screenshots (planets from orbit, ship interior, weather, vehicle damage, GI, PS1 look, editor with the timeline/visual scripting), build instructions (Linux, Windows cross-build), licences
 - [ ] Run the CI workflow once on GitHub by hand (Actions > build > Run workflow), fix it, then turn push triggers back on
 - [ ] Refresh the screenshots with real art once the game imports its packs (screenshots of bought assets are allowed)
+
+**N. Found 2026-12-11 (visual scripting merge) and needed by Project-Kosmos**
+- [ ] BUG: options_test "PedP": one pad A press on the on-screen keyboard sometimes types twice (pre-existing; ui_input.cpp timing?)
+- [ ] BUG: a Static body moved by `tween.to` ends at a different height on a client than on the server
+- [ ] External projects build their C++ game module (CMake globs only projects/*); Project > Open lists them
+- [ ] Snap building kit (Valheim/Enshrouded): sockets, ghost preview, structural support, costs/refunds, networked (Project-Kosmos builds a Luau version first)
+- [ ] Radial selection wheel widget; full-body first person with seamless first/third person switching
+- [ ] Item material variants (tool heads that look like their ore); ores per planet tier (with group G's data-driven generator)
