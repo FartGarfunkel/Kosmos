@@ -25,6 +25,19 @@ Every template in **Project > New project** is a working start. Here is what to 
 - Weapons, health and teams come as ready-made gameplay kits. Until then they are small scripts: see
   [Scripting in Luau](scripting-luau.md).
 
+## Gameplay kits (any game)
+Ready-made pieces for the things most games need, in **Create > Gameplay** and **Create > Characters**:
+- **Chest with items**: players open it with **E** (pad **X**) and move items between it and their backpack.
+- **Crafting stations** (workbench, forge): recipes from `data/recipes`, items from `data/items`. Add your own items
+  in your project's `data/items` folder.
+- **Item pickups**: coins, wood, bandages lying in the world.
+- **Door (press E)**: an Interactable. Set *Needs* to an item (`key`) to lock it.
+- **Guard (AI brain)**: sees and hears players, shouts, chases, hits, and runs away when hurt. Its behaviour tree is
+  `data/ai/guard.xml`.
+- **Water pool**: players swim; things float or sink by their weight.
+Players get health and a backpack through the project's `kits` setting (the RPG and online templates have it). The
+**Gameplay** panel shows what the kits hold.
+
 ## RPG
 - **NPCs** (Create > Characters) walk on the navigation mesh. Their **NavAgent** mode is *Wander*, *Patrol* (points
   you list), *Follow* (an entity, or player 1) or *MoveTo*.

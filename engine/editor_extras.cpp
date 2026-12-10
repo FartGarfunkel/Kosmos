@@ -726,6 +726,7 @@ static void registerSceneCommands() {
 void registerEditorCommands() {
   registerSceneCommands();
   registerUndoCommands();
+  registerTestScript();
   registerUiCommands();
   registerCommand("selection", "selection [get|set|add|remove|toggle|clear|all|roots] [entity...]: the editor's multi-selection (the last is active)", [](auto& a) {
     syncSelection();

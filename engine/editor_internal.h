@@ -283,6 +283,9 @@ void importFrame();
 void importDialog();
 void importFiles(const std::vector<std::string>& files, bool placeThem);
 
+// test_script.cpp
+void registerTestScript();                  // test.run / test.status / test.stop (scripted playtests)
+
 // editor_tools.cpp (the terrain brush: panel, hotkeys, gamepad)
 void terrainBrushPanel();
 void brushHotkeys();
