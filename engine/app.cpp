@@ -18,6 +18,8 @@
 #include "world.h"
 #include "voxel_grid.h"
 #include "kits.h"
+#include "softbody.h"
+#include "vehicle_damage.h"
 
 #include <SDL.h>
 #include <glad/gl.h>
@@ -166,6 +168,8 @@ bool Engine::init(int argc, char** argv) {
   registerAnimation();            // anim.h: anim graphs (state machines, blend spaces, events, root motion), IK, ragdolls, Animation panel
   registerVoxelTools();   // voxel_grid.h: voxel.* commands, the Voxels panel, destruction and debris each frame
   registerKits();                 // kits.h: interaction, health/damage, items/crafting, stats/effects/dice, water, AI (after scripting and UI)
+  registerSoftBodies();           // softbody.h: SoftBody component (cloth, ropes, jelly, volumes), softbody.* commands
+  registerVehicleDamage();        // vehicle_damage.h: dents, node-beam bodies, parts and slots, repair; vehicle.damage/crash/parts/repair, Vehicle panel
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));
