@@ -159,7 +159,11 @@ bool liveStart(int port) {
   WSADATA wsa;
   WSAStartup(MAKEWORD(2, 2), &wsa);
 #endif
-  for (int p = port; p < port + 10; p++) {
+  // a port asked for explicitly by a test (KOSMOS_STRICT_PORT, set by tools/headless.sh) is that port or nothing: moving
+  // to the next one made a test drive another instance that happened to hold its port
+  const char* strictEnv = getenv("KOSMOS_STRICT_PORT");
+  int tries = strictEnv && *strictEnv && std::string(strictEnv) != "0" ? 1 : 10;
+  for (int p = port; p < port + tries; p++) {
     intptr_t s = socket(AF_INET, SOCK_STREAM, 0);
 #ifndef _WIN32
     fcntl((int)s, F_SETFD, FD_CLOEXEC);   // a restarted editor (crash, rebuild) can take the same port
@@ -179,6 +183,10 @@ bool liveStart(int port) {
   }
   if (g_listen < 0) {
     KWARN("live API: no free port from %d", port);
+    if (tries == 1) {   // (a test run: better to stop than to be driven by the wrong commands)
+      KERR("live API: port %d is taken and KOSMOS_STRICT_PORT is set: exiting", port);
+      std::_Exit(4);
+    }
     return false;
   }
   g_run = true;
