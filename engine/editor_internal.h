@@ -282,6 +282,8 @@ void importInit();
 void importFrame();
 void importDialog();
 void importFiles(const std::vector<std::string>& files, bool placeThem);
+float modelAutoScale(const std::string& abs, std::string* why = nullptr);   // a model's placement scale (units fix-up)
+bool modelBounds(const std::string& abs, vec3& lo, vec3& hi);              // a glTF's bounds (m), from its accessors
 
 // test_script.cpp
 void registerTestScript();                  // test.run / test.status / test.stop (scripted playtests)
@@ -325,6 +327,11 @@ void problemsFrame();                       // read the log, scan the scene, the
 void panelProblems();
 void problemsBadge();                       // "2 errors" in the Viewport's menu bar
 int problemCount(int severity);             // 2 errors, 1 warnings, 0 notes
+
+// scene_camera.cpp (the Camera component's editor side)
+void cameraEditorOverlays();                // frustums of the scene's cameras
+void cameraPreviewRender(const FrameScene& fs);   // the selected Camera's view, after the editor view
+void cameraPreviewDraw(ImVec2 vpMin, ImVec2 vpSize);   // ...shown in the Viewport's corner
 
 // editor_profiler.cpp
 void panelProfiler();

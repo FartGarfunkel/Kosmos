@@ -154,6 +154,8 @@ bool exportProject(const std::string& outDir, std::string& err);   // a standalo
 // built-in behaviours (controllers.cpp): "Character" (walk/run/jump, first or third person, keyboard or pad)
 void registerBuiltinBehaviours();
 void registerToolBehaviours();   // tool_behaviours.cpp: "TerrainTool" (dig/add/flatten/smooth/paint), "BuildTool" (voxel grids)
+void registerSceneCamera();      // scene_camera.cpp: the "Camera" component (a view placed in the scene), cam.through/align
+bool sceneCameraActive(int player);   // while playing: that local player sees through a scene Camera
 class Engine;
 void registerVehicleBehaviours(Engine* en);   // vehicles.cpp: "Car" (drive any Vehicle), "Checkpoint" (trigger example)
 

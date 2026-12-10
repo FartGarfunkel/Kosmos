@@ -8,10 +8,16 @@
 //  - A model or prefab dropped on the viewport is also placed where it was dropped, upright on the ground.
 //  - File > Import... opens the system file chooser (kdialog or zenity, off the main thread), and the same import runs.
 //  - The Assets panel then shows the folder, so the new file's thumbnail renders.
+//  - Models come in at a sensible size: a glTF's bounds (metres, by the format's rule) far too big or too small for
+//    anything a scene holds mean the exporter used other units (centimetres: a 1.8 m person as 180 m). The import
+//    picks a power-of-ten factor that brings it into range and keeps it next to the model in <model>.import.json
+//    ({"scale": 0.01, "auto": true, "size": [x, y, z]}); every placement of the model uses it (the entity's scale).
+//    `import.scale <model> <factor|auto>` changes it.
 //  - Commands for agents and tests:
 //      import <file...> [place]   (place: where the camera looks)
 //      window.drop <file> [x y]   (a real SDL drop event)
 #include <SDL.h>
+#include <cgltf.h>
 #include <imgui.h>
 #include <imgui_stdlib.h>
 
@@ -128,6 +134,69 @@ std::string copyIn(const std::string& src, const std::string& dst) {
 bool overViewport(ImVec2 at) {
   return at.x >= E.vpMin.x && at.y >= E.vpMin.y && at.x < E.vpMin.x + E.vpSize.x && at.y < E.vpMin.y + E.vpSize.y;
 }
+}  // namespace
+
+// ---- model units ---------------------------------------------------------------------------------------------------
+// a glTF's size in metres: the POSITION accessors' min/max (required by the format) through the scene's node transforms
+bool modelBounds(const std::string& abs, vec3& lo, vec3& hi) {
+  cgltf_options opt{};
+  cgltf_data* data = nullptr;
+  if (cgltf_parse_file(&opt, abs.c_str(), &data) != cgltf_result_success) return false;
+  lo = vec3(1e30f), hi = vec3(-1e30f);
+  bool any = false;
+  for (cgltf_size n = 0; n < data->nodes_count; n++) {
+    const cgltf_node& node = data->nodes[n];
+    if (!node.mesh) continue;
+    float m[16];
+    cgltf_node_transform_world(&node, m);
+    mat4 w = glm::make_mat4(m);
+    for (cgltf_size p = 0; p < node.mesh->primitives_count; p++)
+      for (cgltf_size a = 0; a < node.mesh->primitives[p].attributes_count; a++) {
+        const cgltf_attribute& at = node.mesh->primitives[p].attributes[a];
+        if (at.type != cgltf_attribute_type_position || !at.data || !at.data->has_min || !at.data->has_max) continue;
+        const float* mn = at.data->min;
+        const float* mx = at.data->max;
+        for (int c = 0; c < 8; c++) {
+          vec3 v = vec3(w * vec4(c & 1 ? mx[0] : mn[0], c & 2 ? mx[1] : mn[1], c & 4 ? mx[2] : mn[2], 1));
+          lo = glm::min(lo, v), hi = glm::max(hi, v);
+          any = true;
+        }
+      }
+  }
+  cgltf_free(data);
+  return any;
+}
+
+static std::string importFileOf(const std::string& abs) { return abs + ".import.json"; }
+
+// the scale a model is placed with: its import settings, else worked out now (and written down). 1: as it is.
+float modelAutoScale(const std::string& abs, std::string* why) {
+  std::string f = lower(abs);
+  if (!(f.ends_with(".glb") || f.ends_with(".gltf"))) return 1;
+  json j;
+  if (loadJson(importFileOf(abs), j) && j.is_object() && j.contains("scale")) return j.value("scale", 1.0f);
+  static std::unordered_map<std::string, i64> asIs;   // models already measured as fine (no settings file written)
+  if (auto it = asIs.find(abs); it != asIs.end() && it->second == fileMTime(abs)) return 1;
+  asIs[abs] = fileMTime(abs);
+  vec3 lo, hi;
+  if (!modelBounds(abs, lo, hi)) return 1;
+  vec3 size = hi - lo;
+  float big = std::max(size.x, std::max(size.y, size.z));
+  // the samples and the props scenes hold are 2 cm .. 300 m: beyond that, other units (cm, mm; or an exporter's 0.01)
+  float s = 1;
+  while (big * s > 300.0f && s > 1e-4f) s *= 0.1f;
+  while (big > 0 && big * s < 0.02f && s < 1e4f) s *= 10.0f;
+  s = std::round(std::log10(s)) == 0 ? 1.0f : std::pow(10.0f, std::round(std::log10(s)));
+  if (s == 1.0f) return 1;
+  std::string unit = s == 0.01f ? "centimetres?" : s == 0.001f ? "millimetres?" : s > 1 ? "far too small" : "other units";
+  std::string w = strf("%.3g m across (%s): placed at x%g", big, unit.c_str(), s);
+  if (why) *why = w;
+  saveJson(importFileOf(abs), json{{"scale", s}, {"auto", true}, {"size", {size.x, size.y, size.z}}, {"note", w}});
+  KLOG("import: %s is %s", abs.c_str(), w.c_str());
+  return s;
+}
+
+namespace {
 // put an imported model or prefab where it was dropped (or where the camera looks)
 u32 place(const std::string& abs, ImVec2 at) {
   Engine& en = engine();
@@ -147,6 +216,8 @@ u32 place(const std::string& abs, ImVec2 at) {
 void finish(const std::string& dst, const Drop& d, bool placeIt) {
   if (dst.empty()) return;
   std::string rel = dst.rfind(paths::project() + "/", 0) == 0 ? dst.substr(paths::project().size() + 1) : dst;
+  std::string why;
+  if (float s = modelAutoScale(dst, &why); s != 1.0f) toast(fs::path(dst).filename().string() + ": " + why, 0);
   u32 made = placeIt ? place(dst, d.at) : 0;
   bool flip;
   assetThumbnail(dst, flip);   // (queues its thumbnail)
@@ -329,6 +400,21 @@ void importInit() {
     for (auto& f : files) to.push_back(paths::projectFile(folderFor(fs::path(f).filename().string()) + "/" + fs::path(f).filename().string()));
     importFiles(files, pl);
     return json{{"importing", files}, {"to", to}, {"_deferFrames", 3}};
+  });
+  registerCommand("import.scale", "import.scale <model> [factor|auto]: the scale a model is placed with (its .import.json); auto works it out from "
+                                  "its size; no factor: what it is now",
+                  [](auto& a) {
+    if (a.size() < 2) return json{{"error", "import.scale <model> [factor|auto]"}};
+    std::string abs = a[1][0] == '/' ? a[1] : fileExists(paths::projectFile(a[1])) ? paths::projectFile(a[1]) : paths::root() + "/" + a[1];
+    if (!fileExists(abs)) return json{{"error", "no file " + a[1]}};
+    std::error_code ec;
+    if (a.size() > 2 && a[2] == "auto") fs::remove(importFileOf(abs), ec);
+    else if (a.size() > 2) saveJson(importFileOf(abs), json{{"scale", std::stof(a[2])}, {"auto", false}});
+    std::string why;
+    float s = modelAutoScale(abs, &why);
+    vec3 lo(0), hi(0);
+    modelBounds(abs, lo, hi);
+    return json{{"model", a[1]}, {"scale", s}, {"size", {hi.x - lo.x, hi.y - lo.y, hi.z - lo.z}}, {"why", why}};
   });
   registerCommand("window.drop", "window.drop <file> [x y]: drop a file on the window like a file manager does (x y: window pixels; default the "
                                  "viewport's centre)",

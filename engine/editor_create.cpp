@@ -4,7 +4,7 @@
 //      {"name", "category", "description", "order",
 //       "entities": [...],      // like a prefab: the first is the root; "parent" is another entry's "id"
 //       "lift": 0.5,            // metres above the ground where it lands
-//       "place": "surface"|"air"|"origin",
+//       "place": "surface"|"air"|"origin"|"view" (view: at the editor camera, facing its way),
 //       "command": "..."}       // instead of entities: a command that makes it (e.g. scatter.add grass)
 //    `create.capture <entity> <file>` writes the selected subtree as an item.
 //  - Where items appear:
@@ -191,9 +191,11 @@ u32 createItemAt(const std::string& key, dvec3 world, u32 hitEntity, u32 parentO
   if (place == "origin" && !parentOverride) frame = 0;
   WorldXf fx = frame ? sc.world(frame) : WorldXf{};
   dvec3 local = place == "origin" || place == "terrain" ? dvec3(0) : fx.toLocal(world);
+  if (place == "view" && !parentOverride) local = fx.toLocal(en.editorCam.pos);   // a camera: where the editor's is
   editorPushUndo(("create " + it->name).c_str());
   u32 id = instantiateItem(sc, it->j, frame, local, place == "surface" && !parentOverride);
   if (parentOverride && sc.get(id)) sc.get(id)->pos = dvec3(0);   // a child: at its parent's origin
+  if (Entity* e = sc.get(id); e && place == "view" && !parentOverride) e->rot = glm::normalize(glm::inverse(fx.rot) * en.editorCam.rot);   // ...looking its way
   if (id) {
     selectOnly(id);
     toast("Added " + it->name, 1);

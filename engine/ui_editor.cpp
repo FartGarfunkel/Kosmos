@@ -397,6 +397,7 @@ void uii::registerUiEditor() {
               inGroup(KFIELD(UIDocument, pixelsPerMetre, FieldType::Float, 50, 2000, "world: texture resolution (documents lay out at 600 dp per metre)"), "World space"),
               inGroup(KFIELD(UIDocument, interactive, FieldType::Bool, 0, 0, "world: the crosshair / mouse can click it"), "World space"),
               inGroup(KFIELD(UIDocument, interactDistance, FieldType::Float, 0.5f, 50, "world: metres"), "World space"),
+              inGroup(KFIELD(UIDocument, emissive, FieldType::Float, 0, 1, "world: 0 lit by the scene like a printed sign (dark at night, in shadow), 1 glows like a screen"), "World space"),
               inGroup(KFIELD(UIDocument, player, FieldType::Int, -1, 3, "screen: local player (-1 every player)"), "Screen"),
               inGroup(KFIELD(UIDocument, toggleAction, FieldType::String, 0, 0, "screen: input action that shows/hides it, e.g. menu, inventory"), "Screen")};
   registerComponentType(t);

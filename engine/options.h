@@ -10,8 +10,8 @@
 // buttons, into <user>/gamecontrollerdb.txt) and stick calibration. Gamepad: D-pad/stick move, left/right change a
 // value, A selects, B back, Y resets the row, LB/RB change page.
 //
-// Commands: options.list [page], options.get <id>, options.set <id> <json>, options.reset <id|all>, options.open
-// [page] [player], input.bind <action> <binding,...>|reset, input.mode <action> <press|toggle|double|long>, input.pads,
+// Commands: options.list [page], options.get <id> [player], options.set <id> <json> [player], options.reset <id|all>
+// [player], options.open [page] [player], input.bind <action> <binding,...>|reset, input.mode <action> <press|toggle|double|long>, input.pads,
 // input.sets <pad> [set...].
 #pragma once
 #include "core.h"
@@ -25,6 +25,14 @@ json get(const std::string& id);                        // its value (the defaul
 bool set(const std::string& id, const json& value);     // clamped/validated, applied, saved; false if unknown/invalid
 void reset(const std::string& id);                      // back to the default ("all": every setting)
 bool isDefault(const std::string& id);
+// split-screen players 2-4 (player 1..3) have their own value for personal settings (schema "player": true: field of
+// view, stick speed/invert/curve/dead zone, button labels, face-button swap, rumble, drift guard, colour filter) and
+// their own pad bindings and hold/toggle modes; player 0 (player 1) is the plain call. Kept in settings "localPlayers".
+bool perPlayer(const std::string& id);
+json get(const std::string& id, int player);
+bool set(const std::string& id, const json& value, int player);   // false for a shared setting when player > 0
+void reset(const std::string& id, int player);                    // "all": that player's own settings and modes
+bool isDefault(const std::string& id, int player);
 // game code: be told when a setting changes (registrations from the game module are dropped when it unloads)
 void onChange(const std::string& id, std::function<void(const json& value)> fn);
 void reload();                                          // re-read the schema files (they hot-reload by themselves)

@@ -756,6 +756,7 @@ JointId Physics::addJoint(const JointDesc& d) {
       h->mPoint1 = h->mPoint2 = pa;
       h->mHingeAxis1 = h->mHingeAxis2 = axis;
       h->mNormalAxis1 = h->mNormalAxis2 = normal;
+      if (d.zero != 0) h->mNormalAxis2 = Quat::sRotation(axis, -d.zero) * normal;   // (polishC) the pose now reads d.zero
       if (d.limits) {
         h->mLimitsMin = std::clamp(d.limitMin, -JPH_PI, 0.0f);
         h->mLimitsMax = std::clamp(d.limitMax, 0.0f, JPH_PI);

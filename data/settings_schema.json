@@ -14,6 +14,8 @@
 //   bindings                 the rebinding list (every action with rebind true, grouped by category)
 //   modes                    "toggle instead of hold" for every toggleable action
 // "uiVar": "hud.showHint" copies the value into the game UI's data model (no code needed for HUD options).
+// "player": true: split-screen players 2-4 each have their own value (settings "localPlayers"); their Options screen
+// shows only these, their pad's bindings and hold/toggle modes (the rest is shared and player 1's).
 // "apply": "live" (default) or "restart" (the row says it applies after a restart). "preset" settings belong to the
 // graphics preset: changing one by hand makes the preset Custom.
 {
@@ -30,7 +32,7 @@
      "label": "opt.language", "tip": "opt.language_tip"},
     {"id": "gameUiScale", "page": "general", "group": "opt.grp.interface", "type": "range", "min": 0.7, "max": 1.6, "step": 0.05,
      "format": "percent", "default": 1.0, "label": "opt.ui_scale", "tip": "opt.ui_scale_tip"},
-    {"id": "fov", "page": "general", "group": "opt.grp.camera", "type": "range", "min": 50, "max": 110, "step": 1, "format": "deg",
+    {"id": "fov", "player": true, "page": "general", "group": "opt.grp.camera", "type": "range", "min": 50, "max": 110, "step": 1, "format": "deg",
      "default": 70, "label": "opt.fov", "tip": "opt.fov_tip"},
 
     {"id": "graphics.preset", "page": "graphics", "group": "opt.grp.quality", "type": "choice", "default": "auto",
@@ -68,23 +70,23 @@
     {"id": "mouseSensitivity", "page": "controls", "group": "opt.grp.mouse", "type": "range", "min": 0.02, "max": 0.5, "step": 0.01,
      "default": 0.12, "label": "opt.mouse_sens", "tip": "opt.mouse_sens_tip"},
     {"id": "input.invertMouseY", "page": "controls", "group": "opt.grp.mouse", "type": "bool", "default": false, "label": "opt.invert_mouse"},
-    {"id": "input.padLookSpeed", "page": "controls", "group": "opt.grp.pad", "type": "range", "min": 0.3, "max": 3, "step": 0.05, "format": "x",
+    {"id": "input.padLookSpeed", "player": true, "page": "controls", "group": "opt.grp.pad", "type": "range", "min": 0.3, "max": 3, "step": 0.05, "format": "x",
      "default": 1.0, "label": "opt.pad_speed", "tip": "opt.pad_speed_tip"},
-    {"id": "input.invertPadY", "page": "controls", "group": "opt.grp.pad", "type": "bool", "default": false, "label": "opt.invert_pad"},
-    {"id": "input.lookCurve", "page": "controls", "group": "opt.grp.pad", "type": "choice", "default": 1.5,
+    {"id": "input.invertPadY", "player": true, "page": "controls", "group": "opt.grp.pad", "type": "bool", "default": false, "label": "opt.invert_pad"},
+    {"id": "input.lookCurve", "player": true, "page": "controls", "group": "opt.grp.pad", "type": "choice", "default": 1.5,
      "choices": [{"value": 1.0, "label": "opt.curve_linear"}, {"value": 1.5, "label": "opt.curve_smooth"}, {"value": 2.0, "label": "opt.curve_precise"}],
      "label": "opt.curve", "tip": "opt.curve_tip"},
-    {"id": "input.deadzone", "page": "controls", "group": "opt.grp.pad", "type": "range", "min": 0.05, "max": 0.4, "step": 0.01, "format": "percent",
+    {"id": "input.deadzone", "player": true, "page": "controls", "group": "opt.grp.pad", "type": "range", "min": 0.05, "max": 0.4, "step": 0.01, "format": "percent",
      "default": 0.17, "label": "opt.deadzone", "tip": "opt.deadzone_tip"},
-    {"id": "input.labels", "page": "controls", "group": "opt.grp.pad", "type": "choice", "default": "auto",
+    {"id": "input.labels", "player": true, "page": "controls", "group": "opt.grp.pad", "type": "choice", "default": "auto",
      "choices": [{"value": "auto", "label": "opt.auto"}, {"value": "xbox", "label": "Xbox"}, {"value": "playstation", "label": "PlayStation"},
                  {"value": "nintendo", "label": "Nintendo"}],
      "label": "opt.labels", "tip": "opt.labels_tip"},
-    {"id": "input.swapFaceButtons", "page": "controls", "group": "opt.grp.pad", "type": "bool", "default": false,
+    {"id": "input.swapFaceButtons", "player": true, "page": "controls", "group": "opt.grp.pad", "type": "bool", "default": false,
      "label": "opt.swap_face", "tip": "opt.swap_face_tip"},
-    {"id": "input.rumble", "page": "controls", "group": "opt.grp.pad", "type": "range", "min": 0, "max": 1, "step": 0.1, "format": "percent",
+    {"id": "input.rumble", "player": true, "page": "controls", "group": "opt.grp.pad", "type": "range", "min": 0, "max": 1, "step": 0.1, "format": "percent",
      "default": 1.0, "label": "opt.rumble", "tip": "opt.rumble_tip"},
-    {"id": "input.driftGuard", "page": "controls", "group": "opt.grp.pad", "type": "bool", "default": true,
+    {"id": "input.driftGuard", "player": true, "page": "controls", "group": "opt.grp.pad", "type": "bool", "default": true,
      "label": "opt.drift", "tip": "opt.drift_tip"},
     {"id": "controls.calibrate", "page": "controls", "group": "opt.grp.pad", "type": "command", "run": "calibrate",
      "label": "opt.calibrate", "tip": "opt.calibrate_tip"},
@@ -94,11 +96,11 @@
      "label": "opt.reset_binds", "tip": "opt.reset_binds_tip"},
     {"id": "controls.bindings", "page": "controls", "group": "opt.grp.bindings", "type": "bindings", "tip": "opt.bind_tip"},
 
-    {"id": "access.colourFilter", "page": "accessibility", "group": "opt.grp.vision", "type": "choice", "default": "none",
+    {"id": "access.colourFilter", "player": true, "page": "accessibility", "group": "opt.grp.vision", "type": "choice", "default": "none",
      "choices": [{"value": "none", "label": "ui.off"}, {"value": "protanopia", "label": "opt.protanopia"},
                  {"value": "deuteranopia", "label": "opt.deuteranopia"}, {"value": "tritanopia", "label": "opt.tritanopia"}],
      "label": "opt.colour_filter", "tip": "opt.colour_filter_tip"},
-    {"id": "access.filterStrength", "page": "accessibility", "group": "opt.grp.vision", "type": "range", "min": 0, "max": 1, "step": 0.1,
+    {"id": "access.filterStrength", "player": true, "page": "accessibility", "group": "opt.grp.vision", "type": "range", "min": 0, "max": 1, "step": 0.1,
      "format": "percent", "default": 1.0, "label": "opt.filter_strength"},
     {"id": "access.textScale", "page": "accessibility", "group": "opt.grp.text", "type": "range", "min": 0.8, "max": 1.6, "step": 0.05,
      "format": "percent", "default": 1.0, "label": "opt.text_scale", "tip": "opt.text_scale_tip"},

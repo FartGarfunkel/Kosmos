@@ -359,6 +359,7 @@
      "visible": true,
      "order": 0,
      "worldSpace": true,
+     "emissive": 1.0,
      "width": 1.6,
      "height": 1.0,
      "pixelsPerMetre": 600.0,

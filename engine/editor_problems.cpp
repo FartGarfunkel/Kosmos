@@ -208,10 +208,20 @@ void readShaderLog() {
     q.source = "shader";
     q.severity = line.find("warning") != std::string::npos ? 1 : 2;
     q.file = resolvePath("shaders/" + shader + ".glsl");
-    size_t a = line.find("0:"), b = line.find("0(");
-    if (a == 0) q.line = atoi(line.c_str() + 2);
-    else if (b == 0) q.line = atoi(line.c_str() + 2);
-    q.message = trim(line) + "  (line in the compiled source: #includes and defines shift it)";
+    // the renderer maps the driver's lines to files (#line through includes): "shaders/common.glsl:12:5: error: .."
+    size_t g = line.find(".glsl:");
+    int ln = 0, col = 0, off = 0;
+    if (g != std::string::npos && sscanf(line.c_str() + g + 6, "%d:%d: %n", &ln, &col, &off) >= 2) {
+      q.file = resolvePath(line.substr(0, g + 5));
+      q.line = ln;
+      q.col = col;
+      q.message = trim(line.substr(g + 6 + off));
+      if (line.substr(0, g + 5).find("/" + shader + ".glsl") == std::string::npos) q.message += "  (compiling " + shader + ")";
+    } else {
+      size_t a = line.find("0:"), b = line.find("0(");
+      if (a == 0 || b == 0) q.line = atoi(line.c_str() + 2);
+      q.message = trim(line);
+    }
     add(g_logProblems, q);
     if (p >= log.size()) break;
   }

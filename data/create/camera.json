@@ -1,0 +1,19 @@
+{
+ "name": "Camera",
+ "category": "Basic",
+ "order": 40,
+ "description": "A view placed in the scene, made where the editor camera is and looking its way. While playing, the active camera with the highest priority is what players see (fixed, cutscene or menu cameras). Select it for a live preview.",
+ "place": "view",
+ "entities": [
+  {
+   "name": "Camera",
+   "components": {
+    "Camera": {
+     "active": true,
+     "priority": 0,
+     "fov": 60
+    }
+   }
+  }
+ ]
+}
