@@ -6,6 +6,9 @@
 #include <algorithm>
 
 #include "app.h"
+#include <glm/gtx/quaternion.hpp>
+
+#include "graphics.h"
 #include "planet.h"
 #include "render.h"
 #include "scene.h"
@@ -111,8 +114,71 @@ void flyStep(double) {
 }
 }  // namespace
 
+json pbrLodStats();   // render_pbr.cpp
+
 void registerRenderTests();
 void registerRenderTests() {
+  // a model-heavy scene for measurements: n copies of a model on the ground in front of the camera (a grid with jitter,
+  // random turns and sizes), each its own entity with a MeshRenderer
+  registerCommand("render.bench.models",
+                  "render.bench.models <count> [model=data/samples/Lantern/Lantern.glb] [spacing m=4] [scale=1]: copies of a "
+                  "model on the ground ahead (one entity each, under 'Bench'); render.bench.models clear removes them",
+                  [](auto& a) {
+                    Engine& en = engine();
+                    Scene& sc = en.scene;
+                    if (a.size() > 1 && a[1] == "clear") {
+                      int n = 0;
+                      if (Entity* b = sc.find("Bench")) {
+                        sc.destroy(b->id);
+                        n = 1;
+                      }
+                      return json{{"cleared", n}};
+                    }
+                    int n = a.size() > 1 ? std::stoi(a[1]) : 1000;
+                    std::string model = a.size() > 2 ? a[2] : "data/samples/Lantern/Lantern.glb";
+                    double sp = a.size() > 3 ? std::stod(a[3]) : 4.0;
+                    float scale = a.size() > 4 ? std::stof(a[4]) : 1.0f;
+                    const Camera& c = en.editorCam;
+                    u32 frame = sc.planetAt(c.pos);
+                    WorldXf fx = sc.world(frame);
+                    dvec3 up = frame ? glm::normalize(c.pos - fx.pos) : fx.rot * dvec3(0, 1, 0);
+                    for (auto& [id, e] : sc.entities())
+                      if (Terrain* t = e->get<Terrain>(); t && t->p.shape == TerrainShape::Plane) up = sc.world(e.get()).rot * dvec3(0, 1, 0);
+                    dvec3 fw = c.forward() - up * glm::dot(c.forward(), up);
+                    fw = glm::length(fw) > 1e-3 ? glm::normalize(fw) : glm::normalize(glm::cross(up, dvec3(1, 0, 0)));
+                    dvec3 rt = glm::cross(fw, up);
+                    Entity* root = sc.create("Bench", 0);
+                    int side = (int)std::ceil(std::sqrt((double)n));
+                    Rng rng(7);
+                    int made = 0;
+                    for (int i = 0; i < n; i++) {
+                      int gx = i % side, gz = i / side;
+                      dvec3 p = c.pos + fw * (8.0 + gz * sp + rng.range(-0.4, 0.4) * sp) + rt * ((gx - side * 0.5) * sp + rng.range(-0.4, 0.4) * sp);
+                      dvec3 hit, nrm;
+                      u32 hitId = 0;
+                      if (!en.raycastWorld(p + up * 400.0, -up, 1200.0, hit, nrm, hitId)) continue;
+                      Entity* e = sc.create("b", root->id);
+                      e->pos = hit;
+                      e->rot = glm::angleAxis(rng.range(0, TAU), up) * glm::rotation(dvec3(0, 1, 0), up);
+                      float s = scale * (float)rng.range(0.8, 1.25);
+                      e->scale = vec3(s);
+                      auto* mr = sc.add<MeshRenderer>(e);
+                      mr->model = model;
+                      mr->resolve();
+                      made++;
+                    }
+                    return json{{"made", made}, {"model", model}};
+                  });
+  registerCommand("render.lods", "render.lods [on|off] [bias]: model levels of detail (simplified by size on screen); answers how many instances draw each level",
+                  [](auto& a) {
+                    RenderSettings& rs = engine().rs;
+                    if (a.size() > 1) rs.modelLods = a[1] == "on" || a[1] == "1";
+                    if (a.size() > 2) rs.lodBias = std::stof(a[2]);
+                    json j = pbrLodStats();
+                    j["on"] = rs.modelLods;
+                    j["bias"] = rs.lodBias;
+                    return j;
+                  });
   engine().addUpdateHook(flyStep);
   registerCommand("terrain.fly",
                   "terrain.fly <terrain> [speed m/s=300] [seconds=10] [altitude m=150] | status | stop: fly the editor camera over a "

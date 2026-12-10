@@ -4,6 +4,7 @@
 // Variant SHADOW: depth only (alpha-tested materials still cut their holes).
 #include "common.glsl"
 #include "lighting.glsl"
+#include "lod_fade.glsl"
 
 struct Instance {
   mat4 model;     // camera-relative
@@ -115,6 +116,9 @@ layout(location = 1) out vec4 outVelocity;   // lighting.glsl (render_taa.cpp)
 layout(location = 2) out vec4 outIndirect;   // lighting.glsl (render_ao.cpp)
 
 void main() {
+  // LOD cross-fade (render_pbr.cpp): flags bits 8-15 presence, 16-23 the finer level's (0 and 0: not fading)
+  uint fa = (fi.flags >> 8) & 255u, fb = (fi.flags >> 16) & 255u;
+  if ((fa | fb) != 0u && lodFadeDiscard(gl_FragCoord.xy, float(fa) / 255.0, float(fb) / 255.0)) discard;
   vec4 base = uBaseColor * fi.tint;
   if (uTexFlags.x != 0) base *= texture(tBase, fi.uv);
   if (uFlags.y == 1 && base.a < uEmissive.a) discard;

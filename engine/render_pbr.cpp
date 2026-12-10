@@ -32,6 +32,7 @@ static_assert(sizeof(GpuInstance) == 96);
 struct Renderer::Impl::Batch {
   const Model* model = nullptr;
   int node = 0;
+  int lod = 0;                // 0 full detail, 1..MODEL_LODS the simplified index lists (assets_lod.cpp)
   bool noDecals = false;      // its instances take no decals (the decal mask in the stencil: render.cpp)
   u32 first = 0, count = 0;   // instance range in the instance buffer
   float dist = 0;             // nearest instance (transparent sorting)
@@ -48,6 +49,9 @@ struct Renderer::Impl::PbrState {
     float r;
     u32 jointBase;            // into joints (0xffffffff: none)
     bool visible;
+    int lod = 0;              // level of detail drawn (by size on screen)
+    u8 fadeA = 255, fadeB = 0;   // LOD cross-fade: drawn where the dither noise is under A and at or over B (/255)
+    bool primary = true;      // false: the level fading out (not drawn into shadow maps)
   };
   std::vector<Item> items;
   FrameUbo ubo{};
@@ -139,6 +143,45 @@ static void makeShadowArray(GLuint& tex, GLuint* fbos, int layers, int res) {
     glNamedFramebufferTextureLayer(fbos[c], GL_DEPTH_ATTACHMENT, tex, 0, c);
     glNamedFramebufferDrawBuffer(fbos[c], GL_NONE);
   }
+}
+
+// ---- levels of detail ------------------------------------------------------------------------------------------------
+// Each instance draws the level its size on screen asks for (projected radius in pixels, with hysteresis), and when it
+// changes the new level dithers in over the old one (lod_fade.glsl rule: the coming one where the noise is under its
+// presence, the going one where it is at or over it). State per entity, advanced once per renderer frame.
+namespace {
+struct LodState { u8 cur = 0, prev = 0; float p = 1; u64 frame = 0; };
+std::unordered_map<u64, LodState> gLod;
+double gLodTime = 0;
+u64 gLodFrame = 0, gLodPruned = 0;
+float gLodStep = 1;
+constexpr float kLodPx[MODEL_LODS] = {100.0f, 45.0f, 20.0f};   // projected radius (px) under which level 1, 2, 3 is drawn
+constexpr float kLodFadeSeconds = 0.35f;
+
+int lodFor(float px, int cur, float bias) {
+  int l = 0;
+  for (int i = 0; i < MODEL_LODS; i++) {
+    float t = kLodPx[i] * bias * (i < cur ? 1.1f : 0.9f);   // (hysteresis: a level is left only clearly past its edge)
+    if (px < t) l = i + 1;
+  }
+  return l;
+}
+// the index range of a primitive at a level (the nearest coarser-or-equal level that exists, else the full one)
+inline void primRange(const Primitive& pr, int lod, u32& first, u32& count) {
+  for (int l = std::min(lod, MODEL_LODS); l > 0; l--)
+    if (pr.lodCount[l - 1]) {
+      first = pr.lodFirst[l - 1], count = pr.lodCount[l - 1];
+      return;
+    }
+  first = pr.firstIndex, count = pr.indexCount;
+}
+}  // namespace
+json pbrLodStats();
+json pbrLodStats() {
+  int n[MODEL_LODS + 1] = {}, fading = 0;
+  for (auto& [k, s] : gLod)
+    if (s.frame + 2 >= gLodFrame) n[s.cur]++, fading += s.p < 1.0f;
+  return json{{"lod0", n[0]}, {"lod1", n[1]}, {"lod2", n[2]}, {"lod3", n[3]}, {"fading", fading}};
 }
 
 // ---- prepare: sun, lights, clusters, visible instances --------------------------------------------------------------
@@ -260,6 +303,19 @@ void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   S.joints.clear();
   S.prevJoints.clear();
   std::unordered_map<const Model*, u32> restBase;   // un-animated copies of a model share one rest-pose palette
+  bool lodFrame = gLodFrame != I.frameNo;   // (LOD states advance once per renderer frame, whatever the views)
+  if (lodFrame) {
+    double now = nowSeconds();
+    gLodStep = (float)(std::clamp(now - gLodTime, 0.0, 0.25) / kLodFadeSeconds);
+    gLodTime = now;
+    gLodFrame = I.frameNo;
+    if (gLodFrame > gLodPruned + 600) {
+      gLodPruned = gLodFrame;
+      for (auto it = gLod.begin(); it != gLod.end();) it = it->second.frame + 120 < gLodFrame ? gLod.erase(it) : std::next(it);
+    }
+  }
+  float pxPerRad = f.vt->size.y / (2.0f * std::tan(cam.fovY * 0.5f));
+  size_t fadeItems = 0;
   for (auto& d : sc.models) {
     const Model* m = d.model;
     if (!m || !m->ready() || !m->vbo) continue;
@@ -303,8 +359,33 @@ void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
         S.prevJoints.insert(S.prevJoints.end(), prev, prev + m->jointCount);
       }
     }
+    // level of detail: by the radius on screen; the entity's level changes with a cross-fade
+    int target = rs.modelLods && !cam.ortho ? lodFor(it.r / std::max(glm::length(it.c), 1e-3f) * pxPerRad, 0, rs.lodBias) : 0;
+    if (target > 0 && m->vertexCount < 64) target = 0;
+    it.lod = target;
+    if (d.entity && rs.modelLods) {
+      LodState& ls = gLod[hashCombine(d.entity, (u64)(uintptr_t)m)];
+      if (ls.frame == 0) ls.cur = ls.prev = (u8)target, ls.p = 1;   // (first seen: no fade)
+      else if (ls.frame != gLodFrame) {
+        int t = lodFor(it.r / std::max(glm::length(it.c), 1e-3f) * pxPerRad, ls.cur, rs.lodBias);
+        if (t != ls.cur) ls.prev = ls.p >= 1.0f ? ls.cur : ls.prev, ls.cur = (u8)t, ls.p = 0;
+        ls.p = std::min(1.0f, ls.p + gLodStep);
+      }
+      ls.frame = gLodFrame;
+      it.lod = ls.cur;
+      if (ls.p < 1.0f && ls.prev != ls.cur && it.visible) {
+        u8 q = (u8)std::clamp((int)std::lround(ls.p * 255.0f), 1, 254);
+        it.fadeA = q;
+        S.items.push_back(it);   // the coming level
+        it.lod = ls.prev, it.fadeA = 255, it.fadeB = q, it.primary = false;
+        S.items.push_back(it);   // the going one
+        fadeItems++;
+        continue;
+      }
+    }
     S.items.push_back(it);
   }
+  (void)fadeItems;
 }
 
 // instances of every (model, node) for the items that pass `keep`, appended to S.inst as batches
@@ -317,18 +398,22 @@ static void buildBatches(Renderer::Impl::PbrState& S, std::vector<Renderer::Impl
     if (keep(it)) v.push_back(&it);
   // (and by the decal flag: one batch draws with one stencil value)
   std::stable_sort(v.begin(), v.end(), [](auto a, auto b) {
-    return a->d->model != b->d->model ? a->d->model < b->d->model : a->d->receiveDecals > b->d->receiveDecals;
+    if (a->d->model != b->d->model) return a->d->model < b->d->model;
+    if (a->d->receiveDecals != b->d->receiveDecals) return a->d->receiveDecals > b->d->receiveDecals;
+    return a->lod < b->lod;
   });
   for (size_t a = 0; a < v.size();) {
     size_t b = a;
     const Model* m = v[a]->d->model;
     bool rd = v[a]->d->receiveDecals;
-    while (b < v.size() && v[b]->d->model == m && v[b]->d->receiveDecals == rd) b++;
+    int lod = v[a]->lod;
+    while (b < v.size() && v[b]->d->model == m && v[b]->d->receiveDecals == rd && v[b]->lod == lod) b++;
     for (int ni : m->drawNodes) {
       const ModelNode& n = m->nodes[ni];
       Renderer::Impl::Batch bt;
       bt.model = m, bt.node = ni, bt.first = (u32)S.inst.size();
       bt.noDecals = !rd;
+      bt.lod = lod;
       bt.dist = 1e30f;
       bool skinned = n.skin >= 0 && n.skin < (int)m->skinOffset.size();
       for (size_t k = a; k < b; k++) {
@@ -340,6 +425,7 @@ static void buildBatches(Renderer::Impl::PbrState& S, std::vector<Renderer::Impl
         gi.tint = it.d->tint;
         gi.jointBase = skinned && it.jointBase != 0xffffffffu ? it.jointBase + (u32)m->skinOffset[n.skin] : 0xffffffffu;
         gi.flags = (it.d->entity && it.d->entity == selected) ? 1u : 0u;
+        if (it.fadeA != 255 || it.fadeB != 0) gi.flags |= u32(it.fadeA) << 8 | u32(it.fadeB) << 16;   // (LOD cross-fade dither: pbr.glsl)
         gi.matOverride = gi.emissive = 0;
         if (it.d->metalRough.x >= 0) {   // MeshRenderer material override: replaces the factors (textures still apply)
           gi.flags |= 2u;
@@ -466,7 +552,9 @@ static void drawCasters(Renderer::Impl& I, FrameCtx& f, RenderStats& st, const m
         P.set("uEmissive", vec4(0, 0, 0, mat->alphaCutoff));
         glBindTextureUnit(0, mat->baseTex && mat->baseTex->id ? mat->baseTex->id : I.whiteTex);
       }
-      glDrawElementsInstancedBaseVertex(GL_TRIANGLES, pr.indexCount, GL_UNSIGNED_INT, (void*)(uintptr_t)(pr.firstIndex * 4), b.count, pr.baseVertex);
+      u32 first, count;
+      primRange(pr, b.lod, first, count);
+      glDrawElementsInstancedBaseVertex(GL_TRIANGLES, count, GL_UNSIGNED_INT, (void*)(uintptr_t)(first * 4), b.count, pr.baseVertex);
       st.shadowDraws++;
     }
   }
@@ -493,10 +581,10 @@ void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   buildBatches(S, S.main, [](auto& it) { return it.visible; }, f.sc->selected);
   for (int c = 0; c < SHADOW_CASCADES; c++) {
     if (!f.shadowsOn) { S.shadow[c].clear(); continue; }
-    buildBatches(S, S.shadow[c], [&](auto& it) { return it.d->castShadows && shadowCaster(f, c, it.c, it.r); }, 0);
+    buildBatches(S, S.shadow[c], [&](auto& it) { return it.primary && it.d->castShadows && shadowCaster(f, c, it.c, it.r); }, 0);
   }
   for (int k = 0; k < f.spotShadows; k++)
-    buildBatches(S, S.spot[k], [&](auto& it) { return it.d->castShadows && inSpot(k)(it.c, it.r); }, 0);
+    buildBatches(S, S.spot[k], [&](auto& it) { return it.primary && it.d->castShadows && inSpot(k)(it.c, it.r); }, 0);
   st.modelBatches = 0;
   upload(I.instBuf, I.instCap, S.inst.data(), S.inst.size() * sizeof(GpuInstance));
   upload(I.jointBuf, I.jointCap, S.joints.data(), S.joints.size() * sizeof(mat4));
@@ -662,9 +750,11 @@ void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transpa
         if (culling) glEnable(GL_CULL_FACE);
         else glDisable(GL_CULL_FACE);
       }
-      glDrawElementsInstancedBaseVertex(GL_TRIANGLES, pr.indexCount, GL_UNSIGNED_INT, (void*)(uintptr_t)(pr.firstIndex * 4), b->count, pr.baseVertex);
+      u32 first, count;
+      primRange(pr, b->lod, first, count);
+      glDrawElementsInstancedBaseVertex(GL_TRIANGLES, count, GL_UNSIGNED_INT, (void*)(uintptr_t)(first * 4), b->count, pr.baseVertex);
       st.drawCalls++;
-      st.triangles += (size_t)pr.indexCount / 3 * b->count;
+      st.triangles += (size_t)count / 3 * b->count;
     }
   }
   glEnable(GL_CULL_FACE);

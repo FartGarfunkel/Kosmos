@@ -571,6 +571,9 @@ static void finishModel(Model& m, ModelBuild& b) {
   m.vertexCount = (u32)b.verts.size();
   m.triangleCount = (u32)(b.indices.size() / 3);
   m.meshes = std::move(b.meshes);
+  m.triangleCount = 0;   // (the full level: the index buffer also holds the simplified ones, assets_lod.cpp)
+  for (auto& me : m.meshes)
+    for (auto& pr : me.prims) m.triangleCount += pr.indexCount / 3;
   m.materials = std::move(b.materials);
   for (size_t i = 0; i < b.images.size(); i++) {   // procedural pictures: uploaded now, given to their materials
     const ModelImage& mi = b.images[i];
@@ -683,6 +686,7 @@ static void loadModelAsync(ModelRef m, std::string file) {
     auto b = std::make_shared<ModelBuild>();
     if (ModelProvider prov = providerFor(m->path)) buildProcedural(prov, m->path, *b);
     else parseModel(m->path, file, *b);
+    if (b->error.empty()) modelBuildLods(m->path, b->files, b->verts, b->indices, b->meshes);   // (LODs: assets_lod.cpp)
     double ms = (nowSeconds() - t0) * 1000;
     jobs().runOnMain([m, b, ms] {
       finishModel(*m, *b);

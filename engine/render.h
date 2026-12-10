@@ -177,6 +177,8 @@ struct RenderSettings {
   bool galaxyStars = true;       // real stars of the galaxy round the system (point sprites by magnitude)
   bool nebula = true;            // the system's baked nebula / galaxy backdrop
   bool globes = true;            // distant planets drawn as painted globes, cross-fading to their terrain
+  bool modelLods = true;         // models draw simplified levels by their size on screen (assets_lod.cpp), cross-faded
+  float lodBias = 1.0f;          // > 1: simpler levels sooner (cheaper), < 1: later
 };
 // Low / Medium / High / Ultra: every quality field above (and shadows, bloom). Keeps the look fields (exposure, colour,
 // fog). render_look.cpp; `render.quality <0-3|auto>`, and a GPU benchmark picks one on first run.
