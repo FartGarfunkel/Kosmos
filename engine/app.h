@@ -166,6 +166,15 @@ u32& editorSelection();
 // a dockable editor panel from any subsystem or the game module (View menu lists it); dropped with its module
 void editorAddPanel(const std::string& name, std::function<void()> draw);
 void editorDropModulePanels(int module);
+// a viewport tool from any subsystem (spline points, volumes...): runs inside the editor viewport in edit mode, after
+// the selection gizmo and before the editor's own picking/brushes; return true when it used the mouse this frame
+struct ViewportInfo {
+  vec2 min{0}, size{0};      // screen rectangle (ImGui coordinates)
+  const Camera* cam = nullptr;
+  mat4 view{1}, proj{1};     // camera-relative view and a standard GL projection (what ImGuizmo wants)
+  bool hovered = false;
+};
+void editorAddViewportTool(std::function<bool(const ViewportInfo&)> fn);
 u32 spawnAsset(const std::string& path, dvec3 world, u32 hitEntity);   // prefab or model at a world point
 bool savePrefab(u32 entity, const std::string& name);                   // projects/<p>/prefabs/<name>.prefab.json
 void editorPushUndo(const char* what);   // snapshot the scene before a change
