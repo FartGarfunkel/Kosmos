@@ -37,6 +37,9 @@ void GpuTimer::begin() {
     glGetQueryObjectui64v(q[k][1], GL_QUERY_RESULT, &b);
     double v = (b - a) / 1e6;
     ms = ms * 0.85 + v * 0.15;
+    recent[nRecent++ % 64] = v;
+    minMs = 1e9;
+    for (int r = 0; r < std::min(nRecent, 64); r++) minMs = std::min(minMs, recent[r]);
     pend[k] = false;
   }
   active = !pend[i];
@@ -68,6 +71,7 @@ Shader* vfxShader(const char* name, const char* defs) {
   g.shaders.push_back(s);
   return s;
 }
+static bool generateBuiltins();
 static void pollShaders() {
   auto& g = vfxG();
   double t = nowSeconds();
@@ -77,8 +81,10 @@ static void pollShaders() {
     for (size_t i = 0; i < s->files.size(); i++)
       if (fileMTime(s->files[i]) != s->mtimes[i]) {
         std::string log;
-        if (compileShader(*s, log)) KLOG("shader %s%s%s reloaded", s->name.c_str(), s->defs.empty() ? "" : ":", s->defs.c_str());
-        else KERR("%s", log.c_str());
+        if (compileShader(*s, log)) {
+          KLOG("shader %s%s%s reloaded", s->name.c_str(), s->defs.empty() ? "" : ":", s->defs.c_str());
+          if (s->name == "vfx_textures" && g.texArray) generateBuiltins();
+        } else KERR("%s", log.c_str());
         break;
       }
 }
@@ -96,18 +102,12 @@ std::vector<std::string> vfxTextureNames() {
   return v;
 }
 
-static bool initTextures() {
+// draw every built-in texture into its layer (again when vfx_textures.glsl is saved: they hot-reload too)
+static bool generateBuiltins() {
   auto& g = vfxG();
-  glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &g.texArray);
-  int levels = (int)std::log2((float)VFX_TEX_SIZE) + 1;
-  glTextureStorage3D(g.texArray, levels, GL_RGBA8, VFX_TEX_SIZE, VFX_TEX_SIZE, VFX_TEX_LAYERS);
-  glTextureParameteri(g.texArray, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-  glTextureParameteri(g.texArray, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glTextureParameteri(g.texArray, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTextureParameteri(g.texArray, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  glTextureParameterf(g.texArray, GL_TEXTURE_MAX_ANISOTROPY, 8.0f);
   Shader* gen = vfxShader("vfx_textures");
-  if (!gen->prog) return false;
+  Shader* curl = vfxShader("vfx_textures", "CURL");
+  if (!gen->prog || !curl->prog) return false;
   glUseProgram(gen->prog);
   glBindImageTexture(0, g.texArray, 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA8);
   gen->set("uSize", VFX_TEX_SIZE);
@@ -119,22 +119,34 @@ static bool initTextures() {
     g.texInfo[b.name] = vec4((float)layer, (float)b.cols, (float)b.rows, 1);
     layer++;
   }
-  g.nextLayer = layer;
   glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
   glGenerateTextureMipmap(g.texArray);
+  glUseProgram(curl->prog);
+  glBindImageTexture(0, g.curlTex, 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA16F);
+  glDispatchCompute(8, 8, 64);
+  glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
+  return true;
+}
+
+static bool initTextures() {
+  auto& g = vfxG();
+  glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &g.texArray);
+  int levels = (int)std::log2((float)VFX_TEX_SIZE) + 1;
+  glTextureStorage3D(g.texArray, levels, GL_RGBA8, VFX_TEX_SIZE, VFX_TEX_SIZE, VFX_TEX_LAYERS);
+  glTextureParameteri(g.texArray, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+  glTextureParameteri(g.texArray, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTextureParameteri(g.texArray, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTextureParameteri(g.texArray, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glTextureParameterf(g.texArray, GL_TEXTURE_MAX_ANISOTROPY, 8.0f);
   // curl noise for turbulence: 64^3, tiles
   glCreateTextures(GL_TEXTURE_3D, 1, &g.curlTex);
   glTextureStorage3D(g.curlTex, 1, GL_RGBA16F, 64, 64, 64);
   glTextureParameteri(g.curlTex, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
   glTextureParameteri(g.curlTex, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
   for (GLenum w : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R}) glTextureParameteri(g.curlTex, w, GL_REPEAT);
-  Shader* curl = vfxShader("vfx_textures", "CURL");
-  if (!curl->prog) return false;
-  glUseProgram(curl->prog);
-  glBindImageTexture(0, g.curlTex, 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA16F);
-  glDispatchCompute(8, 8, 64);
-  glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
   glCreateFramebuffers(2, g.texFbo);
+  if (!generateBuiltins()) return false;
+  g.nextLayer = (int)(sizeof kBuiltins / sizeof kBuiltins[0]);
   return true;
 }
 

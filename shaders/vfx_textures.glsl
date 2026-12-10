@@ -75,29 +75,32 @@ vec4 smokePuff(vec2 p, float v) {
   return vec4(vec3(shade), a * a * 1.15);
 }
 
-// an animated flame (one loop over the sheet): noise rising through a teardrop that narrows upward
+// an animated flame (one loop over the sheet): a soft teardrop whose sides are pushed about by noise rising through
+// it; the noise crossfades between two phases so frame 63 runs back into frame 0
 float flameShape(vec2 uv, float t) {
-  vec2 q = uv;
-  float rise = 2.2;
-  // looped noise: crossfade between two phases (f(0) == f(1))
-  float n0 = fbm2(vec2(q.x * 3.2, q.y * 2.6 - t * rise), 5);
-  float n1 = fbm2(vec2(q.x * 3.2 + 3.7, q.y * 2.6 - (t - 1.0) * rise), 5);
+  float rise = 2.4;
+  vec2 q = vec2(uv.x * 3.0, uv.y * 2.2);
+  float n0 = fbm2(q - vec2(0.0, t * rise), 5), n1 = fbm2(q + vec2(5.3, 1.7) - vec2(0.0, (t - 1.0) * rise), 5);
   float n = mix(n0, n1, t);
-  float y = q.y;
-  float w = 0.32 * (1.0 - y * 0.82) * (0.75 + 0.5 * n);
-  float x = abs(q.x - 0.5 + (n - 0.5) * 0.22 * y);
-  float body = smoothstep(w, w * 0.25, x);
-  float base = smoothstep(0.0, 0.12, y);
-  float top = smoothstep(1.0, 0.35, y + (n - 0.5) * 0.55);
-  return clamp(body * base * top * (0.6 + 0.7 * n), 0.0, 1.0);
+  float m0 = fbm2(q * 2.3 - vec2(0.0, t * rise * 2.0), 4), m1 = fbm2(q * 2.3 + vec2(2.1, 7.7) - vec2(0.0, (t - 1.0) * rise * 2.0), 4);
+  float m = mix(m0, m1, t);
+  float y = uv.y;
+  float x = uv.x - 0.5 + (n - 0.5) * 0.28 * y + (m - 0.5) * 0.08;
+  float r = 0.3 * pow(max(1.0 - y, 0.0), 0.8) * sqrt(clamp(y * 6.0, 0.0, 1.0)) + 0.02;
+  float body = clamp(1.0 - abs(x) / r, 0.0, 1.0);
+  float lick = smoothstep(0.95, 0.45, y + (n - 0.5) * 0.7 + (m - 0.5) * 0.25);
+  float f = body * lick * (0.55 + 0.65 * m);
+  // nothing reaches the cell's border (no square edges, no bleeding into the next frame)
+  f *= smoothstep(0.0, 0.1, uv.x) * smoothstep(1.0, 0.9, uv.x) * smoothstep(0.0, 0.06, uv.y) * smoothstep(1.0, 0.9, uv.y);
+  return clamp(f, 0.0, 1.0);
 }
 vec4 fire(vec2 uv, int frame) {
   float t = float(frame) / 64.0;
   float f = flameShape(uv, t);
-  vec3 hot = vec3(1.0, 0.92, 0.65), mid = vec3(1.0, 0.55, 0.12), cool = vec3(0.85, 0.18, 0.03);
-  vec3 c = mix(cool, mid, smoothstep(0.15, 0.5, f));
-  c = mix(c, hot, smoothstep(0.55, 0.95, f));
-  return vec4(c, smoothstep(0.02, 0.35, f));
+  vec3 hot = vec3(1.0, 0.9, 0.62), mid = vec3(1.0, 0.5, 0.1), cool = vec3(0.7, 0.13, 0.02);
+  vec3 c = mix(cool, mid, smoothstep(0.05, 0.4, f));
+  c = mix(c, hot, smoothstep(0.45, 0.9, f));
+  return vec4(c, smoothstep(0.0, 0.55, f));
 }
 
 vec4 spark(vec2 p) {   // along y: a thin bright line with soft ends (velocity-stretched quads)

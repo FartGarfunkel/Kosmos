@@ -225,7 +225,7 @@ static vec4 weatherHaze(const FrameCtx& f) {
   float day = glm::smoothstep(-0.12f, 0.1f, sunUp);
   vec3 light = f.skyColor * f.rs->ambient * 6.0f * (0.08f + 0.92f * glm::smoothstep(-0.25f, 0.2f, sunUp)) + f.sunRadiance * 0.12f * day;
   float tot = w.rain + w.storm + w.snow + w.dust + 1e-4f;
-  vec3 tint = (vec3(0.72f, 0.76f, 0.82f) * (w.rain + w.storm) + vec3(0.92f, 0.94f, 0.97f) * w.snow + vec3(0.78f, 0.62f, 0.42f) * w.dust) / tot;
+  vec3 tint = (vec3(0.72f, 0.76f, 0.82f) * (w.rain + w.storm) + vec3(0.92f, 0.94f, 0.97f) * w.snow + vec3(1.0f, 0.68f, 0.36f) * w.dust) / tot;
   return vec4(light * tint * (1.0f + w.flash * 3.0f), dens);
 }
 

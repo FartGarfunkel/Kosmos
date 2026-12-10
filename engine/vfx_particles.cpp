@@ -197,9 +197,10 @@ static const std::vector<Preset>& presets() {
        {[](ParticleEmitter& p) {
           base(p);
           p.rate = 38, p.shape = EmitShape::Cone, p.radius = 0.35f, p.coneAngle = 0.25f, p.speedMin = 0.6f, p.speedMax = 1.4f;
-          p.lifeMin = 0.6f, p.lifeMax = 1.0f, p.sizeMin = 0.45f, p.sizeMax = 0.7f, p.gravityScale = -0.25f, p.turbulence = 2.5f;
+          p.lifeMin = 0.6f, p.lifeMax = 1.0f, p.sizeMin = 0.35f, p.sizeMax = 0.55f, p.gravityScale = -0.25f, p.turbulence = 2.5f;
           p.turbulenceScale = 0.8f, p.drag = 0.6f, p.texture = "fire", p.flipCols = 8, p.flipRows = 8, p.flipFps = 0;
-          p.blend = ParticleBlend::Additive, p.intensity = 4, p.colorA = vec3(1), p.colorB = vec3(1, 0.85f, 0.7f), p.softness = 0.3f;
+          p.blend = ParticleBlend::Additive, p.intensity = 2.2f, p.colorA = vec3(1), p.colorB = vec3(1, 0.85f, 0.7f), p.softness = 0.3f;
+          p.randomRotation = false;
           p.sizeCurve = scalarCurve({{0, 0.6f}, {0.3f, 1}, {1, 0.4f}});
           p.colorCurve = colorCurve({{0, vec3(1, 0.9f, 0.7f)}, {0.5f, vec3(1, 0.6f, 0.25f)}, {1, vec3(0.6f, 0.15f, 0.05f)}});
           p.alphaCurve = scalarCurve({{0, 0}, {0.15f, 1}, {0.7f, 0.8f}, {1, 0}});
@@ -217,9 +218,9 @@ static const std::vector<Preset>& presets() {
           p.rate = 6, p.shape = EmitShape::Cone, p.radius = 0.25f, p.coneAngle = 0.2f, p.speedMin = 1.0f, p.speedMax = 1.6f;
           p.lifeMin = 3, p.lifeMax = 5, p.sizeMin = 0.5f, p.sizeMax = 0.8f, p.gravityScale = -0.06f, p.drag = 0.4f;
           p.turbulence = 0.8f, p.texture = "smoke", p.flipCols = 2, p.flipRows = 2, p.flipFps = -1, p.lit = true;
-          p.colorA = vec3(0.22f), p.colorB = vec3(0.32f), p.randomRotation = true, p.rotationSpeed = 0.4f;
+          p.colorA = vec3(0.16f), p.colorB = vec3(0.26f), p.randomRotation = true, p.rotationSpeed = 0.4f;
           p.sizeCurve = scalarCurve({{0, 0.6f}, {1, 3.0f}});
-          p.alphaCurve = scalarCurve({{0, 0}, {0.25f, 0.45f}, {1, 0}});
+          p.alphaCurve = scalarCurve({{0, 0}, {0.2f, 0.6f}, {1, 0}});
         }}},
       {"smoke", "a lit, rising, spreading smoke column", false,
        {[](ParticleEmitter& p) {
@@ -301,8 +302,8 @@ static const std::vector<Preset>& presets() {
        {[](ParticleEmitter& p) {
           base(p);
           p.rate = 60, p.shape = EmitShape::Sphere, p.radius = 0.6f, p.fromSurface = true, p.speedMin = 0.1f, p.speedMax = 0.4f;
-          p.lifeMin = 1, p.lifeMax = 2.2f, p.sizeMin = 0.04f, p.sizeMax = 0.1f, p.turbulence = 4, p.turbulenceScale = 0.5f;
-          p.drag = 0.8f, p.texture = "star", p.blend = ParticleBlend::Additive, p.intensity = 6, p.rotationSpeed = 2;
+          p.lifeMin = 1, p.lifeMax = 2.2f, p.sizeMin = 0.07f, p.sizeMax = 0.15f, p.turbulence = 4, p.turbulenceScale = 0.5f;
+          p.drag = 0.8f, p.texture = "star", p.blend = ParticleBlend::Additive, p.intensity = 2.5f, p.rotationSpeed = 2;
           p.colorA = vec3(0.45f, 0.4f, 1), p.colorB = vec3(0.9f, 0.4f, 1), p.softness = 0;
           p.sizeCurve = scalarCurve({{0, 0.2f}, {0.3f, 1}, {1, 0.3f}});
           p.colorCurve = colorCurve({{0, vec3(1)}, {1, vec3(0.5f, 0.7f, 1)}});

@@ -438,8 +438,8 @@ void weatherDraw(Renderer::Impl& I, FrameCtx& f, VfxView& v) {
   float rain = st.rain;
   pass(0, 32, 9.0f, 0.0035f, 0.5f, light * 0.9f, (int)(80000 * std::pow(rain, 0.8f)), "soft");
   if (occOn) pass(3, 32, 0, 0.07f, 0.55f, light * 1.1f, (int)(2500 * rain), "splash");
-  pass(1, 26, 1.1f, 0.014f, 0.9f, light * 1.25f, (int)(45000 * std::pow(st.snow, 0.8f)), "snow");
-  pass(2, 40, 0.25f, 0.05f, 0.18f, light * vec3(0.78f, 0.64f, 0.46f), (int)(30000 * st.dust), "soft");
+  pass(1, 24, 1.1f, 0.022f, 1.0f, light * 1.3f, (int)(50000 * std::pow(st.snow, 0.8f)), "snow");
+  pass(2, 40, 0.25f, 0.06f, 0.22f, light * vec3(0.9f, 0.66f, 0.4f), (int)(30000 * st.dust), "soft");
   glDepthMask(GL_TRUE);
   glDisable(GL_BLEND);
 }

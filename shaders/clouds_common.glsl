@@ -79,7 +79,7 @@ float cDensity(vec3 p, bool detail, out float h01, out float storm) {
     float d = dn.r * 0.625 + dn.g * 0.25 + dn.b * 0.125;
     shape = remapC(shape, d * mix(0.42, 0.18, h01) * uCShape.y * 2.0, 1.0);
   }
-  return sqrt(shape) * mix(1.0, 1.4, storm) * uCShape.x * 60.0 * uCLayer.z;
+  return sqrt(shape) * mix(1.0, 1.4, storm) * uCShape.x * 12.0 * uCLayer.z;
 }
 // light left after crossing the layer toward the sun from a point (cheap: three samples), for cloud shadows
 float cShadow(vec3 p, vec3 L) {

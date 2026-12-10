@@ -228,6 +228,8 @@ static void timingsLine() {
   auto& g = vfxG();
   ImGui::Text("GPU ms  sim %.3f  particles %.3f  clouds %.3f  rain/snow %.3f  roof map %.3f  decals %.3f  surfaces %.3f", g.tSim.ms, g.tParticles.ms,
               g.tClouds.ms, g.tWeather.ms, g.tOcclusion.ms, g.tDecals.ms, g.tSurface.ms);
+  ImGui::TextDisabled("(best of the last 64: sim %.3f  particles %.3f  clouds %.3f  rain/snow %.3f  decals %.3f  surfaces %.3f)", g.tSim.minMs,
+                      g.tParticles.minMs, g.tClouds.minMs, g.tWeather.minMs, g.tDecals.minMs, g.tSurface.minMs);
 }
 
 static void panelParticles() {
@@ -529,6 +531,8 @@ static void registerCommands() {
                              {"wind", glm::length(w.wind)}, {"flash", w.flash}}},
                 {"gpuMs", {{"sim", g.tSim.ms}, {"particles", g.tParticles.ms}, {"clouds", g.tClouds.ms}, {"weather", g.tWeather.ms},
                            {"roofMap", g.tOcclusion.ms}, {"decals", g.tDecals.ms}, {"surfaces", g.tSurface.ms}}},
+                {"gpuMinMs", {{"sim", g.tSim.minMs}, {"particles", g.tParticles.minMs}, {"clouds", g.tClouds.minMs}, {"weather", g.tWeather.minMs},
+                              {"roofMap", g.tOcclusion.minMs}, {"decals", g.tDecals.minMs}, {"surfaces", g.tSurface.minMs}}},
                 {"cpuMs", {{"update", g.cpuUpdateMs}, {"afterOpaque", g.cpuOpaqueMs}, {"sim", g.cpuSimMs}, {"afterPost", g.cpuPostMs}}},
                 {"frameGpuMs", renderer().stats.gpuMs}};
   });

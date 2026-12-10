@@ -16,6 +16,9 @@ struct GpuTimer {
   int i = 0;
   bool active = false;
   double ms = 0, frameMs = 0;   // smoothed per call / summed over this frame's calls
+  double minMs = 0;             // the least of the last 64 samples: the cost without other programs on the GPU
+  double recent[64] = {};
+  int nRecent = 0;
   u64 frame = 0;
   void begin();
   void end();

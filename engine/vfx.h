@@ -134,7 +134,7 @@ struct Clouds : Component {
   float density = 1;             // how opaque the cloud is
   float altitude = 1500;         // cloud base above the surface / sea level (m)
   float thickness = 1800;        // the layer's depth (m)
-  float scale = 9000;            // size of the cloud pattern (m; the noise repeats over 8x this)
+  float scale = 6000;            // size of the cloud pattern (m; the noise repeats over 8x this)
   float detail = 0.5f;           // wispy edges 0..1
   float windSpeed = 8;           // m/s: clouds drift (round planets: they circle it)
   double windHeading = 0.8;      // radians
