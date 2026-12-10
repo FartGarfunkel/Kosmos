@@ -69,7 +69,7 @@ struct EditList {
   void retire(u64 upTo);                          // drop edits < upTo (now held by `baked`); the index is rebuilt
   void reindex();                                 // rebuild the spatial index from the held edits
   // queries (any thread). Edits are visited oldest first, as they must be applied.
-  template <class F> void forAt(dvec3 p, F&& f) const;   // every edit whose reach box holds p
+  template <class F> void forAt(dvec3 p, F&& f, u64 minSeq = 0) const;   // every edit (from minSeq) whose reach box holds p
   void query(dvec3 lo, dvec3 hi, std::vector<const SdfEdit*>& out, u64 fromSeq = 0) const;   // reach box meets [lo, hi]
   bool any(dvec3 lo, dvec3 hi) const;             // some edit's reach box meets [lo, hi]
   // the sequence where two logs part (edits held by both and equal up to there; retired ones count as equal)
@@ -96,7 +96,9 @@ struct EditList {
 u64 terrainNodeKey(bool plane, int level, ivec3 c);   // the octree node key (planes: +-33,000 km)
 u64 newBakedLineage();
 u64 bakedRegionOf(int level, ivec3 c);
-double takeBakeMainMs();   // main-thread milliseconds bake passes took since the last call (finishing: the new layer, retiring)   // the region (8^3 level-0 chunks) a chunk's corner is in: files, network requests
+double takeBakeMainMs();   // main-thread milliseconds bake passes took since the last call (finishing: the new layer, retiring)
+double takeBakeMainCpuMs();   // the same in the thread's CPU time (without time the OS gave other threads)
+double threadCpuMs();         // this thread's CPU time   // the region (8^3 level-0 chunks) a chunk's corner is in: files, network requests
 struct BakedChunk {
   u64 id = 0;                // unique per bake (decode cache key)
   u64 seq = 0;               // the edits before this are in it
@@ -136,8 +138,9 @@ struct BakedLayer {
   std::vector<u8> keyList() const;
   static std::shared_ptr<BakedLayer> fromKeyList(const u8* d, size_t n, u64 lineage, u64 seq, bool plane, float voxel);
   bool edited(dvec3 p) const;                 // inside a 4-voxel cell some baked edit reached
-  bool density(dvec3 p, float& d) const;      // from the LOD0 chunk holding p (false: not baked there)
-  bool material(dvec3 p, u8& m) const;
+  // from the level-0 chunk holding p (false: not baked there); seq: the chunk's (only live edits from it apply on top)
+  bool density(dvec3 p, float& d, u64* seq = nullptr) const;
+  bool material(dvec3 p, u8& m, u64* seq = nullptr) const;
   size_t bytes() const;
 };
 
@@ -147,8 +150,9 @@ inline bool editBoxHolds(const SdfEdit& e, dvec3 p) {
   return d.x <= r && d.y <= r && d.z <= r;
 }
 
-template <class F> void EditList::forAt(dvec3 p, F&& f) const {
+template <class F> void EditList::forAt(dvec3 p, F&& f, u64 minSeq) const {
   if (last == first) return;
+  u64 from = std::max(first, minSeq);
   const CellList* a = cellList(cellKey(cellOf(p)));
   const CellList* b = big.get();
   size_t i = 0, j = 0, na = a ? a->size() : 0, nb = b ? b->size() : 0;
@@ -157,7 +161,7 @@ template <class F> void EditList::forAt(dvec3 p, F&& f) const {
     if (j >= nb || (i < na && (*a)[i] < (*b)[j])) k = (*a)[i++];
     else k = (*b)[j++];
     u64 seq = ibase + k;
-    if (seq < first || seq >= last) continue;
+    if (seq < from || seq >= last) continue;
     const SdfEdit& e = at(seq);
     if (editBoxHolds(e, p)) f(e);
   }

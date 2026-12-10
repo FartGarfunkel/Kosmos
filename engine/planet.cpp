@@ -221,8 +221,9 @@ float PlanetGen::shape(dvec3 p, float d, const std::vector<const TerrainShaper*>
 
 float PlanetGen::density(dvec3 p, const EditList* edits) const {
   float d;
+  u64 from = 0;   // a baked chunk holds the edits before its sequence: only newer live ones apply on top
   // baked ground (old edits): the level-0 chunk's samples, interpolated (the drawn surface comes from the same samples)
-  if (!(edits && edits->baked && edits->baked->voxel == p_.voxel && edits->baked->density(p, d))) {
+  if (!(edits && edits->baked && edits->baked->voxel == p_.voxel && edits->baked->density(p, d, &from))) {
     d = baseField(p, nullptr, nullptr, p_.voxel);
     float w = 0;
     if (edits && !edits->shapers.empty()) {
@@ -234,14 +235,15 @@ float PlanetGen::density(dvec3 p, const EditList* edits) const {
   }
   if (edits) {   // the live edits whose reach holds p (the index: only those near it)
     u8 m = 0;
-    edits->forAt(p, [&](const SdfEdit& e) { e.apply(vec3(p - e.center), d, m, p_.voxel); });
+    edits->forAt(p, [&](const SdfEdit& e) { e.apply(vec3(p - e.center), d, m, p_.voxel); }, from);
   }
   return d;
 }
 
 u8 PlanetGen::materialAt(dvec3 p, const EditList* edits) const {
   u8 m;
-  if (!(edits && edits->baked && edits->baked->voxel == p_.voxel && edits->baked->material(p, m))) {
+  u64 from = 0;
+  if (!(edits && edits->baked && edits->baked->voxel == p_.voxel && edits->baked->material(p, m, &from))) {
     float ore = 0;
     float d = baseField(p, &ore, nullptr, p_.voxel);
     m = pickMaterial(p, std::min(d, -0.01f), ore, oreTypeAt(p), p_.voxel);
@@ -252,7 +254,7 @@ u8 PlanetGen::materialAt(dvec3 p, const EditList* edits) const {
       if (glm::length(rel) > e.reach()) return;
       float dd = -0.01f;
       e.apply(vec3(rel), dd, m, p_.voxel);
-    });
+    }, from);
   return m;
 }
 
@@ -263,8 +265,8 @@ bool PlanetGen::fillChunk(VoxelSamples& s, dvec3 origin, float voxel, const Edit
     ivec3 c = ivec3(glm::round(origin / (CHUNK * (double)voxel)));
     if (const BakedChunk* b = edits->baked->ready(level, c)) {
       bakedToSamples(*b, s);
-      thread_local std::vector<const SdfEdit*> live;
-      edits->query(origin - dvec3(SPAD * voxel), origin + dvec3((CHUNK + 2) * voxel), live);
+      thread_local std::vector<const SdfEdit*> live;   // (only the ones newer than its bake)
+      edits->query(origin - dvec3(SPAD * voxel), origin + dvec3((CHUNK + 2) * voxel), live, b->seq);
       for (const SdfEdit* e : live) {
         double r = e->reach();
         ivec3 lo = glm::max(ivec3(glm::floor((e->center - r - origin) / (double)voxel)), ivec3(-SPAD));

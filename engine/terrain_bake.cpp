@@ -10,6 +10,7 @@
 #include <miniz.h>
 
 #include <algorithm>
+#include <ctime>
 #include <list>
 #include <unordered_set>
 
@@ -172,7 +173,7 @@ bool BakedLayer::edited(dvec3 p) const {
   return (b->edited[bit >> 6] >> (bit & 63)) & 1;
 }
 
-bool BakedLayer::density(dvec3 p, float& d) const {
+bool BakedLayer::density(dvec3 p, float& d, u64* seq) const {
   double S = CHUNK * (double)voxel;
   ivec3 c = ivec3(glm::floor(p / S));
   const BakedChunk* b = ready(0, c);
@@ -186,10 +187,11 @@ bool BakedLayer::density(dvec3 p, float& d) const {
   float x00 = glm::mix(D(0, 0, 0), D(1, 0, 0), t.x), x10 = glm::mix(D(0, 1, 0), D(1, 1, 0), t.x);
   float x01 = glm::mix(D(0, 0, 1), D(1, 0, 1), t.x), x11 = glm::mix(D(0, 1, 1), D(1, 1, 1), t.x);
   d = glm::mix(glm::mix(x00, x10, t.y), glm::mix(x01, x11, t.y), t.z) * (voxel / BAKE_STEPS);
+  if (seq) *seq = b->seq;
   return true;
 }
 
-bool BakedLayer::material(dvec3 p, u8& m) const {
+bool BakedLayer::material(dvec3 p, u8& m, u64* seq) const {
   double S = CHUNK * (double)voxel;
   ivec3 c = ivec3(glm::floor(p / S));
   const BakedChunk* b = ready(0, c);
@@ -198,6 +200,7 @@ bool BakedLayer::material(dvec3 p, u8& m) const {
   if (!bs) return false;
   ivec3 i = glm::clamp(ivec3(glm::round((p - dvec3(c) * S) / (double)voxel)), ivec3(0), ivec3(CHUNK));
   m = bs->m[VoxelSamples::idx(i.x, i.y, i.z)];
+  if (seq) *seq = b->seq;
   return true;
 }
 
@@ -345,11 +348,25 @@ bool PlanetTerrain::baking() const { return bakePass_ != nullptr; }
 std::shared_ptr<const BakedLayer> PlanetTerrain::baked() const { return edits_->baked; }
 u64 PlanetTerrain::editBase() const { return edits_->first; }
 
-static double g_bakeMainMs = 0;
+static double g_bakeMainMs = 0, g_bakeMainCpuMs = 0;
 double takeBakeMainMs() {
   double v = g_bakeMainMs;
   g_bakeMainMs = 0;
   return v;
+}
+double takeBakeMainCpuMs() {
+  double v = g_bakeMainCpuMs;
+  g_bakeMainCpuMs = 0;
+  return v;
+}
+double threadCpuMs() {
+#ifndef _WIN32
+  timespec ts;
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+  return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6;
+#else
+  return nowSeconds() * 1e3;
+#endif
 }
 
 void PlanetTerrain::bakeUpdate() {
@@ -366,9 +383,12 @@ void PlanetTerrain::bakeUpdate() {
   if (!bakePass_ || !bakePass_->planned || bakePass_->left.load() > 0) return;
   double tMain = nowSeconds();
   struct Account {
-    double t0;
-    ~Account() { g_bakeMainMs += (nowSeconds() - t0) * 1000; }
-  } account{tMain};
+    double t0, c0;
+    ~Account() {
+      g_bakeMainMs += (nowSeconds() - t0) * 1000;
+      g_bakeMainCpuMs += threadCpuMs() - c0;
+    }
+  } account{tMain, threadCpuMs()};
   BakePass& pass = *bakePass_;
   if (!pass.missing.empty()) {   // some of its chunks were baked before and are still on disk / on the server: fetch, retry
     for (auto& [lv, c] : pass.missing)

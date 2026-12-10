@@ -372,8 +372,8 @@ struct State {
   u64 gridWrites = 0, gridSkips = 0;
   double sliceMs = 0;                   // this frame's
   // main-thread time persistence took per frame (bake passes finishing, journals, capture slices, finishing a save)
-  double worstFrameMs = 0, sumMs = 0;
-  u64 frames = 0, over1 = 0, over2 = 0, over4 = 0;
+  double worstFrameMs = 0, sumMs = 0, worstCpuMs = 0;
+  u64 frames = 0, over1 = 0, over2 = 0, over4 = 0, cpuOver2 = 0, cpuOver4 = 0;
 };
 State& S() {
   static State s;
@@ -1292,20 +1292,29 @@ json world::status() {
                      {"loads", st.cellsLoaded}, {"unloads", st.cellsUnloaded}, {"writes", st.cellWrites}, {"entitiesMade", st.cellEntitiesMade},
                      {"pending", st.cellLoads.size()}, {"worstSliceMs", st.worstCellSliceMs}}},
           {"mainThread", {{"frames", st.frames}, {"worstMs", st.worstFrameMs}, {"meanMs", st.frames ? st.sumMs / st.frames : 0.0},
-                          {"over1ms", st.over1}, {"over2ms", st.over2}, {"over4ms", st.over4}}}};
+                          {"over1ms", st.over1}, {"over2ms", st.over2}, {"over4ms", st.over4}, {"worstCpuMs", st.worstCpuMs},
+                          {"cpuOver2ms", st.cpuOver2}, {"cpuOver4ms", st.cpuOver4}}}};
 }
 
 static void updateInner();
+static double g_partMs[5];   // this frame: journals, region arrivals, cells, capture slice (+ finishing a save), autosave start
 void world::update(double) {
   State& st = S();
-  double t0 = nowSeconds();
+  double t0 = nowSeconds(), c0 = threadCpuMs();
+  for (double& p : g_partMs) p = 0;
   updateInner();
-  double ms = (nowSeconds() - t0) * 1000 + takeBakeMainMs();
+  double bake = takeBakeMainMs(), ms = (nowSeconds() - t0) * 1000 + bake;
+  double cpu = threadCpuMs() - c0 + takeBakeMainCpuMs();   // (wall time also counts the OS running other threads)
   if (!st.open) return;
   st.frames++;
   st.sumMs += ms;
   st.worstFrameMs = std::max(st.worstFrameMs, ms);
+  st.worstCpuMs = std::max(st.worstCpuMs, cpu);
   st.over1 += ms > 1, st.over2 += ms > 2, st.over4 += ms > 4;
+  st.cpuOver2 += cpu > 2, st.cpuOver4 += cpu > 4;
+  if (ms > 2)   // which part (tests: no frame over 4 ms from saving)
+    KLOG("world: a %.2f ms persistence frame (%.2f ms of CPU): bake finish %.2f, journals %.2f, regions in %.2f, cells %.2f, capture %.2f, autosave %.2f", ms,
+         cpu, bake, g_partMs[0], g_partMs[1], g_partMs[2], g_partMs[3], g_partMs[4]);
 }
 static void updateInner() {
   State& st = S();
@@ -1317,11 +1326,17 @@ static void updateInner() {
     st.lastScan = en.time;
     world::attach(en.scene);
   }
+  double tp = nowSeconds();
   for (auto& [g, ts] : st.terrains)
     if (Terrain* t = terrainByGuid(g)) {
       followLog(ts, *t);
-      if (!ts.arrived.empty()) t->rt->addBaked(ts.arrived), ts.arrived.clear();
+      if (!ts.arrived.empty()) {
+        double ta = nowSeconds();
+        t->rt->addBaked(ts.arrived), ts.arrived.clear();
+        g_partMs[1] += (nowSeconds() - ta) * 1000;
+      }
     }
+  g_partMs[0] += (nowSeconds() - tp) * 1000 - g_partMs[1];
   if (en.time - st.lastSync > 1.0) {   // the journals reach the disk at least every second
     st.lastSync = en.time;
     for (auto& [g, ts] : st.terrains)
@@ -1332,10 +1347,16 @@ static void updateInner() {
         });
       }
   }
+  tp = nowSeconds();
   updateCells();
+  g_partMs[2] = (nowSeconds() - tp) * 1000;
   // autosave (playing worlds and servers)
+  tp = nowSeconds();
   if (en.playing() && world::options().autosaveSeconds > 0 && !st.cap && en.time - st.lastSave > world::options().autosaveSeconds) world::save(false);
+  g_partMs[4] = (nowSeconds() - tp) * 1000;
+  tp = nowSeconds();
   stepCapture(world::options().sliceMs);
+  g_partMs[3] = (nowSeconds() - tp) * 1000;
 }
 
 // ---- registration ---------------------------------------------------------------------------------------------------------
@@ -1361,12 +1382,14 @@ void registerWorldStore() {
     if (!st.open) return true;
     Entity* f = engine().scene.get(frame);
     u64 fg = f ? f->guid : 0;
-    double size = std::max(8.0, world::options().cellSize);
+    double size = std::max(8.0, world::options().cellSize), R = world::options().cellLoadRadius;
     ivec3 c = ivec3(glm::floor(local / size));
     for (int z = -1; z <= 1; z++)
       for (int y = -1; y <= 1; y++)
-        for (int x = -1; x <= 1; x++) {
-          auto it = st.cells.find(strf("%s/c.%d.%d.%d", hex(fg).c_str(), c.x + x, c.y + y, c.z + z));
+        for (int x = -1; x <= 1; x++) {   // the cells the point would load (their centres within the load radius)
+          ivec3 cc = c + ivec3(x, y, z);
+          if (glm::distance((dvec3(cc) + 0.5) * size, local) >= R) continue;
+          auto it = st.cells.find(strf("%s/c.%d.%d.%d", hex(fg).c_str(), cc.x, cc.y, cc.z));
           if (it != st.cells.end() && it->second.onDisk && !it->second.loaded) return false;
         }
     return true;
