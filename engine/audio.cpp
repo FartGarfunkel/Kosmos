@@ -640,9 +640,78 @@ bool running() { return A != nullptr; }
 std::string deviceName() { return A && A->mode == DevMode::Device ? A->devName : std::string(); }
 
 int play(const std::string& clip, const PlayParams& pIn) { return playClock(clip, pIn, 0); }
-int playClock(const std::string& clip, const PlayParams& pIn, double at) {
-  if (!A || clip.empty()) return 0;
+
+// (parity1) sound variations: "a|b|c" or a *.sounds.json list -> one clip, never the last one again; random pitch/volume
+namespace {
+struct SoundList {
+  std::vector<std::string> clips;
+  vec2 pitch{1, 1}, volume{1, 1};
+  i64 mtime = 0;
+};
+std::unordered_map<std::string, SoundList> g_lists;
+std::unordered_map<std::string, int> g_lastPick;
+}  // namespace
+std::string pickVariation(const std::string& clip, PlayParams& p) {
+  if (!A) return clip;
+  bool listFile = clip.size() > 12 && clip.compare(clip.size() - 12, 12, ".sounds.json") == 0;
+  if (clip.find('|') == std::string::npos && !listFile && p.pitchRandom <= 0 && p.volumeRandom <= 0) return clip;
+  SoundList* L = nullptr;
+  SoundList inl;
+  if (listFile) {
+    std::string path = aud::resolvePath(clip);
+    i64 mt = path.empty() ? 0 : fileMTime(path);
+    SoundList& sl = g_lists[clip];
+    if (!path.empty() && mt != sl.mtime) {   // (re)read when it changes
+      sl = SoundList{};
+      sl.mtime = mt;
+      std::string text;
+      try {
+        if (!readFile(path, text)) throw std::runtime_error("cannot read");
+        json j = json::parse(text, nullptr, true, true);
+        for (auto& c : j.value("clips", json::array()))
+          if (c.is_string()) sl.clips.push_back(c.get<std::string>());
+        auto range = [&](const char* k, vec2& out) {
+          if (j.contains(k) && j[k].is_array() && j[k].size() == 2) out = vec2(j[k][0].get<float>(), j[k][1].get<float>());
+        };
+        range("pitch", sl.pitch);
+        range("volume", sl.volume);
+      } catch (const std::exception& e) {
+        KWARN("audio: sound list %s: %s", path.c_str(), e.what());
+      }
+    }
+    L = &sl;
+  } else {
+    size_t a = 0;
+    while (a <= clip.size()) {
+      size_t b = clip.find('|', a);
+      if (b == std::string::npos) b = clip.size();
+      std::string c = clip.substr(a, b - a);
+      while (!c.empty() && c.front() == ' ') c.erase(0, 1);
+      while (!c.empty() && c.back() == ' ') c.pop_back();
+      if (!c.empty()) inl.clips.push_back(c);
+      a = b + 1;
+    }
+    L = &inl;
+  }
+  auto rnd = [](float lo, float hi) { return lo + (hi - lo) * (float)A->rng.uniform(); };
+  p.pitch *= rnd(L->pitch.x, L->pitch.y) * (1 + rnd(-p.pitchRandom, p.pitchRandom));
+  p.volume *= rnd(L->volume.x, L->volume.y) * (1 + rnd(-p.volumeRandom, p.volumeRandom));
+  p.pitch = std::max(0.05f, p.pitch), p.volume = std::max(0.0f, p.volume);
+  int n = (int)L->clips.size();
+  if (n == 0) return listFile ? std::string() : clip;
+  int& last = g_lastPick.try_emplace(clip, -1).first->second;
+  int i = (int)(A->rng.next() % (u64)(n > 1 && last >= 0 ? n - 1 : n));
+  if (n > 1 && last >= 0 && i >= last) i++;   // never the one played last
+  last = i;
+  if (g_lastPick.size() > 4096) g_lastPick.clear();
+  return L->clips[i];
+}
+
+int playClock(const std::string& clipIn, const PlayParams& pIn, double at) {
+  if (!A || clipIn.empty()) return 0;
   PlayParams p = pIn;
+  const std::string clip = pickVariation(clipIn, p);   // (parity1)
+  if (clip.empty()) return 0;
   Resolved r = resolve(clip, p, A->rng);
   if (r.key.empty()) {
     if (!A->failed.count(clip)) { A->failed.insert(clip); KWARN("audio: no sound '%s' (a file in data/ or assets/, or synth:<name>: audio.list synth)", clip.c_str()); }
@@ -1033,7 +1102,7 @@ bool start() {
   std::string want = "device";
   const char* env = getenv("KOSMOS_AUDIO");
   const char* vd = getenv("SDL_VIDEODRIVER");
-  if (vd && !strcmp(vd, "offscreen")) want = "null";
+  if ((vd && !strcmp(vd, "offscreen")) || getenv("KOSMOS_HEADLESS")) want = "null";   // (platform: KOSMOS_HEADLESS, Wine's hidden window)
   if (env && *env) want = env;
   auto& args = engine().args;
   for (size_t i = 0; i + 1 < args.size(); i++) if (args[i] == "--audio") want = args[i + 1];

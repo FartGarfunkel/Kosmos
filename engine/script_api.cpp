@@ -416,6 +416,13 @@ static int e_index(lua_State* L) {
       return 1;
     }
     case A_valid: lua_pushboolean(L, true); return 1;
+    case A_tags:   // (parity1) a copy: change tags with e:addTag/e:removeTag or e.tags = {...}
+      lua_createtable(L, (int)e->tags.size(), 0);
+      for (size_t i = 0; i < e->tags.size(); i++) {
+        lua_pushstring(L, e->tags[i].c_str());
+        lua_rawseti(L, -2, (int)i + 1);
+      }
+      return 1;
     case A_components:
       lua_createtable(L, (int)e->comps.size(), 0);
       for (size_t i = 0; i < e->comps.size(); i++) {
@@ -460,6 +467,16 @@ static int e_newindex(lua_State* L) {
       WorldXf px = e->parent ? sc.world(e->parent) : WorldXf{};
       e->rot = glm::normalize(glm::inverse(px.rot) * checkQuat(L, 3));
       syncBody(e);
+      return 0;
+    }
+    case A_tags: {   // (parity1) e.tags = {"enemy", "boss"}
+      luaL_checktype(L, 3, LUA_TTABLE);
+      e->tags.clear();
+      for (int i = 1, n = lua_objlen(L, 3); i <= n; i++) {
+        lua_rawgeti(L, 3, i);
+        if (lua_isstring(L, -1)) e->addTag(lua_tostring(L, -1));
+        lua_pop(L, 1);
+      }
       return 0;
     }
     case A_velocity: {
@@ -641,6 +658,9 @@ static int e_namecall(lua_State* L) {
       syncBody(e);
       return 0;
     }
+    case A_hasTag: lua_pushboolean(L, e->hasTag(luaL_checkstring(L, 2))); return 1;   // (parity1) tags
+    case A_addTag: lua_pushboolean(L, e->addTag(luaL_checkstring(L, 2))); return 1;
+    case A_removeTag: lua_pushboolean(L, e->removeTag(luaL_checkstring(L, 2))); return 1;
     case A_toWorld: pushVec(L, sc.world(e).toWorld(checkVec(L, 2))); return 1;
     case A_toLocal: pushVec(L, sc.world(e).toLocal(checkVec(L, 2))); return 1;
     case A_distance: {

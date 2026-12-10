@@ -1,0 +1,13 @@
+{
+  "id": "errand",
+  "title": "Wood for Mira",
+  "desc": "Mira needs wood for her fire.",
+  "stages": [
+    {"text": "Mira asked for three pieces of wood.",
+     "objectives": [{"id": "wood", "type": "collect", "item": "wood", "n": 3}]},
+    {"text": "I have the wood. Back to Mira.",
+     "objectives": [{"id": "deliver", "type": "custom", "target": "Mira", "text": "Give Mira the wood"}]}
+  ],
+  "rewards": [{"give": "coin", "n": 10}, {"set": "helped_mira"}],
+  "doneText": "Mira has her wood. She paid me 10 coins."
+}

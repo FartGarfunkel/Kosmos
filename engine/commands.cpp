@@ -33,7 +33,11 @@ void Engine::registerCommands() {
     return r;
   });
   registerCommand("version", "engine version", [](auto&) { return json(KOSMOS_VERSION); });
-  registerCommand("quit", "close Kosmos", [](auto&) { engine().quit = true; return json("bye"); });
+  registerCommand("quit", "close Kosmos", [](auto&) {
+    engine().quit = true;
+    engine().restartRequested = false;   // (an explicit quit wins over a restart for a rebuild asked the same frame)
+    return json("bye");
+  });
   registerCommand("mode", "mode editor|game: the editor, or the game full-window in this process", [](auto& a) {
     if (a.size() < 2) return json(engine().mode == Mode::Editor ? "editor" : "game");
     engine().setMode(a[1] == "game" ? Mode::Game : Mode::Editor);
@@ -53,11 +57,23 @@ void Engine::registerCommands() {
     if (a.size() < 2) return fail("project.new <name> [flat|space|empty|2d]");
     return json{{"created", createProject(a[1], a.size() > 2 ? a[2] : "flat")}};
   });
-  registerCommand("project.export", "project.export [folder]: a standalone build of the open project (default dist/<project>)", [](auto& a) {
-    std::string out = a.size() > 1 ? a[1] : paths::root() + "/dist/" + paths::projectName();
+  registerCommand("project.export", "project.export [folder] [linux|windows] [nopack] [nostrip]: a standalone build of the open project "
+                                    "(default dist/<project>[-windows]; windows from Linux needs the build-win/ cross build)", [](auto& a) {
+    ExportOptions o;   // (platform) export.cpp
+    for (size_t i = 1; i < a.size(); i++) {
+      if (a[i] == "linux" || a[i] == "windows" || a[i] == "host") o.target = a[i];
+      else if (a[i] == "nopack") o.pack = false;
+      else if (a[i] == "nostrip") o.strip = false;
+      else o.out = a[i];
+    }
     std::string err;
-    bool ok = exportProject(out, err);
-    return ok ? json{{"exported", out}, {"run", out + "/play.sh"}} : fail(err);
+    if (!exportProject(o, err)) return fail(err);
+    bool win = o.target == "windows";
+#ifdef _WIN32
+    win = o.target != "linux";
+#endif
+    std::string out = o.out.empty() ? paths::root() + "/dist/" + paths::projectName() + (win ? "-windows" : "") : o.out;
+    return json{{"exported", out}, {"run", out + (win ? "/play.bat" : "/play.sh")}, {"target", win ? "windows" : "linux"}, {"packed", o.pack}};
   });
   registerCommand("world.flat", "world.flat [seed]: replace the scene with an endless flat world", [](auto& a) {
     editorPushUndo("flat world");
@@ -265,6 +281,23 @@ void Engine::registerCommands() {
     if (!e) return fail("ent.add <entity> <Component>");
     editorPushUndo("add component");
     return json{{"ok", engine().scene.addComponent(e, a[2]) != nullptr}};
+  });
+  // (parity1) tags
+  registerCommand("ent.tag", "ent.tag <entity> [tag...] [-tag...]: add tags (-tag removes one); no tags: list them", [](auto& a) {
+    Entity* e = a.size() > 1 ? entArg(a[1]) : nullptr;
+    if (!e) return fail("ent.tag <entity> [tag...] [-tag...]");
+    if (a.size() > 2) editorPushUndo("tags");
+    for (size_t i = 2; i < a.size(); i++)
+      if (a[i].size() > 1 && a[i][0] == '-') e->removeTag(a[i].substr(1));
+      else e->addTag(a[i]);
+    if (a.size() > 2) engine().scene.revision++;
+    return json{{"id", e->id}, {"tags", e->tags}};
+  });
+  registerCommand("ent.tagged", "ent.tagged <tag>: the entities with that tag", [](auto& a) {
+    if (a.size() < 2) return fail("ent.tagged <tag>");
+    json r = json::array();
+    for (u32 id : engine().scene.findTagged(a[1])) r.push_back({{"id", id}, {"name", engine().scene.get(id)->name}});
+    return r;
   });
   registerCommand("prefab.save", "prefab.save <entity> [name]: save it (and its children) as a prefab", [](auto& a) {
     Entity* e = a.size() > 1 ? entArg(a[1]) : nullptr;

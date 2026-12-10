@@ -319,6 +319,8 @@ int playClip(lua_State* L, const std::string& clip, int opts, u32 entity, const 
   p.fadeIn = (float)optField(L, opts, "fadeIn", 0);
   p.occlude = optBool(L, opts, "occlude", true);
   p.fx = optStr(L, opts, "fx", "");
+  p.pitchRandom = (float)optField(L, opts, "pitchRandom", 0);     // (parity1) variations (audio.h)
+  p.volumeRandom = (float)optField(L, opts, "volumeRandom", 0);
   if (lua_istable(L, opts)) {
     lua_getfield(L, opts, "position");
     dvec3 v;
@@ -334,7 +336,18 @@ int playClip(lua_State* L, const std::string& clip, int opts, u32 entity, const 
   lua_pushinteger(L, audio::play(clip, p));
   return 1;
 }
-static int a_play(lua_State* L) { return playClip(L, luaL_checkstring(L, 1), 2, 0, nullptr); }
+static int a_play(lua_State* L) {
+  if (lua_istable(L, 1)) {   // (parity1) {"a.wav", "b.wav"}: one of them at random, never the last one twice
+    std::string list;
+    for (int i = 1, n = lua_objlen(L, 1); i <= n; i++) {
+      lua_rawgeti(L, 1, i);
+      if (lua_isstring(L, -1)) list += (list.empty() ? "" : "|") + std::string(lua_tostring(L, -1));
+      lua_pop(L, 1);
+    }
+    return playClip(L, list, 2, 0, nullptr);
+  }
+  return playClip(L, luaL_checkstring(L, 1), 2, 0, nullptr);
+}
 static int a_stop(lua_State* L) { audio::stop(luaL_checkinteger(L, 1), (float)luaL_optnumber(L, 2, 0.03)); return 0; }
 static int a_stopAll(lua_State* L) { audio::stopAll((float)luaL_optnumber(L, 1, 0.1), lua_toboolean(L, 2)); return 0; }
 static int a_playing(lua_State* L) { lua_pushboolean(L, audio::isPlaying(luaL_checkinteger(L, 1))); return 1; }

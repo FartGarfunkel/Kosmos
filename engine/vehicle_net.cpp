@@ -48,6 +48,8 @@ NetMoverState stateOf(BodyId b, u32 seq) {
   s.vel = physics().velocity(b);
   s.angVel = physics().angularVelocity(b);
   physics().vehicleState(b, s.extra);   // engine, gear, clutch, wheel spins (wheeled vehicles)
+  if (Entity* e = sc().get((u32)physics().userOf(b)))
+    if (Flyer* f = e->get<Flyer>()) s.extra = {(float)f->heading};   // (the heading it holds is its own state)
   return s;
 }
 
@@ -137,7 +139,11 @@ void moverReconcile(Entity& e, const NetMoverState& server) {
   while (!nd.recent.empty() && now - nd.recent.front().first > 5) nd.recent.pop_front();
   nd.angMax = std::max(nd.angMax, ang);
   nd.velMax = std::max(nd.velMax, (double)glm::length(dv));
-  bool snap = err > 4 || ang > 0.6;   // (logged: the two sides went separate ways, a roll or a crash)
+  // tumbling (rolling over, flipped, airborne and spinning) Jolt amplifies the smallest difference: the server's state
+  // is taken whole at every acknowledgement instead of eased toward
+  vec3 wNow = physics().angularVelocity(b);
+  bool tumbling = glm::length(wNow) > 1.2f || glm::dot(vec3(e.rot * dvec3(0, 1, 0)), vec3(vehicleUp(sc(), e))) < 0.6f;
+  bool snap = err > 4 || ang > 0.6 || (tumbling && (err > 0.03 || ang > glm::radians(1.0)));   // (logged: a roll or a crash)
   if (snap) {
     nd.snaps++;
     nd.snapLog.push_back(strf("seq %u: %.2f m, %.0f deg, %.1f m/s", server.seq, err, glm::degrees(ang), glm::length(dv)));
@@ -148,6 +154,7 @@ void moverReconcile(Entity& e, const NetMoverState& server) {
   // the body takes the server's place and turn at once (what it would be now had it been right then; the drawn car
   // eases over), and a quarter of its speed difference (a whole one would jolt the camera every acknowledgement)
   float kv = snap ? 1.0f : 0.25f;
+  if (Flyer* f = e.get<Flyer>(); f && server.extra.size() == 1 && mine.extra.size() == 1) f->heading += server.extra[0] - mine.extra[0];
   physics().nudge(b, dp, dq);
   physics().setVelocity(b, physics().velocity(b) + dv * kv);
   physics().setAngularVelocity(b, physics().angularVelocity(b) + dw * kv);
@@ -303,6 +310,21 @@ void registerVehicleNet() {
   net::rpcRegister("vehicle.flip", onFlip, any);
   net::rpcRegister("vehicle.entered", onEntered);
   engine().addUpdateHook(frame);
+  registerCommand("vehicle.roll", "vehicle.roll [entity]: tests: kick a vehicle up and over onto its side or roof (network rollover tests)", [](auto& a) {
+    Scene& s = sc();
+    Entity* e = nullptr;
+    if (a.size() > 1) e = s.get((u32)std::atoi(a[1].c_str()));
+    if (!e)
+      for (auto& [id, x] : s.entities())
+        if (drivable(*x)) e = x.get();
+    BodyId b = e ? driveBody(*e) : NO_BODY;
+    if (b == NO_BODY) return json{{"error", "no vehicle here"}};
+    float m = physics().mass(b);
+    vec3 up = vec3(vehicleUp(s, *e)), fwd = vec3(e->rot * dvec3(0, 0, -1));
+    physics().addImpulse(b, up * (m * 6.0f));
+    physics().addAngularImpulse(b, physics().inertiaTimes(b, fwd * 7.0f));
+    return json{{"rolled", e->name}};
+  });
   registerCommand("vehicle.net", "vehicle.net [reconcile on|off]: network driving: vehicles driven by commands, queues, prediction error against the server", [](auto& a) {
     if (a.size() > 2 && a[1] == "reconcile") g_reconcile = a[2] == "on";
     json r = json::array();

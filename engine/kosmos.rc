@@ -1,0 +1,3 @@
+// kosmos.rc: Windows resources of kosmos.exe (CMakeLists.txt, WIN32 only): the manifest (kosmos.manifest).
+#include <winuser.h>
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "kosmos.manifest"

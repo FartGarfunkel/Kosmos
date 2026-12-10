@@ -7,6 +7,10 @@
 //    teleported (static/dynamic) or driven to it (kinematic, so it pushes what it touches).
 //  - Tilemaps with collision: per chunk, one static body of greedy-merged boxes over solid tiles, rebuilt when the
 //    chunk's tiles change (digging and placing while playing). Contacts with it report the tilemap's entity.
+//  - Polygon colliders: concave outlines split into convex parts (twod_poly.cpp), one Box2D polygon each.
+//  - One-way platforms (Collider2D.oneWay, one-way tiles): a pre-solve callback keeps a contact only when the other
+//    body comes onto the top (local +y) and is not already deep inside; continuous collision likewise. The idea is
+//    Box2D's own platformer sample's (MIT); the code is ours.
 //  - Joint2D -> Box2D joints once both bodies exist (re-made when a body is rebuilt; breakForce -> JointBreak).
 //  - Events: contact begin/end/hit and sensor enter/exit go to Behaviour::contact of both entities (userA = self).
 //  - Behaviours: "Platformer2D" and "TileDigger2D" (see registerTwoDPhysics).
@@ -78,6 +82,7 @@ struct P2D {
   Physics2DStats stats;
   bool debug = false;
   std::unordered_map<u32, PlatState> plat;
+  std::unordered_map<u64, vec2> oneWay;       // one-way shapes (b2StoreShapeId) -> their top in the body's space (read by step threads)
   std::deque<std::pair<double, ContactEvent>> recent;
   // virtual cursors (one per local player): window position, the view rect it lives in
   vec2 cursor[4] = {};
@@ -115,6 +120,7 @@ void destroyWorld() {
   p.joints.clear();
   p.ground = b2_nullBodyId;
   p.plat.clear();
+  p.oneWay.clear();
   p.accum = 0;
   p.stats = Physics2DStats{};
 }
@@ -125,6 +131,26 @@ vec2 sceneGravity(const Scene& sc) {
   return vec2(0, -9.81f);
 }
 
+// one-way platforms (called from Box2D's worker threads: reads only)
+bool oneWayKeep(b2ShapeId a, b2ShapeId b, b2Vec2 normal, float minSep) {
+  auto& ow = P().oneWay;
+  auto ia = ow.find(b2StoreShapeId(a));
+  auto ib = ia == ow.end() ? ow.find(b2StoreShapeId(b)) : ow.end();
+  if (ia == ow.end() && ib == ow.end()) return true;
+  b2ShapeId plat = ia != ow.end() ? a : b;
+  vec2 up = ia != ow.end() ? ia->second : ib->second;
+  float sign = ia != ow.end() ? 1.0f : -1.0f;   // the normal points from A to B: from the platform when it is A
+  b2Vec2 w = b2RotateVector(b2Body_GetRotation(b2Shape_GetBody(plat)), b2Vec2{up.x, up.y});
+  float nUp = sign * (normal.x * w.x + normal.y * w.y);
+  return nUp > 0.7f && minSep > -0.06f;   // onto the top, not already half through it
+}
+void preSolve(b2ShapeId a, b2ShapeId b, b2Manifold* m, void*) {
+  float minSep = FLT_MAX;
+  for (int i = 0; i < m->pointCount; i++) minSep = std::min(minSep, m->points[i].separation);
+  if (!oneWayKeep(a, b, m->normal, minSep)) m->pointCount = 0;
+}
+bool preContinuous(b2ShapeId a, b2ShapeId b, b2Pos, b2Vec2 normal, void*) { return oneWayKeep(a, b, normal, 0); }   // (normal: A to B too)
+
 void createWorld(Scene& sc) {
   P2D& p = P();
   destroyWorld();
@@ -133,6 +159,7 @@ void createWorld(Scene& sc) {
   wd.gravity = b2Vec2{g.x, g.y};
   wd.hitEventThreshold = 1.0f;
   p.world = b2CreateWorld(&wd);
+  b2World_SetPreSolveCallback(p.world, preSolve, preContinuous, nullptr);
   b2BodyDef bd = b2DefaultBodyDef();
   p.ground = b2CreateBody(p.world, &bd);
   resetHandles(sc);
@@ -198,7 +225,13 @@ bool addShape(const Scene& sc, BodySlot& s, const Entity* bodyE, const Entity* c
   d.enableHitEvents = s.type == Body2DType::Dynamic;
   d.filter = filterOf(c);
   d.updateBodyMass = false;
+  d.enablePreSolveEvents = c.oneWay && !c.sensor;
   b2ShapeId sid = b2_nullShapeId;
+  auto noteOneWay = [&](b2ShapeId id) {   // its top: the collider entity's +y, in the body's space
+    if (!d.enablePreSolveEvents || B2_IS_NULL(id)) return;
+    dvec3 upB = glm::inverse(bx.rot) * (cx.rot * dvec3(0, 1, 0));
+    P().oneWay[b2StoreShapeId(id)] = glm::normalize(vec2(upB.x, upB.y) + vec2(0, 1e-6f));
+  };
   switch (c.shape) {
     case Shape2D::Box: {
       float hx = std::max(c.size.x * sc2.x, 0.005f), hy = std::max(c.size.y * sc2.y, 0.005f);
@@ -219,7 +252,30 @@ bool addShape(const Scene& sc, BodySlot& s, const Entity* bodyE, const Entity* c
       sid = b2CreateCapsuleShape(s.id, &d, &cap);
       break;
     }
+    case Shape2D::Polygon: {   // convex parts (twod_poly.cpp), each in the body's space
+      std::vector<vec2> pts;
+      for (auto& q : c.points) {
+        dvec3 w = cx.toWorld(dvec3(dvec2(c.offset) + dvec2(q) * dvec2(ce->scale.x, ce->scale.y), 0));
+        dvec3 l = bx.toLocal(w);
+        pts.push_back(vec2(l.x, l.y));
+      }
+      int made = 0;
+      for (auto& part : convexParts(pts, B2_MAX_POLYGON_VERTICES)) {
+        std::vector<b2Vec2> bv;
+        for (auto& v : part) bv.push_back(b2Vec2{v.x, v.y});
+        b2Hull hull = b2ComputeHull(bv.data(), (int)bv.size());
+        if (hull.count < 3) continue;   // (a sliver thinner than Box2D's slop)
+        b2Polygon poly = b2MakePolygon(&hull, std::max(0.0f, std::min(c.radius, 0.25f)));
+        b2ShapeId id = b2CreatePolygonShape(s.id, &d, &poly);
+        noteOneWay(id);
+        if (B2_IS_NON_NULL(id)) sid = id, made++;
+      }
+      if (!made && !c.points.empty()) KWARN("Collider2D on '%s': its polygon has no usable area (%d points)", ce->name.c_str(), (int)c.points.size());
+      s.shapes += std::max(0, made - 1);   // (one more below)
+      break;
+    }
   }
+  if (c.shape != Shape2D::Polygon) noteOneWay(sid);
   c.handle = B2_IS_NON_NULL(sid) ? 1 : 0;
   s.shapes += c.handle;
   return c.handle != 0;
@@ -283,12 +339,12 @@ void buildChunk(TileMapPhys& tp, const Tilemap& tm, const Tilemap::Chunk& ch, Ti
   if (!ch.count) return;
   const int N = Tilemap::CHUNK;
   const Tileset* ts = tm.ts.get();
-  auto solidF = [&](int i) -> float {   // friction of a solid cell, < 0 if not solid
+  auto solidF = [&](int i) -> float {   // friction of a solid cell (+1000: one-way), < 0 if not solid
     u16 id = ch.t[i];
     if (!id) return -1;
     const TileDef* d = ts ? ts->tile(id) : nullptr;
     if (d && !d->solid) return -1;
-    return d ? d->friction : 0.6f;
+    return d ? d->friction + (d->oneWay ? 1000.0f : 0.0f) : 0.6f;
   };
   std::vector<u8> used(N * N, 0);
   b2BodyDef bd = b2DefaultBodyDef();
@@ -314,12 +370,14 @@ void buildChunk(TileMapPhys& tp, const Tilemap& tm, const Tilemap::Chunk& ch, Ti
       if (B2_IS_NULL(tb.id)) tb.id = b2CreateBody(p.world, &bd);
       b2ShapeDef sd = b2DefaultShapeDef();
       sd.userData = toUser(tm.entity->id);
-      sd.material.friction = f;
+      sd.material.friction = f >= 1000 ? f - 1000 : f;
+      sd.enablePreSolveEvents = f >= 1000;   // one-way tiles (platforms): the tilemap's +y is their top
       sd.enableSensorEvents = true;
       sd.enableContactEvents = true;
       double cx = (ch.c.x * N + x + w * 0.5) * cs, cy = (ch.c.y * N + y + h * 0.5) * cs;
       b2Polygon box = b2MakeOffsetBox((float)(w * cs * 0.5), (float)(h * cs * 0.5), b2Vec2{(float)cx, (float)cy}, b2Rot_identity);
-      b2CreatePolygonShape(tb.id, &sd, &box);
+      b2ShapeId tsid = b2CreatePolygonShape(tb.id, &sd, &box);
+      if (sd.enablePreSolveEvents) p.oneWay[b2StoreShapeId(tsid)] = vec2(0, 1);
       tb.shapes++;
     }
 }
@@ -991,7 +1049,13 @@ void Collider2D::onRemove(Scene& s) {
     if (Body2D* b = s.get(o)->get<Body2D>()) b->onRemove(s);
   } else if (auto it = p.implicitOf.find(entity->id); it != p.implicitOf.end()) freeSlot(it->second);
 }
-void Collider2D::onEdited(Scene& s, const Field&) { onRemove(s); }
+void Collider2D::onEdited(Scene& s, const Field& f) {
+  if (f.name == "shape" && shape == Shape2D::Polygon && points.size() < 3) {   // start from the box it was
+    float hx = std::max(size.x, 0.05f), hy = std::max(size.y, 0.05f);
+    points = {vec2(-hx, -hy), vec2(hx, -hy), vec2(hx, hy), vec2(-hx, hy)};
+  }
+  onRemove(s);
+}
 void Joint2D::onRemove(Scene&) {
   P2D& p = P();
   if (handle && handle <= p.joints.size()) {
@@ -1135,6 +1199,39 @@ void registerTwoDPhysics() {
                      "mouse / LT) within reach. Props: reach (m), tile (id to place; the last dug), rate (/s), tilemap (entity; 0 = first "
                      "colliding one), local.",
                      nullptr, nullptr, diggerUpdate});
+  registerCommand("shape2d.points", "shape2d.points <entity> [[x,y],...] [occluder]: a polygon outline (entity space) for its Collider2D "
+                                    "(shape becomes Polygon) or its LightOccluder2D (own points); no list: the current points and convex parts",
+                  [](auto& a) {
+    Scene& sc = engine().scene;
+    Entity* e = a.size() > 1 ? (std::all_of(a[1].begin(), a[1].end(), ::isdigit) ? sc.get((u32)std::stoul(a[1])) : sc.find(a[1])) : nullptr;
+    if (!e) return json{{"error", "shape2d.points <entity> [[x,y],...] [occluder]"}};
+    bool occ = a.size() > 3 ? a[3] == "occluder" : (a.size() > 2 && a[2] == "occluder");
+    Collider2D* c = e->get<Collider2D>();
+    LightOccluder2D* o = e->get<LightOccluder2D>();
+    if (occ ? !o : !c) return json{{"error", std::string("no ") + (occ ? "LightOccluder2D" : "Collider2D") + " on " + e->name}};
+    std::vector<vec2>& pts = occ ? o->points : c->points;
+    if (a.size() > 2 && a[2] != "occluder") {
+      json j = json::parse(a[2], nullptr, false);
+      if (!j.is_array()) return json{{"error", "points: a JSON list [[x,y],...]"}};
+      editorPushUndo("polygon points");
+      pts.clear();
+      for (auto& p : j)
+        if (p.is_array() && p.size() >= 2) pts.push_back(vec2(p[0].get<float>(), p[1].get<float>()));
+      if (occ) o->useCollider = false;
+      else {
+        c->shape = Shape2D::Polygon;
+        c->onRemove(sc);
+      }
+    }
+    json out = json::array(), parts = json::array();
+    for (auto& p : pts) out.push_back({p.x, p.y});
+    for (auto& part : convexParts(pts)) {
+      json q = json::array();
+      for (auto& p : part) q.push_back({p.x, p.y});
+      parts.push_back(q);
+    }
+    return json{{"points", out}, {"simple", polygonSimple(pts)}, {"convexParts", parts}};
+  });
   registerCommand("physics2d.debug", "physics2d.debug [on|off]: draw 2D shapes and joints", [](auto& a) {
     physics2d::debugDraw(a.size() > 1 ? (a[1] == "on" || a[1] == "1") : !physics2d::debugDrawing());
     return json(physics2d::debugDrawing());

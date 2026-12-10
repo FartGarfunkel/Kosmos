@@ -10,6 +10,7 @@
 #include <algorithm>
 
 #include "flight.h"
+#include "physics_components.h"
 #include "net_internal.h"
 #include "streaming.h"
 #include "terrain_edits.h"
@@ -25,6 +26,17 @@ static bool isPlayer(const Entity& e) { return isPlayerEntity(e); }
 bool ownsHere(const Entity& e) {
   auto* n = e.get<NetObject>();
   return !n || n->owner == S().me;
+}
+void giveBack(u32 id) {
+  State& st = S();
+  Entity* e = sc().get(id);
+  auto* n = e ? e->get<NetObject>() : nullptr;
+  if (st.role != NetRole::Client || !n || n->owner != st.me) return;
+  n->owner = 0;
+  Rep& rep = st.reps[id];
+  rep.interp.reset();
+  rep.interpParent = e->parent;
+  rebase(*e, rep);
 }
 static bool inRange(u32 id, u32 peer) { return peer == 0 ? id < (1u << ID_SHIFT) : (id >> ID_SHIFT) == peer; }
 static Terrain* terrainOf(u32 id) {
@@ -520,6 +532,7 @@ void entityFrame(Entity& e, double dt) {
   if (st.role == NetRole::Off) return;
   if (predictsHere(e)) return predictEntityFrame(e, dt);   // ours, moved by commands at the tick (net_predict.cpp)
   if (ownsHere(e)) return;
+  if (st.role == NetRole::Client && simulatedHere(e)) return;   // pulled along by what we predict (a hitched trailer)
   if (movedByServer(e)) {   // a client's player the server moves from its commands: the truth is right here
     if (isPlayer(e) && !engine().server && engine().playing()) {
       WorldXf w = sc().world(&e);
@@ -697,6 +710,18 @@ QState stateOf(Entity& e, const NetObject& n) {
     QState q = it->second.raw;
     q.id = e.id;
     return q;
+  }
+  // what moves at the physics steps: its drawn pose (between the last two steps, one step behind). The step pose
+  // stands still on frames without a step, and stamped with the snapshot's time it reads as a stutter on clients
+  if (e.parent && e.parent == sc().activeFrame) {
+    Engine& en = engine();
+    if (Character* c = en.character(e.id, false); c && !c->manual && c->world() == &physics())
+      return quantize(e.id, e.parent, c->drawPosition(), e.rot);
+    if (auto* rb = e.get<RigidBody>(); rb && rb->motion == Motion::Dynamic && rb->body != NO_BODY) {
+      dvec3 p;
+      dquat r;
+      if (physics().drawTransform(rb->body, p, r)) return quantize(e.id, e.parent, p, r);
+    }
   }
   return quantize(e.id, e.parent, e.pos, e.rot);
 }

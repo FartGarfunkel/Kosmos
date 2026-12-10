@@ -11,7 +11,7 @@
     "medkit":       { "name": "Medkit", "desc": "Heals 60.", "color": "#e24b4b", "stack": 5, "weight": 0.5, "rarity": "rare", "use": { "heal": 60, "sound": "synth:spell_heal" } },
     "potion_regen": { "name": "Potion of regeneration", "desc": "Heals over 10 s.", "color": "#ff6fae", "stack": 5, "weight": 0.3, "rarity": "rare", "use": { "effect": "regen", "secs": 10 } },
     "potion_haste": { "name": "Potion of haste", "desc": "Faster for 15 s.", "color": "#6fd4ff", "stack": 5, "weight": 0.3, "use": { "effect": "haste", "secs": 15 } },
-    "sword":        { "name": "Iron sword", "desc": "+50% damage when held.", "color": "#d8dee6", "weight": 2.5, "equip": "mainhand", "stats": { "damageDealt": 0.5 }, "rarity": "rare", "tags": ["weapon"] },
+    "sword":        { "name": "Iron sword", "desc": "+50% damage when held.", "color": "#d8dee6", "weight": 2.5, "equip": "mainhand", "stats": { "damageDealt": 0.5 }, "rarity": "rare", "tags": ["weapon"], "moveset": "sword", "weapon": { "damage": 14 } },
     "helmet":       { "name": "Iron helmet", "desc": "Armour 3.", "color": "#a8b4c0", "weight": 2.0, "equip": "head", "stats": { "armour": 3 }, "tags": ["armour"] },
     "breastplate":  { "name": "Iron breastplate", "desc": "Armour 6, a little slower.", "color": "#98a4b0", "weight": 6.0, "equip": "body", "stats": { "armour": 6, "speed": { "pct": -0.05 } }, "tags": ["armour"], "rarity": "epic" },
     "key":          { "name": "Old key", "desc": "Opens the shed.", "color": "#d9a441", "stack": 1, "weight": 0.05, "tags": ["key"], "rarity": "legendary" },

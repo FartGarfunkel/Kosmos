@@ -33,7 +33,7 @@ double Heightmap::sample(double x, double y, bool tile) const {
 
 static std::string resolveHeightmap(const std::string& p) {
   if (p.empty()) return p;
-  if (p[0] == '/') return p;
+  if (isAbsPath(p)) return p;   // (platform)
   if (!paths::project().empty() && fileExists(paths::projectFile(p))) return paths::projectFile(p);
   return paths::root() + "/" + p;
 }

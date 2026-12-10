@@ -16,6 +16,7 @@
 #include "flight.h"
 #include "net.h"
 #include "physics_components.h"
+#include "streaming.h"
 
 namespace kosmos {
 
@@ -185,6 +186,7 @@ bool realmExit(Scene& sc, Entity& ship, Entity& who) {
   who.pos = sc.world(frame).toLocal(drawnWorld);
   turnPropQ(who, sp.rot);
   if (frame != sc.activeFrame) nc->setEnabled(false);   // (a ship parked in a frame physics isn't simulating)
+  else if (frames::kind(sc, frame) == FrameKind::Planet) streaming::hold(who.id, "out of a ship");   // (the ground must be in)
   KLOG("realm: %s walked out of %s", who.name.c_str(), ship.name.c_str());
   return true;
 }
@@ -282,18 +284,8 @@ void flightRealmsAfterStep(Scene& sc, double) {
       if (!rb || !pe->enabled) continue;
       auto it = R.props.find(c);
       if (it == R.props.end()) {
-        BodyDesc d;
-        d.shape = rb->shape == PropShape::Box ? makeBoxShape(rb->size) : rb->shape == PropShape::Sphere ? makeSphereShape(rb->size.x) : makeCapsuleShape(rb->size.y, rb->size.x);
-        d.pos = pe->pos;
-        d.rot = pe->rot;
-        d.motion = rb->motion;
-        d.density = rb->density;
-        d.friction = rb->friction;
-        d.restitution = rb->restitution;
-        d.layer = rb->layer;
-        d.sensor = rb->isSensor;
-        d.user = c;
-        R.props[c] = R.phys->add(d);
+        BodyDesc d = rigidBodyDesc(*pe, *rb);   // (parity1) shapes from models, continuous collision
+        if (d.shape) R.props[c] = R.phys->add(d);
       } else if (rb->motion == Motion::Dynamic) R.phys->drawTransform(it->second, pe->pos, pe->rot);
     }
   }

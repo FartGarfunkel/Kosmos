@@ -9,6 +9,7 @@
 #include <algorithm>
 
 #include "editor_internal.h"
+#include "prefabs.h"
 #include "graphics.h"
 #include "twod.h"
 
@@ -180,7 +181,7 @@ void panelHierarchy() {
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint("##hfilter", "filter (fuzzy)", &g_hFilter);
+    ImGui::InputTextWithHint("##hfilter", "filter (fuzzy; #tag)", &g_hFilter);
     ImGui::Separator();
     g_orderPrev.swap(g_order);
     g_order.clear();
@@ -188,7 +189,13 @@ void panelHierarchy() {
     if (!g_hFilter.empty()) {   // a flat list of matches, best first
       std::vector<std::pair<int, u32>> hits;
       for (auto& [id, e] : sc.entities())
-        if (int s = fuzzyScore(g_hFilter, e->name); s >= 0) hits.push_back({-s, id});
+        if (g_hFilter[0] == '#') {   // (parity1) "#enemy": entities tagged enemy (a tag starting with it)
+          for (auto& t : e->tags)
+            if (t.rfind(g_hFilter.substr(1), 0) == 0) {
+              hits.push_back({0, id});
+              break;
+            }
+        } else if (int s = fuzzyScore(g_hFilter, e->name); s >= 0) hits.push_back({-s, id});
       std::sort(hits.begin(), hits.end());
       for (auto& [s, id] : hits) {
         Entity* e = sc.get(id);
@@ -240,13 +247,29 @@ static void transformSection(Entity* e, bool multi) {
         mixR |= o->rot != e->rot;
         mixS |= o->scale != e->scale;
       }
+  auto ovBegin = [&](const char* what) {   // a value this prefab instance overrides: blue, with a bar
+    bool ov = !multi && prefabs::isOverridden(sc, e->id, what);
+    if (ov) {
+      ImVec2 p = ImGui::GetCursorScreenPos();
+      ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(p.x - 6, p.y), ImVec2(p.x - 3, p.y + ImGui::GetFrameHeight()), IM_COL32(90, 170, 255, 255));
+      ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.82f, 1, 1));
+    }
+    return ov;
+  };
+  auto ovEnd = [&](bool ov, const char* what) {
+    if (ov) ImGui::PopStyleColor();
+    if (!multi) prefabs::fieldMenu(sc, e->id, what);
+  };
+  bool ovP = ovBegin("pos");
   if (ImGui::DragScalarN("Position", ImGuiDataType_Double, &e->pos.x, 3, 0.05f, nullptr, nullptr, "%.3f") && multi)
     for (u32 id : E.selection)
       if (Entity* o = sc.get(id); o && o != e)
         for (int i = 0; i < 3; i++)
           if (e->pos[i] != pos[i]) o->pos[i] = e->pos[i];
   if (ImGui::IsItemActivated()) editorPushUndo("move");
+  ovEnd(ovP, "pos");
   if (mixP) mixedMark();
+  bool ovR = ovBegin("rot");
   if (ImGui::DragFloat3("Rotation", &eul.x, 0.5f)) {
     e->rot = dquat(glm::radians(eul));
     if (multi)
@@ -259,13 +282,16 @@ static void transformSection(Entity* e, bool multi) {
         }
   }
   if (ImGui::IsItemActivated()) editorPushUndo("rotate");
+  ovEnd(ovR, "rot");
   if (mixR) mixedMark();
+  bool ovS = ovBegin("scale");
   if (ImGui::DragFloat3("Scale", &e->scale.x, 0.01f) && multi)
     for (u32 id : E.selection)
       if (Entity* o = sc.get(id); o && o != e)
         for (int i = 0; i < 3; i++)
           if (e->scale[i] != scl0[i]) o->scale[i] = e->scale[i];
   if (ImGui::IsItemActivated()) editorPushUndo("scale");
+  ovEnd(ovS, "scale");
   if (mixS) mixedMark();
   WorldXf w = sc.world(e);
   ImGui::TextDisabled("world %.1f %.1f %.1f  |  parent #%u", w.pos.x, w.pos.y, w.pos.z, e->parent);
@@ -304,7 +330,12 @@ static void componentSection(Entity* e, Component* c, bool multi, Component*& re
     return;   // nothing here matches the filter
   ImGui::PushID(c);
   if (!g_iFilter.empty()) ImGui::SetNextItemOpen(true, ImGuiCond_Always);
-  bool open = ImGui::CollapsingHeader(c->typeName(), ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
+  bool added = !multi && prefabs::isOverridden(sc, e->id, std::string("+") + c->typeName());   // (added on this prefab instance)
+  if (added) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.82f, 1, 1));
+  bool open = ImGui::CollapsingHeader(added ? (std::string(c->typeName()) + "  (added to this instance)###" + c->typeName()).c_str() : c->typeName(),
+                                      ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
+  if (added) ImGui::PopStyleColor();
+  if (!multi) prefabs::fieldMenu(sc, e->id, std::string("+") + c->typeName());
   if (t && !t->help.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s (%s)\n%s", t->name.c_str(), t->category.c_str(), t->help.c_str());
   ImGui::SameLine(ImGui::GetContentRegionAvail().x - 34);
   if (ImGui::SmallButton("?")) helpOpen(std::string("ref:") + c->typeName());
@@ -334,10 +365,19 @@ static void componentSection(Entity* e, Component* c, bool multi, Component*& re
           if (Entity* o = sc.get(id); o && o != e)
             if (Component* oc = o->get(c->typeName()); oc && fieldGet(oc, f) != before) mixed = true;
       ImGui::PushID(f.name.c_str());
+      std::string ovPath = std::string(c->typeName()) + "." + f.name;
+      bool ov = !multi && prefabs::isOverridden(sc, e->id, ovPath);   // a prefab instance's own value: blue, with a bar
+      if (ov) {
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(p.x - 6, p.y), ImVec2(p.x - 3, p.y + ImGui::GetFrameHeight()), IM_COL32(90, 170, 255, 255));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.82f, 1, 1));
+      }
       if (editField(c, f)) {
         c->onEdited(sc, f);
         if (multi) applyToOthers(c->typeName(), f, before, fieldGet(c, f));
       }
+      if (ov) ImGui::PopStyleColor();
+      if (!multi) prefabs::fieldMenu(sc, e->id, ovPath);
       if (mixed) mixedMark();
       if (auto d = defs.find(f.name); d != defs.end() && !d->is_null() && fieldGet(c, f) != *d &&
           resetButton("reset", ("Back to the default: " + (d->is_number_float() ? strf("%.4g", d->get<double>()) : d->dump())).c_str())) {
@@ -352,6 +392,7 @@ static void componentSection(Entity* e, Component* c, bool multi, Component*& re
     }
     if (!group.empty() && groupOpen) ImGui::TreePop();
     // live readouts
+    if (MeshRenderer* mr = dynamic_cast<MeshRenderer*>(c); mr && !multi) materialInspector(sc, e, mr);   // its material asset
     if (Body* b = dynamic_cast<Body*>(c)) {
       Entity* par = sc.get(e->parent);
       Body* pb = par ? par->get<Body>() : nullptr;
@@ -411,7 +452,37 @@ void panelInspector() {
       if (ImGui::IsItemActivated()) editorPushUndo("rename");
       ImGui::SameLine();
       ImGui::TextDisabled("#%u", e->id);
+      // (parity1) tags: comma separated; Enter or leaving the box applies them (one undo step)
+      static std::string tagBuf;
+      static u32 tagFor = 0;
+      static bool tagEditing = false;
+      if (!tagEditing || tagFor != e->id) {
+        tagBuf.clear();
+        for (auto& t : e->tags) tagBuf += (tagBuf.empty() ? "" : ", ") + t;
+        tagFor = e->id;
+      }
+      ImGui::SetNextItemWidth(-1);
+      ImGui::InputTextWithHint("##tags", "tags: enemy, door (comma separated)", &tagBuf);
+      tagEditing = ImGui::IsItemActive();
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("Tags group entities: scene.findTagged(\"enemy\"), Luau scene.tagged(\"enemy\"), Hierarchy filter #enemy");
+      if (ImGui::IsItemActivated()) editorPushUndo("tags");
+      if (ImGui::IsItemDeactivatedAfterEdit()) {
+        e->tags.clear();
+        size_t a = 0;
+        while (a <= tagBuf.size()) {
+          size_t b = tagBuf.find_first_of(",;", a);
+          if (b == std::string::npos) b = tagBuf.size();
+          std::string t = tagBuf.substr(a, b - a);
+          t.erase(0, t.find_first_not_of(" \t"));
+          t.erase(t.find_last_not_of(" \t") + 1);
+          e->addTag(t);
+          a = b + 1;
+        }
+        markChanged();
+        sc.revision++;
+      }
     }
+    if (!multi) prefabs::inspectorBar(sc, e->id);   // a prefab instance: its file, overrides, apply / revert
     ImGui::SetNextItemWidth(-1);
     ImGui::InputTextWithHint("##ifilter", "search settings (name, component, description)", &g_iFilter);
     if (g_iFilter.empty() || fuzzyScore(g_iFilter, "transform position rotation scale") >= 0)

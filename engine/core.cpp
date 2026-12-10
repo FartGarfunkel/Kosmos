@@ -76,8 +76,8 @@ static std::string g_root, g_user, g_exe;
 
 void init(const char* argv0, const std::string& userOverride) {
   std::error_code ec;
-  fs::path exe = fs::canonical("/proc/self/exe", ec);
-  if (ec) exe = fs::absolute(argv0 ? argv0 : ".");
+  std::string self = os::exePath();   // (platform) /proc/self/exe or GetModuleFileNameW
+  fs::path exe = !self.empty() ? fs::path(self) : fs::absolute(argv0 ? argv0 : ".", ec);
   g_exe = exe.parent_path().string();
   // the root holds data/ and shaders/: $KOSMOS_ROOT, else walk up from the program (build/bin -> project), else cwd
   if (const char* r = getenv("KOSMOS_ROOT"); r && *r) g_root = r;
@@ -85,7 +85,6 @@ void init(const char* argv0, const std::string& userOverride) {
     fs::path p = exe.parent_path();
     for (int i = 0; i < 6 && !p.empty(); i++, p = p.parent_path())
       if (fs::exists(p / "data") && fs::exists(p / "shaders")) { g_root = p.string(); break; }
-    if (g_root.empty()) g_root = fs::current_path().string();
   }
   if (!userOverride.empty()) g_user = fs::absolute(userOverride).string();
   else {
@@ -99,6 +98,10 @@ void init(const char* argv0, const std::string& userOverride) {
 #endif
   }
   fs::create_directories(g_user, ec);
+  if (g_root.empty()) {   // (platform) an exported game: data.pak next to the program (export.cpp), else the cwd
+    g_root = mountPack(g_exe + "/data.pak", g_user);
+    if (g_root.empty()) g_root = fs::current_path().string();
+  }
 }
 const std::string& root() { return g_root; }
 const std::string& user() { return g_user; }
@@ -330,9 +333,13 @@ std::vector<std::string> splitWords(const std::string& line) {
 
 static thread_local std::string g_cmdLine;
 const std::string& commandLine() { return g_cmdLine; }
+static std::function<std::string(const std::string&)> g_cmdGate;   // (polishC) setCommandGate
+void setCommandGate(std::function<std::string(const std::string& name)> gate) { g_cmdGate = std::move(gate); }
 json runCommand(const std::string& line) {
   auto w = splitWords(line);
   if (w.empty()) return json{{"error", "empty command"}};
+  if (g_cmdGate)
+    if (std::string refused = g_cmdGate(w[0]); !refused.empty()) return json{{"error", refused}};
   for (auto& c : cmdList())
     if (c.name == w[0]) {
       struct Keep {   // commands may run commands: the outer line comes back afterwards (also on a throw)

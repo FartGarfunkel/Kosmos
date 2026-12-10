@@ -40,6 +40,7 @@ ItemDef parseDef(const std::string& id, const json& j, const std::string& file) 
   if (j.contains("use")) d.use = j["use"];
   for (auto& [k, v] : j.items())
     if (k == "data" && v.is_object()) d.data.update(v);
+    else if (k == "weapon" || k == "moveset") d.data[k] = v;   // (the combat kit's: kits.h §8)
   return d;
 }
 void loadItems() {

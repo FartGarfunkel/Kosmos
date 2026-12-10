@@ -7,5 +7,7 @@
   "overlay": {"captions": [], "toasts": [], "size": "medium", "bg": "#00000099"},
   "opt": {"pages": [], "page": "", "search": "", "rows": [], "tip": "", "capturing": false, "capText": "", "empty": false},
   "saves": {"mode": "load", "list": [], "empty": true, "arm": ""},
-  "credits": {"sections": []}
+  "credits": {"sections": []},
+  "dialogue": {"open": false, "speaker": "", "text": "", "full": "", "portrait": "", "bg": "", "typing": false, "choices": []},
+  "quests": {"active": [], "done": [], "journal": [], "empty": true}
 }

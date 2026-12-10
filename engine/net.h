@@ -172,6 +172,9 @@ bool kick(const std::string& who, const std::string& reason = "kicked by the hos
 NetRole role();
 bool inSession();                                // hosting, or joined with the world loaded
 u8 localPeer();                                  // 0 on the server
+// a client hands an entity it drove back to the server (a car got out of): not ours from now on, drawn from the
+// server's snapshots again (the old ones are dropped; the server's say on the owner doesn't reach what we own)
+void giveBack(u32 entity);
 std::vector<NetPlayer> players();
 json status();
 std::vector<LanGame> lanGames();                 // starts listening on first use; games heard in the last 5 s

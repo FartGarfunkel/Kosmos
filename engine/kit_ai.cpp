@@ -108,6 +108,9 @@ bool hostile(Scene& sc, u32 a, u32 b) {
   if (p && !fb.empty())
     for (auto& w : words(p->hostileTo))
       if (w == fb) return true;
+  if (Entity* y = p && !p->hostileTags.empty() ? sc.get(b) : nullptr)   // (parity1) tags
+    for (auto& w : words(p->hostileTags))
+      if (y->hasTag(w)) return true;
   return relation(factionOf(sc, a), fb) == Relation::Hostile;
 }
 bool canSee(Scene& sc, u32 viewer, u32 target) {
@@ -305,7 +308,8 @@ void registerPerception() {
   t.fields = {KFIELD(Perception, sight, FieldType::Float, 0, 500, "metres"), KFIELD(Perception, fov, FieldType::Float, 1, 360, "degrees (full cone)"),
               KFIELD(Perception, hearing, FieldType::Float, 0, 500, "metres"), KFIELD(Perception, memory, FieldType::Float, 0, 600, "seconds"),
               KFIELD(Perception, eyeHeight, FieldType::Float, 0, 20, "metres above the feet"), KFIELD(Perception, faction, FieldType::String),
-              KFIELD(Perception, hostileTo, FieldType::String, 0, 0, "more hostile factions, space-separated"), KFIELD(Perception, tickRate, FieldType::Float, 0.2f, 60, "looks per second")};
+              KFIELD(Perception, hostileTo, FieldType::String, 0, 0, "more hostile factions, space-separated"),
+              KFIELD(Perception, hostileTags, FieldType::String, 0, 0, "entities with one of these tags (space-separated) are hostile too"), KFIELD(Perception, tickRate, FieldType::Float, 0.2f, 60, "looks per second")};
   registerComponentType(t);
   loadFactions();
   // hearing without code: footsteps, landings, jumps, impacts, skids and splashes (feel events), ranged hits (a

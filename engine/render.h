@@ -97,6 +97,7 @@ struct ModelDraw {   // one MeshRenderer: draws of the same model are instanced 
   bool receiveDecals = true;      // false: decals skip it (characters, creatures; MeshRenderer.decals)
   vec2 metalRough{-1};            // per-instance material override (MeshRenderer): metallic, roughness (< 0: the model's)
   vec3 emissive{0};               // extra emission (linear HDR), added to the model's
+  u32 material = 0;               // (polishC) a material asset with a surface shader (materials.h handle; 0: the model's)
   u64 entity = 0;
   const mat4* nodes = nullptr;    // animated pose: model-space matrix per node (null: rest pose)
   const mat4* joints = nullptr;   // animated pose: joint matrices, Model::jointCount (null: rest pose)

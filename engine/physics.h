@@ -28,6 +28,13 @@ ShapePtr makeMeshShape(const MeshData& m);   // uses the solid part (no skirts).
 ShapePtr makeBoxShape(vec3 halfExtents);
 ShapePtr makeSphereShape(float radius);
 ShapePtr makeCapsuleShape(float halfHeight, float radius);
+ShapePtr makeCylinderShape(float halfHeight, float radius);   // round in XZ, along Y (physics_shapes.cpp)
+// triangle soup (static and kinematic bodies only; Jolt does not collide dynamic meshes with meshes). Thread-safe.
+ShapePtr makeTriangleShape(const std::vector<vec3>& verts, const std::vector<u32>& idx);
+ShapePtr makeConvexHullShape(const std::vector<vec3>& points);   // null if the points are flat or too few
+// convex decomposition: the triangles' connected pieces, then greedy plane cuts (the cut that most shrinks the hulls'
+// volume) until there are maxHulls or no cut helps; one hull returned as is, more as a compound. Thread-safe.
+ShapePtr makeConvexHullsShape(const std::vector<vec3>& verts, const std::vector<u32>& idx, int maxHulls, int* hullCount = nullptr);
 ShapePtr makeGridShape(const VoxelGrid& g, vec3* centerOfMass = nullptr);   // compound of the grid's greedy boxes
 ShapePtr makeBoxesShape(const std::vector<VoxelGrid::Box>& boxes, float voxel);   // boxes in voxel units. Thread-safe.
 // parts placed as they are (their own coordinates); one part is returned as is. Thread-safe.
@@ -56,6 +63,7 @@ struct BodyDesc {
                             // Static sensors are made kinematic so they also see sleeping bodies and characters.
   float gravityScale = 1;   // multiplies gravityAt for this body (0 = floats)
   float maxSpeed = 500;     // m/s Jolt holds it under (ships and things in space need far more: setMaxSpeed)
+  bool continuous = false;  // continuous collision (Jolt LinearCast): fast small bodies do not tunnel through thin walls
 };
 struct RayHit {             // also the result of shape casts and overlaps
   BodyId body = NO_BODY;
@@ -215,7 +223,9 @@ struct LadderSample {
 //     roll; floating, the tank never runs out (it refills faster than the thrusters burn);
 //   - mag boots: a surface under the feet within magReach becomes "down" (magG): walk on hulls, the ship carries you.
 struct SuitParams {
-  bool pack = true;                                  // wears a jetpack (zero-G thrusters come with it)
+  bool pack = false;   // wears a jetpack (zero-G thrusters come with it). Off unless the project turns it on
+                       // (data/flight/suit.json "jetpack": {"wear": true}: the space template and the kosmos project do;
+                       // or the Character's Script prop "jetpack"): holding jump in the air must not fly in other games
   float tank = 2.75f, minLight = 0.5f;               // seconds of burn; what lighting it needs
   float kickG = 2.0f, kickTime = 0.4f;               // ignition kick (x gravity, on top of the push) and how long
   float holdG = 1.21f, climb = 12;                   // the push while held (x gravity), the climb's top speed (m/s)
@@ -242,6 +252,9 @@ struct CharacterParams {
   float maxFall = 60;                               // m/s
   float stepHeight = 0.4f, maxSlopeDeg = 50;
   bool edgeGuard = true;                            // crouching: don't walk off edges
+  bool autoCrawl = true;                            // walking into a low gap ducks (crouch, else crawl) by itself
+  bool ledgeGrab = true;                            // falling or jumping at a wall with a top in reach: hang on it
+  float ledgeReach = 2.1f;                          // metres over the feet the hands reach (the ledge's top)
   float floatDepth = 0.55f;                         // treading water: the capsule centre this far under the surface
   float swimUp = 2.2f, swimDown = 2.5f;             // m/s with jump / crouch held in the water
   float mass = 80, strength = 400;                  // kg, N (pushing bodies)
@@ -281,6 +294,10 @@ struct CharacterState {     // what a step changes besides position and velocity
   bool zeroG = false;       // flying in zero-G (this step)
   bool mag = false;         // the mag boots hold (this step)
   vec3 thrust{0};           // zero-G: the push this step (m/s^2, frame space: effects, sounds)
+  bool hanging = false;     // holding a ledge (jump / forward climbs up, crouch lets go)
+  float climbT = 0;         // climbing over a ledge: seconds left
+  vec3 ledge{0}, ledgeOut{0};   // the ledge's top edge point (frame space) and the way from the wall toward the player
+  Stance autoStance = Stance::Stand;   // what a low gap ahead asked for (auto-crawl)
 };
 class Character {   // walking capsule
  public:

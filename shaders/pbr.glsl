@@ -63,6 +63,9 @@ out VS {
   flat uint flags;
   flat uvec2 mat;
   vec4 curClip, prevClip;   // un-jittered, for motion vectors
+#ifdef CUSTOM_SURFACE
+  vec3 localPos;            // the model's own space (a material's surface function)
+#endif
 } vo;
 void main() {
   Instance I = inst[uInstanceBase + gl_InstanceID];
@@ -112,6 +115,9 @@ void main() {
   vo.tint = I.tint;
   vo.flags = I.info.y;
   vo.mat = I.info.zw;
+#ifdef CUSTOM_SURFACE
+  vo.localPos = p.xyz;
+#endif
   gl_Position = uViewProj * w;
 #ifndef SHADOW
   vo.curClip = uViewProjNoJitter * w;
@@ -131,6 +137,9 @@ in VS {
   flat uint flags;
   flat uvec2 mat;
   vec4 curClip, prevClip;
+#ifdef CUSTOM_SURFACE
+  vec3 localPos;
+#endif
 } fi;
 
 #ifdef SHADOW
@@ -141,6 +150,37 @@ void main() {
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outVelocity;   // lighting.glsl (render_taa.cpp)
 layout(location = 2) out vec4 outIndirect;   // lighting.glsl (render_ao.cpp)
+
+#ifdef CUSTOM_SURFACE
+// A material's surface function (render_material.cpp, docs/manual/materials.md): the material's .surface.glsl file is
+// included here and its `void surface(inout Surface s, SurfaceIn i)` runs after the model's own material (textures,
+// factors, overrides) has filled `s`, before lighting. Its `uniform`s are the material's parameters (Inspector).
+uniform float uTime;       // seconds (wraps every 24 h)
+uniform vec3 uCamPos;      // the camera's world position (float: coarse far from the origin)
+uniform float uAlphaClip;  // the material's alphaClip: fragments with alpha below it are cut
+struct Surface {
+  vec3 albedo;      // base colour (linear)
+  float alpha;      // opacity (blended materials; cut below the material's alphaClip)
+  vec3 normal;      // shading normal, world orientation, unit length
+  float roughness;  // 0 mirror .. 1 matte
+  float metallic;   // 0 dielectric .. 1 metal
+  vec3 emission;    // light it gives off (linear HDR, added after lighting)
+  float ao;         // ambient occlusion 0..1
+  bool unlit;       // true: the colour is albedo as it is, no lighting
+};
+struct SurfaceIn {
+  vec2 uv;          // the mesh's first UV set
+  vec3 worldPos;    // world position
+  vec3 localPos;    // position in the model's own space (skinned: after skinning)
+  vec3 cameraRel;   // world position minus the camera's (precise at any distance)
+  vec3 normal;      // geometric normal (world orientation, faces the camera on double-sided meshes)
+  vec3 view;        // unit vector from the surface toward the camera
+  vec4 tint;        // the MeshRenderer's tint
+  vec2 fragCoord;   // pixel position on the screen
+  float time;       // = uTime
+};
+#include "@surface"
+#endif
 
 void main() {
   vec4 base = uBaseColor * fi.tint * fi.color;
@@ -181,6 +221,22 @@ void main() {
       N = normalize(mat3(T, B, Ng) * tn);
     }
   }
+  bool unlit = uFlags.z != 0;
+#ifdef CUSTOM_SURFACE
+  {
+    Surface s = Surface(base.rgb, base.a, N, rough, metal, emissive, ao, unlit);
+    SurfaceIn si = SurfaceIn(fi.uv, fi.worldRel + uCamPos, fi.localPos, fi.worldRel, Ng, normalize(-fi.worldRel), fi.tint, gl_FragCoord.xy, uTime);
+    surface(s, si);
+    if (s.alpha < uAlphaClip) discard;
+    base = vec4(max(s.albedo, vec3(0.0)), clamp(s.alpha, 0.0, 1.0));
+    N = dot(s.normal, s.normal) > 1e-12 ? normalize(s.normal) : Ng;
+    rough = clamp(s.roughness, 0.03, 1.0);
+    metal = clamp(s.metallic, 0.0, 1.0);
+    emissive = max(s.emission, vec3(0.0));
+    ao = clamp(s.ao, 0.0, 1.0);
+    unlit = s.unlit;
+  }
+#endif
   vec3 albedo = base.rgb;
   vec3 V = normalize(-fi.worldRel);
   vec3 f0 = mix(vec3(0.04), albedo, metal);
@@ -208,7 +264,7 @@ void main() {
   int count;
   col += localLights(gl_FragCoord.xy, fi.worldRel, N, V, albedo, f0, rough, metal, count);
   col += emissive;
-  if (uFlags.z != 0) col = albedo;   // unlit
+  if (unlit) col = albedo;   // unlit
 
   int dv = uMisc.x;
   if (dv == 1) col = N * 0.5 + 0.5;
@@ -219,7 +275,7 @@ void main() {
   else if (dv == 9) col = cascadeColor(cascade) * (0.25 + 0.75 * sh) * (0.4 + 0.6 * max(NoL, 0.0));
   if ((fi.flags & 1u) != 0u) col = mix(col, vec3(1.0, 0.6, 0.1), 0.25);
   outColor = vec4(col, base.a);
-  outIndirect = indirectOut(dv == 0 && uFlags.z == 0 ? ambient : vec3(0.0), sunLight, col);
+  outIndirect = indirectOut(dv == 0 && !unlit ? ambient : vec3(0.0), sunLight, col);
   outVelocity = vec4(motionUv(fi.curClip, fi.prevClip), 0.0, 1.0);
 }
 #endif

@@ -15,6 +15,7 @@
 #include "app.h"
 #include "audio.h"
 #include "camera_rig.h"
+#include "graphics.h"
 #include "net.h"
 
 namespace kosmos {
@@ -149,7 +150,13 @@ void applyDrawOffset(Entity& e, double dt) {
 bool simulatedHere(const Entity& e) {
   if (net::role() != NetRole::Client) return true;   // offline, or the server (a client's car moves from its commands here)
   const Engine& en = engine();
-  return !en.simulates || en.simulates(e);
+  if (!en.simulates || en.simulates(e)) return true;
+  // a trailer hitched to a car this client drives (predicted here): it is pulled along here too, else the predicted
+  // car would tug at a copy that only follows the network
+  if (const Vehicle* v = e.get<Vehicle>(); v && v->trailer)
+    if (const Joint* j = e.get<Joint>(); j && !j->broken && j->other)
+      if (const Entity* car = en.scene.get((u32)j->other); car && car != &e && net::movesFromCommands(*car) && en.simulates(*car)) return true;
+  return false;
 }
 
 namespace {
@@ -220,6 +227,15 @@ void deliver(Scene& s, u64 self, const ContactEvent& ev, bool swap) {
   Script* sc = e->get<Script>();
   const Behaviour* b = sc ? findBehaviour(sc->behaviour) : nullptr;
   if (!b || !b->contact) return;
+  // (parity1) a sensor with triggerTags only hears from entities carrying one of them
+  if (ev.kind == ContactKind::TriggerEnter || ev.kind == ContactKind::TriggerExit)
+    if (RigidBody* rb = e->get<RigidBody>(); rb && rb->isSensor && !rb->triggerTags.empty()) {
+      Entity* other = s.get((u32)(swap ? ev.userA : ev.userB));
+      bool any = false;
+      std::istringstream tags(rb->triggerTags);
+      for (std::string t; tags >> t && !any;) any = other && other->hasTag(t);
+      if (!any) return;
+    }
   ContactEvent me = ev;
   if (swap) {
     std::swap(me.bodyA, me.bodyB);
@@ -423,7 +439,14 @@ void RigidBody::draw(const Scene& s, const WorldXf& xf, FrameScene&) const {
     renderer().box(xf.pos, xf.rot, size, c);
     return;
   }
-  double r = size.x, hh = shape == PropShape::Capsule ? size.y : 0.0;
+  if (shape == PropShape::Mesh || shape == PropShape::Convex) {   // the model's bounds
+    MeshRenderer* mr = entity ? entity->get<MeshRenderer>() : nullptr;
+    if (!mr || !mr->ref || !mr->ref->ready()) return;
+    vec3 sc = entity->scale, mn = mr->ref->bmin * sc, mx = mr->ref->bmax * sc;
+    renderer().box(xf.toWorld(dvec3((mn + mx) * 0.5f)), xf.rot, glm::abs(mx - mn) * 0.5f, c);
+    return;
+  }
+  double r = size.x, hh = shape == PropShape::Capsule || shape == PropShape::Cylinder ? size.y : 0.0;
   dvec3 X = xf.rot * dvec3(1, 0, 0), Y = xf.rot * dvec3(0, 1, 0), Z = xf.rot * dvec3(0, 0, 1);
   for (double h : {-hh, hh}) {
     renderer().circle(xf.pos + Y * h, Y, r, c, 32);
@@ -540,6 +563,23 @@ void physicsAfterStep(Scene& s, double dt) {
       P.setVelocity(v->body, lv);
     }
     P.vehicleTelemetry(v->body, v->telemetry);
+    {   // tyres: a skid event (with the surface: grids' own voxels too) while a wheel slides, any car, driven or not
+      static std::unordered_map<u32, double> skidAt;
+      double& t = skidAt[id];
+      if (dt > 0 && s.time - t > 0.3)
+        for (auto& w : v->telemetry.wheels)
+          if (w.contact && std::abs(v->telemetry.speed) > 3 && (std::abs(w.slipLat) > 0.3f || std::abs(w.slipLong) > 0.4f)) {
+            FeelEvent fe;
+            fe.kind = "skid";
+            fe.entity = id;
+            fe.pos = frameXf(s).toWorld(e->pos + e->rot * dvec3(w.localPos));
+            fe.speed = std::abs(v->telemetry.speed);
+            fe.surface = w.surface;
+            feelEvent(fe);
+            t = s.time;
+            break;
+          }
+    }
     s.physicsViewers.push_back({s.activeFrame, e->pos});
     if (glm::length(lv) > 3) s.physicsViewers.push_back({s.activeFrame, e->pos + dvec3(lv) * 0.6});   // colliders ahead of it
   }
@@ -708,6 +748,7 @@ void registerPhysicsComponents() {
   physics().ladderQuery = [](dvec3 p, LadderSample& o) { return !ladders().empty() && ladderAt(p, o); };
   registerVehicleKinds();
   registerFlight();
+  engine().addUpdateHook(remotePlayers);   // controllers.cpp (after the network's hook: it moves them first)
   registerCameraRig();
   registerFeelTests();
   {

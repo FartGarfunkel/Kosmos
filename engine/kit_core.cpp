@@ -339,8 +339,9 @@ void applyPlayerTemplate(Scene& sc, Entity& e) {
   if (!pj.contains("kits") || !pj["kits"].contains("player") || !pj["kits"]["player"].is_object()) return;
   for (auto& [type, cj] : pj["kits"]["player"].items()) applyComponentJson(sc, e, type, cj, false);
 }
+static std::set<u32> g_setUp;   // players given the template this play (cleared at stop: ids come back next play)
 static void setupPlayers(Scene& sc) {
-  static std::set<u32> done;
+  auto& done = g_setUp;
   for (auto& lp : engine().players) {
     Entity* e = sc.get(lp.entity);
     if (!e || done.count(e->id)) continue;
@@ -603,6 +604,11 @@ void registerKits() {
   registerWater();
   registerPerception();
   registerBrains();
+  registerDialogue();
+  registerQuests();
+  registerDialogueEditor();
+  registerCombat();
+  registerWeapons();
   registerKitLua();
   registerKitNet();
   // kits + animation: a Ragdoll on the actor (or on its model) takes over at death, pushed the way the blow went;
@@ -659,6 +665,7 @@ void registerKits() {
     // (in a network session each machine simulates the entities it owns: kit_net.cpp)
     double step = E.paused || !sc.playing ? 0.0 : dt;
     if (sc.playing) setupPlayers(sc);
+    else g_setUp.clear();
     stats::update(sc, step);
     healthFrame(sc, step);
     itemsFrame(sc, step);
@@ -667,6 +674,10 @@ void registerKits() {
     waterFrame(sc, step);
     perceptionFrame(sc, step);
     brainsFrame(sc, step);
+    dialogueFrame(sc, dt);
+    combatFrame(sc, step);
+    weaponsFrame(sc, step);
+    questFrame(sc, step);
     itemsUi(sc);
   });
   en.addHud([](LocalPlayer& p, ivec4 r) { drawFloats(p, r); });
