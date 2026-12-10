@@ -134,7 +134,7 @@ Engine& engine();
 // projects (project.cpp)
 std::vector<std::string> listProjects();
 std::string resolveProject(const std::string& nameOrDir);
-bool createProject(const std::string& name, const std::string& tmpl);   // tmpl: "flat", "space", "empty"
+bool createProject(const std::string& name, const std::string& tmpl);   // tmpl: "flat", "space", "empty", "2d"
 void buildFlatWorld(Scene& sc, u64 seed);
 void buildEmptyWorld(Scene& sc);
 bool exportProject(const std::string& outDir, std::string& err);   // a standalone folder with play.sh

@@ -104,6 +104,18 @@ if(UNIX)
   target_link_libraries(kosmos_miniaudio PUBLIC m)
 endif()
 
+# Box2D v3.2.0 (MIT): 2D physics (engine/twod_physics.cpp; no Box2D types outside it)
+file(GLOB BOX2D_SRC CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/box2d/src/*.c)
+add_library(box2d STATIC ${BOX2D_SRC})
+target_include_directories(box2d PUBLIC box2d/include PRIVATE box2d/src)
+set_target_properties(box2d PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS YES C_VISIBILITY_PRESET hidden)
+if(NOT MSVC)
+  target_compile_options(box2d PRIVATE -w -ffp-contract=off)
+endif()
+if(UNIX AND NOT APPLE)
+  target_link_libraries(box2d PUBLIC m)
+endif()
+
 # header-only libraries: glm, nlohmann json, stb, miniaudio, FastNoiseLite, cgltf
 # Recast/Detour (navigation meshes) + DetourCrowd (steering, avoidance). 64-bit poly refs: endless tiled worlds.
 set(RCN_DIR ${CMAKE_CURRENT_SOURCE_DIR}/recastnavigation)
