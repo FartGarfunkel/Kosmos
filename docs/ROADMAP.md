@@ -169,7 +169,7 @@ Collected from every agent's report. Tick when fixed AND verified. Groups match 
 - [~] World-space UI panels lit; HarfBuzz text shaping (complex scripts, RTL); UI sounds
 - [x] Luau: type checking + a luau-lsp definitions file; editor tool scripts and autoload (entity-less) scripts; joint zero angle
 - [~] 2D: light occluders/shadows; one-way platforms; networked tile edits; tilemap mipmaps; ortho clustered lights; missing-scene fallback for 2D projects
-- [ ] The engine's hang after `quit` (seen once): find and fix
+- [x] The engine's hang after `quit` (seen once): find and fix
 - [ ] A Camera/arena template with weapons (needs the combat kit in D)
 
 **D. Networking, kits authority, voxels, persistence** (`net_*`, `kit_*` gameplay, `voxel_*`, `worldstore`, `terrain_*`)
@@ -233,23 +233,23 @@ Collected from every agent's report. Tick when fixed AND verified. Groups match 
 **I. Engine feature parity** (from docs/audit/F_engine_parity.md: 68 MUST rows in 33 work items, ranked; sizes S-XL).
 WORK ORDER (owner): these go in, in rank order, before groups A-H's less important items. Bugs in existing features first.
 - [x] 1 Colliders from models: mesh, convex, cylinder, continuous collision (M)
-- [ ] 2 Live prefabs: overrides, nesting, variants (L)
-- [ ] 3 Windows build, then multi-platform builds (L)
+- [x] 2 Live prefabs: overrides, nesting, variants (L)
+- [x] 3 Windows build, then multi-platform builds (L)
 - [x] 4 Tweens (S); keyframes on any property, curve editor, cutscene timeline (L)
-- [ ] 5 Real release builds: packed, stripped, `--export`, Steam Deck check (M)
+- [x] 5 Real release builds: packed, stripped, `--export`, Steam Deck check (M)
 - [ ] 6 FBX, OBJ, full glTF, per-asset import settings, stable asset IDs (M+M)
 - [ ] 7 Model LODs, impostors, occlusion culling (M+M)
 - [ ] 8 Camera component and render-to-texture (M)
 - [x] 9 Entity tags/groups; autoload scripts (S)
 - [ ] 10 Point-light shadows (M) · 11 Blend shapes (M) ✅ · 12 Compressed textures (M)
-- [ ] 13 Material editor with custom shaders per material (L) · 14 Reflection probes and HDRI skies (M)
-- [ ] 15 Unit tests, a saved regression suite, CI (M)
+- [ ] 13 Material editor with custom shaders per material (L) ✅ · 14 Reflection probes and HDRI skies (M)
+- [x] 15 Unit tests, a saved regression suite, CI (M)
 - [ ] 16 Dialogue with choices, and quests (L)
 - [x] 17 Navigation: jump/ladder links, agent sizes, moving obstacles, 2D nav and A* (M-L)
-- [ ] 18 2D: polygon colliders, one-way platforms, 2D shadows (M)
+- [x] 18 2D: polygon colliders, one-way platforms, 2D shadows (M)
 - [ ] 19 Text: translations, plurals, CJK fonts, IME, right-to-left (M)
-- [ ] 20 Depth of field and motion blur (M) · 21 Retargeting (M) · 22 Luau type checking and a script debugger (M)
-- [ ] 23 Add-on system and editor tool scripts (M) · 24 Steam behind a store-neutral API (M) · 25 Video playback (M)
+- [ ] 20 Depth of field and motion blur (M) · 21 Retargeting (M) ✅ · 22 Luau type checking and a script debugger (M) ✅
+- [ ] 23 Add-on system and editor tool scripts (M) ✅ · 24 Steam behind a store-neutral API (M) · 25 Video playback (M)
 - [~] 26 HTTP client (✅ HTTP; HTTPS/TLS ⬜), server authority ✅, admin tools ✅ (S+M) · 27 Combat and weapons kit (L) · 28 Animation on servers (M)
 - [~] 29 Custom cursors, sound variations, camera-shake options (S) · 30 Player mods (L) · 31 Manual and tutorials (M)
 - [ ] 32 Real-time global illumination (XL)

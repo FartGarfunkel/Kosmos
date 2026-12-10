@@ -21,6 +21,20 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-11 (6): Windows, prefabs, materials, 2D, debugger and add-ons merged
+- MUST items done:
+  - #2 live prefabs, #13 custom material shaders, #18 2D polygons/one-way/shadows, #22 Luau debugger, #23 add-ons
+    (polishC; each has its own test script in tools/);
+  - #3 Windows (MinGW, tested under Wine), #5 release exports (Linux and Windows, stripped, data.pak),
+    #15 tools/run_tests.sh and a CI workflow (platform);
+  - the quit hang is fixed.
+- Lead fixes:
+  - `isAbsPath` in the new path checks and in two safety guards (save slots, `require`);
+  - Luau definitions for tween/http/cursor;
+  - the feel baseline recorded jetpack lifts as jumps, so I re-baselined it.
+- After the merges: run_tests.sh full and quick passed with 0 failures; polishC's five scripts pass on main (the
+  material test failed once under load and passed on its rerun).
+
 ## 2026-12-11 (5): quick wins and flight 2 merged
 - MUST items done: #1 colliders from models, tweens (part of #4), #9 tags, #17 navigation (jump/drop/ladder links,
   agent sizes, doors that reroute, grid A*), and most of #29 (cursors, sound variations, camera options).

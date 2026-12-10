@@ -171,6 +171,12 @@ build/bin/kosmos --game                 # the game alone (what "Run in window" /
   Defold, Spartan, Unreal...) is ideas only.
 - Never push, tag or release without the owner's OK. Commit locally with clear messages.
 - Owner's rules (from DokuQuest; confirm if unsure): full controller support everywhere; no hunger mechanic.
+- Portability (Windows builds with MinGW-w64; Wine tests): check absolute paths with `isAbsPath()`, never
+  `p[0] == '/'`; use `os::` (core.h) for processes, environment and shell. `thread_local` must not cross module
+  boundaries (the C++ runtime is static per module on Windows).
+- Regression suite: `tools/run_tests.sh <outdir> <port> [--quick] [--wine]` (baselines in tests/). Windows:
+  `cmake -S . -B build-win -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake && ninja -C build-win`; run with
+  `tools/wine.sh` in your own WINEPREFIX. Exports: `kosmos --project P --export DIR [--target linux|windows]`.
 - The jetpack/zero-G suit is opt-in per project: `data/flight/suit.json` "jetpack": {"wear": true} in the project
   (a project's file only lists what it changes). The space template and projects/kosmos wear it.
 - Kits are server-owned on client players: client scripts can't give, heal or apply effects unless the game allows it
