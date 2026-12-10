@@ -469,8 +469,7 @@ bool TerrainField::meshChunk(int level, ivec3 c, MeshData& out) const {
   if (!samples) samples = std::make_unique<VoxelSamples>();
   float voxel = gen->params().voxel * float(1 << level);
   if (!gen->fillChunk(*samples, dvec3(c) * chunkSize(level), voxel, edits.get())) return false;
-  if (gen->params().style == TerrainStyle::Blocks) meshBlocks(*samples, voxel, out);
-  else meshSurfaceNets(*samples, voxel, false, out);
+  meshSamples(*samples, voxel, (MeshStyle)gen->params().style, false, out);
   return !out.empty();
 }
 
@@ -591,8 +590,7 @@ void PlanetTerrain::request(Chunk& ch, double cost) {
         r.version = version;
         vec3 down = gen->flat() ? vec3(0, -1, 0) : vec3(-glm::normalize(origin + dvec3(CHUNK * 0.5 * voxel)));
         if (gen->fillChunk(*samples, origin, voxel, edits.get())) {
-          if (gen->params().style == TerrainStyle::Blocks) meshBlocks(*samples, voxel, r.mesh);
-          else meshSurfaceNets(*samples, voxel, true, r.mesh, down);
+          meshSamples(*samples, voxel, (MeshStyle)gen->params().style, true, r.mesh, down);
         }
         if (level == 0 && r.mesh.solidIndexCount) r.shape = makeMeshShape(r.mesh);
         r.ms = (nowSeconds() - t0) * 1000;

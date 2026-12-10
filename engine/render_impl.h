@@ -188,11 +188,21 @@ void worldPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st);   // ask the
 void worldShadows(Renderer::Impl& I, FrameCtx& f, const mat4& lightVP, const std::function<bool(vec3, float)>& keep);
 void worldDraw(Renderer::Impl& I, FrameCtx& f, RenderStats& st);      // after the opaque models
 
+// voxel_render.cpp: building grids (meshed chunks culled one by one, or ray-marched bricks) into the bound view / into
+// the bound shadow map (`keep` as in drawTerrainShadows)
+void voxelDrawGrids(Renderer::Impl& I, FrameCtx& f, RenderStats& st);
+void voxelDrawGridShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st, const mat4& lightVP, const std::function<bool(vec3, float)>& keep);
+json voxelRenderStats();
+
 // render_post.cpp
 void postInit(Renderer::Impl& I);
 void postShutdown(Renderer::Impl& I);
 void postResize(ViewTarget& vt);
 void postDestroy(ViewTarget& vt);
 void postRun(Renderer::Impl& I, FrameCtx& f, RenderStats& st);           // bloom, exposure, tonemap, FXAA -> outTex
+
+// vfx_render.cpp: particles, weather, clouds, decals
+void vfxAfterOpaque(Renderer::Impl& I, FrameCtx& f, RenderStats& st);    // opaque done: decals, wet/snowy ground, particle sim
+void vfxAfterPost(Renderer::Impl& I, FrameCtx& f, RenderStats& st);      // sky done (hdrTex): clouds, haze, particles, rain/snow
 
 }  // namespace kosmos

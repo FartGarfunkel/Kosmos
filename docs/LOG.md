@@ -21,6 +21,40 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-09 (night, 8): voxels v2 merged
+- Merged voxels v2 (§9q) with no conflicts. Checked after the merge: `voxel.selftest` (round trips, 300/300 ray casts)
+  and a 5 cm tower drawn with a shadow.
+- Scenes now store grids as binary, so older engine builds can't read grids in new scenes.
+
+## 2026-12-09 (night, 7): netcode checked against the owner's DokuQuest alpha.42
+- The owner: their netcode is known to work in DokuQuest v1.0.0-alpha.42 / android-latest (before the space overhaul).
+  Fetched that tag (`~/.cache/kosmos-ref/dokuquest-a42`).
+  - Its connection code is byte-identical to the local copy we ported from; the join state machine differs only by a
+    traveller field.
+  - A line-by-line review of the Kosmos port against it found 3 bugs and several weaker spots
+    (`docs/audit/D2_net_vs_alpha42.md`), all fixed the same night (ARCHITECTURE §9o).
+- Tested after the fixes, with two instances:
+  - an unknown host name failed in 0.1 s with a clear message;
+  - TCP raced UDP from the start and UDP won;
+  - after `kill -9` of the client, the host noticed in ~14 s ("dropped ... kept 60 s"), and the rejoin took its
+    player back (same entity).
+- Still open from the review:
+  - ban/op lists (admin kit);
+  - an announce-on-LAN switch;
+  - NAT rebinding mid-session;
+  - forwards left by a crashed dedicated server;
+  - a game-facing join screen (the options agent is building the game shell).
+
+## 2026-12-09 (night, 6): netcode v2 and VFX merged; router incident
+- Merged netcode v2 with the DokuQuest connection kit (§9o) and VFX (§9p). Tested after merging:
+  - a client joined over UDP and stayed in the world (2 players, ping 9-17 ms, its player record restored);
+  - rain, clouds, grass and trees together.
+- **Router incident:** UPnP is on by default, and the netcode agent's early test really asked the owner's router to
+  forward port 27150 (TCP+UDP). The agent removed the forwards. A read-only query of the router (UPnP
+  GetGenericPortMappingEntry) later showed no forwards left. Test runs now set KOSMOS_NO_UPNP (tools/headless.sh),
+  and the running agents were told to use `noupnp`.
+- The auto-restart can race the linker ("invalid ELF header"/"file too short"): seen by several agents. To fix.
+
 ## 2026-12-09 (night, 5): world building, editor v2, animation v2 merged
 - Merged world building (§9l), the editor (§9n) and animation (§9m). Release exports carry their licences and
   `--release`.

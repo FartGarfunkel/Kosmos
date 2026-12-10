@@ -19,6 +19,7 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Constraints/ConeConstraint.h>
@@ -378,6 +379,13 @@ struct CharacterImpl : public Character {
     cv->SetLinearVelocity(Vec3::sZero());
   }
   bool enabled() const override { return on; }
+  void simulate(float dt) override {
+    if (on && dt > 0) substep(dt);
+  }
+  void refresh() override {
+    ObjectLayer L = OL(PhysLayer::Character);
+    cv->RefreshContacts(P->sys.GetDefaultBroadPhaseLayerFilter(L), P->sys.GetDefaultLayerFilter(L), {}, {}, *P->temp);
+  }
 };
 
 static void joltTrace(const char* fmt, ...) {
@@ -498,7 +506,7 @@ void Physics::step(float dt) {
       impl_->dbgContacts.clear();
     }
     for (auto* c : impl_->chars)
-      if (c->on) c->substep(h);
+      if (c->on && !c->manual) c->substep(h);
     impl_->sys.Update(h, 1, impl_->temp.get(), impl_->jobs.get());
     impl_->checkJoints(h);
     accum_ -= h;
@@ -1391,6 +1399,46 @@ ShapePtr makeSphereShape(float r) {
 ShapePtr makeCapsuleShape(float hh, float r) {
   auto p = std::make_shared<PhysShape>();
   p->s = new CapsuleShape(hh, r);
+  return p;
+}
+ShapePtr makeBoxesShape(const std::vector<VoxelGrid::Box>& boxes, float voxel) {
+  if (boxes.empty()) return nullptr;
+  auto box = [&](const VoxelGrid::Box& b) {
+    vec3 mn = vec3(b.a) * voxel, mx = vec3(b.b + 1) * voxel, h = (mx - mn) * 0.5f;
+    float m = std::min(h.x, std::min(h.y, h.z));
+    return std::pair<Vec3, Ref<Shape>>(toJ((mn + mx) * 0.5f), new BoxShape(toJ(h), std::min(cDefaultConvexRadius, m * 0.5f)));
+  };
+  auto p = std::make_shared<PhysShape>();
+  if (boxes.size() == 1) {
+    auto [c, sh] = box(boxes[0]);
+    p->s = new RotatedTranslatedShape(c, Quat::sIdentity(), sh);
+    return p;
+  }
+  StaticCompoundShapeSettings s;
+  for (auto& b : boxes) {
+    auto [c, sh] = box(b);
+    s.AddShape(c, Quat::sIdentity(), sh);
+  }
+  auto r = s.Create();
+  if (r.HasError()) return nullptr;
+  p->s = r.Get();
+  return p;
+}
+ShapePtr makeCompoundShape(const std::vector<ShapePtr>& parts, vec3* com) {
+  StaticCompoundShapeSettings s;
+  const PhysShape* only = nullptr;
+  int n = 0;
+  for (auto& part : parts)
+    if (part && part->s) s.AddShape(Vec3::sZero(), Quat::sIdentity(), part->s), only = part.get(), n++;
+  if (!n) return nullptr;
+  auto p = std::make_shared<PhysShape>();
+  if (n == 1) p->s = only->s;
+  else {
+    auto r = s.Create();
+    if (r.HasError()) return nullptr;
+    p->s = r.Get();
+  }
+  if (com) *com = toF(p->s->GetCenterOfMass());
   return p;
 }
 ShapePtr makeGridShape(const VoxelGrid& g, vec3* com) {

@@ -1,9 +1,10 @@
 // net_repl.cpp: replication, both sides (the protocol is described at the top of net.cpp). Main thread only.
-//  Server tick: entities born and gone -> SPAWN / DESTROY; this machine's terrain edits and grid voxels -> TEDIT / VEDIT
-//  in log order; component fields that changed (10 Hz) -> PATCH; then the world for machines that just said hello;
-//  then a transform snapshot per machine (only what is near its players, delta against the snapshot it acknowledged).
+//  Server tick: entities born and gone (gone -> DESTROY to whoever has them); this machine's terrain edits and grid
+//  voxels -> TEDIT / VEDIT in log order; component fields that changed (10 Hz) get versions; the world for machines
+//  that just said hello; then interest management sends each machine its spawns, field patches and snapshots
+//  (net_scope.cpp).
 //  Client tick: the same detection for what this machine changed (sent to the server, which orders it, applies it and
-//  passes it on), and the transforms of the entities it owns (its players), unreliable, with the snapshot ack.
+//  passes it on), and the transforms of the entities it owns and does not predict, unreliable, with the snapshot acks.
 #include <enet/enet.h>
 
 #include <algorithm>
@@ -13,10 +14,11 @@
 namespace kosmos::net {
 
 static Scene& sc() { return engine().scene; }
-static bool isPlayer(const Entity& e) {
+bool isPlayerEntity(const Entity& e) {
   auto* s = e.get<Script>();
-  return s && s->behaviour == "Player";
+  return s && (s->behaviour == "Player" || s->behaviour == "Character");
 }
+static bool isPlayer(const Entity& e) { return isPlayerEntity(e); }
 bool ownsHere(const Entity& e) {
   auto* n = e.get<NetObject>();
   return !n || n->owner == S().me;
@@ -89,10 +91,12 @@ static CompBase baseOf(Component* c, const ComponentType* t) {
     putField(w, c, f);
     b.fields.push_back(std::move(w.b));
   }
+  b.ver.assign(b.fields.size(), 0);
+  b.who.assign(b.fields.size(), 0);
   if (extrasTravel(t->name)) b.extra = extrasOf(c);
   return b;
 }
-static void rebase(Entity& e, Rep& rep) {
+void rebase(Entity& e, Rep& rep) {
   rep.comps.clear();
   for (auto& c : e.comps)
     if (auto* t = componentType(c->typeName())) rep.comps[t->name] = baseOf(c.get(), t);
@@ -100,7 +104,7 @@ static void rebase(Entity& e, Rep& rep) {
 
 // The entity's component changes since the baseline (which it then updates): [n] then per component
 // [type][op 0 change, 1 new, 2 removed][n fields][(index, value)...][has extra][msgpack merge patch]. False if none.
-static bool diffEntity(Entity& e, Rep& rep, Writer& out) {
+static bool diffEntity(Entity& e, Rep& rep, Writer& out, const std::function<void(const std::string&, int)>& changed = nullptr) {
   Writer body;
   u64 n = 0;
   std::vector<std::string> present;
@@ -121,6 +125,7 @@ static bool diffEntity(Entity& e, Rep& rep, Writer& out) {
       fw.raw(one.b);
       b.fields[i] = std::move(one.b);
       nf++;
+      if (changed) changed(t->name, (int)i);
     }
     json patch;
     bool extra = false;
@@ -129,6 +134,7 @@ static bool diffEntity(Entity& e, Rep& rep, Writer& out) {
       if (fresh) patch = ex, extra = !ex.empty();
       else if (ex != b.extra) patch = mergeDiff(b.extra, ex), extra = !patch.empty();
       b.extra = std::move(ex);
+      if (extra && changed) changed(t->name, -1);
     }
     if (!fresh && !nf && !extra) continue;
     body.str(t->name);
@@ -153,7 +159,9 @@ static bool diffEntity(Entity& e, Rep& rep, Writer& out) {
   return true;
 }
 
-static bool applyPatch(Reader& r, Entity& e, Rep& rep) {
+// ops: 0 changed fields + a merge patch of the extra data, 1 a new component, 2 removed, 3 changed fields + the whole
+// extra data (interest management: the client may have missed patches in between)
+bool applyPatch(Reader& r, Entity& e, Rep& rep, const std::function<bool(const std::string&, int)>& skip) {
   Scene& s = sc();
   u64 n = r.var();
   for (u64 i = 0; i < n && r.ok; i++) {
@@ -180,6 +188,14 @@ static bool applyPatch(Reader& r, Entity& e, Rep& rep) {
     for (u64 k = 0; k < nf && r.ok; k++) {
       u8 idx = r.u8_();
       if (idx >= t->fields.size()) return r.ok = false;
+      if (skip && skip(type, idx)) {   // ours is newer: read past it
+        Field f = t->fields[idx];
+        alignas(16) u8 tmp[64] = {};
+        std::string str;
+        f.ptr = [&](void*) -> void* { return f.type == FieldType::String ? (void*)&str : (void*)tmp; };
+        getField(r, nullptr, f);
+        continue;
+      }
       const u8* at = r.p;
       getField(r, c, t->fields[idx]);
       b.fields[idx].assign(at, r.p);
@@ -188,7 +204,11 @@ static bool applyPatch(Reader& r, Entity& e, Rep& rep) {
     if (r.u8_()) {
       json patch = json::from_msgpack(r.blob(), true, false);
       if (patch.is_discarded()) return r.ok = false;
-      if (op == 1 || !b.extra.is_object()) b.extra = json::object();
+      if (skip && skip(type, -1)) {
+        if (changed) c->onEdited(s, *changed);
+        continue;
+      }
+      if (op == 1 || op == 3 || !b.extra.is_object()) b.extra = json::object();
       b.extra.merge_patch(patch);
       json full = b.extra;
       if (!strcmp(c->typeName(), Script::TYPE)) {   // keep this machine's own split-screen index
@@ -209,7 +229,7 @@ static NetObject* ensureNetObject(Entity& e, int owner) {
   if (n) n->owner = owner;
   return n;
 }
-static Entity* loadEntityJson(const json& je) {
+Entity* loadEntityJson(const json& je) {
   Scene& s = sc();
   u32 id = je.value("id", 0u);
   if (!id) return nullptr;
@@ -233,7 +253,7 @@ static void collectTree(u32 id, std::vector<u32>& out) {
   out.push_back(id);
   for (u32 k : e->children) collectTree(k, out);
 }
-static void destroyHere(u32 id) {
+void destroyHere(u32 id) {
   std::vector<u32> ids;
   collectTree(id, ids);
   for (u32 i : ids) {
@@ -293,7 +313,7 @@ static void flushJournal(u32 id) {   // this machine's voxel changes on one grid
 static bool readCells(Reader& r, u32& id, Cells& cells) {
   id = (u32)r.var();
   u64 n = r.var();
-  if (n > 65536) return false;
+  if (n > (isServer() ? 4096u : 65536u)) return false;   // (a client's message: at most 4096 voxels)
   cells.resize(n);
   for (auto& [p, m] : cells) {
     p.x = (int)r.svar(), p.y = (int)r.svar(), p.z = (int)r.svar();
@@ -406,8 +426,10 @@ void replStart() {
   st.known.clear();
   st.reps.clear();
   st.terrains.clear();
-  st.snaps.assign(SNAP_RING, {});
-  st.lastSnap = 0;
+  st.lastSnap = st.snapBits = 0;
+  st.rtt = 0;
+  st.echoT = -1;
+  st.fieldVersion = 0;
   for (auto& [id, e] : sc().entities()) {
     st.known.insert(id);
     if (isServer() && !e->get<NetObject>() && (e->get<RigidBody>() || e->get<Grid>() || e->get<Script>())) ensureNetObject(*e, 0);
@@ -415,14 +437,17 @@ void replStart() {
     if (Terrain* t = e->get<Terrain>(); t && t->rt) st.terrains[id].known = st.terrains[id].confirmed = t->rt->editCount();
   }
   attachJournals();
+  predictStart();
+  historyClear();
   engine().simulates = [](const Entity& e) { return ownsHere(e); };
 }
 void replStop() {
   detachJournals();
+  predictStop();
+  historyClear();
   S().known.clear();
   S().reps.clear();
   S().terrains.clear();
-  S().snaps.clear();
   engine().simulates = nullptr;
 }
 int replicatedCount() {
@@ -439,9 +464,18 @@ double meanDelay() {
 }
 
 // ---- remote entities follow the network (NetObject::update, every frame before physics and drawing) --------------------
-void entityFrame(Entity& e) {
+void entityFrame(Entity& e, double dt) {
   State& st = S();
-  if (st.role == NetRole::Off || ownsHere(e)) return;
+  if (st.role == NetRole::Off) return;
+  if (predictsHere(e)) return predictEntityFrame(e, dt);   // ours, moved by commands at the tick (net_predict.cpp)
+  if (ownsHere(e)) return;
+  if (movedByServer(e)) {   // a client's player the server moves from its commands: the truth is right here
+    if (isPlayer(e) && !engine().server && engine().playing()) {
+      WorldXf w = sc().world(&e);
+      renderer().box(w.pos, w.rot, vec3(0.35f, 0.9f, 0.35f), vec4(0.35f, 0.85f, 1.0f, 1.0f));
+    }
+    return;
+  }
   auto it = st.reps.find(e.id);
   if (it == st.reps.end() || it->second.interp.hist.empty() || e.parent != it->second.interpParent) return;
   Rep& rep = it->second;
@@ -510,36 +544,90 @@ void sendWorld(Peer& p) {
   w.f64(pos.x), w.f64(pos.y), w.f64(pos.z);
   w.str(st.sessionName);
   w.u8_(st.dedicated);
+  w.f32((float)st.tickRate);
+  w.u8_(st.serverMove ? 1 : 0);
+  w.var(p.resume);
+  json rec = recordFor(p);
+  if (rec.is_object()) rec.erase("id");
+  w.blob(rec.is_object() ? json::to_msgpack(rec) : std::vector<u8>{});
   sendTo(p.peer, CH_WORLD, w);
-  Writer s(S_SCENE);
-  std::vector<u8> blob = packJson(sc().save());
-  s.blob(blob);
-  sendTo(p.peer, CH_WORLD, s);
+  // the world without the replicated entities (they come by scope, nearest first) and without the terrain edit logs
+  // (they stream after it, so the player is in at once), in pieces: the client shows how much has come
+  json scene = sceneForJoin();
+  std::vector<std::pair<u32, json>> logs;
+  if (scene.contains("entities"))
+    for (auto& je : scene["entities"])
+      if (je.contains("components") && je["components"].contains("Terrain") && je["components"]["Terrain"].contains("edits")) {
+        logs.push_back({je.value("id", 0u), je["components"]["Terrain"]["edits"]});
+        je["components"]["Terrain"].erase("edits");
+      }
+  std::vector<u8> blob = packJson(scene);
+  constexpr size_t PIECE = 32 * 1024;
+  u64 logBytes = 0;
+  std::vector<Writer> logMsgs;
+  for (auto& [tid, edits] : logs) {
+    if (!edits.is_array()) continue;
+    for (size_t at = 0; at < edits.size(); at += 512) {
+      json part = json::array();
+      for (size_t k = at; k < std::min(edits.size(), at + 512); k++) part.push_back(edits[k]);
+      Writer t(S_TLOG);
+      t.var(tid);
+      t.var(at);
+      t.var(edits.size());
+      t.blob(packJson(part));
+      logBytes += t.b.size();
+      logMsgs.push_back(std::move(t));
+    }
+  }
+  for (size_t at = 0; at < blob.size() || at == 0; at += PIECE) {
+    Writer s(S_SCENE);
+    s.var(blob.size());
+    s.var(at);
+    s.var(logBytes);
+    std::vector<u8> piece(blob.begin() + (long)at, blob.begin() + (long)std::min(blob.size(), at + PIECE));
+    s.blob(piece);
+    sendTo(p.peer, CH_WORLD, s);
+    if (blob.empty()) break;
+  }
+  for (auto& t : logMsgs) sendTo(p.peer, CH_WORLD, t);
+  p.motdAt = nowSeconds() + 1.5;
   p.state = 2;
   p.joinedAt = nowSeconds();
   p.sent.assign(SENT_RING, {});
+  p.ghosts.clear();
+  p.credit = 0;
+  p.lastPass = 0;
+  p.ack = p.ackDone = 0;
+  p.nextSeq = 1;
+  p.hasViewHint = false;   // where it will be: next to a player of ours, else at a spawn point
+  if (hasPos) p.viewHint = sc().world(planet).toWorld(pos), p.hasViewHint = true;
+  else
+    for (auto& [id, e] : sc().entities())
+      if (e->get<SpawnPoint>()) p.viewHint = sc().world(e.get()).pos, p.hasViewHint = true;
+  if (p.resume) resumePlayer(p);   // (after the ghosts are reset: its spawn is queued)
   st.playersDirty = true;
-  KLOG("net: %s is in: sent the world (%s)", p.name.c_str(), fmtBytes((double)blob.size()).c_str());
+  KLOG("net: %s is in: sent the world (%s, then %s of terrain changes)", p.name.c_str(), fmtBytes((double)blob.size()).c_str(), fmtBytes((double)logBytes).c_str());
 }
 
-void peerGone(Peer& p) {   // its players leave with it; whatever else it owned, the server simulates from now on
+void peerGone(Peer& p, bool keep) {   // its players leave with it (or wait for it: dropped); the rest the server simulates
   std::vector<u32> drop;
   for (auto& [id, e] : sc().entities())
     if (auto* n = e->get<NetObject>(); n && n->owner == p.id) {
-      if (isPlayer(*e)) drop.push_back(id);
-      else n->owner = 0;
+      if (isPlayer(*e)) {
+        if (!keepOrDropPlayer(p, *e, keep)) drop.push_back(id);
+      } else n->owner = 0;
     }
   for (u32 id : drop) {
     if (!sc().get(id)) continue;
+    std::vector<u32> tree;
+    collectTree(id, tree);
     destroyHere(id);
-    Writer w(S_DESTROY);
-    w.var(id);
-    broadcast(CH_WORLD, w);
+    for (u32 t : tree) predictForget(t), ghostGone(t);
   }
   S().playersDirty = true;
 }
 
-static QState stateOf(Entity& e, const NetObject& n) {
+QState stateOf(Entity& e, const NetObject& n) {
   auto it = S().reps.find(e.id);
   if (n.owner != 0 && it != S().reps.end() && it->second.hasRaw) {   // a client's: what it said, not our drawn copy
     QState q = it->second.raw;
@@ -549,76 +637,12 @@ static QState stateOf(Entity& e, const NetObject& n) {
   return quantize(e.id, e.parent, e.pos, e.rot);
 }
 
-struct Cand { QState s; dvec3 world; float radius; int owner; };
-
-static void sendSnapshot(Peer& p, const std::vector<Cand>& cands, double now) {
-  State& st = S();
-  std::vector<dvec3> viewers;   // its players
-  for (auto& c : cands)
-    if (c.owner == p.id)
-      if (Entity* e = sc().get(c.s.id); e && isPlayer(*e)) viewers.push_back(c.world);
-  std::vector<QState> cur;
-  for (auto& c : cands) {
-    if (c.owner == p.id) continue;   // it simulates those itself
-    double R = c.radius == 0 ? st.radius : c.radius;
-    bool near = R < 0;
-    for (auto& v : viewers) near = near || glm::distance2(v, c.world) < R * R;
-    if (near) cur.push_back(c.s);
-  }
-  static const std::vector<QState> none;
-  const std::vector<QState>* base = &none;
-  u32 baseSeq = 0;
-  if (p.ack && p.sent[p.ack % SENT_RING].seq == p.ack) base = &p.sent[p.ack % SENT_RING].s, baseSeq = p.ack;
-  const auto& B = *base;
-  Writer body;
-  u64 nChanged = 0;
-  u32 prev = 0;
-  size_t bi = 0;
-  std::vector<u32> removed;
-  for (auto& c : cur) {
-    while (bi < B.size() && B[bi].id < c.id) removed.push_back(B[bi++].id);
-    const QState* b = bi < B.size() && B[bi].id == c.id ? &B[bi++] : nullptr;
-    u8 fl = 0;
-    if (!b) fl = 8;
-    else fl = (c.samePos(*b) ? 0 : 1) | (c.sameRot(*b) ? 0 : 2) | (c.parent == b->parent ? 0 : 4);
-    if (!fl) continue;
-    body.var(c.id - prev);
-    prev = c.id;
-    body.u8_(fl);
-    if (fl & 8) writeState(body, c);
-    else {
-      if (fl & 4) body.var(c.parent);
-      if (fl & 1)
-        for (int k = 0; k < 3; k++) body.svar(c.p[k] - b->p[k]);
-      if (fl & 2)
-        for (int k = 0; k < 4; k++) body.svar(c.q[k] - b->q[k]);
-    }
-    nChanged++;
-  }
-  while (bi < B.size()) removed.push_back(B[bi++].id);
-  u32 seq = p.nextSeq++;
-  Writer w(S_SNAP);
-  w.var(seq);
-  w.var(baseSeq);
-  w.f64(now);
-  w.f64(sc().time);
-  w.f32((float)sc().timeScale);
-  w.var(nChanged);
-  w.raw(body.b);
-  w.var(removed.size());
-  prev = 0;
-  for (u32 id : removed) w.var(id - prev), prev = id;
-  p.sent[seq % SENT_RING] = {seq, std::move(cur)};
-  sendTo(p.peer, CH_MOVE, w);
-  st.snapBytes = st.snapBytes * 0.95 + w.b.size() * 0.05;
-  st.snapEnts = st.snapEnts * 0.95 + (double)nChanged * 0.05;
-}
-
 void serverTick(double now, bool fieldsDue) {
   State& st = S();
   Scene& s = sc();
+  double t0 = nowSeconds();
   fixIdRange();
-  // entities born and gone (parents before children: ids ascending)
+  // entities born and gone (parents before children: ids ascending). New ones reach clients by scope.
   std::vector<u32> born, gone;
   for (auto& [id, e] : s.entities())
     if (!st.known.count(id)) born.push_back(id);
@@ -627,9 +651,8 @@ void serverTick(double now, bool fieldsDue) {
   std::sort(born.begin(), born.end());
   for (u32 id : gone) {
     st.known.erase(id), st.reps.erase(id), st.journals.erase(id), st.terrains.erase(id);
-    Writer w(S_DESTROY);
-    w.var(id);
-    broadcast(CH_WORLD, w);
+    predictForget(id);   // (ids come back: a rejoining machine numbers its new player as before)
+    ghostGone(id);
   }
   for (u32 id : born) {
     Entity* e = s.get(id);
@@ -637,13 +660,10 @@ void serverTick(double now, bool fieldsDue) {
     st.known.insert(id);
     rebase(*e, st.reps[id]);
     if (Terrain* t = e->get<Terrain>(); t && t->rt) st.terrains[id].known = st.terrains[id].confirmed = t->rt->editCount();
-    Writer w(S_SPAWN);
-    w.blob(packJson(entityToJson(*e)));
-    broadcast(CH_WORLD, w);
     st.playersDirty |= isPlayer(*e);
   }
   attachJournals();
-  // what this machine changed: terrain edits, voxels, fields
+  // what this machine changed: terrain edits, voxels (to everyone, in order), fields (versions: sent by scope)
   for (auto& [id, e] : s.entities()) {
     if (Terrain* t = e->get<Terrain>(); t && t->rt) flushEditsServer(id, *t);
     if (e->get<Grid>()) flushJournal(id);
@@ -651,24 +671,63 @@ void serverTick(double now, bool fieldsDue) {
   if (fieldsDue)
     for (auto& [id, e] : s.entities()) {
       auto* n = e->get<NetObject>();
-      if (!n || !n->fields) continue;
-      Writer w(S_PATCH);
-      w.var(id);
-      if (diffEntity(*e, st.reps[id], w)) broadcast(CH_WORLD, w);
+      if (n && n->fields) detectChanges(*e, st.reps[id], 0);
     }
   // machines that just said hello get the world now: after this tick's news, so nothing arrives twice
   for (auto& p : st.peers)
     if (p.state == 1) sendWorld(p);
-  // snapshots
-  std::vector<Cand> cands;
-  for (auto& [id, e] : s.entities()) {
-    auto* n = e->get<NetObject>();
-    if (!n || !n->transform || (e->get<Body>() && e->get<Body>()->onRails)) continue;
-    cands.push_back({stateOf(*e, *n), s.world(e.get()).pos, n->radius, n->owner});
+  scopeTick(now);   // spawns, despawns, field patches and snapshots per client, under its budget
+  double ms = (nowSeconds() - t0) * 1000.0;
+  st.tickMs = st.tickMs * 0.9 + ms * 0.1;
+  st.tickMsMax = std::max(st.tickMsMax * 0.995, ms);
+}
+
+// ---- authority: what a client may make and change -------------------------------------------------------------------
+static std::vector<std::string> g_spawnable = {"Script", "NetObject", "RigidBody", "Grid", "MeshRenderer", "Light", "AudioSource", "PrefabLink"};
+static std::function<bool(int, const json&)> g_spawnFilter;
+static std::function<bool(int, const Entity&, const std::string&)> g_patchFilter;
+std::vector<std::string>& clientSpawnable() { return g_spawnable; }
+void setSpawnFilter(std::function<bool(int, const json&)> fn) { g_spawnFilter = std::move(fn); }
+void setPatchFilter(std::function<bool(int, const Entity&, const std::string&)> fn) { g_patchFilter = std::move(fn); }
+static constexpr int SPAWN_CAP = 512;   // live entities a client may have made
+
+static std::string spawnRefusal(Peer& p, const json& je, bool player) {
+  if (!je.contains("components") || !je["components"].is_object()) return "";
+  int players = 0;
+  for (auto& [id, e] : sc().entities())
+    if (auto* n = e->get<NetObject>(); n && n->owner == p.id && isPlayer(*e)) players++;
+  if (player) {
+    if (players >= 4) return "a machine has at most 4 players";
+    for (auto& [k, v] : je["components"].items())
+      if (std::find(g_spawnable.begin(), g_spawnable.end(), k) == g_spawnable.end()) return "a player with a " + k + " (net::clientSpawnable)";
+    return g_spawnFilter && !g_spawnFilter(p.id, je) ? "the game said no" : "";
   }
-  std::sort(cands.begin(), cands.end(), [](auto& a, auto& b) { return a.s.id < b.s.id; });
-  for (auto& p : st.peers)
-    if (p.state == 2) sendSnapshot(p, cands, now);
+  if (!p.spawns.take(20, 60)) return "too many at once";
+  if (p.spawned >= SPAWN_CAP) return strf("it has made %d entities already", SPAWN_CAP);
+  for (auto& [k, v] : je["components"].items())
+    if (std::find(g_spawnable.begin(), g_spawnable.end(), k) == g_spawnable.end()) return "a " + k + " component (net::clientSpawnable)";
+  if (g_spawnFilter && !g_spawnFilter(p.id, je)) return "the game said no";
+  return "";
+}
+// a client's voxels: its own grid, or a grid within reach of one of its players; at most 4000 voxels a second
+static std::string voxelRefusal(Peer& p, Entity& g, const std::vector<std::pair<ivec3, u8>>& cells) {
+  State& st = S();
+  if (!p.voxels.take(4000, 8000, (double)cells.size())) return "too many voxels at once";
+  auto* n = g.get<NetObject>();
+  if (n && n->owner == p.id) return "";
+  Grid* grid = g.get<Grid>();
+  if (!grid || st.reach <= 0) return "";
+  WorldXf gx = sc().world(&g);
+  std::vector<dvec3> me;
+  for (auto& [id, e] : sc().entities())
+    if (auto* pn = e->get<NetObject>(); pn && pn->owner == p.id && isPlayer(*e)) me.push_back(sc().world(e.get()).pos);
+  for (auto& [c, m] : cells) {
+    dvec3 w = gx.toWorld((dvec3(c) + 0.5) * (double)grid->voxelSize);
+    bool near = false;
+    for (auto& v : me) near |= glm::distance(v, w) < st.reach;
+    if (!near) return "out of reach";
+  }
+  return "";
 }
 
 void onClientMessage(Peer& p, u8 type, Reader& r) {
@@ -677,18 +736,20 @@ void onClientMessage(Peer& p, u8 type, Reader& r) {
   double now = nowSeconds();
   switch (type) {
     case C_STATE: {
-      u32 ack = (u32)r.var();
+      u32 ack = (u32)r.var(), bits = r.u32_();
       double ct = r.f64();
+      float rtt = r.u16_();
       if (!r.ok) return;
+      onAcks(p, ack, bits);
       p.clock.heard(ct, now);
-      if (ack > p.ack) p.ack = ack;
+      if (ct > p.echoT) p.echoT = ct, p.echoAt = now, p.rtt = rtt;
       u64 n = r.var();
       for (u64 i = 0; i < n && r.ok; i++) {
         u32 id = (u32)r.var();
         QState q = readState(r, id);
         Entity* e = s.get(id);
         auto* no = e ? e->get<NetObject>() : nullptr;
-        if (!r.ok || !no || no->owner != p.id) continue;
+        if (!r.ok || !no || no->owner != p.id || movedByServer(*e)) continue;   // (server-moved: commands say where)
         Rep& rep = st.reps[id];
         if (rep.hasRaw && ct <= rep.rawClientT) continue;   // older than what we have
         if (rep.hasRaw && rep.raw.parent == q.parent && st.maxSpeed > 0 && rep.rawClientT >= 0) {   // no faster than allowed
@@ -722,17 +783,25 @@ void onClientMessage(Peer& p, u8 type, Reader& r) {
     }
     case C_SPAWN: {
       json je;
-      if (!unpackJson(r.blob(), je) || !je.is_object()) return;
+      if (!unpackJson(r.blob(), je, CLIENT_INFLATE_MAX) || !je.is_object()) return;
       u32 id = je.value("id", 0u);
-      if (!id || !inRange(id, p.id) || s.get(id)) {   // not an id of theirs: it goes away on their side
+      bool player = false;
+      if (je.contains("components") && je["components"].is_object() && je["components"].contains("Script")) {
+        std::string b = je["components"]["Script"].value("behaviour", "");
+        player = b == "Player" || b == "Character";
+      }
+      std::string why = spawnRefusal(p, je, player);
+      if (!id || !inRange(id, p.id) || s.get(id) || !why.empty()) {   // not theirs to make: it goes away on their side
+        if (!why.empty()) {
+          st.rejected++;
+          KWARN("net: %s may not make that entity: %s", p.name.c_str(), why.c_str());
+        }
         Writer w(S_DESTROY);
         w.var(id);
         sendTo(p.peer, CH_WORLD, w);
         return;
       }
-      bool player = false;
-      if (je.contains("components") && je["components"].contains("Script"))
-        player = je["components"]["Script"].value("behaviour", "") == "Player";
+      if (!player) p.spawned++;
       int owner = player ? p.id : 0;   // players stay with their machine; anything else the server simulates
       je["components"]["NetObject"]["owner"] = owner;
       Entity* e = loadEntityJson(je);
@@ -740,9 +809,8 @@ void onClientMessage(Peer& p, u8 type, Reader& r) {
       st.known.insert(id);
       rebase(*e, st.reps[id]);
       attachJournals();
-      Writer w(S_SPAWN);
-      w.blob(packJson(entityToJson(*e)));
-      broadcast(CH_WORLD, w, owner == p.id ? p.id : -1);   // (the maker hears it back if it lost the ownership)
+      predictForget(id);
+      ghostMade(p, id, owner != p.id);   // the maker has it (it hears it back if it lost the ownership); others by scope
       st.playersDirty |= player;
       break;
     }
@@ -750,11 +818,19 @@ void onClientMessage(Peer& p, u8 type, Reader& r) {
       u32 id = (u32)r.var();
       Entity* e = s.get(id);
       auto* n = e ? e->get<NetObject>() : nullptr;
-      if (!e || (n && n->owner != p.id && n->owner != 0)) return;
+      if (!e || !n || n->owner != p.id) {   // only its own (the rest goes through the game's RPCs)
+        st.rejected++;
+        return;
+      }
+      if (!isPlayer(*e)) p.spawned = std::max(0, p.spawned - 1);
+      std::vector<u32> tree;
+      collectTree(id, tree);
       destroyHere(id);
-      Writer w(S_DESTROY);
-      w.var(id);
-      broadcast(CH_WORLD, w, p.id);
+      for (u32 t : tree) {
+        predictForget(t);
+        p.ghosts.erase(t);   // (the sender destroyed it already)
+        ghostGone(t);
+      }
       st.playersDirty = true;
       break;
     }
@@ -762,14 +838,21 @@ void onClientMessage(Peer& p, u8 type, Reader& r) {
       u32 id = (u32)r.var();
       Entity* e = s.get(id);
       auto* n = e ? e->get<NetObject>() : nullptr;
-      if (!e || !n || (n->owner != p.id && n->owner != 0)) return;
-      Writer w(S_PATCH);
-      w.var(id);
-      w.raw(r.p, (size_t)(r.e - r.p));
+      u32 seq = (u32)r.var();
+      if (!e || !n || !r.ok) return;
       int owner = n->owner;
-      if (!applyPatch(r, *e, st.reps[id])) return;
+      bool own = owner == p.id;
+      Rep& rep = st.reps[id];
+      Rep scratch;   // applied against a copy: the server's baseline still sees the change, tagged with its writer
+      scratch.comps = rep.comps;
+      // not its own: only components the game lets it change (setPatchFilter); the rest is read past and dropped
+      auto deny = [&](const std::string& comp, int) { return !own && !(g_patchFilter && g_patchFilter(p.id, *e, comp)); };
+      bool refused = false;
+      if (!applyPatch(r, *e, scratch, [&](const std::string& comp, int f) { bool d = deny(comp, f); refused |= d; return d; })) return;
+      if (refused) st.rejected++;
+      if (seq > p.patchSeq) p.patchSeq = seq;
       if (auto* n2 = e->get<NetObject>(); n2 && n2->owner != owner) n2->owner = owner;   // ownership is the server's call
-      broadcast(CH_WORLD, w, p.id);
+      detectChanges(*e, rep, p.id);   // other clients get it by scope; never echoed to the writer
       break;
     }
     case C_TEDIT: {
@@ -777,7 +860,7 @@ void onClientMessage(Peer& p, u8 type, Reader& r) {
       SdfEdit e = readEdit(r);
       Terrain* t = terrainOf(id);
       if (!r.ok || !t) return;
-      bool ok = std::isfinite(e.center.x) && std::isfinite(e.center.y) && std::isfinite(e.center.z) && e.radius > 0 && e.radius <= 16 &&
+      bool ok = p.edits.take(20, 40) && std::isfinite(e.center.x) && std::isfinite(e.center.y) && std::isfinite(e.center.z) && e.radius > 0 && e.radius <= 16 &&
                 glm::length(e.center) < t->p.radius + t->p.maxHeight + 64;
       if (ok && st.reach > 0) {   // near one of its players on that planet
         bool near = false;
@@ -814,6 +897,14 @@ void onClientMessage(Peer& p, u8 type, Reader& r) {
       u32 id;
       Cells cells;
       if (!readCells(r, id, cells) || !s.get(id) || !s.get(id)->get<Grid>()) return;
+      if (std::string why = voxelRefusal(p, *s.get(id), cells); !why.empty()) {   // reach, rate, ownership
+        st.rejected++;
+        KWARN("net: %s's grid edit refused: %s", p.name.c_str(), why.c_str());
+        Writer w(S_SPAWN);   // its copy of the grid goes back to the server's
+        w.blob(packJson(entityToJson(*s.get(id))));
+        sendTo(p.peer, CH_WORLD, w);
+        return;
+      }
       flushJournal(id);
       applyCells(id, cells);
       Writer w(S_VEDIT);
@@ -825,11 +916,23 @@ void onClientMessage(Peer& p, u8 type, Reader& r) {
 }
 
 // ---- client -----------------------------------------------------------------------------------------------------------
-bool loadWorld(Reader& r) {
+bool loadWorld(Reader& r) {   // S_SCENE pieces: [total][offset][terrain log bytes after it][piece]
   State& st = S();
   Engine& en = engine();
+  JoinState& js = st.join;
+  u64 total = r.var(), at = r.var(), logBytes = r.var();
+  std::vector<u8> piece = r.blob();
+  if (!r.ok || total > (512u << 20) || at != js.worldBuf.size()) return false;
+  js.worldBytes = total;
+  js.logBytes = logBytes;
+  js.worldBuf.insert(js.worldBuf.end(), piece.begin(), piece.end());
+  js.worldGot = js.worldBuf.size();
+  if (js.worldBuf.size() < total) return true;   // more to come
   json j;
-  if (!unpackJson(r.blob(), j) || !j.is_object()) return false;
+  bool ok = unpackJson(js.worldBuf, j) && j.is_object();
+  js.worldBuf.clear();
+  js.worldBuf.shrink_to_fit();
+  if (!ok) return false;
   if (en.playing()) en.stop();
   if (!st.restore) {   // this machine's own scene comes back when it leaves
     st.restoreScene = en.scene.save();
@@ -845,94 +948,22 @@ bool loadWorld(Reader& r) {
   en.play();   // (it may pick another machine's player for us: ours are made below)
   for (size_t i = 0; i < en.players.size(); i++) {
     LocalPlayer& lp = en.players[i];
-    if (lp.entity && inRange(lp.entity, st.me) && sc().get(lp.entity)) continue;
-    lp.entity = en.spawnPlayer((int)i);
+    if (i == 0 && st.resumeEntity) {   // the server kept our player: it comes back as a spawn, and we take it then
+      if (lp.entity && inRange(lp.entity, st.me) && sc().get(lp.entity)) sc().destroy(lp.entity);   // (play() made a new one)
+      lp.entity = 0;
+      continue;
+    }
+    if (!(lp.entity && inRange(lp.entity, st.me) && sc().get(lp.entity))) lp.entity = en.spawnPlayer((int)i);   // (play() may have)
     Entity* e = sc().get(lp.entity);
     if (!e) continue;
     e->name = i ? strf("%s (%d)", st.name.c_str(), (int)i + 1) : st.name;
     if (st.hasSpawnPos && e->parent == st.spawnPlanet) e->pos = i ? spotNear(e->parent, st.spawnPos, (int)i + 4) : st.spawnPos;
     else e->pos = spotNear(e->parent, e->pos, st.me + (int)i * 8);
+    if (i == 0 && st.record.is_object()) applyRecordHere(*e, st.record);   // where we were last time, with what we had
   }
   st.cstate = 3;
   KLOG("net: in the world: %d entities, our player %u", (int)sc().entities().size(), en.players.empty() ? 0u : en.players[0].entity);
   return true;
-}
-
-static void onSnapshot(Reader& r) {
-  State& st = S();
-  if (st.cstate != 3) return;
-  u32 seq = (u32)r.var(), baseSeq = (u32)r.var();
-  double ts = r.f64(), sceneT = r.f64();
-  float tscale = r.f32();
-  if (!r.ok || seq <= st.lastSnap) return;
-  static const std::vector<QState> none;
-  const std::vector<QState>* base = &none;
-  if (baseSeq) {
-    const State::Snap& sn = st.snaps[baseSeq % SNAP_RING];
-    if (sn.seq != baseSeq) return;   // (too old to decode: our ack makes the next one decodable)
-    base = &sn.s;
-  }
-  const auto& B = *base;
-  u64 n = r.var();
-  std::vector<QState> changed;
-  changed.reserve(n);
-  u32 id = 0;
-  for (u64 i = 0; i < n && r.ok; i++) {
-    id += (u32)r.var();
-    u8 fl = r.u8_();
-    if (fl & 8) {
-      changed.push_back(readState(r, id));
-      continue;
-    }
-    auto it = std::lower_bound(B.begin(), B.end(), id, [](const QState& s, u32 v) { return s.id < v; });
-    if (it == B.end() || it->id != id) return;
-    QState s = *it;
-    if (fl & 4) s.parent = (u32)r.var();
-    if (fl & 1)
-      for (int k = 0; k < 3; k++) s.p[k] += r.svar();
-    if (fl & 2)
-      for (int k = 0; k < 4; k++) s.q[k] = (i16)(s.q[k] + r.svar());
-    changed.push_back(s);
-  }
-  u64 nr = r.var();
-  std::vector<u32> removed;
-  id = 0;
-  for (u64 i = 0; i < nr && r.ok; i++) id += (u32)r.var(), removed.push_back(id);
-  if (!r.ok) return;
-  std::vector<QState> full;   // the base, minus what left, with what changed
-  full.reserve(B.size() + changed.size());
-  size_t ci = 0, ri = 0;
-  for (auto& b : B) {
-    while (ci < changed.size() && changed[ci].id < b.id) full.push_back(changed[ci++]);
-    if (ci < changed.size() && changed[ci].id == b.id) {
-      full.push_back(changed[ci++]);
-      continue;
-    }
-    while (ri < removed.size() && removed[ri] < b.id) ri++;
-    if (ri < removed.size() && removed[ri] == b.id) continue;
-    full.push_back(b);
-  }
-  while (ci < changed.size()) full.push_back(changed[ci++]);
-  st.lastSnap = seq;
-  double now = nowSeconds();
-  st.serverClock.heard(ts, now);
-  Scene& scn = sc();   // the scene clock follows the server's (orbits, days)
-  scn.timeScale = tscale;
-  double target = sceneT + std::max(0.0, now + st.serverClock.off - ts) * tscale, d = target - scn.time;
-  scn.time = std::fabs(d) > 2 ? target : scn.time + d * 0.1;
-  for (auto& s : full) {
-    Entity* e = scn.get(s.id);
-    if (!e || ownsHere(*e)) continue;
-    Rep& rep = st.reps[s.id];
-    if (rep.interpParent != s.parent) {
-      rep.interp.reset();
-      rep.interpParent = s.parent;
-    }
-    if (e->parent != s.parent && (!s.parent || scn.get(s.parent))) scn.setParent(s.id, s.parent, false);
-    rep.interp.push(ts, now, st.serverClock.off, qPos(s), qRot(s));
-  }
-  st.snapEnts = st.snapEnts * 0.95 + (double)changed.size() * 0.05;
-  st.snaps[seq % SNAP_RING] = {seq, std::move(full)};
 }
 
 void clientTick(double now, bool fieldsDue) {
@@ -969,17 +1000,23 @@ void clientTick(double now, bool fieldsDue) {
   if (fieldsDue)
     for (auto& [id, e] : s.entities()) {
       auto* n = e->get<NetObject>();
-      if (!n || !n->fields || (n->owner != st.me && n->owner != 0)) continue;   // (other clients' are theirs to change)
+      if (!n || !n->fields || n->owner != st.me) continue;   // (only our own: the server decides about the rest)
       Writer w(C_PATCH);
       w.var(id);
-      if (diffEntity(*e, st.reps[id], w)) toServer(CH_WORLD, w);
+      u32 seq = st.patchSeq + 1;
+      w.var(seq);
+      auto key = [id](const std::string& comp, int field) { return hashCombine(hashCombine(id, hashString(comp)), (u64)(field + 1)); };
+      if (diffEntity(*e, st.reps[id], w, [&](const std::string& comp, int field) { st.patchPending[key(comp, field)] = seq; })) {
+        st.patchSeq = seq;
+        toServer(CH_WORLD, w);
+      }
     }
   // our entities' transforms (players): while they move, for 0.5 s after, then once a second; with the snapshot ack
   Writer body;
   u64 n = 0;
   for (auto& [id, e] : s.entities()) {
     auto* no = e->get<NetObject>();
-    if (!no || no->owner != st.me || !no->transform || e->get<Body>()) continue;
+    if (!no || no->owner != st.me || !no->transform || e->get<Body>() || predictsHere(*e)) continue;   // (predicted: commands)
     Rep& rep = st.reps[id];
     QState q = quantize(id, e->parent, e->pos, e->rot);
     bool moved = rep.sent.id != id || !q.samePos(rep.sent) || !q.sameRot(rep.sent) || q.parent != rep.sent.parent;
@@ -992,8 +1029,9 @@ void clientTick(double now, bool fieldsDue) {
     n++;
   }
   Writer w(C_STATE);
-  w.var(st.lastSnap);
+  writeAcks(w);
   w.f64(now);
+  w.u16_((u16)std::clamp(st.rtt, 0.f, 65535.f));
   w.var(n);
   w.raw(body.b);
   toServer(CH_MOVE, w);
@@ -1012,6 +1050,14 @@ void onServerMessage(u8 type, Reader& r) {
       if (!e) return;
       st.known.insert(e->id);
       rebase(*e, st.reps[e->id]);
+      if (e->id == st.resumeEntity) {   // our own player, kept for us while we were away
+        st.resumeEntity = 0;
+        if (Script* scr = e->get<Script>()) scr->props["local"] = 0;
+        Engine& en = engine();
+        if (!en.players.empty()) en.players[0].entity = e->id;
+        if (Character* c = en.character(e->id, true)) c->setPosition(e->pos), c->setVelocity(vec3(0));
+        KLOG("net: we have our player back (%u)", e->id);
+      }
       if (Terrain* t = e->get<Terrain>(); t && t->rt) st.terrains[e->id].known = st.terrains[e->id].confirmed = t->rt->editCount();
       attachJournals();
       break;
@@ -1021,10 +1067,33 @@ void onServerMessage(u8 type, Reader& r) {
       if (s.get(id)) destroyHere(id);
       break;
     }
-    case S_PATCH: {
-      u32 id = (u32)r.var();
+    case S_PATCH: {   // [id][our last patch the server had taken in][body]
+      u32 id = (u32)r.var(), ack = (u32)r.var();
       Entity* e = s.get(id);
-      if (e) applyPatch(r, *e, st.reps[id]);
+      if (!e) break;
+      auto key = [id](const std::string& comp, int field) { return hashCombine(hashCombine(id, hashString(comp)), (u64)(field + 1)); };
+      applyPatch(r, *e, st.reps[id], [&](const std::string& comp, int field) {
+        auto it = st.patchPending.find(key(comp, field));
+        if (it == st.patchPending.end()) return false;
+        if (it->second > ack) return true;   // we changed it since: the server's older news would undo it
+        st.patchPending.erase(it);
+        return false;
+      });
+      break;
+    }
+    case S_TLOG: {   // a piece of a terrain's edit log, streaming after the world: [terrain][first index][total][edits]
+      u32 id = (u32)r.var();
+      u64 at = r.var(), total = r.var();
+      std::vector<u8> blob = r.blob();
+      st.join.logGot += blob.size() + 8;
+      json part;
+      Terrain* t = terrainOf(id);
+      if (!t || !unpackJson(blob, part) || !part.is_array()) break;
+      TerrainSync& ts = st.terrains[id];
+      if ((int)at != t->rt->editCount()) break;   // (out of step: the next live edit asks for the whole log)
+      for (auto& je : part) t->rt->edit(SdfEdit::fromJson(je));
+      ts.known = ts.confirmed = t->rt->editCount();
+      if (at + part.size() >= total) KLOG("net: %s's %llu terrain changes are in", s.get(id)->name.c_str(), (unsigned long long)total);
       break;
     }
     case S_TEDIT: {
