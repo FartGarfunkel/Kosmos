@@ -7,6 +7,7 @@
 
 #include "physics.h"
 #include "render.h"
+#include "render_terrain.h"
 
 namespace kosmos {
 
@@ -347,6 +348,14 @@ struct PlanetTerrain::Chunk {
   ShapePtr shape;
   BodyId body = NO_BODY;
   i8 maySurface = -1;   // -1 unknown, 0 no (all air or all rock: never generated), 1 yes
+  // LOD fades (updateFades): presence 0..1, state 0 not drawn, 1 wanted (in drawSet_), 2 replaced by finer nodes still
+  // fading in (kept as it is until they are done), 3 leaving (presence falls); per octant: the presence of the finer
+  // nodes drawn under it (it draws where the dither is at or over that)
+  float fadeP = 0;
+  u8 fadeState = 0;
+  bool fadeFresh = false;
+  u8 fadeOct[8] = {}, fadeSet = 0;
+  std::vector<std::pair<u64, u8>> fadeBelow;   // state 2: the nearest drawn finer nodes (key, octant), found once
 };
 
 struct PlanetTerrain::Shared {
@@ -354,7 +363,7 @@ struct PlanetTerrain::Shared {
   struct Result {
     u64 key;
     u32 version;
-    MeshData mesh;
+    PackedTerrainMesh mesh;   // packed for the GPU arena on the worker (render_terrain.h)
     ShapePtr shape;
     double ms;
   };
@@ -376,6 +385,7 @@ u64 PlanetTerrain::key(int level, ivec3 c) const {
 }
 
 PlanetTerrain::PlanetTerrain() : shared_(std::make_shared<Shared>()) {
+  chunks_.reserve(32768);   // (no rehash of tens of thousands of nodes in the middle of a flight)
   edits_ = std::make_shared<EditList>();
   setParams(params_);
 }
@@ -589,10 +599,13 @@ void PlanetTerrain::request(Chunk& ch, double cost) {
         r.key = key;
         r.version = version;
         vec3 down = gen->flat() ? vec3(0, -1, 0) : vec3(-glm::normalize(origin + dvec3(CHUNK * 0.5 * voxel)));
+        thread_local MeshData mesh;
+        mesh.clear();
         if (gen->fillChunk(*samples, origin, voxel, edits.get())) {
-          meshSamples(*samples, voxel, (MeshStyle)gen->params().style, true, r.mesh, down);
+          meshSamples(*samples, voxel, (MeshStyle)gen->params().style, true, mesh, down);
         }
-        if (level == 0 && r.mesh.solidIndexCount) r.shape = makeMeshShape(r.mesh);
+        if (level == 0 && mesh.solidIndexCount) r.shape = makeMeshShape(mesh);
+        if (terrainGpuEnabled()) packTerrainMesh(mesh, voxel, r.mesh);   // (a dedicated server draws nothing)
         r.ms = (nowSeconds() - t0) * 1000;
         std::lock_guard lk(sh->mu);
         sh->results.push_back(std::move(r));
@@ -602,7 +615,7 @@ void PlanetTerrain::request(Chunk& ch, double cost) {
 }
 
 void PlanetTerrain::freeChunk(Chunk& ch) {
-  if (ch.mesh) renderer().destroyMesh(ch.mesh);
+  if (ch.mesh) terrainGpuFree(ch.mesh);
   if (ch.body != NO_BODY && physics().ready()) physics().remove(ch.body);
   ch.mesh = 0;
   ch.body = NO_BODY;
@@ -615,7 +628,8 @@ void PlanetTerrain::applyResults() {
     std::lock_guard lk(shared_->mu);
     res.swap(shared_->results);
   }
-  double t0 = nowSeconds();
+  // upload budget: shared by every terrain this frame (TerrainGfx::uploadBudgetMs); the rest waits a frame
+  double t0 = nowSeconds(), spent = terrainUploadMs(), budget = terrainGfx().uploadBudgetMs;
   size_t i = 0;
   for (; i < res.size(); i++) {
     auto& r = res[i];
@@ -624,11 +638,11 @@ void PlanetTerrain::applyResults() {
     Chunk& ch = *it->second;
     ch.queued = false;
     if (r.version < ch.built) continue;
-    if (ch.mesh) renderer().destroyMesh(ch.mesh);
-    ch.mesh = r.mesh.empty() ? 0 : renderer().createMesh(r.mesh);
+    if (ch.mesh) terrainGpuFree(ch.mesh);
+    ch.mesh = r.mesh.empty() ? 0 : terrainGpuUpload(r.mesh);
     ch.empty = r.mesh.empty();
-    ch.tris = r.mesh.indices.size() / 3;
-    ch.bytes = r.mesh.verts.size() * sizeof(VoxelVertex) + r.mesh.indices.size() * 4;
+    ch.tris = r.mesh.tris;
+    ch.bytes = r.mesh.verts.size() * sizeof(TerrainVertexP) + r.mesh.indices.size() * 2;
     ch.bmin = r.mesh.bmin;
     ch.bmax = r.mesh.bmax;
     ch.ready = true;
@@ -645,11 +659,12 @@ void PlanetTerrain::applyResults() {
       physics().wakeIn(o - 1.0, o + S + 1.0);
     }
     stats_.lastGenMs = stats_.lastGenMs * 0.95 + r.ms * 0.05;
-    if (nowSeconds() - t0 > 0.006) {   // upload budget: the rest next frame
+    if (spent + (nowSeconds() - t0) * 1000 > budget) {   // (at least one result per terrain per frame)
       i++;
       break;
     }
   }
+  terrainUploadSpend((nowSeconds() - t0) * 1000);
   if (i < res.size()) {
     std::lock_guard lk(shared_->mu);
     shared_->results.insert(shared_->results.begin(), std::make_move_iterator(res.begin() + i), std::make_move_iterator(res.end()));
@@ -659,11 +674,13 @@ void PlanetTerrain::applyResults() {
 void PlanetTerrain::updateColliders(const std::vector<dvec3>& viewers, bool on) {
   const double R = 14.0;   // colliders within this many metres of a viewer
   if (!on) {
-    for (auto& [k, ch] : chunks_)
-      if (ch->body != NO_BODY) {
-        if (physics().ready()) physics().remove(ch->body);
-        ch->body = NO_BODY;
-      }
+    for (u64 k : bodyKeys_) {
+      auto it = chunks_.find(k);
+      if (it == chunks_.end() || it->second->body == NO_BODY) continue;
+      if (physics().ready()) physics().remove(it->second->body);
+      it->second->body = NO_BODY;
+    }
+    bodyKeys_.clear();
     return;
   }
   std::unordered_map<u64, bool> need;
@@ -680,25 +697,44 @@ void PlanetTerrain::updateColliders(const std::vector<dvec3>& viewers, bool on) 
           if ((!ch->ready || ch->built < ch->want) && !ch->queued) request(*ch, -1.0);   // physics first
         }
   }
-  for (auto& [k, ch] : chunks_) {
-    bool n = need.count(k) && ch->ready && ch->shape;
-    if (n && ch->body == NO_BODY) {
+  // (only the chunks that have a body or want one: not the whole octree every frame)
+  for (auto& [k, yes] : need) {
+    auto it = chunks_.find(k);
+    if (it == chunks_.end()) continue;
+    Chunk* ch = it->second.get();
+    if (ch->ready && ch->shape && ch->body == NO_BODY) {
       BodyDesc d;
       d.shape = ch->shape;
       d.pos = dvec3(ch->c) * c0_;
       d.motion = Motion::Static;
       d.friction = 0.8f;
       ch->body = physics().add(d);
-    } else if (!need.count(k) && ch->body != NO_BODY) {
-      physics().remove(ch->body);
-      ch->body = NO_BODY;
+      bodyKeys_.push_back(k);
     }
   }
+  size_t n = 0;
+  for (u64 k : bodyKeys_) {
+    auto it = chunks_.find(k);
+    if (it == chunks_.end() || it->second->body == NO_BODY) continue;
+    if (!need.count(k)) {
+      physics().remove(it->second->body);
+      it->second->body = NO_BODY;
+      continue;
+    }
+    bodyKeys_[n++] = k;
+  }
+  bodyKeys_.resize(n);
+  std::sort(bodyKeys_.begin(), bodyKeys_.end());
+  bodyKeys_.erase(std::unique(bodyKeys_.begin(), bodyKeys_.end()), bodyKeys_.end());
 }
 
 void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vector<dvec3>& physicsViewers, bool phys) {
   frame_++;
-  applyResults();
+  {
+    KPROFILE("apply results");
+    applyResults();
+  }
+  KPROFILE_BEGIN(profSel, "select");
   drawSet_.clear();
   stats_.queued = 0;
   std::vector<std::pair<double, Chunk*>> want;
@@ -737,6 +773,7 @@ void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vect
     }
   // look-ahead: where a fast viewer (a car, an aircraft) will be in ~2.5 s gets its detail requested now, so the ground
   // ahead is ready when it arrives (requested, not drawn; cost-sorted with the rest)
+  KPROFILE_BEGIN(profAhead, "look-ahead");
   double now = nowSeconds(), dt = now - lookTime_;
   if (lookPrev_.size() != lodViewers.size()) lookPrev_ = lodViewers, lookVel_.assign(lodViewers.size(), dvec3(0));
   for (size_t v = 0; v < lodViewers.size(); v++) {
@@ -744,7 +781,7 @@ void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vect
     if (glm::length(vel) > 2000) vel = dvec3(0);   // a teleport, not a journey
     lookVel_[v] = glm::mix(lookVel_[v], vel, 0.15);
     double speed = glm::length(lookVel_[v]);
-    if (speed < 8) continue;
+    if (speed < 8 || frame_ % 3) continue;   // (it only requests: every third frame is plenty, and halves select's cost)
     dvec3 ahead = lodViewers[v] + lookVel_[v] * std::min(2.5, 600.0 / speed);
     std::vector<u64> keep = drawSet_;
     roots(ahead, rs);
@@ -753,7 +790,12 @@ void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vect
   }
   lookPrev_ = lodViewers;
   lookTime_ = now;
+  KPROFILE_END(profAhead);
+  KPROFILE_END(profSel);
+  KPROFILE_BEGIN(profCol, "colliders");
   updateColliders(physicsViewers, phys);
+  KPROFILE_END(profCol);
+  KPROFILE_BEGIN(profReq, "requests + evict");
   std::sort(want.begin(), want.end(), [](auto& a, auto& b) { return a.first < b.first; });
   int budget = std::max(0, jobs().threads() * 6 - shared_->inFlight.load());
   for (auto& [cost, ch] : want) {
@@ -763,38 +805,177 @@ void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vect
     budget--;
   }
   // evict chunks nobody has looked at for a while
-  if (frame_ % 30 == 0) {
-    std::vector<u64> gone;
+  // (scanned every 30 frames; at most 256 freed a frame, so a big jump never frees thousands in one frame)
+  if (frame_ % 30 == 0 && evict_.empty())
     for (auto& [k, ch] : chunks_)
-      if (!ch->queued && ch->lastUsed + 240 < frame_ && ch->body == NO_BODY) gone.push_back(k);
-    for (u64 k : gone) {
-      freeChunk(*chunks_[k]);
-      chunks_.erase(k);
-    }
+      if (!ch->queued && ch->lastUsed + 240 < frame_ && ch->body == NO_BODY) evict_.push_back(k);
+  for (int e = 0; e < 256 && !evict_.empty(); e++) {
+    u64 k = evict_.back();
+    evict_.pop_back();
+    auto it = chunks_.find(k);
+    if (it == chunks_.end() || it->second->queued || it->second->lastUsed + 240 >= frame_ || it->second->body != NO_BODY) continue;
+    freeChunk(*it->second);
+    chunks_.erase(it);
   }
+  KPROFILE_END(profReq);
   std::sort(drawSet_.begin(), drawSet_.end());
   drawSet_.erase(std::unique(drawSet_.begin(), drawSet_.end()), drawSet_.end());
+  {
+    KPROFILE("fades");
+    updateFades();
+  }
+  KPROFILE("stats");
   stats_.chunks = (int)chunks_.size();
   stats_.drawn = (int)drawSet_.size();
   stats_.queued = shared_->inFlight.load();
-  stats_.triangles = 0;
-  stats_.gpuBytes = 0;
-  stats_.colliders = 0;
-  for (auto& [k, ch] : chunks_) {
-    stats_.gpuBytes += ch->bytes;
-    stats_.colliders += ch->body != NO_BODY;
+  stats_.colliders = (int)bodyKeys_.size();
+  if (frame_ % 30 == 1) {   // (display numbers: every 30 frames, not a walk over the whole octree each frame)
+    stats_.triangles = 0;
+    stats_.gpuBytes = 0;
+    for (auto& [k, ch] : chunks_) stats_.gpuBytes += ch->bytes;
+    for (u64 k : drawSet_) stats_.triangles += chunks_[k]->tris;
   }
-  for (u64 k : drawSet_) stats_.triangles += chunks_[k]->tris;
   stats_.edits = (int)edits_->v.size();
 }
 
+// LOD cross-fades, by presence. Every drawn node has a presence p (0..1) and, per octant, the presence q of the
+// finer nodes drawn inside it; it draws where the dither noise n is under p and at or over q (lod_fade.glsl). Along any
+// pixel's chain of nodes, coarse to fine, the coarsest has p = 1, so the intervals [q, p) always cover [0, 1): no
+// holes, whatever mix of splits and merges is under way, and no pattern flips (a presence only ever rises or falls).
+//  - split: the children enter rising from 0; the parent stays as it is (state 2) until all of them are at 1;
+//  - merge: the parent enters at 1 under its children, which fall to 0 (state 3) and go;
+//  - edits rebuild a node in place (same key): no fade. Nodes still fading are kept from eviction.
+void PlanetTerrain::updateFades() {
+  double now = nowSeconds(), T = terrainGfx().lodFade;
+  float step = T > 0 ? (float)(std::clamp(now - fadeNow_, 0.0, 0.25) / T) : 1.0f;
+  fadeNow_ = now;
+  auto find = [&](u64 k) -> Chunk* {
+    auto it = chunks_.find(k);
+    return it == chunks_.end() ? nullptr : it->second.get();
+  };
+  auto tracked = [&](int level, ivec3 c) -> Chunk* {
+    Chunk* ch = level >= 0 && level <= rootLevel_ ? find(key(level, c)) : nullptr;
+    return ch && ch->c == c && ch->fadeState ? ch : nullptr;
+  };
+  // 1. the wanted set rises (a node new this frame starts at 0; a merge sets it to 1 in step 3)
+  for (u64 k : drawSet_) {
+    Chunk* ch = find(k);
+    if (!ch) continue;
+    ch->fadeFresh = ch->fadeState == 0;
+    if (ch->fadeFresh) ch->fadeP = 0;
+    ch->fadeState = 1;
+    ch->fadeP = std::min(1.0f, ch->fadeP + step);
+    memset(ch->fadeOct, 0, sizeof ch->fadeOct);
+    ch->fadeSet = 0;
+  }
+  // 2. the rest of last frame's drawn nodes
+  std::vector<u64> left;
+  std::set_difference(shown_.begin(), shown_.end(), drawSet_.begin(), drawSet_.end(), std::back_inserter(left));
+  // the nearest drawn nodes under (level, c), up to 3 levels down, into `out` with the octant they are in
+  std::function<void(int, ivec3, u8, int, std::vector<std::pair<u64, u8>>&)> walk = [&](int level, ivec3 c, u8 oct, int depth,
+                                                                                       std::vector<std::pair<u64, u8>>& out) {
+    if (level < 0) return;
+    if (Chunk* ch = tracked(level, c)) {
+      out.push_back({ch->key, oct});
+      return;
+    }
+    if (depth > 1 && level > 0)
+      for (int i = 0; i < 8; i++) walk(level - 1, c * 2 + ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1), oct, depth - 1, out);
+  };
+  auto findBelow = [&](Chunk& ch) {
+    ch.fadeBelow.clear();
+    if (ch.level > 0)
+      for (int o = 0; o < 8; o++) walk(ch.level - 1, ch.c * 2 + ivec3(o & 1, (o >> 1) & 1, (o >> 2) & 1), (u8)o, 3, ch.fadeBelow);
+  };
+  size_t n = 0;
+  for (u64 k : left) {
+    Chunk* ch = find(k);
+    if (!ch || !ch->fadeState) continue;
+    if (!ch->ready || !ch->mesh || T <= 0) {
+      ch->fadeState = 0;
+      continue;
+    }
+    if (ch->fadeState == 1) {   // just left the wanted set: replaced by finer nodes (split), or going (merge)
+      findBelow(*ch);
+      ch->fadeState = ch->fadeBelow.empty() ? 3 : 2;
+    }
+    memset(ch->fadeOct, 0, sizeof ch->fadeOct);
+    if (ch->fadeState == 2) {   // stays until the finer nodes have all come in
+      bool any = false, done = true;
+      float q[8] = {2, 2, 2, 2, 2, 2, 2, 2};
+      for (int pass = 0; pass < 2 && !any; pass++) {
+        if (pass) findBelow(*ch);   // the ones it knew are gone (replaced in turn): look again
+        for (auto& [dk, o] : ch->fadeBelow) {
+          Chunk* d = find(dk);
+          if (!d || !d->fadeState) continue;
+          any = true;
+          done &= d->fadeState == 1 && d->fadeP >= 1.0f;
+          q[o] = std::min(q[o], d->fadeP);
+        }
+      }
+      if (any && done) {
+        ch->fadeState = 0;
+        continue;
+      }
+      if (any)
+        for (int o = 0; o < 8; o++) ch->fadeOct[o] = q[o] > 1.5f ? 0 : (u8)std::lround(std::clamp(q[o], 0.0f, 1.0f) * 255.0f);
+      else ch->fadeState = 3;
+    }
+    if (ch->fadeState == 3) {   // merged into a coarser node (or simply gone): falls
+      ch->fadeP -= step;
+      if (ch->fadeP <= 0) {
+        ch->fadeState = 0;
+        continue;
+      }
+    }
+    left[n++] = k;
+  }
+  left.resize(n);
+  // 3. leaving nodes tell the nearest drawn coarser node over them: a fresh one is a merge (it comes in at once,
+  //    under them), and in that octant it draws only where they no longer do
+  for (u64 k : left) {
+    Chunk* ch = find(k);
+    if (ch->fadeState != 3) continue;
+    ivec3 c = ch->c;
+    for (int l = ch->level + 1, up = 0; l <= rootLevel_ && up < 4; l++, up++) {
+      ivec3 pc = ivec3(glm::floor(dvec3(c) * 0.5));
+      Chunk* a = tracked(l, pc);
+      if (a) {
+        if (a->fadeState == 1) {
+          if (a->fadeFresh) a->fadeP = 1.0f;
+          ivec3 o = c - pc * 2;
+          int oi = o.x | o.y << 1 | o.z << 2;
+          u8 q = (u8)std::lround(std::clamp(ch->fadeP, 0.0f, 1.0f) * 255.0f);
+          a->fadeOct[oi] = (a->fadeSet >> oi & 1) ? std::min(a->fadeOct[oi], q) : q;
+          a->fadeSet |= u8(1 << oi);
+        }
+        break;
+      }
+      c = pc;
+    }
+  }
+  for (u64 k : left) find(k)->lastUsed = frame_;
+  fadingOut_ = left;
+  shown_.clear();
+  std::merge(drawSet_.begin(), drawSet_.end(), left.begin(), left.end(), std::back_inserter(shown_));
+}
+
 void PlanetTerrain::collect(std::vector<TerrainDraw>& out) const {
+  auto add = [&](const Chunk& ch) {
+    double S = c0_ * double(1 << ch.level);
+    TerrainDraw d{ch.mesh, dvec3(ch.c) * S, params_.voxel * float(1 << ch.level), ch.level, ch.bmin, ch.bmax};
+    d.fadeIn = ch.fadeState ? ch.fadeP : 1.0f;
+    d.caster = ch.fadeState <= 1;
+    memcpy(d.fadeOct, ch.fadeOct, sizeof d.fadeOct);
+    out.push_back(d);
+  };
   for (u64 k : drawSet_) {
     auto it = chunks_.find(k);
-    if (it == chunks_.end() || !it->second->mesh) continue;
-    const Chunk& ch = *it->second;
-    double S = c0_ * double(1 << ch.level);
-    out.push_back({ch.mesh, dvec3(ch.c) * S, params_.voxel * float(1 << ch.level), ch.level, ch.bmin, ch.bmax});
+    if (it != chunks_.end() && it->second->mesh) add(*it->second);
+  }
+  for (u64 k : fadingOut_) {
+    auto it = chunks_.find(k);
+    if (it != chunks_.end() && it->second->mesh && it->second->fadeState >= 2) add(*it->second);
   }
 }
 

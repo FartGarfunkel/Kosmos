@@ -2,8 +2,15 @@
 // The geometry stage hands every pixel its triangle's three materials and its barycentric weights, so soil, rock and
 // sand blend smoothly while ores keep a hard edge (an ore vein never bleeds colour into the ground round it).
 // Lit by the sun (with its cascaded shadows) and by the clustered point/spot lights (lighting.glsl).
+// TERRAIN (+ LODFADE): planet and flat-world chunks from the arena (render_terrain.cpp): packed vertices, per-draw
+// data in an SSBO, no geometry stage (palette-slot weights instead, terrain_material.glsl); LODFADE dithers chunks
+// in and out while the octree splits or merges (lod_fade.glsl).
 #include "common.glsl"
 #include "lighting.glsl"
+#ifdef TERRAIN
+#include "terrain_common.glsl"
+#include "lod_fade.glsl"
+#endif
 
 layout(std140, binding = 0) uniform Materials {
   vec4 matColor[64];    // rgb, a = roughness
@@ -30,7 +37,44 @@ uniform vec4 uTint;
 uniform float uSelected;
 uniform int uUsePalette;      // grid: voxel values index gridPal instead of the material table
 
-#ifdef VERTEX
+#if defined(VERTEX) && defined(TERRAIN)
+layout(location = 0) in vec4 aPosQ;   // packed position (terrain_common.glsl)
+layout(location = 1) in vec4 aNormal;
+layout(location = 2) in uvec4 aMat;   // material, ao, flags, palette slot
+layout(location = 3) in uint aDraw;   // row in the per-draw SSBO
+out TV {
+  vec3 worldRel;
+  vec3 localPos;
+  vec3 normal;
+  float ao;
+  vec4 w0, w1;          // palette slot weights: one-hot here, the triangle's blend after interpolation
+  vec3 fl;              // x skirt, y sharp, z crease (interpolated flags: y = 1 when every corner is sharp)
+  vec3 cell;            // chunk-local position in voxels (the LOD fade's octant)
+  flat uvec2 pal;
+  flat uvec2 oct;       // per-octant fade thresholds
+  flat float fade;
+  flat int level;
+} vo;
+void main() {
+  TerrainDraw d = tdraw[aDraw];
+  vec3 p = terrainLocal(aPosQ, d.origin.w);
+  vec3 w = uTerrainRot * p + d.origin.xyz;
+  vo.worldRel = w;
+  vo.localPos = d.local.xyz + p;
+  vo.normal = normalize(uTerrainRot * aNormal.xyz);
+  vo.ao = float(aMat.y) / 255.0;
+  uint s = aMat.w;
+  vo.w0 = vec4(s == 0u, s == 1u, s == 2u, s == 3u);
+  vo.w1 = vec4(s == 4u, s == 5u, s == 6u, s == 7u);
+  vo.fl = vec3((aMat.z & 1u) != 0u, (aMat.z & 2u) != 0u, (aMat.z & 4u) != 0u);
+  vo.cell = aPosQ.xyz * (1.0 / 1024.0) - 4.0;
+  vo.pal = d.pal.xy;
+  vo.oct = d.pal.zw;
+  vo.fade = d.fade.x;
+  vo.level = int(d.local.w);
+  gl_Position = uViewProj * vec4(w, 1.0);
+}
+#elif defined(VERTEX)
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec4 aNormal;
 layout(location = 2) in uvec4 aMat;   // material, ao, flags, pad
@@ -107,6 +151,22 @@ void main() {
 #endif
 
 #ifdef FRAGMENT
+#ifdef TERRAIN
+in TV {
+  vec3 worldRel;
+  vec3 localPos;
+  vec3 normal;
+  float ao;
+  vec4 w0, w1;
+  vec3 fl;
+  vec3 cell;
+  flat uvec2 pal;
+  flat uvec2 oct;
+  flat float fade;
+  flat int level;
+} fi;
+#include "terrain_material.glsl"
+#else
 in GS {
   vec3 worldRel;
   vec3 localPos;
@@ -116,6 +176,7 @@ in GS {
   flat uvec3 mats;
   flat uint skirt;
 } fi;
+#endif
 layout(location = 0) out vec4 outColor;
 layout(location = 2) out vec4 outIndirect;   // lighting.glsl (render_ao.cpp)
 
@@ -150,10 +211,35 @@ vec3 materialColor(uint m, vec3 lp, float slope) {
 }
 
 void main() {
+#ifdef TERRAIN
+#ifdef LODFADE
+  if (lodFadeDiscard(gl_FragCoord.xy, fi.fade, terrainOctFade(fi.oct, fi.cell))) discard;
+#endif
+  vec3 N = normalize(fi.normal);
+  bool isSkirt = fi.fl.x > 0.0;
+  // sharp (dual-contoured) triangles touching a crease vertex are shaded flat (the face's own normal)
+  if (fi.fl.y > 0.999 && fi.fl.z > 0.0) {
+    vec3 fn = cross(dFdx(fi.worldRel), dFdy(fi.worldRel));
+    if (dot(fn, fn) > 1e-20) {
+      fn = normalize(fn);
+      N = dot(fn, N) < 0.0 ? -fn : fn;
+    }
+  }
+  if (!gl_FrontFacing && !isSkirt) N = -N;
+  vec3 up = normalize(fi.worldRel - uPlanetCenter);
+  float slope = dot(N, up);
+  vec3 lp = fi.localPos;
+  vec3 albedo;
+  float emissive, rough;
+  uint matId;
+  terrainSurface(fi.w0, fi.w1, fi.pal, lp, N, up, slope, fi.worldRel, albedo, emissive, rough, N, matId);
+  int level = fi.level;
+#else
   vec3 N = normalize(fi.normal);
   // a skirt (the short wall hung off a chunk's border to hide level-of-detail seams) is shaded as the ground it hangs
   // from, whichever side shows: where one peeks out it looks like the land beside it, not a dark wall
   if (!gl_FrontFacing && fi.skirt == 0u) N = -N;
+  bool isSkirt = fi.skirt != 0u;
   vec3 up = normalize(fi.worldRel - uPlanetCenter);
   float slope = dot(N, up);
   vec3 lp = fi.localPos;
@@ -168,6 +254,10 @@ void main() {
   else if (uUsePalette != 0) albedo = gridPal[fi.mats.x].rgb * w.x + gridPal[fi.mats.y].rgb * w.y + gridPal[fi.mats.z].rgb * w.z;
   else albedo = materialColor(fi.mats.x, lp, slope) * w.x + materialColor(fi.mats.y, lp, slope) * w.y + materialColor(fi.mats.z, lp, slope) * w.z;
   float emissive = uUsePalette != 0 ? 0.0 : matColor2[fi.mats.x].a * w.x + matColor2[fi.mats.y].a * w.y + matColor2[fi.mats.z].a * w.z;
+  float rough = matColor[fi.mats.x].a * w.x + matColor[fi.mats.y].a * w.y + matColor[fi.mats.z].a * w.z;
+  uint matId = fi.mats.x;
+  int level = uLevel;
+#endif
 
   // light: sun (fades at dusk, reddens near the horizon) + the sky light (its lower half is the sunlit ground: the
   // bounce), all darkened by the mesher's AO
@@ -179,7 +269,6 @@ void main() {
   int cascade = -1;
   float sh = ndl > 0.0 && day > 0.0 ? sunShadow(fi.worldRel, N, ndl, cascade) : 1.0;
   float ao = fi.ao, aoK = mix(0.35, 1.0, ao);
-  float rough = matColor[fi.mats.x].a * w.x + matColor[fi.mats.y].a * w.y + matColor[fi.mats.z].a * w.z;
   vec3 V = normalize(-fi.worldRel);
   vec3 sunLight = albedo * sunCol * ndl * sh * aoK;
   vec3 ambient = albedo * skyIrradiance(N) * aoK;
@@ -194,10 +283,10 @@ void main() {
   outIndirect = indirectOut(ambient, sunLight, col);
 
   if (uDebugView == 1) col = N * 0.5 + 0.5;
-  else if (uDebugView == 2) col = hash33(vec3(float(uLevel) * 7.0, 3.0, 1.0)) * (0.4 + 0.6 * ndl);
+  else if (uDebugView == 2) col = hash33(vec3(float(level) * 7.0, 3.0, 1.0)) * (0.4 + 0.6 * ndl);
   else if (uDebugView == 3) col = vec3(ao);
-  else if (uDebugView == 4) col = hash33(vec3(float(fi.mats.x), 1.0, 2.0)) * (0.5 + 0.5 * ndl);
-  else if (uDebugView == 5) col = gl_FrontFacing ? (fi.skirt != 0u ? vec3(0, 0, 1) : vec3(0, 1, 0)) : vec3(1, 0, 0);
+  else if (uDebugView == 4) col = hash33(vec3(float(matId), 1.0, 2.0)) * (0.5 + 0.5 * ndl);
+  else if (uDebugView == 5) col = gl_FrontFacing ? (isSkirt ? vec3(0, 0, 1) : vec3(0, 1, 0)) : vec3(1, 0, 0);
   else if (uDebugView == 6) col = albedo;
   else if (uDebugView == 7) col = vec3(0.0, rough, 0.0);
   else if (uDebugView == 8) col = heatColor(float(clusterLightCount(gl_FragCoord.xy, fi.worldRel)) / 32.0) * (0.3 + 0.7 * ndl);

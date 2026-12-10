@@ -142,11 +142,14 @@ struct TerrainStats {
 };
 
 struct TerrainDraw {   // one chunk to draw: the renderer adds the planet's transform
-  u32 mesh;            // renderer mesh handle
+  u32 mesh;            // terrain arena handle (render_terrain.h)
   dvec3 origin;        // chunk origin, planet-local
   float voxel;
   int level;
   vec3 bmin, bmax;     // mesh bounds relative to origin
+  float fadeIn = 1;    // LOD cross-fade (PlanetTerrain::updateFades): drawn where the dither noise is under fadeIn
+  u8 fadeOct[8] = {};  //   and at or over fadeOct[octant] / 255 (the finer nodes drawn inside it)
+  bool caster = true;  // casts shadows (the nodes the octree wants now; not the ones on their way out)
 };
 
 class PlanetTerrain {
@@ -197,6 +200,11 @@ class PlanetTerrain {
   std::map<u64, ShaperPtr> shaperMap_;
   std::vector<dvec3> lookPrev_, lookVel_;   // viewers' last positions and smoothed velocities (look-ahead)
   double lookTime_ = 0;
+  // LOD cross-fades (draw collection): last frame's draw set, and the nodes it dropped that still fade out
+  std::vector<u64> shown_, fadingOut_;
+  double fadeNow_ = 0;
+  void updateFades();
+  std::vector<u64> bodyKeys_, evict_;   // chunks with a collider; chunks to free (a few hundred a frame)
   u64 key(int level, ivec3 c) const;   // octree node key (planes: +-33,000 km at LOD0 with 0.25 m voxels)
   Chunk* touch(int level, ivec3 c);
   void request(Chunk& ch, double dist);

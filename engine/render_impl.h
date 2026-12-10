@@ -126,8 +126,14 @@ struct FrameCtx {
   int spotShadows = 0;
   mat4 spotVP[MAX_SPOT_SHADOWS];
   vec4 spotSphere[MAX_SPOT_SHADOWS];     // camera-relative position, range (caster culling)
-  std::vector<std::pair<const PlanetDraw*, TerrainDraw>> shadowChunks;   // terrain chunks, collected once per view
-  bool chunksCollected = false;
+  // the frame the cascades are anchored in (planet / flat land under the camera) and each cascade's ideal box in it,
+  // for the cascade cache (render_shadow_cache.cpp)
+  dvec3 shadowO{0};
+  dquat shadowQ{1, 0, 0, 0};
+  u64 shadowAnchor = 0;
+  dvec3 lightL[3];                       // light basis in the anchor's frame
+  dvec3 cascadeL[SHADOW_CASCADES];       // box centres in the anchor's frame
+  float cascadeR[SHADOW_CASCADES] = {};  // box half sizes
   // TAA (render_taa.cpp, set by taaBeginView): P and VP above carry the jitter; these do not
   mat4 VPnoJitter{1}, prevVP{1};   // this frame's / the previous frame's camera-relative view-projection
   dvec3 prevCamPos{0};             // the previous frame's camera (previous camera-relative positions)
@@ -173,8 +179,13 @@ struct Renderer::Impl {
   bool stampPending[4] = {};
   int stampFrame = 0;
 
+  // terrain from the arena (render_terrain.cpp): no geometry stage; LODFADE dithers fading chunks
+  Shader voxelTerrain{"voxel", "TERRAIN NO_GEOMETRY"}, voxelTerrainFade{"voxel", "TERRAIN NO_GEOMETRY LODFADE"};
+  Shader terrainShadow{"shadow", "TERRAIN"}, terrainTexgen{"terrain_texgen"};
+
   std::vector<Shader*> shaders() {
-    return {&voxel, &lines, &post, &pbr, &pbrShadow, &voxelShadow, &cluster, &bloom, &expHist, &expAvg, &tonemap, &fxaa};
+    return {&voxel, &lines, &post, &pbr, &pbrShadow, &voxelShadow, &cluster, &bloom, &expHist, &expAvg, &tonemap, &fxaa,
+            &voxelTerrain, &voxelTerrainFade, &terrainShadow, &terrainTexgen};
   }
   // programs owned by the lighting passes (render_lighting.h): compiled and hot-reloaded with the ones above, but a
   // failure there never stops the renderer from starting (the pass falls back or switches itself off)
@@ -190,8 +201,28 @@ bool compileShader(Shader& sh, std::string& log);
 // under the camera (ground texture and wave noise jump once per grid line, 8 km apart). render.cpp
 constexpr double FLAT_WRAP = 8192;
 dvec3 flatAnchor(const PlanetDraw& pd, dvec3 camPos);
-// terrain chunks into a shadow map; `keep` decides by bounding sphere (camera-relative centre, radius). render.cpp
+// render_terrain.cpp: the terrain arena and its multi-draw passes (render_terrain.h for the settings and the arena API)
+void terrainRenderInit(Renderer::Impl& I);
+void terrainRenderShutdown(Renderer::Impl& I);
+void terrainPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st);    // collect + cull this view's chunks (once)
+void terrainDrawMain(Renderer::Impl& I, FrameCtx& f, RenderStats& st);   // into the bound view
+// terrain chunks into a shadow map; `keep` decides by bounding sphere (camera-relative centre, radius). Leaves
+// voxelShadow and the VoxelVertex vao bound.
 void drawTerrainShadows(Renderer::Impl& I, FrameCtx& f, const mat4& lightVP, RenderStats& st, const std::function<bool(vec3, float)>& keep);
+json terrainRenderStats();
+u64 terrainShadowHash(const std::function<bool(vec3, float)>& keep);   // the terrain casters passing `keep` (cache key)
+// render_shadow_cache.cpp: sun cascades kept between frames, terrain depth cached per cascade, staggered updates
+struct ShadowTargets {
+  bool cached = false;   // false: draw every caster straight into the final maps
+  GLuint finalTex = 0, staticTex = 0, finalFbo[SHADOW_CASCADES] = {}, staticFbo[SHADOW_CASCADES] = {};
+};
+ShadowTargets shadowCacheBegin(Renderer::Impl& I, FrameCtx& f, int plan[SHADOW_CASCADES]);   // plan: 0 keep, 1 moving casters, 2 all
+void shadowCacheShutdown(Renderer::Impl& I);
+json shadowCacheStats();
+// render_terrain_tex.cpp: material textures (generated on the GPU or loaded), the noise lattice, their uniforms
+void terrainTexInit(Renderer::Impl& I);
+void terrainTexShutdown(Renderer::Impl& I);
+void terrainBindMaterials(Renderer::Impl& I, Shader& s);
 
 // render_pbr.cpp
 void pbrInit(Renderer::Impl& I);

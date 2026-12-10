@@ -11,6 +11,7 @@
 
 #include "assets.h"
 #include "render_impl.h"
+#include "render_terrain.h"
 #include "render_lighting.h"
 
 namespace kosmos {
@@ -137,11 +138,6 @@ static void makeShadowArray(GLuint& tex, GLuint* fbos, int layers, int res) {
     glNamedFramebufferTextureLayer(fbos[c], GL_DEPTH_ATTACHMENT, tex, 0, c);
     glNamedFramebufferDrawBuffer(fbos[c], GL_NONE);
   }
-}
-static void ensureShadowMap(Renderer::Impl& I, int res) {
-  if (I.shadowTex && I.shadowRes == res) return;
-  makeShadowArray(I.shadowTex, I.shadowFbo, SHADOW_CASCADES, res);
-  I.shadowRes = res;
 }
 
 // ---- prepare: sun, lights, clusters, visible instances --------------------------------------------------------------
@@ -373,13 +369,16 @@ static void computeCascades(FrameCtx& f) {
   // the frame the light basis and the texel snapping are anchored to: the planet under the camera, else the world
   dvec3 O(0);
   dquat Q(1, 0, 0, 0);
-  if (f.near && f.near->flat) O = f.near->terrainPos, Q = f.near->terrainRot;
-  else if (f.near && glm::distance(f.near->center, cam.pos) < f.near->radius * 3) O = f.near->center, Q = f.near->rot;
+  u64 anchor = 0;
+  if (f.near && f.near->flat) O = f.near->terrainPos, Q = f.near->terrainRot, anchor = f.near->entity * 2 + 1;
+  else if (f.near && glm::distance(f.near->center, cam.pos) < f.near->radius * 3) O = f.near->center, Q = f.near->rot, anchor = f.near->entity * 2 + 2;
   dquat Qi = glm::inverse(Q);
   dvec3 lz = glm::normalize(Qi * dvec3(f.sunDir));
   dvec3 ref = std::abs(lz.y) < 0.99 ? dvec3(0, 1, 0) : dvec3(1, 0, 0);
   dvec3 lx = glm::normalize(glm::cross(ref, lz)), ly = glm::cross(lz, lx);
   f.lightX = vec3(Q * lx), f.lightY = vec3(Q * ly), f.lightZ = vec3(Q * lz);
+  f.shadowO = O, f.shadowQ = Q, f.shadowAnchor = anchor;
+  f.lightL[0] = lx, f.lightL[1] = ly, f.lightL[2] = lz;
 
   float n = cam.nearZ, far = std::max(rs.shadowDistance, n * 4);
   float th = std::tan(cam.fovY * 0.5f);
@@ -410,6 +409,8 @@ static void computeCascades(FrameCtx& f) {
     f.cascadeCenter[c] = vec4(cr, r);
     f.splits[c] = d1;
     f.texel[c] = texel;
+    f.cascadeL[c] = lx * ls.x + ly * ls.y + lz * ls.z;
+    f.cascadeR[c] = r;
   }
 }
 
@@ -470,6 +471,9 @@ void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   bool progs = I.voxelShadow.prog && I.pbrShadow.prog;
   f.shadowsOn = rs.shadows && f.hasSun && progs;
   if (f.shadowsOn) computeCascades(f);
+  // kept cascades: which to draw this frame, and their boxes (render_shadow_cache.cpp)
+  int plan[SHADOW_CASCADES];
+  ShadowTargets tg = shadowCacheBegin(I, f, plan);
   if (!progs) f.spotShadows = 0;
   auto inSpot = [&](int k) {   // casters inside a spot light's range
     return [&f, k](vec3 c, float r) { return glm::distance(c, vec3(f.spotSphere[k])) < f.spotSphere[k].w + r; };
@@ -525,7 +529,7 @@ void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     for (int c = 0; c < SHADOW_CASCADES; c++) u.shadowVP[c] = f.shadowVP[c];
     u.cascadeSplits = f.splits;
     u.cascadeTexel = f.texel;
-    u.shadowParams = vec4(rs.shadowSoftness, 1.0f / rs.shadowRes, rs.shadowDistance * 0.85f, 0);
+    u.shadowParams = vec4(rs.shadowSoftness, 1.0f / rs.shadowRes, rs.shadowDistance * 0.85f, (float)terrainGfx().shadowFilter);
   }
   for (int k = 0; k < f.spotShadows; k++) u.spotVP[k] = f.spotVP[k];
   u.prevViewProj = f.prevVP;
@@ -544,14 +548,27 @@ void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   glPolygonOffset(1.5f * rs.shadowBias, 2.0f * rs.shadowBias);
   float one = 1.0f;
   if (f.shadowsOn) {
-    ensureShadowMap(I, rs.shadowRes);
     glViewport(0, 0, rs.shadowRes, rs.shadowRes);
     glEnable(GL_DEPTH_CLAMP);   // casters between the box and the sun are flattened onto its face, not lost
     for (int c = 0; c < SHADOW_CASCADES; c++) {
-      glBindFramebuffer(GL_FRAMEBUFFER, I.shadowFbo[c]);
-      glClearNamedFramebufferfv(I.shadowFbo[c], GL_DEPTH, 0, &one);
-      drawCasters(I, f, st, f.shadowVP[c], c < rs.terrainShadowCascades, [&](vec3 p, float r) { return shadowCaster(f, c, p, r); },
-                  S.shadow[c]);
+      if (!plan[c]) continue;   // kept from an earlier frame
+      auto keep = [&](vec3 p, float r) { return shadowCaster(f, c, p, r); };
+      bool terrain = c < rs.terrainShadowCascades;
+      if (tg.cached && terrain) {   // terrain depth (kept) + the moving casters over a copy of it
+        if (plan[c] == 2) {
+          glBindFramebuffer(GL_FRAMEBUFFER, tg.staticFbo[c]);
+          glClearNamedFramebufferfv(tg.staticFbo[c], GL_DEPTH, 0, &one);
+          drawTerrainShadows(I, f, f.shadowVP[c], st, keep);
+        }
+        glCopyImageSubData(tg.staticTex, GL_TEXTURE_2D_ARRAY, 0, 0, 0, c, tg.finalTex, GL_TEXTURE_2D_ARRAY, 0, 0, 0, c, rs.shadowRes,
+                           rs.shadowRes, 1);
+        glBindFramebuffer(GL_FRAMEBUFFER, tg.finalFbo[c]);
+        drawCasters(I, f, st, f.shadowVP[c], false, keep, S.shadow[c]);
+      } else {
+        glBindFramebuffer(GL_FRAMEBUFFER, tg.finalFbo[c]);
+        glClearNamedFramebufferfv(tg.finalFbo[c], GL_DEPTH, 0, &one);
+        drawCasters(I, f, st, f.shadowVP[c], terrain, keep, S.shadow[c]);
+      }
     }
     glDisable(GL_DEPTH_CLAMP);
   }

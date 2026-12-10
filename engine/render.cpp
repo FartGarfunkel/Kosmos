@@ -6,6 +6,7 @@
 #include "assets.h"
 #include "planet.h"
 #include "render_impl.h"
+#include "render_terrain.h"
 #include "render_lighting.h"
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb_image_write.h>
@@ -98,7 +99,8 @@ bool compileShader(Shader& sh, std::string& log) {
     log += "shader " + sh.name + ": cannot read\n";
     return false;
   }
-  bool geom = src.find("#ifdef GEOMETRY") != std::string::npos;
+  // (a variant can do without the file's geometry stage: defs "NO_GEOMETRY", e.g. terrain from the arena)
+  bool geom = src.find("#ifdef GEOMETRY") != std::string::npos && sh.defs.find("NO_GEOMETRY") == std::string::npos;
   bool compute = src.find("#ifdef COMPUTE") != std::string::npos;
   std::string label = sh.name + (sh.defs.empty() ? "" : ":" + sh.defs);
   std::string defs;
@@ -240,7 +242,9 @@ bool Renderer::init() {
   pbrInit(I);
   postInit(I);
   lightingInit(I);   // sky light, LUT atmosphere, TAA, AO, look, space sky (render_lighting.h)
+  terrainRenderInit(I);   // render_terrain.cpp: the chunk arena, multi-draw, terrain.* render commands
   reloadShaders();
+  terrainTexInit(I);      // render_terrain_tex.cpp: material texture arrays (made by a compute shader)
   unitBox_ = createMesh(boxMesh());
   unitSphere_ = createMesh(sphereMesh());
   bool ok = true;
@@ -251,6 +255,9 @@ bool Renderer::init() {
 void Renderer::shutdown() {
   if (!impl_) return;
   for (size_t i = 1; i < impl_->meshes.size(); i++) destroyMesh((u32)i);
+  terrainTexShutdown(*impl_);
+  terrainRenderShutdown(*impl_);
+  shadowCacheShutdown(*impl_);
   pbrShutdown(*impl_);
   postShutdown(*impl_);
   lightingShutdown(*impl_);
@@ -355,6 +362,7 @@ void Renderer::polyline(const std::vector<dvec3>& pts, vec4 c, bool closed) {
 }
 void Renderer::endFrame() {
   if (impl_) impl_->dlines.clear();
+  terrainUploadFrameReset();   // the chunk upload budget is per frame (render_terrain.h)
   if (impl_) impl_->frameNo++;
 }
 
@@ -363,10 +371,6 @@ dvec3 flatAnchor(const PlanetDraw& pd, dvec3 camPos) {
   dvec3 l = glm::inverse(pd.terrainRot) * (camPos - pd.terrainPos);
   auto snap = [](double v) { return std::floor(v / FLAT_WRAP + 0.5) * FLAT_WRAP; };   // grid lines at +-4 km, not through the origin
   return pd.terrainPos + pd.terrainRot * dvec3(snap(l.x), 0, snap(l.z));
-}
-static dvec3 wrapFlat(dvec3 o) {
-  auto w = [](double v) { return v - std::floor(v / FLAT_WRAP + 0.5) * FLAT_WRAP; };
-  return dvec3(w(o.x), o.y, w(o.z));
 }
 
 void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc, const RenderSettings& rs) {
@@ -409,8 +413,8 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   f.cam = &cam, f.sc = &sc, f.rs = &rs, f.vt = &vt;
   f.aspect = aspect, f.P = P, f.V = V, f.VP = VP;
   f.fr.from(VP);
-  Frustum& fr = f.fr;
   pbrPrepare(I, f, stats);   // the sun, lights -> clusters, model instances
+  terrainPrepare(I, f, stats);   // terrain chunks: collected and culled once for the view and its shadow maps
   worldPrepare(I, f, stats); // scatter and spline batches (render_world.cpp)
   skyPrepare(I, f, stats);   // LUT atmosphere + sky light capture, bound for every lit shader (render_sky.cpp)
   taaBeginView(I, f);        // TAA: sub-pixel jitter in f.P / f.VP (render_taa.cpp); VP below follows it
@@ -461,48 +465,11 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
     }
   };
 
-  // terrain
+  // terrain: the arena, multi-drawn (render_terrain.cpp); then grids and props with the VoxelVertex program
   lightingMrt(false, true);   // voxel.glsl writes its sky light for the AO pass (render_ao.cpp)
-  std::vector<TerrainDraw> td;
-  S.set("uMode", 0);
-  S.set("uSelected", 0.0f);
-  for (auto& pd : sc.planets) {
-    if (!pd.terrain) continue;
-    dvec3 upW = pd.terrainRot * dvec3(0, 1, 0);
-    // "up" in the shader comes from the planet's centre; a flat world uses a point far below its terrain
-    vec3 pc = pd.flat ? vec3(flatAnchor(pd, cam.pos) - upW * 1.0e7 - cam.pos) : vec3(pd.center - cam.pos);
-    vec3 sunDir = sun ? vec3(glm::normalize(sun->center - pd.center)) : vec3(0, 1, 0);
-    S.set("uPlanetCenter", pc);
-    S.set("uSunDir", sunDir);
-    S.set("uSkyColor", (pd.atmosphere ? pd.rayleigh * 0.35f + vec3(0.05f) : vec3(0.03f)) * (sun ? sun->intensity * 0.05f : 0.0f));
-    glProgramUniform3fv(S.prog, S.loc("uPalette"), 5, &pd.palette[0].x);
-    S.set("uBlocks", pd.terrain->params().style == TerrainStyle::Blocks ? 1 : 0);
-    mat3 R = mat3(glm::mat3_cast(pd.terrainRot));
-    td.clear();
-    pd.terrain->collect(td);
-    if (spaceGlobeFor(f, pd, (int)td.size())) continue;   // far away: a painted globe instead (render_space.cpp)
-    for (auto& t : td) {
-      dvec3 originW = pd.terrainPos + pd.terrainRot * t.origin - cam.pos;
-      mat4 M = mat4(R);
-      M[3] = vec4(vec3(originW), 1.0f);
-      vec3 bc = vec3(M * vec4((t.bmin + t.bmax) * 0.5f, 1.0f));
-      float br = glm::length(t.bmax - t.bmin) * 0.5f + t.voxel * 2;
-      if (!fr.sphere(bc, br)) {
-        stats.chunksCulled++;
-        continue;
-      }
-      S.set("uModel", M);
-      S.set("uLocalOrigin", vec3(pd.flat ? wrapFlat(t.origin) : t.origin));   // texture noise stays exact far out
-      S.set("uLevel", t.level);
-      drawMesh(t.mesh, rs.skirts);
-      stats.chunksDrawn++;
-      if (rs.showChunkBounds) {
-        vec3 h = (t.bmax - t.bmin) * 0.5f;
-        box(pd.terrainPos + pd.terrainRot * (t.origin + dvec3((t.bmin + t.bmax) * 0.5f)), pd.terrainRot, h, vec4(0.2f, 1, 0.4f, 1));
-      }
-    }
-  }
-  // grids and props
+  terrainDrawMain(I, f, stats);
+  glUseProgram(S.prog);
+  glBindVertexArray(I.vao);
   S.set("uMode", 1);
   S.set("uBlocks", 0);
   for (auto& md : sc.meshes) {
@@ -592,41 +559,6 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   stats.cpuMs = (nowSeconds() - cpu0) * 1000;
   if (stamping) I.stampPending[sf] = true;
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
-}
-
-// terrain chunks into one shadow map (a sun cascade or a spot light). Positions chunks exactly like the terrain loop
-// in render() (keep the two in step); the chunk set is collected once per view and reused by every shadow map.
-void drawTerrainShadows(Renderer::Impl& I, FrameCtx& f, const mat4& lightVP, RenderStats& st, const std::function<bool(vec3, float)>& keep) {
-  const Camera& cam = *f.cam;
-  if (!f.chunksCollected) {
-    std::vector<TerrainDraw> td;
-    for (auto& pd : f.sc->planets) {
-      if (!pd.terrain) continue;
-      td.clear();
-      pd.terrain->collect(td);
-      for (auto& t : td) f.shadowChunks.push_back({&pd, t});
-    }
-    f.chunksCollected = true;
-  }
-  Shader& S = I.voxelShadow;
-  S.set("uLightVP", lightVP);
-  glBindVertexArray(I.vao);
-  for (auto& [pp, t] : f.shadowChunks) {
-    const PlanetDraw& pd = *pp;
-    mat3 R = mat3(glm::mat3_cast(pd.terrainRot));
-    dvec3 originW = pd.terrainPos + pd.terrainRot * t.origin - cam.pos;
-    mat4 M = mat4(R);
-    M[3] = vec4(vec3(originW), 1.0f);
-    vec3 bc = vec3(M * vec4((t.bmin + t.bmax) * 0.5f, 1.0f));
-    float br = glm::length(t.bmax - t.bmin) * 0.5f;
-    if (!t.mesh || t.mesh >= I.meshes.size() || !keep(bc, br)) continue;
-    GpuMesh& g = I.meshes[t.mesh];
-    S.set("uModel", M);
-    glVertexArrayVertexBuffer(I.vao, 0, g.vbo, 0, sizeof(VoxelVertex));
-    glVertexArrayElementBuffer(I.vao, g.ibo);
-    glDrawElements(GL_TRIANGLES, g.solid, GL_UNSIGNED_INT, nullptr);
-    st.shadowDraws++;
-  }
 }
 
 void Renderer::blitToScreen(const ViewTarget& vt, ivec2 screen, ivec4 r) {
