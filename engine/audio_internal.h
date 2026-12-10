@@ -359,6 +359,7 @@ bool envPreset(const std::string& name, EnvParams& out, float walls);   // a Rev
 // audio_game.cpp
 void gameAudioUpdate(double dt);
 void gameDrawPanel();
+json gameStatus();
 void registerAudioGame();
 // audio_gen.cpp: offline renders of the generators (tests)
 std::vector<float> renderGen(const std::string& kind, double seconds, const std::function<void(Gen&, double)>& set);

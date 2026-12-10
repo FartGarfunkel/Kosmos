@@ -1011,6 +1011,7 @@ json status(bool voices) {
   AudioEnvironment e = environment();
   j["environment"] = {{"estimate", e.estimate}, {"zone", e.zone}, {"enclosure", e.enclosure}, {"sky", e.sky}, {"meanDistance", e.meanDistance},
                       {"wet", e.wet}, {"roomSize", e.roomSize}, {"underwater", e.underwater}, {"worldLp", A->mx->worldLpNow.load()}};
+  j["game"] = gameStatus();
   if (voices) {
     json v = json::array();
     for (auto& [h, l] : A->live)

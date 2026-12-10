@@ -362,6 +362,7 @@ void weather(double dt) {
     const float u = (float)G.rng.uniform();
     const float d = 350 + u * u * 5500;   // mostly far
     G.thunder.push_back({engine().time + d / 343.0, around(up, d, d, d * 0.15f, d * 0.4f), d});
+    KLOG("audio: lightning at %.2f s: thunder from %.0f m in %.2f s", flash, d, d / 343.0);
   } else if (flash > G.lastFlash) G.lastFlash = flash;
   for (size_t i = 0; i < G.thunder.size();) {
     if (engine().time >= G.thunder[i].at) {
@@ -378,6 +379,7 @@ void weather(double dt) {
       p.volume = 1;
       p.pitch = std::clamp(1.05f - G.thunder[i].dist / 12000.f, 0.6f, 1.05f);
       audio::play(G.thunder[i].dist < 1800 ? "synth:thunder" : "synth:thunder_far", p);
+      KLOG("audio: thunder (%.0f m) at %.2f s", G.thunder[i].dist, engine().time);
       G.thunder.erase(G.thunder.begin() + i);
     } else i++;
   }
@@ -485,6 +487,14 @@ void gameAudioUpdate(double dt) {
   vehicles(dt);
   weather(dt);
   place(dt);
+}
+
+json gameStatus() {
+  json f = json::array();
+  for (auto& s : G.feelLog) f.push_back(s);
+  return json{{"weather", G.weather}, {"wind", G.wind}, {"rain", G.rain}, {"rush", G.rush}, {"air", G.air}, {"day", G.day}, {"sun", G.sunElev},
+              {"temperature", G.temperature}, {"ground", G.ground}, {"bed", G.bed}, {"vehicles", G.vehicles}, {"thunderWaiting", (int)G.thunder.size()},
+              {"feel", f}};
 }
 
 void gameDrawPanel() {
