@@ -33,6 +33,9 @@ struct Renderer::Impl::Batch {
   const Model* model = nullptr;
   int node = 0;
   int lod = 0;                // 0 full detail, 1..MODEL_LODS the simplified index lists (assets_lod.cpp)
+  u32 tex = 0;                // a texture shown instead of the base colour (ModelDraw::texOverride), its slot and glow
+  int texSlot = -1;
+  float texGlow = 0;
   bool noDecals = false;      // its instances take no decals (the decal mask in the stencil: render.cpp)
   u32 first = 0, count = 0;   // instance range in the instance buffer
   float dist = 0;             // nearest instance (transparent sorting)
@@ -416,6 +419,7 @@ static void buildBatches(Renderer::Impl::PbrState& S, std::vector<Renderer::Impl
   std::stable_sort(v.begin(), v.end(), [](auto a, auto b) {
     if (a->d->model != b->d->model) return a->d->model < b->d->model;
     if (a->d->receiveDecals != b->d->receiveDecals) return a->d->receiveDecals > b->d->receiveDecals;
+    if (a->d->texOverride != b->d->texOverride) return a->d->texOverride < b->d->texOverride;
     return a->lod < b->lod;
   });
   for (size_t a = 0; a < v.size();) {
@@ -423,13 +427,17 @@ static void buildBatches(Renderer::Impl::PbrState& S, std::vector<Renderer::Impl
     const Model* m = v[a]->d->model;
     bool rd = v[a]->d->receiveDecals;
     int lod = std::min(v[a]->lod, MODEL_LODS);
-    while (b < v.size() && v[b]->d->model == m && v[b]->d->receiveDecals == rd && std::min(v[b]->lod, MODEL_LODS) == lod) b++;
+    const ModelDraw& d0 = *v[a]->d;
+    while (b < v.size() && v[b]->d->model == m && v[b]->d->receiveDecals == rd && std::min(v[b]->lod, MODEL_LODS) == lod &&
+           v[b]->d->texOverride == d0.texOverride && v[b]->d->texSlot == d0.texSlot && v[b]->d->texGlow == d0.texGlow)
+      b++;
     for (int ni : m->drawNodes) {
       const ModelNode& n = m->nodes[ni];
       Renderer::Impl::Batch bt;
       bt.model = m, bt.node = ni, bt.first = (u32)S.inst.size();
       bt.noDecals = !rd;
       bt.lod = lod;
+      bt.tex = d0.texOverride, bt.texSlot = d0.texSlot, bt.texGlow = d0.texGlow;
       bt.dist = 1e30f;
       bool skinned = n.skin >= 0 && n.skin < (int)m->skinOffset.size();
       for (size_t k = a; k < b; k++) {
@@ -756,9 +764,22 @@ void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transpa
       };
       ivec4 flags(tex(0, mat.baseTex, I.whiteTex), tex(1, mat.mrTex, I.whiteTex), tex(2, mat.normalTex, I.normalTex), tex(3, mat.occlusionTex, I.whiteTex));
       int emTex = tex(4, mat.emissiveTex, I.whiteTex);
-      P.set("uBaseColor", mat.baseColor);
+      vec4 baseColor = mat.baseColor;
+      vec3 emissive = emTex || glm::length2(mat.emissive) > 0 ? mat.emissive : vec3(0);
+      if (b->tex && (b->texSlot < 0 || b->texSlot == pr.material)) {   // a texture shown instead (a screen, a picture)
+        glBindTextureUnit(0, b->tex);
+        flags.x = 1;
+        baseColor = vec4(1);
+        if (b->texGlow > 0) {   // a screen: its own light only (not lit as well)
+          baseColor = vec4(0, 0, 0, 1);
+          glBindTextureUnit(4, b->tex);
+          emTex = 1;
+          emissive = vec3(b->texGlow);
+        }
+      }
+      P.set("uBaseColor", baseColor);
       P.set("uMaterial", vec4(mat.metallic, mat.roughness, mat.occlusionStrength, mat.normalScale));
-      P.set("uEmissive", vec4(emTex || glm::length2(mat.emissive) > 0 ? mat.emissive : vec3(0), mat.alphaCutoff));
+      P.set("uEmissive", vec4(emissive, mat.alphaCutoff));
       P.set("uTexFlags", flags);
       P.set("uFlags", ivec4(emTex, (int)mat.alpha, mat.unlit ? 1 : 0, mat.doubleSided ? 1 : 0));
       if (mat.doubleSided == culling) {

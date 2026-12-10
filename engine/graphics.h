@@ -18,6 +18,10 @@ struct MeshRenderer : Component {
   std::string model;           // glTF path, relative to the project root
   bool castShadows = true;
   int decals = 0;              // 0 auto (skinned models, i.e. characters and creatures, take none), 1 receive, 2 none
+  std::string texture;         // shown instead of the base colour texture: an image path, or "rt:<name>" (a Camera's target)
+  int textureSlot = -1;        // the material it replaces (-1: every material)
+  float textureGlow = 0;       // > 0: it glows this bright (a screen) instead of being lit
+  TextureRef texRef;           // (resolved from texture)
   vec3 tint{1};                // multiplies the base colour
   // material override for this instance (the model's materials stay as they are for every other one)
   bool overrideMaterial = false;   // use metallic/roughness below instead of the model's factors (textures still apply)

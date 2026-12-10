@@ -95,6 +95,9 @@ struct ModelDraw {   // one MeshRenderer: draws of the same model are instanced 
   vec4 tint{1};
   bool castShadows = true;
   bool receiveDecals = true;      // false: decals skip it (characters, creatures; MeshRenderer.decals)
+  u32 texOverride = 0;            // a texture (GL) shown instead of the base colour texture (MeshRenderer.texture: images,
+  int texSlot = -1;               //   render targets "rt:<name>"), on material texSlot (-1: every material)
+  float texGlow = 0;              //   > 0: it glows (a screen) this bright instead of being lit
   vec2 metalRough{-1};            // per-instance material override (MeshRenderer): metallic, roughness (< 0: the model's)
   vec3 emissive{0};               // extra emission (linear HDR), added to the model's
   u64 entity = 0;
@@ -227,6 +230,7 @@ class Renderer {
   void circle(dvec3 center, dvec3 normal, double radius, vec4 color, int seg = 48);
   void polyline(const std::vector<dvec3>& pts, vec4 color, bool closed);
   void endFrame();
+  bool ready() const { return impl_ != nullptr; }   // (a GL context: not a dedicated server)
   void reloadShaders();
   void compileEverything();            // every program of every subsystem (addShaderSet), counted and logged
   void pollShaderChanges();
@@ -243,5 +247,15 @@ class Renderer {
   u32 unitBox_ = 0, unitSphere_ = 0;
 };
 Renderer& renderer();
+
+// Render-to-texture (render_rtt.cpp): a Camera with a target name (scene_camera.cpp) draws into "rt:<name>", a texture
+// models (MeshRenderer.texture) and UI images can show. The texture is upright like loaded images; mirror swaps left
+// and right. Main thread.
+struct Texture;
+bool renderTargetDue(const std::string& name, double rateHz, double now);
+void renderTargetRender(const std::string& name, const Camera& cam, ivec2 size, bool mirror, const FrameScene& fs, const RenderSettings& rs);
+std::shared_ptr<Texture> renderTargetTexture(const std::string& name);   // null without a renderer
+json renderTargetStats();
+void renderTargetsShutdown();
 
 }  // namespace kosmos

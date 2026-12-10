@@ -117,8 +117,10 @@ void flyStep(double) {
 json pbrLodStats();   // render_pbr.cpp
 json occlusionStats();   // render_occlusion.cpp
 
+void renderTargetsRegisterCommands();   // render_rtt.cpp
 void registerRenderTests();
 void registerRenderTests() {
+  renderTargetsRegisterCommands();
   // a model-heavy scene for measurements: n copies of a model on the ground in front of the camera (a grid with jitter,
   // random turns and sizes), each its own entity with a MeshRenderer
   registerCommand("render.bench.models",

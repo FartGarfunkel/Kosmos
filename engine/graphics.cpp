@@ -102,6 +102,11 @@ void graphicsBuildFrame(const Scene& sc, FrameScene& fs) {
         d.tint = vec4(mr->tint, 1);
         d.castShadows = mr->castShadows;
         d.receiveDecals = mr->decals == 1 || (mr->decals == 0 && d.model->jointCount == 0);
+        if (!mr->texture.empty()) {   // a texture shown on its materials (images, render targets "rt:<name>")
+          if (mr->texture.rfind("rt:", 0) == 0) mr->texRef = renderTargetTexture(mr->texture.substr(3));
+          else if (!mr->texRef || mr->texRef->path != mr->texture) mr->texRef = assets().texture(mr->texture, true);
+          if (mr->texRef && mr->texRef->id) d.texOverride = mr->texRef->id, d.texSlot = mr->textureSlot, d.texGlow = mr->textureGlow;
+        } else mr->texRef.reset();
         if (mr->overrideMaterial) d.metalRough = vec2(mr->metallic, mr->roughness);
         if (mr->emissiveStrength > 0) d.emissive = mr->emissive * mr->emissiveStrength;
         d.entity = id;
@@ -567,6 +572,9 @@ void registerGraphicsComponents() {
                 KFIELD(MeshRenderer, castShadows, FieldType::Bool),
                 enumField(KFIELD(MeshRenderer, decals, FieldType::Enum, 0, 0, "decals projected onto it: Auto = not on skinned models (characters, creatures)"),
                           {"Auto", "Receive", "None"}),
+                assetField(KFIELD(MeshRenderer, texture, FieldType::String, 0, 0, "shown instead of the base colour texture: an image, or rt:<name> (a Camera's render target)"), "texture"),
+                KFIELD(MeshRenderer, textureSlot, FieldType::Int, -1, 32, "the material it replaces (-1: all)"),
+                KFIELD(MeshRenderer, textureGlow, FieldType::Float, 0, 20, "> 0: it glows (a screen) this bright"),
                 inGroup(KFIELD(MeshRenderer, tint, FieldType::Color, 0, 0, "base colour: multiplies the model's"), "Material override"),
                 inGroup(KFIELD(MeshRenderer, overrideMaterial, FieldType::Bool, 0, 0, "use the metallic/roughness below for this instance"), "Material override"),
                 inGroup(KFIELD(MeshRenderer, metallic, FieldType::Float, 0, 1), "Material override"),

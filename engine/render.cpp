@@ -302,6 +302,7 @@ bool Renderer::init() {
 void Renderer::shutdown() {
   if (!impl_) return;
   for (size_t i = 1; i < impl_->meshes.size(); i++) destroyMesh((u32)i);
+  renderTargetsShutdown();   // render_rtt.cpp (its views first)
   terrainTexShutdown(*impl_);
   terrainRenderShutdown(*impl_);
   shadowCacheShutdown(*impl_);

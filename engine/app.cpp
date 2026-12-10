@@ -1107,6 +1107,7 @@ void Engine::frameOnce() {
     glViewport(0, 0, ws.x, ws.y);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
+    sceneCamerasRenderTargets(fs);   // (render-to-texture cameras first: monitors, minimaps; scene_camera.cpp)
     float scale = options::resolutionScale();   // Options > Graphics: views drawn smaller, blitted up; the UI stays crisp
     for (auto& p : players) {
       p.view.resize(glm::max(ivec2(vec2(p.rect.z, p.rect.w) * scale + 0.5f), ivec2(16)));

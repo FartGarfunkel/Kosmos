@@ -97,6 +97,15 @@ static bool glyphImage(const std::string& name, std::vector<u8>& px, int n) {
 
 // ---- images: PNG/JPG/TGA/BMP through stb, premultiplied as RmlUi expects -------------------------------------------
 Rml::TextureHandle GlRenderer::LoadTexture(Rml::Vector2i& dims, const Rml::String& source) {
+  if (size_t r = source.find("rt:"); r != std::string::npos) {   // a render target (render_rtt.cpp): a view of its texture
+    TextureRef t = renderTargetTexture(source.substr(r + 3));
+    if (!t || !t->id) return 0;
+    GLuint v = 0;
+    glGenTextures(1, &v);
+    glTextureView(v, GL_TEXTURE_2D, t->id, GL_RGBA8, 0, 1, 0, 1);
+    dims = Rml::Vector2i(t->size.x, t->size.y);
+    return (Rml::TextureHandle)v;
+  }
   if (size_t g = source.find("glyph:"); g != std::string::npos) {
     std::vector<u8> px;
     if (!glyphImage(source.substr(g + 6), px, 64)) {
