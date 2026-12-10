@@ -34,6 +34,7 @@ std::shared_ptr<const Snap> g_snap = std::make_shared<Snap>();
 std::mutex g_srcMu;
 std::vector<SourceSnap> g_sources;
 u64 g_frame = 0;
+double g_buildMs = 0;   // the snapshot's cost per frame (smoothed)
 }  // namespace
 
 std::shared_ptr<const Snap> snapshot() {
@@ -298,6 +299,7 @@ float simChannels(dvec3 p, float out[4]) {
 
 // ---- the snapshot ---------------------------------------------------------------------------------------------------
 static void buildSnapshot(double dt) {
+  double t0 = nowSeconds();
   Engine& en = engine();
   const Scene& sc = en.scene;
   auto s = std::make_shared<Snap>();
@@ -383,8 +385,11 @@ static void buildSnapshot(double dt) {
     if (const WorldSnap* w = worldOf(*s, v)) vw.push_back({w->entity, v});
   windMapsUpdate(sc, *s, vw);
   accumUpdate(sc, *s, vw, dt);
-  std::lock_guard<std::mutex> l(g_mu);
-  g_snap = s;
+  {
+    std::lock_guard<std::mutex> l(g_mu);
+    g_snap = s;
+  }
+  g_buildMs = g_buildMs * 0.95 + (nowSeconds() - t0) * 1000 * 0.05;
 }
 
 }  // namespace envi
@@ -592,7 +597,8 @@ void registerEnvironment() {
     dvec3 acc(0);
     for (int i = 0; i < 2000; i++) acc += env::windAt(c + dvec3(i * 0.37, 0, i * 0.11));
     double us = (nowSeconds() - t0) * 1e6 / 2000;
-    return json{{"worlds", ws}, {"zones", s->zones.size()}, {"sources", s->sources.size()}, {"usPerWindAt", us}, {"wind", windStats()}, {"accum", accumStats()}};
+    return json{{"worlds", ws}, {"zones", s->zones.size()}, {"sources", s->sources.size()}, {"usPerWindAt", us}, {"frameMs", g_buildMs},
+                {"fluids", fluidStats()}, {"wind", windStats()}, {"accum", accumStats()}};
   });
 }
 

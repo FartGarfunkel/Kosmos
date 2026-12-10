@@ -108,7 +108,7 @@ void prepareWorld(const Scene& sc, WorldSnap& w, const std::vector<dvec3>& viewe
   float steer = std::max(3.0f, c.windSpeed * 1.4f);
   if (w.flat) w.steer = vec2(std::cos(c.heading), std::sin(c.heading)) * steer;
   else w.omega = w.radius > 1 ? steer / w.radius : 0.0;
-  if (!c.simulate) return;
+  if (!c.simulate || !w.air) return;   // no air, no weather
   if (w.flat) {
     double reach = c.size * 7.0;
     for (dvec3 v : viewersLocal) {

@@ -59,7 +59,8 @@ struct AState {
   double lastScene = -1;
   std::unordered_map<u32, IceState> ice;   // WaterVolume entity (or world entity | 0x80000000 for its sea)
   std::mutex iceMu;
-  std::unordered_map<u32, float> iceRead;  // what other threads see
+  struct IceRead { float t; WorldXf xf; vec3 half; };
+  std::vector<IceRead> iceRead;            // what other threads see (physics asks from Jolt's threads)
   float lastSnowRate = 0, lastMelt = 0, lastRain = 0, lastT = 0;
 };
 AState& A() {
@@ -459,7 +460,8 @@ void accumUpdate(const Scene& sc, Snap& s, const std::vector<std::pair<u32, dvec
     }
     std::lock_guard<std::mutex> l(st.iceMu);
     st.iceRead.clear();
-    for (auto& [k, is] : st.ice) st.iceRead[k] = is.thickness;
+    for (auto& [k, is] : st.ice)
+      if (is.thickness > 0) st.iceRead.push_back({is.thickness, is.xf, is.half});
     (void)scm;
   }
 }
@@ -480,19 +482,12 @@ float accumSnow(const Snap& s, dvec3 p, float* wet) {
 
 float iceOnWater(dvec3 p) {
   AState& st = A();
-  Scene& sc = engine().scene;
   std::lock_guard<std::mutex> l(st.iceMu);
-  if (st.iceRead.empty()) return 0;
   float best = 0;
-  for (auto& [k, t] : st.iceRead) {
-    if (t <= 0) continue;
-    auto it = st.ice.find(k);
-    if (it == st.ice.end()) continue;
-    const IceState& is = it->second;
-    dvec3 d = is.xf.toLocal(p);
-    if (std::abs(d.x) <= is.half.x + 0.5 && std::abs(d.z) <= is.half.z + 0.5 && std::abs(d.y - is.half.y) < 3) best = std::max(best, t);
+  for (auto& r : st.iceRead) {
+    dvec3 d = r.xf.toLocal(p);
+    if (std::abs(d.x) <= r.half.x + 0.5 && std::abs(d.z) <= r.half.z + 0.5 && std::abs(d.y - r.half.y) < 3) best = std::max(best, r.t);
   }
-  (void)sc;
   return best;
 }
 
