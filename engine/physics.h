@@ -75,6 +75,7 @@ struct RayHit {             // also the result of shape casts and overlaps
 struct QueryFilter {
   u32 layers = LAYERS_ALL;  // layerBit(...) | ...
   BodyId ignore = NO_BODY;
+  std::vector<BodyId> ignoreMore;   // (polishC) more bodies to skip (Luau ignore lists: entities, their capsules, children)
   bool sensors = false;     // include trigger volumes
 };
 

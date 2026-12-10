@@ -60,6 +60,9 @@ may be nil). `{ T }` is a list of T, `{ [string]: T }` a table with text keys. E
 - `enabled: (player: number?) -> boolean`
 
 ### physics
+`QueryOptions = { ignore: (Entity | { Entity })?, ignoreSelf: boolean?, layers: { string }?, sensors: boolean? }`:
+`ignore` skips an entity or a list of them, each with its character capsule and its children (a tool in the hand);
+`ignoreSelf = true` skips the calling script's own entity the same way.
 - `raycast: (origin: vec3, dir: vec3, max: number?, opts: QueryOptions?) -> RayHit?`
 - `raycastAll: (origin: vec3, dir: vec3, max: number?, opts: QueryOptions?) -> { RayHit }`
 - `sphereCast: (origin: vec3, radius: number, dir: vec3, max: number?, opts: QueryOptions?) -> RayHit?`
@@ -154,7 +157,7 @@ editor tool scripts (tools/*.lua): only while editing
 - `take: (e: Entity, idOrTag: string, n: number?) -> number`
 - `count: (e: Entity, idOrTag: string) -> number`
 - `list: (e: Entity) -> { any }`
-- `def: (id: string) -> { [string]: any }?`
+- `def: (id: string) -> ItemDef?` an item's definition: `id, name, desc, stack, weight, tags, equip, stats, use, color, rarity, data, model, icon, file` (`model`: what it looks like, for a tool in the hand)
 - `use: (e: Entity, slot: number) -> boolean`
 - `equip: (e: Entity, slot: number) -> boolean`
 - `unequip: (e: Entity, slotName: string) -> boolean`
@@ -212,6 +215,23 @@ timelines (engine/timeline.h): a Director entity's cutscene; events.on("timeline
 ### kit
 - `send: (name: string, entity: Entity, other: Entity?, args: any?) -> ()`
 - `floatText: (pos: vec3, text: string, colour: vec3?, seconds: number?) -> ()`
+
+### ui
+The game UI (data model values, documents, events). `player`: 1-based, nil = everyone. `doc`: `"ui/hud.rml"`, its file
+name (`"hud.rml"`) or `"*"`.
+- `set: (path: string, value: any, player: any?) -> ()` a model value (`"pk.name"`; tables become objects/lists). Or
+  `set(doc, key, value)`: for the players who have that document open (everyone if nobody has)
+- `get: (path: string, player: (number | string)?) -> any` (or `get(doc, key)`)
+- `open: (document: string, player: number?) -> number`, `close: (document: string?, player: number?) -> ()`,
+  `toggle: (document: string, player: number?) -> ()`, `isOpen: (document: string, player: number?) -> boolean`
+- `notify: (text: string, seconds: number?, player: number?) -> ()`, `caption: (text: string, speaker: string?, seconds: number?, player: number?) -> ()`
+- `on: (doc: string, id: string, event: string, fn: (ev: UiEvent) -> ()) -> number` hear the UI: `event` is a DOM
+  event (`click`, `focus`, `blur`, `change`, `submit`, `keydown`, `mouseover`...) on the element `id` (or inside it;
+  `"*"`: any), or an action word a document sends (`onclick="buy sword"` -> `"buy"`; `"var:<root>"`: a two-way
+  binding changed). `ev = { doc, id, event, action, args, value, player }`. Handlers go with the script instance that
+  made them, and run between frames (closing the document from one is fine)
+- `off: (handle: number) -> ()`
+- `emit: (action: string, ...any) -> ()` run an action as if a document sent it (built-ins too: `open`, `close`...)
 
 ### store
 - `unlock: (id: string) -> boolean`

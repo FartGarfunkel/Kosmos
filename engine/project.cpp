@@ -28,6 +28,17 @@ std::string resolveProject(const std::string& p) {
   return "";
 }
 
+// (polishC) projects outside the engine folder are remembered by their path (their folder name may be "game")
+bool isExternalProject(const std::string& dir) {
+  std::error_code ec;
+  fs::path a = fs::weakly_canonical(dir, ec), b = fs::weakly_canonical(paths::root() + "/projects", ec);
+  return a.parent_path() != b;
+}
+std::string projectKey(const std::string& dir) {
+  std::error_code ec;
+  return isExternalProject(dir) ? fs::weakly_canonical(dir, ec).string() : fs::path(dir).filename().string();
+}
+
 // ---- template worlds --------------------------------------------------------------------------------------------------
 // A flat world is a Terrain with shape Plane on an entity at the origin: the same smooth voxel terrain as planets
 // (dig, build, caves, LOD), endless in x and z. A World component gives gravity; a Sun entity with Star + DayCycle

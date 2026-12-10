@@ -12,6 +12,10 @@ Add a **RigidBody** (or use **Create > Basic > Physics box / ball / capsule**):
 - *density* (how heavy), *restitution* (bounciness), *continuous* for fast things so they don't pass through walls.
 - *layer*: what collides with what (Debris doesn't push players, for example).
 
+Settings can change while the game runs: a felled tree trunk that was **Static** starts falling the moment a script
+switches it to **Dynamic** (`log:set("RigidBody.motion", "Dynamic")`), with its weight from its size and density. A
+new size or shape works the same way (the body is made again where the entity is).
+
 The terrain, building grids and the planets collide by themselves.
 
 ## Trigger zones

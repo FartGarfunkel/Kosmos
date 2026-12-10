@@ -175,7 +175,8 @@ int i_def(lua_State* L) {
   const ItemDef* d = items::def(luaL_checkstring(L, 1));
   if (!d) return 0;
   pushJson(L, json{{"id", d->id}, {"name", d->name}, {"desc", d->desc}, {"stack", d->maxStack}, {"weight", d->weight}, {"tags", d->tags}, {"equip", d->equip},
-                   {"stats", d->stats}, {"use", d->use}, {"color", d->color}, {"rarity", d->rarity}, {"data", d->data}});
+                   {"stats", d->stats}, {"use", d->use}, {"color", d->color}, {"rarity", d->rarity}, {"data", d->data},
+                   {"model", d->model}, {"icon", d->icon}, {"file", d->file}});   // (polishC) the model / icon for held items, UIs
   return 1;
 }
 int i_use(lua_State* L) { return pushOk(L, items::use(SC(), ent(L, 1), (int)luaL_checkinteger(L, 2))); }

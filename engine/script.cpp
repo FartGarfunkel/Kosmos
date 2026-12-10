@@ -952,6 +952,7 @@ static void frame(double dt) {
     script::reload(V.reloadWhat);
   }
   apiFrame();
+  uiFrame();   // (polishC) UI events to ui.on handlers (lua_ui.cpp)
   autoloadFrame(dt);   // entity-less scripts: autoloads while playing, active tools while editing (script_tools.cpp)
   // timing
   V.msAvg = V.msAvg * 0.9 + V.msFrame * 0.1;
@@ -1297,7 +1298,8 @@ void registerScripting() {
   registerToolGlobals(L);   // editor.*, autoload() (script_tools.cpp)
   registerExtraLibs(L);   // (parity1) tween, cursor, http; scene.tagged (script_extras.cpp)
   registerStoreLib(L);    // (parity2) store.* (store_lua.cpp)
-  vgraph::registerLua(L); // (polishC) vgraph.trace, the ui library (vgraph_editor.cpp)
+  vgraph::registerLua(L); // (polishC) vgraph.trace (vgraph_editor.cpp)
+  registerUiLib(L);       // (polishC) ui.set/get/on/emit... (lua_ui.cpp)
   luaL_sandbox(L);   // every library and the globals read-only from here on
   lua_State* T = lua_newthread(L);   // the console's environment
   luaL_sandboxthread(T);

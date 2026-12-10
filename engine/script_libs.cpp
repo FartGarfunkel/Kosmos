@@ -208,13 +208,31 @@ static int i_enabled(lua_State* L) {
 }
 
 // ---- physics (world space in and out; the simulation runs in the active frame) -----------------------------------------
+// (polishC) an ignored entity: its body, its character capsule and its children's bodies (a tool held in a hand socket)
+static void ignoreEntity(QueryFilter& f, const Entity* e, int depth = 0) {
+  if (!e || depth > 8) return;
+  if (BodyId b = entityBody(e); b != NO_BODY) f.ignoreMore.push_back(b);
+  if (Character* ch = engine().character(e->id, false)) f.ignoreMore.push_back(ch->bodyId());
+  for (u32 c : e->children) ignoreEntity(f, S().get(c), depth + 1);
+}
 static QueryFilter filterArg(lua_State* L, int idx) {
   QueryFilter f;
   if (!lua_istable(L, idx)) return f;
+  // ignore = an entity or a list of entities; ignoreSelf = true: the calling script's entity (polishC)
   lua_getfield(L, idx, "ignore");
-  if (!lua_isnil(L, -1))
-    if (Entity* e = S().get(toEntityId(L, -1))) f.ignore = entityBody(e);
+  if (lua_istable(L, -1) && !S().get(toEntityId(L, -1))) {
+    for (int i = 1;; i++) {
+      lua_rawgeti(L, -1, i);
+      bool end = lua_isnil(L, -1);
+      if (!end) ignoreEntity(f, S().get(toEntityId(L, -1)));
+      lua_pop(L, 1);
+      if (end) break;
+    }
+  } else if (!lua_isnil(L, -1))
+    ignoreEntity(f, S().get(toEntityId(L, -1)));
   lua_pop(L, 1);
+  if (optBool(L, idx, "ignoreSelf", false))
+    if (lua::Instance* in = lua::instanceOf(lua::vm().current)) ignoreEntity(f, S().get(in->entity));
   f.sensors = optBool(L, idx, "sensors", false);
   lua_getfield(L, idx, "layers");
   if (lua_istable(L, -1)) {

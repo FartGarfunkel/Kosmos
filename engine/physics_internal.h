@@ -67,8 +67,14 @@ class QBodies final : public JPH::BodyFilter {
  public:
   JPH::BodyID ignore;
   bool sensors;
-  explicit QBodies(const QueryFilter& f) : ignore(f.ignore == NO_BODY ? JPH::BodyID() : JPH::BodyID(f.ignore)), sensors(f.sensors) {}
-  bool ShouldCollide(const JPH::BodyID& id) const override { return id != ignore; }
+  const std::vector<BodyId>* more;   // (polishC) QueryFilter::ignoreMore
+  explicit QBodies(const QueryFilter& f) : ignore(f.ignore == NO_BODY ? JPH::BodyID() : JPH::BodyID(f.ignore)), sensors(f.sensors), more(&f.ignoreMore) {}
+  bool ShouldCollide(const JPH::BodyID& id) const override {
+    if (id == ignore) return false;
+    for (BodyId b : *more)
+      if (id == JPH::BodyID(b)) return false;
+    return true;
+  }
   bool ShouldCollideLocked(const JPH::Body& b) const override { return sensors || !b.IsSensor(); }
 };
 

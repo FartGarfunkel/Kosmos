@@ -113,7 +113,7 @@ bool Engine::init(int argc, char** argv) {
   if (!proj.empty()) {
     paths::setProject(proj);
     loadJson(paths::projectFile("project.json"), project);
-    settings()["lastProject"] = paths::projectName();
+    settings()["lastProject"] = projectKey(proj);   // (polishC) external projects: their path
   }
   mods::startup(argc, argv);   // (polishC) player mods: before any project data loads (mods.cpp)
   KLOG("Kosmos %s | project %s | root %s | user %s", KOSMOS_VERSION, proj.empty() ? "(none)" : paths::projectName().c_str(),
@@ -411,6 +411,18 @@ void Engine::buildGame() {
     KERR("no build folder next to the program (%s): build from a source checkout", dir.c_str());
     building = 0;
     return;
+  }
+  if (isExternalProject(paths::project())) {   // (polishC) an external project: CMake is told where it is (CMakeLists.txt)
+    std::string list, have, me = projectKey(paths::project());
+    readFile(dir + "/kosmos_projects.txt", have);
+    bool listed = false;
+    for (size_t a = 0; a < have.size();) {
+      size_t b = have.find('\n', a);
+      if (b == std::string::npos) b = have.size();
+      listed |= have.substr(a, b - a) == me;
+      a = b + 1;
+    }
+    if (!listed) writeFile(dir + "/kosmos_projects.txt", have + (have.empty() || have.back() == '\n' ? "" : "\n") + me + "\n");
   }
   std::thread([this, dir] {
     KLOG("building the game module...");
@@ -859,7 +871,7 @@ void Engine::openProject(const std::string& nameOrDir) {
     return;
   }
   if (playing()) stop();
-  settings()["lastProject"] = std::filesystem::path(dir).filename().string();
+  settings()["lastProject"] = projectKey(dir);   // (polishC) external projects: their path
   saveSettings();
   std::vector<std::string> a;   // restart with --project (no session: a different project's scene must not carry over)
   for (size_t i = 0; i < args.size(); i++) {

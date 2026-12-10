@@ -37,18 +37,40 @@ the project's `ui/` folder and double-click them in the Assets panel to edit.
 
 - `{{ hud.stars }}` shows a value from the game's **data model**. Starting values go in `ui/model.json`
   (`{"hud": {"stars": 0}}`); game code changes them (C++ `ui::setVar("hud.stars", 3)`; Luau
-  `run("ui.set hud.stars 3")`).
+  `ui.set("hud.stars", 3)`, tables too: `ui.set("shop.items", { { name = "Sword", price = 10 } })`).
 - `[[shop.open]]` is translated text from `data/lang/<language>.json`, so the game can be played in other languages.
 - `onclick="..."` runs actions: `open <doc>`, `close`, `back`, `resume`, `quit`, `set <var> <value>`, or your own
-  (game code hears them with `ui::onEvent`).
+  (game code hears them with `ui::onEvent`; Luau with `ui.on`, below).
 - `<body capture="true">` makes it a menu: it gets the mouse and the gamepad, and the game stops reacting to them.
   `pause="true"` pauses the game while it is open.
 - `<glyph action="jump"/>` shows the button for an action, as the player's own keyboard or pad shows it.
 
 Gamepads work in every document: the D-pad or left stick moves between buttons, **A** clicks, **B** goes back.
 
+## From Luau scripts
+Scripts set what documents show and hear what players do, without console commands:
+
+```lua
+ui.open("ui/shop.rml")
+ui.set("shop.gold", 120)                                   -- {{ shop.gold }}
+ui.set("ui/shop.rml", "shop.title", "Smithy")              -- only for the players who have the shop open
+ui.on("shop.rml", "buy", "click", function(ev)             -- <button id="buy">: clicked (or anything inside it)
+  log("player", ev.player, "bought")
+end)
+ui.on("*", "*", "craft", function(ev)                      -- onclick="craft plank 2" in any document
+  log(ev.args[1], ev.args[2])                              -- "plank", "2"
+end)
+ui.on("shop.rml", "name", "change", function(ev) log(ev.value) end)
+```
+
+Events: `click`, `dblclick`, `focus`, `blur`, `change`, `submit`, `keydown`, `mouseover`, `mouseout`... on an element
+by its `id` (`"*"`: any element), or an action word from `onclick="..."` / `data-event-click="emit('word', ...)"`
+(`"var:<name>"`: the player changed a two-way bound value). `ui.off(handle)` stops one; handlers also stop with the
+script that made them. `ui.emit("open", "ui/map.rml")` runs an action as a document would. The whole list is in the
+[Luau API](luau-api.md#ui).
+
 ## Small messages
-- `ui.notify <text>`: a notice at the top right (Luau `run('ui.notify "Door unlocked"')`).
+- `ui.notify <text>`: a notice at the top right (Luau `ui.notify("Door unlocked")`).
 - `ui.caption <text> [speaker]`, or Luau `audio.say(text, entity, speaker)`: a subtitle line.
 - `kit.floatText(position, text)` (Luau): text floating up in the world.
 

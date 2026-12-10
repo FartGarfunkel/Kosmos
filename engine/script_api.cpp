@@ -343,7 +343,10 @@ static int c_newindex(lua_State* L) {
   const char* k = luaL_checkstring(L, 2);
   const Field* f = findField(componentType(type), k);
   if (!f) luaL_error(L, "%s has no field '%s'", type.c_str(), k);
+  bool body = dynamic_cast<RigidBody*>(c) != nullptr;   // (polishC) a changed body setting re-makes the body (e:set)
+  json before = body ? fieldGet(c, *f) : json();
   setField(L, c, *f, 3);
+  if (body && fieldGet(c, *f) != before) c->onEdited(S(), *f);
   return 0;
 }
 static int c_tostring(lua_State* L) {
@@ -532,13 +535,21 @@ static int e_namecall(lua_State* L) {
       const Field* f;
       Component* c = splitPath(L, e, luaL_checkstring(L, 2), &f);
       if (!c) luaL_error(L, "set: %s has no component %s", e->name.c_str(), lua_tostring(L, 2));
-      if (f) setField(L, c, *f, 3);
+      // (polishC) a body's settings changed while playing (Static -> Dynamic, its size, shape...): it is re-made, as the
+      // Inspector does, so it starts simulating; the same value again changes nothing
+      bool body = dynamic_cast<RigidBody*>(c) != nullptr;
+      auto setOne = [&](const Field& ff, int idx) {
+        json before = body ? fieldGet(c, ff) : json();
+        setField(L, c, ff, idx);
+        if (body && fieldGet(c, ff) != before) c->onEdited(sc, ff);
+      };
+      if (f) setOne(*f, 3);
       else {   // e:set("Light", {intensity = 5, color = vec3(1, 0, 0)})
         luaL_checktype(L, 3, LUA_TTABLE);
         const ComponentType* t = componentType(c->typeName());
         lua_pushnil(L);
         while (lua_next(L, 3)) {
-          if (const Field* ff = lua_type(L, -2) == LUA_TSTRING ? findField(t, lua_tostring(L, -2)) : nullptr) setField(L, c, *ff, lua_gettop(L));
+          if (const Field* ff = lua_type(L, -2) == LUA_TSTRING ? findField(t, lua_tostring(L, -2)) : nullptr) setOne(*ff, lua_gettop(L));
           lua_pop(L, 1);
         }
       }

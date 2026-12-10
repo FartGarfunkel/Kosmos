@@ -180,6 +180,7 @@ void registerUiEditor();                // component type, commands, the "UI" pa
 
 // ---- screens written in C++ (<body controller="name">): options, setup wizard, calibration, the shell's screens ----
 void registerController(const std::string& name, Controller c);
+extern std::function<void(Doc*)> docLoadedHook;   // (polishC) a document (re)loaded, before it shows (lua_ui.cpp)
 int docPlayer(const Doc* d);            // the local player of a screen document (-1: a world panel)
 Surface* surfaceOfPlayer(int player);   // playerSurface(player, false)
 void focusFirstOf(Doc* d);              // keyboard/pad focus on the document's first control ([autofocus] first)

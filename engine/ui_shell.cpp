@@ -490,6 +490,10 @@ void shellFrame() {
   for (int p = 0; p < 8; p++)   // the multiplayer screen follows the session
     if (SH().mpOpen[p]) {
       json m = mpModel();
+      // (polishC) what the player types stays as typed: pushing the saved name back raced the next key (an erase,
+      // then the old name written into the box with the caret at its start: "PedP")
+      for (const char* k : {"name", "address", "password"})
+        if (SH().mpShown[p].is_object() && SH().mpShown[p].contains(k)) m[k] = SH().mpShown[p][k];
       if (m != SH().mpShown[p]) SH().mpShown[p] = m, ui::setVar("mp", m, p);
     }
   if (SH().mpJoining && net::role() == NetRole::Client && net::joinProgress().stage >= 4) {   // in: the menus go
@@ -529,6 +533,9 @@ void registerShell() {
   ui::onEvent("shell", shellAction);
   ui::onEvent("var:mp", [](const ui::Event& ev) {   // the name and address boxes
     if (!ev.value.is_object()) return;
+    if (json& shown = SH().mpShown[std::clamp(ev.player, 0, 7)]; shown.is_object())   // (polishC) the boxes as typed
+      for (const char* k : {"name", "address", "password"})
+        if (ev.value.contains(k)) shown[k] = ev.value[k];
     std::string addr = ev.value.value("address", std::string());
     if (!addr.empty()) SH().mpAddress = addr;
     SH().mpPassword = ev.value.value("password", std::string());
