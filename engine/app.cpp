@@ -9,6 +9,7 @@
 #include "savegame.h"
 #include "script.h"
 #include "twod.h"
+#include "ui.h"
 #include "vfx.h"
 
 #include <SDL.h>
@@ -35,6 +36,8 @@ struct Engine::Impl {
   std::vector<std::pair<int, HudFn>> huds;
   std::vector<std::pair<int, std::function<void(double)>>> updates;
   std::vector<std::pair<int, std::function<void()>>> shutdowns;
+  std::vector<std::pair<int, std::function<void()>>> inputHooks;
+  std::vector<std::pair<int, std::function<void(ViewTarget&, const Camera&, LocalPlayer*)>>> viewHooks;
   std::unordered_map<u32, Character*> chars;
   json playSnapshot;
   Mode playReturn = Mode::Editor;
@@ -144,6 +147,7 @@ bool Engine::init(int argc, char** argv) {
   registerNavComponents();
   registerScripting();            // script.h: Luau scripts ("lua:<path>" behaviours), lua/script.* commands, Scripts panel
   registerTwoD();                 // twod.h: sprites, tilemaps, 2D camera/lights/physics (Box2D), platformer, 2D editor
+  registerUi();                   // ui.h: game UI (RmlUi documents: HUD, menus, world-space panels), UIDocument, ui.*, UI panel
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));
@@ -170,7 +174,9 @@ bool Engine::init(int argc, char** argv) {
   }
   editorInit();
   loadGameModule();
-  if (!argFlag(argc, argv, "--no-live")) liveStart(atoi(argValue(argc, argv, "--live-port", server ? "7870" : "7878").c_str()));
+  release = argFlag(argc, argv, "--release");
+  if (release) autoRestart = false;
+  if (!release && !argFlag(argc, argv, "--no-live")) liveStart(atoi(argValue(argc, argv, "--live-port", server ? "7870" : "7878").c_str()));
 
   spawnPlanet = (u32)atoi(argValue(argc, argv, "--focus", "0").c_str());
   if (server) return true;
@@ -769,6 +775,8 @@ void Engine::reloadGameModule() {
   std::erase_if(impl->updates, [](auto& h) { return h.first == GAME_MODULE; });
   std::erase_if(impl->shutdowns, [](auto& h) { return h.first == GAME_MODULE; });
   saves::dropModuleHooks(GAME_MODULE);
+  std::erase_if(impl->inputHooks, [](auto& h) { return h.first == GAME_MODULE; });
+  std::erase_if(impl->viewHooks, [](auto& h) { return h.first == GAME_MODULE; });
   editorDropModulePanels(GAME_MODULE);
   impl->game.unload();
   impl->unload = nullptr;
@@ -788,6 +796,11 @@ void Engine::addUpdateHook(std::function<void(double)> fn) { impl->updates.push_
 void Engine::addShutdownHook(std::function<void()> fn) { impl->shutdowns.push_back({currentModule(), std::move(fn)}); }
 void Engine::runUpdateHooks(double dtFrame) {
   for (auto& [m, fn] : impl->updates) fn(dtFrame);
+}
+void Engine::addInputHook(std::function<void()> fn) { impl->inputHooks.push_back({currentModule(), std::move(fn)}); }
+void Engine::addViewHook(std::function<void(ViewTarget&, const Camera&, LocalPlayer*)> fn) { impl->viewHooks.push_back({currentModule(), std::move(fn)}); }
+void Engine::drawViewHooks(ViewTarget& v, const Camera& cam, LocalPlayer* p) {
+  for (auto& [m, fn] : impl->viewHooks) fn(v, cam, p);
 }
 void Engine::drawHud(LocalPlayer& p, ivec4 r) {
   for (auto& [m, fn] : impl->huds) fn(p, r);
@@ -878,6 +891,7 @@ void Engine::frameOnce() {
   ImGui::NewFrame();
   input.uiWantsKeyboard = ImGui::GetIO().WantCaptureKeyboard;
   input.uiWantsMouse = ImGui::GetIO().WantCaptureMouse;
+  for (auto& [m, fn] : impl->inputHooks) fn();   // the game UI takes its input first (ui.cpp)
 
   impl->watcher.poll();
   renderer().pollShaderChanges();
@@ -927,7 +941,6 @@ void Engine::frameOnce() {
       paused = impl->gameMenu;
       input.setRelativeMouse(!impl->gameMenu);
     }
-    input.kbmGame = !input.uiWantsKeyboard;
     gameInput = !impl->gameMenu && !input.uiWantsKeyboard;
     scene.lodViewers.clear();
     for (auto& p : players) scene.lodViewers.push_back(p.cam.pos);
@@ -944,6 +957,7 @@ void Engine::frameOnce() {
     for (auto& p : players) {
       p.view.resize(ivec2(p.rect.z, p.rect.w));
       renderer().render(p.view, p.cam, fs, rs);
+      drawViewHooks(p.view, p.cam, &p);   // world-space and player UI (ui.cpp)
       renderer().blitToScreen(p.view, ws, p.rect);
     }
     drawGameUi();
@@ -1025,7 +1039,7 @@ void Engine::drawGameUi() {
     input.setRelativeMouse(true);
   }
   if (ImGui::Button("Save", ImVec2(-1, 40))) saveWorld();
-  if (ImGui::Button("Open in editor", ImVec2(-1, 40))) {
+  if (!release && ImGui::Button("Open in editor", ImVec2(-1, 40))) {
     impl->gameMenu = false;
     paused = false;
     mode = Mode::Editor;

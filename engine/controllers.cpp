@@ -39,13 +39,14 @@ static void characterUpdate(Scene& sc, Entity& e, Script& s, double dt) {
   bool jump = false, run = false, toggleView = false;
   Input& in = en.input;
   Actions& A = actions();   // data/input.json (rebind in the editor's Input panel)
-  if (dt > 0 && !en.paused) {   // keyboard/mouse only when they belong to the game (Actions checks), pads always
-    move = vec2(A.axis("move_left", "move_right", in, lp.pad), A.axis("move_back", "move_forward", in, lp.pad));
-    look = vec2(A.axis("look_left", "look_right", in, lp.pad), A.axis("look_up", "look_down", in, lp.pad)) * (float)dt * 2.6f;
-    if (lp.pad < 0 && en.gameInput) look += glm::clamp(in.mouseDelta, vec2(-150), vec2(150)) * settings().value("mouseSensitivity", 0.12f) * 0.0174533f;
-    jump = A.pressed("jump", in, lp.pad);
-    run = A.down("run", in, lp.pad);
-    toggleView = A.pressed("toggle_view", in, lp.pad);
+  if (dt > 0 && !en.paused) {   // keyboard/mouse only when they belong to the game (gameInput), gamepads always
+    bool kbm = en.gameInput;
+    move = vec2(A.axis("move_left", "move_right", in, lp.pad, kbm), A.axis("move_back", "move_forward", in, lp.pad, kbm));
+    look = vec2(A.axis("look_left", "look_right", in, lp.pad, kbm), A.axis("look_up", "look_down", in, lp.pad, kbm)) * (float)dt * 2.6f;
+    if (lp.pad < 0 && kbm) look += glm::clamp(in.mouseDelta, vec2(-150), vec2(150)) * settings().value("mouseSensitivity", 0.12f) * 0.0174533f;
+    jump = A.pressed("jump", in, lp.pad, kbm);
+    run = A.down("run", in, lp.pad, kbm);
+    toggleView = A.pressed("toggle_view", in, lp.pad, kbm);
   }
   if (toggleView) s.props["thirdPerson"] = !s.props.value("thirdPerson", false);
 

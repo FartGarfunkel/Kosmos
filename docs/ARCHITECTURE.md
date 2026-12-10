@@ -203,6 +203,32 @@ Update this file when a design decision changes.
   - a 1 GB memory cap.
 - Cost: about 0.4-0.7 µs per scripted entity per frame (1000 entities: 0.4-0.6 ms).
 
+## 9i. Game UI (merged 2026-12-09)
+- RmlUi 6.3 (HTML/CSS-like documents, flexbox, data models, spatial navigation) with FreeType. One RmlUi context per
+  surface: each local player's view, and each world-space panel (rendered to a texture on a quad, clickable with the
+  crosshair or mouse).
+- Engine hooks it added:
+  - `addInputHook`: the UI takes input before the editor, the game or behaviours;
+  - `addViewHook`: draws into a view after rendering.
+- Two marked patches to RmlUi: the GL3 renderer draws into the bound framebuffer, and the box-shadow cache is kept per
+  renderer.
+- Localisation from `data/lang/<code>.json` and the project's own, switched live. Screen UI scales with view height.
+
+## 9j. 2D (merged 2026-12-09)
+- Sprites and tilemaps are drawn in a 2D pass after post-processing, depth-tested against the 3D image, so 2D and 3D
+  layer both ways. Sprites are sorted and batched; each 32x32 tilemap chunk is one draw.
+- 2D lights with normal maps (maths from Godot canvas.glsl, MIT). Glowing tiles are lights.
+- Box2D v3.2 at 60 Hz, interpolated. Solid tiles become merged boxes per chunk, rebuilt when edited. Contact events
+  reach `Behaviour::contact` like the 3D ones.
+- 100k tiles + 10k animated sprites: 2D CPU 2-3 ms, 2D GPU ~0.05 ms.
+
+## 9k. Input and players (2026-12-09)
+- Player 1 has the keyboard, the mouse and the first unclaimed gamepad touched. Split-screen players 2-4 claim their
+  pads by pressing Start.
+- `Actions::value/pressed(action, in, pad, kbm)`: gameplay passes `kbm = gameInput`, so typing in the editor doesn't
+  move the player, but a gamepad still plays (in editor Play too, without capturing the mouse).
+- Stick and trigger bindings have last-frame values, so they count as "pressed" once.
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular
