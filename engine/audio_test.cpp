@@ -231,8 +231,14 @@ json testSteps(const std::string& dir) {
     auto one = snd::synthRender(name, 0, 1);
     size_t len = 0;
     for (size_t i = 0; i < one.size(); i++) if (std::abs(one[i]) > 0.01f) len = i;
+    auto P = spectrum(m);
+    auto band = [&](double f0, double f1) { double e = 0; for (size_t i = (size_t)(f0 * 4096 / SR); i < (size_t)(f1 * 4096 / SR) && i < P.size(); i++) e += P[i]; return e; };
+    size_t pk = 0;   // the attack: the first step's time to its peak
+    for (size_t i = 0; i < one.size(); i++) if (std::abs(one[i]) > std::abs(one[pk])) pk = i;
     out[surf] = {{"recipe", name}, {"takes_available", si.takes}, {"takes_played", takes}, {"repeats", repeats}, {"pitches", pitches},
-                 {"peak_db", peakDb(m)}, {"rms_db", rmsDb(m)}, {"centroid_hz", centroid(spectrum(m))}, {"step_length_ms", len * 1000.0 / SR}};
+                 {"peak_db", peakDb(m)}, {"rms_db", rmsDb(m)}, {"centroid_hz", centroid(P)}, {"step_length_ms", len * 1000.0 / SR},
+                 {"high_4k_12k_vs_low_60_500_db", 10 * std::log10(std::max(1e-30, band(4000, 12000)) / std::max(1e-30, band(60, 500)))},
+                 {"attack_ms", pk * 1000.0 / SR}};
   }
   return out;
 }

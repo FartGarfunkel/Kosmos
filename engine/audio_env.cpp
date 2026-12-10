@@ -176,7 +176,7 @@ void envUpdate(double dt) {
   E.lastOrigin = o;
   E.lastUp = up;
   const bool live = sc.playing || audio::previewInEditor();
-  for (int k = 0; k < (live ? 4 : 1); k++) {   // four rays a frame: the whole set in four frames
+  for (int k = 0; k < (live ? 4 : 0); k++) {   // four rays a frame: the whole set in four frames (none while just editing)
     int i = P.next;
     P.next = (P.next + 1) % NRAY;
     dvec3 d = tx * P.dir[i].x + up * P.dir[i].y + tz * P.dir[i].z;

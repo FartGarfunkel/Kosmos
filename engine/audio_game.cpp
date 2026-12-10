@@ -319,7 +319,7 @@ void weather(double dt) {
   const dvec3 up = upAtL();
   const float shelter = std::clamp(envNow.enclosure * 1.1f, 0.f, 1.f);
   // the air rushing past the listener (relative to the wind)
-  if (on("wind") && G.air && !envNow.underwater) {
+  if (on("wind") && live && G.air && !envNow.underwater) {
     const dvec3 rel = A->lvel - env::windAt(A->lpos);
     G.rush = (float)glm::length(rel);
     if (G.rush > 7 && glm::length(A->lvel) > 7) {
