@@ -178,16 +178,16 @@ Collected from every agent's report. Tick when fixed AND verified. Groups match 
 - [x] Player records and reconnect for split-screen players 2-4; lag compensation across frames
 - [~] IPv6 UDP; per-message-type stats; bot clients for load tests; LAN announce switch; NAT rebinding; forwards left by a crashed dedicated server
 - [x] Admin kit: ban/op lists, permissions, kick/ban by identity, token-protected remote console
-- [ ] Voxel edits replicated as operations (spheres/boxes), not per-voxel cells
-- [ ] Voxel structural support (pieces that are barely attached fall); terrain islands fall
+- [x] Voxel edits replicated as operations (spheres/boxes), not per-voxel cells
+- [~] Voxel structural support (pieces that are barely attached fall); terrain islands fall
 - [ ] Sharp-style slivers; AO on meshed cube grids; ray-march precision past 8k voxels; spot-shadow LOD
 - [ ] `.vox` materials (MATL) and layers; glTF voxelisation with vertex colours, texture transforms, data URIs
 - [ ] Navmesh builds static grids per chunk (big grids)
 - [x] Combat kit: melee move timing, stamina, parry (DokuQuest attack_moves) and a weapons kit (hitscan/projectile guns, ammo, reload) for shooter templates
-- [ ] Item icons rendered from models; floating text in RmlUi instead of ImGui
-- [ ] Props in a saved scene sink before terrain colliders exist at Play start
+- [x] Item icons rendered from models; floating text in RmlUi instead of ImGui
+- [x] Props in a saved scene sink before terrain colliders exist at Play start
 - [ ] World store: evict baked chunks from memory; two-level chunk map; sector-based region files; clients bake; region bandwidth budget; grids encoded off the main thread; SQLite backend for servers; client chunk cache
-- [ ] Loading saves during network sessions (host re-sends the world)
+- [x] Loading saves during network sessions (host re-sends the world)
 
 **E. Physics, vehicles, cameras, flight** (the "flight" agent's files: `physics*`, `vehicles*`, `camera_rig`, `controllers`)
 - [x] Remote players drawn at raw positions on the host; footsteps for remote players

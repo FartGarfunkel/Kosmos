@@ -21,6 +21,15 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-11 (9): polish D bugs merged
+- Fixed bugs:
+  - props are held at Play start until their ground is ready (21/60 sank without it, 0 with);
+  - the host can load a save during a session, and clients get the world again (8/8).
+- Also merged: voxel edits as operations (a 0.9 m carve costs 40 bytes; big carves no longer drop changes past
+  65,536 voxels), `Grid.support`, RmlUi floating text, item icons from models.
+- After the merge: test_net_saveload, test_voxel_ops, test_kits_net and test_props_ground all pass;
+  run_tests --quick passes.
+
 ## 2026-12-11 (8): store, manual, asset import, video and mods merged
 - MUST items done:
   - #24 store API (local backend; Steam compiled only), #31 manual (24 pages);
