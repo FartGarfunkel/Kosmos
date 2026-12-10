@@ -148,7 +148,7 @@ uniform float uRoughness;
 #endif
 
 const uint M_COLOR = 0u, M_FOLIAGE = 1u, M_BARK = 2u, M_ROCK = 3u, M_ASPHALT = 4u, M_DIRT = 5u, M_GRAVEL = 6u, M_WATER = 7u,
-           M_METAL = 8u, M_WOOD = 9u, M_CONCRETE = 10u;
+           M_METAL = 8u, M_WOOD = 9u, M_CONCRETE = 10u, M_GLOW = 11u;
 
 // procedural surfaces; rough = roughness, metal = metalness, N may be perturbed (water)
 vec3 surface(uint m, vec3 base, vec3 lp, vec2 uv, inout vec3 N, out float rough, out float metal) {
@@ -261,6 +261,7 @@ void main() {
   }
   int nLights;
   col += localLights(gl_FragCoord.xy, fi.worldRel, N, V, albedo, vec3(0.04), max(rough, 0.3), metal, nLights) * ao;
+  if (m == M_GLOW) col += albedo * (0.6 + 2.4 * (1.0 - day)) * (0.85 + 0.15 * sin(uWind2.x * 1.7 + dot(fi.local, vec3(0.7))));   // alien light, brighter at night
   outIndirect = indirectOut(ambient, sunLight, col);
   outVelocity = vec4(motionUv(fi.curClip, fi.prevClip), 0.0, 1.0);
   int dv = uMisc.x;

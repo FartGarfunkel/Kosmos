@@ -36,6 +36,7 @@ enum WMat : u8 {
   WMAT_METAL,
   WMAT_WOOD,
   WMAT_CONCRETE,
+  WMAT_GLOW,        // vertex colour x tint, also glowing (alien bulbs, crystals: life_flora.cpp)
 };
 struct WMesh {
   std::vector<WVertex> v;
