@@ -21,6 +21,7 @@ namespace kosmos {
 using BodyId = u32;
 constexpr BodyId NO_BODY = 0xffffffffu;
 
+class Physics;
 class PhysShape;   // a Jolt shape (ref-counted)
 using ShapePtr = std::shared_ptr<PhysShape>;
 ShapePtr makeMeshShape(const MeshData& m);   // uses the solid part (no skirts). Thread-safe.
@@ -199,6 +200,33 @@ struct LadderSample {
 // Movement feel after DokuQuest (blocks were metres there, so its speeds carry over; its gravity was 28 m/s^2, so
 // jumps are set by height here and gravity comes from gravityAt). All of it runs in fixed physics steps from the
 // input alone (no frame time), so network prediction replays it exactly.
+// Personal flight, after DokuQuest's jetpack.h and flight_model.h (numbers: data/flight/suit.json; ours are metres and
+// the planet's gravity, DokuQuest's pushes were over its 28 m/s^2 gravity, so the jetpack's are gravity multiples):
+//   - jetpack where there is gravity: jump held in the air lights it (a fresh press up there, held a moment after
+//     leaving the ground, or while falling) if the tank holds minLight; a kick for kickTime, then a push a little
+//     stronger than gravity up to `climb`, steering through the air up to airTop; crouch held hovers where you are;
+//     hops within freeRange of the ground are free; the tank refills on the ground (a hull with mag boots counts);
+//     airless (space frames) kicks and pushes harder;
+//   - zero-G flight off the ground where gravity is weaker than `zeroG` or the frame is space: thrust along the way
+//     pushed (6 axes) toward `top` (boost: boostTop), dampers that bring you to rest against refVel (a ship nearby),
+//     roll; floating, the tank never runs out (it refills faster than the thrusters burn);
+//   - mag boots: a surface under the feet within magReach becomes "down" (magG): walk on hulls, the ship carries you.
+struct SuitParams {
+  bool pack = true;                                  // wears a jetpack (zero-G thrusters come with it)
+  float tank = 2.75f, minLight = 0.5f;               // seconds of burn; what lighting it needs
+  float kickG = 2.0f, kickTime = 0.4f;               // ignition kick (x gravity, on top of the push) and how long
+  float holdG = 1.21f, climb = 12;                   // the push while held (x gravity), the climb's top speed (m/s)
+  float airAccel = 14, airTop = 6;                   // steering in the air while it burns (m/s^2, m/s)
+  float sideBurn = 2.5f, freeRange = 3, hoverBurn = 0.6f;
+  float refill = 0.5f, refillFloat = 2.5f;           // tank seconds back per second: on the ground; floating
+  float airlessKick = 1.75f, airlessHold = 1.33f, airlessAir = 1.5f;
+  float accel = 6, top = 7, boostAccel = 11, boostTop = 11;   // zero-G thrusters (m/s^2, m/s)
+  float brake = 11, settle = 0.15f, floor = 2;       // dampers: firmest pull, ease near the stop (s), the last of it
+  float burn = 0.3f, boostBurn = 2, dampBurn = 0.5f; // zero-G fuel per second of full push (x boost), dampers
+  float rollRate = 1.6f;                             // rad/s
+  float zeroG = 0.6f;                                // m/s^2: weaker gravity than this is none
+  float magReach = 0.6f, magG = 9.81f;               // mag boots: surface within this under the feet; its pull
+};
 struct CharacterParams {
   float height = 1.8f, radius = 0.35f;              // standing capsule
   float crouchHeight = 1.25f, crawlHeight = 0.7f;   // crouched / prone capsules (feet stay put)
@@ -214,6 +242,7 @@ struct CharacterParams {
   float floatDepth = 0.55f;                         // treading water: the capsule centre this far under the surface
   float swimUp = 2.2f, swimDown = 2.5f;             // m/s with jump / crouch held in the water
   float mass = 80, strength = 400;                  // kg, N (pushing bodies)
+  SuitParams suit;                                  // jetpack, zero-G thrusters, mag boots
 };
 struct CharacterInput {     // one step of what the player wants
   vec3 move{0};             // wanted velocity along the ground (m/s, frame space; the up part is dropped). Swimming: along `look`
@@ -223,7 +252,15 @@ struct CharacterInput {     // one step of what the player wants
   bool crouch = false;      // held: the crouched capsule (never stands up into a ceiling), edge guard
   bool crawl = false;       // pressed: prone on / off
   bool swimUp = false, swimDown = false;   // held in the water (besides jump / crouch)
-  float jet = 0;            // upward thrust (m/s^2) while held (jetpack), 0 = none
+  float jet = 0;            // old API: upward thrust (m/s^2) while held, 0 = none
+  // personal flight (SuitParams): the jetpack runs on jump (held) and crouch (hover); zero-G flight on these
+  vec3 fly{0};              // zero-G: the push wanted (frame space, length 0..1: forward/back, sideways, up/down)
+  vec3 upWant{0};           // zero-G: the up the player's view has (frame space; 0 = keep): the body turns with it
+  bool boost = false;       // zero-G: boost (run held)
+  bool dampers = true;      // zero-G: let go and the thrusters stop you (against refVel)
+  vec3 refVel{0};           // zero-G: what the dampers stop you against (a ship alongside), frame m/s
+  bool space = false;       // the frame is space (no air): off the ground is zero-G flight, the jetpack is airless
+  bool magBoots = false;    // stick to the surface under the feet
 };
 enum class Stance : u8 { Stand, Crouch, Crawl };
 struct CharacterState {     // what a step changes besides position and velocity (network replays restore it)
@@ -232,6 +269,13 @@ struct CharacterState {     // what a step changes besides position and velocity
   bool prone = false, jumped = false, jumpHeld = false, swimming = false, ladder = false, underwater = false;
   u32 landings = 0, jumps = 0;
   float landSpeed = 0;      // the last landing's speed into the ground, m/s
+  // personal flight
+  float fuel = -1;          // jetpack tank, seconds of burn (-1: full)
+  float ignite = 0;         // ignition kick left (s)
+  bool jetting = false;     // the jetpack burns (this step)
+  bool zeroG = false;       // flying in zero-G (this step)
+  bool mag = false;         // the mag boots hold (this step)
+  vec3 thrust{0};           // zero-G: the push this step (m/s^2, frame space: effects, sounds)
 };
 class Character {   // walking capsule
  public:
@@ -244,6 +288,10 @@ class Character {   // walking capsule
   virtual dvec3 position() const = 0;      // the standing capsule's centre (crouched, the feet stay at the same place)
   virtual dvec3 drawPosition() const = 0;  // between the last two physics steps: what to draw at 144 Hz (no judder)
   virtual void setPosition(dvec3 p) = 0;
+  // drawn from here toward position() over this step (a frame switch moves where it is drawn from along with it)
+  virtual void setDrawFrom(dvec3 prev) = 0;
+  virtual dvec3 drawFrom() const = 0;
+  virtual Physics* world() const = 0;      // the world it lives in (physics(), or a ship's interior)
   virtual vec3 velocity() const = 0;
   virtual void setVelocity(vec3 v) = 0;
   virtual bool onGround() const = 0;
@@ -316,6 +364,13 @@ struct Water {              // the ocean of the active frame (buoyancy + drag fo
 class Physics {
  public:
   bool init();
+  // Sub-worlds: physics() is the main world (the active frame). A ship's interior (flight_realm.cpp) is another Physics
+  // made with initSub: it shares the main world's worker threads, is stepped one fixed step at a time (stepOnce, in
+  // lockstep with the main world: from one of its step hooks) and draws with the main world's alpha (clock). Each world
+  // has its own floating origin, bodies, characters and gravityAt.
+  bool initSub(Physics& main, int maxBodies = 4096);
+  void stepOnce(float h);                    // one fixed step now (sub-worlds; events of this step only)
+  const Physics* clock = nullptr;            // sub-worlds: interpolate with this world's alpha
   void shutdown();
   bool ready() const { return impl_ != nullptr; }
   void clear();                              // remove every body, joint, vehicle and character
@@ -328,6 +383,10 @@ class Physics {
   // Smooth motion: what to draw between the last two fixed steps (interpolated, one step behind; a body that was moved
   // by hand or just woke is drawn where it is). Characters: Character::drawPosition().
   bool drawTransform(BodyId id, dvec3& pos, dquat& rot) const;
+  // the pose a body is drawn from (where it was before the last step; false: it did not move in it). A frame switch
+  // (flight_frames.cpp) moves it with the body, so the drawn motion goes on without a pop.
+  bool prevPose(BodyId id, dvec3& pos, dquat& rot) const;
+  void setPrevPose(BodyId id, dvec3 pos, dquat rot);
   // move a body by an offset and a turn (about its position) together with the pose it is drawn from: corrections
   // (network vehicles) that don't break the interpolation
   void nudge(BodyId id, dvec3 dpos, dquat drot);
@@ -435,6 +494,9 @@ class Physics {
   std::function<bool(dvec3 framePos, LadderSample& out)> ladderQuery;
   struct Impl;
  private:
+  bool initWorld(Physics* main, int maxBodies);
+  void fixedStep(float h);
+  void takeEvents();
   Impl* impl_ = nullptr;
   double accum_ = 0;
   u32 gen_ = 1;

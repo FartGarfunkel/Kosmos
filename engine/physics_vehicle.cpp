@@ -24,7 +24,7 @@ BodyId Physics::addVehicle(const VehicleDesc& d) {
   RefConst<Shape> box = new BoxShape(toJ(hs), std::min(cDefaultConvexRadius, glm::min(hs.x, glm::min(hs.y, hs.z)) * 0.5f));
   auto sr = OffsetCenterOfMassShapeSettings(toJ(d.comOffset), box).Create();
   if (sr.HasError()) return NO_BODY;
-  BodyCreationSettings s(sr.Get(), toR(d.pos), toQ(d.rot), EMotionType::Dynamic, OL(PhysLayer::Vehicle));
+  BodyCreationSettings s(sr.Get(), impl_->toR(d.pos), toQ(d.rot), EMotionType::Dynamic, OL(PhysLayer::Vehicle));
   s.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
   s.mMassPropertiesOverride.mMass = std::max(1.0f, d.mass);
   s.mGravityFactor = 0;   // the vehicle applies gravityAt itself (OverrideGravity, every step)
@@ -167,9 +167,10 @@ BodyId Physics::addVehicle(const VehicleDesc& d) {
     lat = std::sqrt(std::max(0.0f, lat * f)) * g;
   });
   Physics* P = this;
+  Impl* I = impl_;
   v->c->OverrideGravity(toJ(gravityOf(this, d.pos)));
-  v->c->SetPreStepCallback([P](VehicleConstraint& vc, const PhysicsStepListenerContext&) {   // gravity of a round planet
-    vc.OverrideGravity(toJ(gravityOf(P, toD(vc.GetVehicleBody()->GetCenterOfMassPosition()))));
+  v->c->SetPreStepCallback([P, I](VehicleConstraint& vc, const PhysicsStepListenerContext&) {   // gravity of a round planet
+    vc.OverrideGravity(toJ(gravityOf(P, I->toD(vc.GetVehicleBody()->GetCenterOfMassPosition()))));
   });
   if (d.type == VehicleType::Tracked) static_cast<TrackedVehicleController*>(v->c->GetController())->SetDriverInput(0, 1, 1, 0);
   impl_->sys.AddConstraint(v->c);

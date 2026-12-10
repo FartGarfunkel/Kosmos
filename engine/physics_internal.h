@@ -42,16 +42,10 @@ class PhysShape {
   JPH::RefConst<JPH::Shape> s;
 };
 
-// Floating origin (Physics::setOrigin): Jolt positions = frame positions - g_physOrigin. Only toR/toD (positions)
-// apply it; directions, velocities and differences never do.
-extern dvec3 g_physOrigin;
-inline JPH::RVec3 toR(dvec3 v) {
-  v -= g_physOrigin;
-  return JPH::RVec3(v.x, v.y, v.z);
-}
+// Floating origin (Physics::setOrigin): Jolt positions = frame positions - the world's origin (each Physics world has
+// its own: Impl::origin). Only Impl::toR/toD (positions) apply it; directions, velocities and differences never do.
 inline JPH::Vec3 toJ(vec3 v) { return JPH::Vec3(v.x, v.y, v.z); }
 inline JPH::Vec3 toJ(dvec3 v) { return JPH::Vec3((float)v.x, (float)v.y, (float)v.z); }
-inline dvec3 toD(JPH::RVec3Arg v) { return dvec3(v.GetX(), v.GetY(), v.GetZ()) + g_physOrigin; }
 inline vec3 toF(JPH::Vec3Arg v) { return vec3(v.GetX(), v.GetY(), v.GetZ()); }
 inline JPH::Quat toQ(dquat q) { return JPH::Quat((float)q.x, (float)q.y, (float)q.z, (float)q.w).Normalized(); }
 inline dquat fromQ(JPH::QuatArg q) { return dquat(q.GetW(), q.GetX(), q.GetY(), q.GetZ()); }
@@ -152,7 +146,14 @@ struct Physics::Impl : public JPH::PhysicsStepListener, public JPH::ContactListe
   ObjPairs op;
   JPH::PhysicsSystem sys;
   std::unique_ptr<JPH::TempAllocatorImpl> temp;
-  std::unique_ptr<JPH::JobSystemThreadPool> jobs;
+  std::unique_ptr<JPH::JobSystemThreadPool> ownJobs;
+  JPH::JobSystem* jobs = nullptr;   // ownJobs, or the main world's (sub-worlds share its threads)
+  dvec3 origin{0};                  // floating origin (setOrigin)
+  JPH::RVec3 toR(dvec3 v) const {
+    v -= origin;
+    return JPH::RVec3(v.x, v.y, v.z);
+  }
+  dvec3 toD(JPH::RVec3Arg v) const { return dvec3(v.GetX(), v.GetY(), v.GetZ()) + origin; }
   std::vector<CharacterImpl*> chars;
   std::unordered_map<u32, std::unique_ptr<VehicleImpl>> vehicles;   // by chassis body
   std::unordered_set<u32> vehicleBodies;                            // read by the step listener
@@ -216,6 +217,7 @@ struct CharacterImpl : public Character {
   void buildShapes();
   bool setStance(Stance s);              // false: no room (a ceiling)
   void substep(float dt);
+  void zeroGStep(float dt, dvec3 g);     // flying in zero-G (SuitParams)
   // CharacterBase
   void setInput(const CharacterInput& i) override;
   void update(float dt, vec3 mv, bool j, float jt) override;
@@ -224,6 +226,9 @@ struct CharacterImpl : public Character {
   dvec3 position() const override;
   dvec3 drawPosition() const override;
   void setPosition(dvec3 p) override;
+  void setDrawFrom(dvec3 p) override;
+  dvec3 drawFrom() const override;
+  Physics* world() const override;
   vec3 velocity() const override;
   void setVelocity(vec3 v) override;
   bool onGround() const override;

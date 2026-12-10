@@ -85,15 +85,21 @@ void CharacterImpl::setParams(const CharacterParams& p) {
     radius = prm.radius;
   }
 }
-dvec3 CharacterImpl::position() const { return toD(cv->GetPosition()); }
+dvec3 CharacterImpl::position() const { return P->toD(cv->GetPosition()); }
 dvec3 CharacterImpl::drawPosition() const {
   if (manual || !P->owner->interpolate || curStep != P->owner->stepCount()) return position();
   return glm::mix(prevPos, curPos, (double)P->owner->alpha());
 }
 void CharacterImpl::setPosition(dvec3 p) {
-  cv->SetPosition(toR(p));
+  cv->SetPosition(P->toR(p));
   prevPos = curPos = p;
 }
+void CharacterImpl::setDrawFrom(dvec3 p) {
+  prevPos = p;
+  curPos = position();
+}
+dvec3 CharacterImpl::drawFrom() const { return curStep == P->owner->stepCount() ? prevPos : position(); }
+Physics* CharacterImpl::world() const { return P->owner; }
 vec3 CharacterImpl::velocity() const { return toF(cv->GetLinearVelocity()); }
 void CharacterImpl::setVelocity(vec3 v) { cv->SetLinearVelocity(toJ(v)); }
 bool CharacterImpl::onGround() const { return cv->GetGroundState() == CharacterVirtual::EGroundState::OnGround; }
@@ -146,14 +152,39 @@ void CharacterImpl::refresh() {
 // one fixed step
 void CharacterImpl::substep(float dt) {
   const Physics* W = P->owner;
-  dvec3 pos = toD(cv->GetPosition());
+  dvec3 pos = P->toD(cv->GetPosition());
   dvec3 g = gravityOf(W, pos);
+  const SuitParams& S = prm.suit;
+  if (st.fuel < 0) st.fuel = S.tank;
+  // mag boots: a surface under the feet is "down" (hulls, the ground); the ship it belongs to carries you
+  bool wasMag = st.mag;
+  st.mag = false;
+  if (in.magBoots) {
+    QueryFilter f;
+    f.layers = kSolidLayers;
+    f.ignore = bodyId();
+    RayHit h;
+    float half = std::max(prm.height, 2 * prm.radius + 0.02f) * 0.5f;
+    if (W->raycast(pos, -upv, half + S.magReach + (wasMag ? 0.25f : 0.0f), h, f)) g = -dvec3(h.normal) * (double)S.magG, st.mag = true;
+  }
   double gl = glm::length(g);
-  upv = gl > 1e-6 ? vec3(-g / gl) : (glm::length(upv) > 0.5f ? upv : vec3(0, 1, 0));
+  const bool zero = !st.mag && (in.space || gl < S.zeroG);
+  st.zeroG = zero;
+  vec3 upT = zero ? (glm::length(in.upWant) > 0.5f ? glm::normalize(in.upWant) : upv) : gl > 1e-6 ? vec3(-g / gl) : upv;
+  if (glm::length(upT) < 0.5f) upT = vec3(0, 1, 0);
+  if (st.mag || wasMag) {   // stepping onto a wall or off it: the body turns over a moment, not at once
+    vec3 m = upv + (upT - upv) * std::min(1.0f, 10.0f * dt);
+    upv = glm::length(m) > 1e-4f ? glm::normalize(m) : upT;
+  } else upv = upT;
   const Vec3 up = toJ(upv), gJ = toJ(g);
   cv->SetUp(up);
   cv->SetRotation(Quat::sFromTo(Vec3::sAxisY(), up));
   cv->UpdateGroundVelocity();
+  if (zero) {
+    zeroGStep(dt, g);
+    return;
+  }
+  st.thrust = vec3(0);
   const bool wasGround = onGround();
   const Vec3 gv = wasGround ? cv->GetGroundVelocity() : Vec3::sZero();
   const bool pressed = pressLatch, crawlToggle = crawlLatch;
@@ -310,6 +341,47 @@ void CharacterImpl::substep(float dt) {
     if (fall > prm.maxFall) nv += up * (fall - prm.maxFall);
   }
   if (in.jet > 0) nv += up * in.jet * dt;
+  // the jetpack (DokuQuest jetpackStep): jump held in the air lights it
+  bool lit = S.pack && !wasGround && !jumpNow && !swim && !ladder && in.jump && (st.air > 0.3f || pressed || vUp < 0) && st.fuel > 0;
+  if (lit && !st.jetting) {
+    if (st.fuel < S.minLight) lit = false;   // too little to light
+    else st.ignite = S.kickTime;
+  }
+  st.jetting = lit;
+  if (lit) {
+    const bool airless = in.space;
+    const float airK = airless ? S.airlessAir : 1.0f;
+    float burnK = 1, g1 = (float)std::max(gl, 1.0);
+    float upNow = (nv - gv).Dot(up);
+    if (in.crouch) {   // hovering where you are: this step's gravity held off, any climb or fall eased out
+      float hov = upNow - (gJ * dt).Dot(up);
+      hov += (0.0f - hov) * std::min(1.0f, 6.0f * dt);
+      nv += up * (hov - upNow);
+      burnK = S.hoverBurn;
+      st.ignite = 0;
+    } else {
+      float push = (S.holdG * (airless ? S.airlessHold : 1.0f) + (st.ignite > 0 ? S.kickG * (airless ? S.airlessKick : 1.0f) : 0.0f)) * g1;
+      float nu = std::min(upNow + push * dt, std::max(upNow, S.climb * (airless ? 1.25f : 1.0f)));
+      nv += up * (nu - upNow);
+      st.ignite = std::max(0.0f, st.ignite - dt);
+    }
+    // a little steering through the air while it burns
+    Vec3 t = toJ(in.move);
+    t -= up * t.Dot(up);
+    float a = std::min(1.0f, t.Length() / 4.3f);
+    if (a > 0.05f) {
+      Vec3 d = t.Normalized();
+      float top = S.airTop * airK * a, along = (nv - gv).Dot(d);
+      if (along < top) nv += d * std::min(S.airAccel * airK * dt, top - along);
+    }
+    // the burn: free hopping low over the ground (not hovering), more with the stick over
+    QueryFilter f;
+    f.layers = kSolidLayers;
+    f.ignore = bodyId();
+    RayHit h;
+    bool low = W->raycast(pos, -upv, hs * 0.5f + S.freeRange, h, f);
+    if (in.crouch || !low) st.fuel = std::max(0.0f, st.fuel - dt * burnK * (1 + (S.sideBurn - 1) * a));
+  } else st.ignite = 0;
   float fallBefore = std::max(0.0f, -(nv - gv).Dot(up));
   cv->SetLinearVelocity(nv);
 
@@ -330,6 +402,7 @@ void CharacterImpl::substep(float dt) {
     if (!jumpNow) st.jumped = false;
     st.air = 0;
   } else st.air += dt;
+  if ((nowGround || st.mag || swim) && !st.jetting) st.fuel = std::min(S.tank, st.fuel + S.refill * dt);   // the tank fills on the ground
   groundSurf = -1;
   groundUsr = 0;
   st.platformYaw = 0;
@@ -346,6 +419,62 @@ void CharacterImpl::substep(float dt) {
     groundUsr = cv->GetGroundUserData();
     if (!gb.IsInvalid()) st.platformYaw = P->sys.GetBodyInterfaceNoLock().GetAngularVelocity(gb).Dot(up);
   }
+}
+
+// zero-G flight, after DokuQuest's flightStep (flight_model.cpp): thrust builds toward `top` along the way pushed; the
+// dampers take off what isn't wanted (all of it when let go: a firm pull while quick, easing off near the stop, `floor`
+// for the last of it; pushing: the drift sideways, any way back and anything over top), all against refVel (a ship
+// alongside: you come to rest beside it, falling round the planet with it). Gravity still acts (an orbit is a fall).
+void CharacterImpl::zeroGStep(float dt, dvec3 g) {
+  const SuitParams& S = prm.suit;
+  pressLatch = crawlLatch = false;
+  st.jetting = st.swimming = st.ladder = st.prone = false;
+  st.ignite = st.coyote = st.buffer = 0;
+  if (st.stance != Stance::Stand) setStance(Stance::Stand);
+  const Vec3 ref = toJ(in.refVel);
+  Vec3 vr = cv->GetLinearVelocity() - ref;
+  Vec3 want = toJ(in.fly);
+  float amt = want.Length();
+  const bool pushing = S.pack && amt > 0.05f;
+  const Vec3 dir = pushing ? want / amt : Vec3::sZero();
+  amt = std::min(amt, 1.0f);
+  const bool boosting = pushing && in.boost;
+  const float accel = (boosting ? S.boostAccel : S.accel) * amt, top = (boosting ? S.boostTop : S.top) * amt;
+  Vec3 push = Vec3::sZero(), fix = Vec3::sZero();
+  if (pushing) {
+    float along = vr.Dot(dir);
+    if (along < top) push = dir * std::min(accel * dt, top - along), vr += push;
+  }
+  if (in.dampers && S.pack) {
+    Vec3 unwanted = vr;
+    if (pushing) {
+      float al = vr.Dot(dir);
+      unwanted = vr - dir * al + dir * (al > top ? al - top : al < 0 ? al : 0.0f);
+    }
+    float u = unwanted.Length();
+    if (u > 1e-5f) {
+      float a = std::clamp(u / std::max(0.01f, S.settle), std::min(S.floor, S.brake), S.brake);
+      float d = std::min(u, a * dt);
+      fix = -unwanted / u * d;
+      vr += fix;
+      if (!pushing && d >= u) vr = Vec3::sZero();   // (stopped: exactly)
+    }
+  }
+  float used = S.burn * ((pushing ? amt * (boosting ? S.boostBurn : 1.0f) * dt : 0.0f) + S.dampBurn * fix.Length() / std::max(0.01f, S.brake));
+  st.fuel = std::clamp(st.fuel - used + S.refillFloat * dt, 0.0f, S.tank);   // floating: it never runs out
+  st.thrust = toF((push + fix) / std::max(dt, 1e-4f));
+  const Vec3 gJ = toJ(g);
+  cv->SetLinearVelocity(ref + vr + gJ * dt);
+  CharacterVirtual::ExtendedUpdateSettings s;
+  s.mStickToFloorStepDown = Vec3::sZero();
+  s.mWalkStairsStepUp = Vec3::sZero();
+  ObjectLayer Lr = OL(PhysLayer::Character);
+  cv->ExtendedUpdate(dt, gJ, s, P->sys.GetDefaultBroadPhaseLayerFilter(Lr), P->sys.GetDefaultLayerFilter(Lr), {}, {}, *P->temp);
+  groundSurf = -1;
+  groundUsr = 0;
+  st.platformYaw = 0;
+  st.air += dt;
+  waterD = -1e9f;
 }
 
 // ---- creation -----------------------------------------------------------------------------------------------------------
@@ -371,7 +500,7 @@ Character* Physics::createCharacter(dvec3 pos, float height, float radius, u64 u
   s->mPenetrationRecoverySpeed = 1.0f;
   c->height = height;
   c->radius = radius;
-  c->cv = new CharacterVirtual(s, toR(pos), Quat::sIdentity(), user, &impl_->sys);
+  c->cv = new CharacterVirtual(s, impl_->toR(pos), Quat::sIdentity(), user, &impl_->sys);
   c->cv->SetEnhancedInternalEdgeRemoval(true);   // no ghost bumps at terrain chunk seams
   c->prevPos = c->curPos = pos;
   impl_->chars.push_back(c);
@@ -379,6 +508,10 @@ Character* Physics::createCharacter(dvec3 pos, float height, float radius, u64 u
 }
 void Physics::destroyCharacter(Character* c) {
   if (!impl_ || !c) return;
+  if (auto* ci = static_cast<CharacterImpl*>(c); ci->P != impl_) {   // it lives in another world (a ship's interior)
+    ci->P->owner->destroyCharacter(c);
+    return;
+  }
   auto& v = impl_->chars;
   v.erase(std::remove(v.begin(), v.end(), (CharacterImpl*)c), v.end());
   delete c;

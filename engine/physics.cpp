@@ -17,7 +17,6 @@ using namespace JPH;
 
 namespace kosmos {
 
-dvec3 g_physOrigin{0};
 dvec3 gravityOf(const Physics* P, dvec3 p) {
   dvec3 g = P->gravityAt(p);
   return std::isfinite(g.x) && std::isfinite(g.y) && std::isfinite(g.z) ? g : dvec3(0);
@@ -64,8 +63,9 @@ const char* BPLayers::GetBroadPhaseLayerName(BroadPhaseLayer l) const {
 class DbgRenderer final : public DebugRendererSimple {
  public:
   const DebugLineFn* fn = nullptr;
+  const Physics::Impl* P = nullptr;
   void DrawLine(RVec3Arg a, RVec3Arg b, ColorArg c) override {
-    if (fn) (*fn)(toD(a), toD(b), vec4(c.r, c.g, c.b, c.a) / 255.0f);
+    if (fn) (*fn)(P->toD(a), P->toD(b), vec4(c.r, c.g, c.b, c.a) / 255.0f);
   }
   void DrawText3D(RVec3Arg, const string_view&, ColorArg, float) override {}
 };
@@ -258,7 +258,10 @@ static void joltTrace(const char* fmt, ...) {
 
 static bool g_joltGlobal = false;
 
-bool Physics::init() {
+bool Physics::init() { return initWorld(nullptr, 65536); }
+bool Physics::initSub(Physics& main, int maxBodies) { return main.impl_ && initWorld(&main, std::max(64, maxBodies)); }
+
+bool Physics::initWorld(Physics* main, int maxBodies) {
   if (impl_) return true;
   if (!g_joltGlobal) {
     RegisterDefaultAllocator();
@@ -271,10 +274,15 @@ bool Physics::init() {
   impl_->owner = this;
   impl_->masks.defaults();
   impl_->ovb.m = impl_->op.m = &impl_->masks;
-  impl_->temp = std::make_unique<TempAllocatorImpl>(32 * 1024 * 1024);
+  impl_->temp = std::make_unique<TempAllocatorImpl>(main ? 4 * 1024 * 1024 : 32 * 1024 * 1024);
   int th = std::max(1, (int)std::thread::hardware_concurrency() / 2 - 1);
-  impl_->jobs = std::make_unique<JobSystemThreadPool>(cMaxPhysicsJobs, cMaxPhysicsBarriers, th);
-  impl_->sys.Init(65536, 0, 65536, 20480, impl_->bp, impl_->ovb, impl_->op);
+  if (main) impl_->jobs = main->impl_->jobs;   // a sub-world (a ship's interior): the main world's threads
+  else {
+    impl_->ownJobs = std::make_unique<JobSystemThreadPool>(cMaxPhysicsJobs, cMaxPhysicsBarriers, th);
+    impl_->jobs = impl_->ownJobs.get();
+  }
+  uint mb = (uint)maxBodies;
+  impl_->sys.Init(mb, 0, mb, std::max(1024u, mb / 3), impl_->bp, impl_->ovb, impl_->op);
   impl_->sys.SetGravity(Vec3::sZero());   // gravity is ours (OnStep), per body, toward the planet
   PhysicsSettings ps = impl_->sys.GetPhysicsSettings();
   ps.mStepListenerBatchesPerJob = INT_MAX;   // gravity + vehicle listeners run in order on one job (no races)
@@ -291,8 +299,12 @@ bool Physics::init() {
     int a = surfaceIndexOf(b1, s1), b = surfaceIndexOf(b2, s2);
     return std::max(a >= 0 ? surface(a).restitution : b1.GetRestitution(), b >= 0 ? surface(b).restitution : b2.GetRestitution());
   });
-  loadSurfaces();
   accum_ = 0;
+  if (main) {
+    clock = main;
+    return true;
+  }
+  loadSurfaces();
   KLOG("physics: Jolt ready (%d threads, double precision)", th);
   return true;
 }
@@ -333,7 +345,7 @@ void Physics::clear() {
   impl_->prev.clear();
   impl_->bodySurfaces.clear();
   gen_++;
-  g_physOrigin = dvec3(0);   // an empty world starts at the frame's origin again
+  impl_->origin = dvec3(0);   // an empty world starts at the frame's origin again
 }
 
 static std::vector<std::function<void(dvec3, dvec3)>>& rebaseListeners() {
@@ -341,11 +353,12 @@ static std::vector<std::function<void(dvec3, dvec3)>>& rebaseListeners() {
   return v;
 }
 void Physics::addRebaseListener(std::function<void(dvec3, dvec3)> fn) { rebaseListeners().push_back(std::move(fn)); }
-dvec3 Physics::origin() const { return g_physOrigin; }
+dvec3 Physics::origin() const { return impl_ ? impl_->origin : dvec3(0); }
 void Physics::setOrigin(dvec3 o) {
-  dvec3 from = g_physOrigin;
+  if (!impl_) return;
+  dvec3 from = impl_->origin;
   if (o == from) return;
-  if (impl_) {   // move the simulated world by -(o - from): every body, character and world-anchored joint
+  {   // move the simulated world by -(o - from): every body, character and world-anchored joint
     dvec3 dd = o - from;
     RVec3 d(dd.x, dd.y, dd.z);
     BodyInterface& bi = impl_->bi();
@@ -361,8 +374,9 @@ void Physics::setOrigin(dvec3 o) {
     std::lock_guard lk(impl_->cmu);
     impl_->dbgContacts.clear();
   }
-  g_physOrigin = o;
-  for (auto& fn : rebaseListeners()) fn(from, o);
+  impl_->origin = o;
+  if (this == &physics())   // (listeners hear about the main world only)
+    for (auto& fn : rebaseListeners()) fn(from, o);
 }
 
 void Physics::step(float dt) {
@@ -379,22 +393,41 @@ void Physics::step(float dt) {
       std::lock_guard lk(impl_->cmu);
       impl_->dbgContacts.clear();
     }
-    for (auto& [id, fn] : impl_->stepHooks) fn(h);
-    impl_->capturePrev();
-    for (auto* c : impl_->chars)
-      if (c->on && !c->manual) {
-        c->prevPos = c->position();
-        c->substep(h);
-        c->curPos = c->position();
-        c->curStep = steps_ + 1;
-      }
-    impl_->sys.Update(h, 1, impl_->temp.get(), impl_->jobs.get());
-    impl_->checkJoints(h);
+    fixedStep(h);
     accum_ -= h;
     n++;
-    steps_++;
   }
   if (n == maxSteps) accum_ = 0;
+  takeEvents();
+}
+
+void Physics::fixedStep(float h) {
+  for (size_t i = 0; i < impl_->stepHooks.size(); i++) impl_->stepHooks[i].second(h);   // (a hook may add hooks)
+  impl_->capturePrev();
+  for (auto* c : impl_->chars)
+    if (c->on && !c->manual) {
+      c->prevPos = c->position();
+      c->substep(h);
+      c->curPos = c->position();
+      c->curStep = steps_ + 1;
+    }
+  impl_->sys.Update(h, 1, impl_->temp.get(), impl_->jobs);
+  impl_->checkJoints(h);
+  steps_++;
+}
+
+void Physics::stepOnce(float h) {
+  if (!impl_ || h <= 0) return;
+  {
+    std::lock_guard lk(impl_->cmu);
+    impl_->dbgContacts.clear();
+  }
+  impl_->events.clear();
+  fixedStep(h);
+  takeEvents();
+}
+
+void Physics::takeEvents() {
   // hand the events over; several Hits of one pair in a step (mesh triangles) become one, the strongest
   std::lock_guard lk(impl_->cmu);
   std::unordered_map<u64, size_t> hitAt;
@@ -415,8 +448,24 @@ void Physics::step(float dt) {
 }
 
 float Physics::alpha() const {
+  if (clock) return clock->alpha();
   float h = 1.0f / std::clamp(stepRate, 10.0f, 1000.0f);
   return std::clamp((float)accum_ / h, 0.0f, 1.0f);
+}
+bool Physics::prevPose(BodyId id, dvec3& pos, dquat& rot) const {
+  if (!impl_) return false;
+  auto it = impl_->prev.find(id);
+  if (it == impl_->prev.end() || it->second.step + 1 != steps_) return false;
+  pos = it->second.pos;
+  rot = it->second.rot;
+  return true;
+}
+void Physics::setPrevPose(BodyId id, dvec3 pos, dquat rot) {
+  if (!impl_ || id == NO_BODY) return;
+  PrevPose& pp = impl_->prev[id];
+  pp.pos = pos;
+  pp.rot = rot;
+  pp.step = steps_ - 1;
 }
 bool Physics::drawTransform(BodyId id, dvec3& pos, dquat& rot) const {
   if (!transform(id, pos, rot)) return false;
@@ -433,7 +482,7 @@ void Physics::nudge(BodyId id, dvec3 dpos, dquat drot) {
   dvec3 p;
   dquat q;
   transform(id, p, q);
-  impl_->bi().SetPositionAndRotation(BodyID(id), toR(p + dpos), toQ(glm::normalize(drot * q)), EActivation::Activate);
+  impl_->bi().SetPositionAndRotation(BodyID(id), impl_->toR(p + dpos), toQ(glm::normalize(drot * q)), EActivation::Activate);
   auto it = impl_->prev.find(id);
   if (it != impl_->prev.end()) it->second.pos += dpos, it->second.rot = glm::normalize(drot * it->second.rot);
 }
@@ -458,7 +507,7 @@ BodyId Physics::add(const BodyDesc& d) {
   EMotionType mt = d.motion == Motion::Static ? EMotionType::Static : d.motion == Motion::Kinematic ? EMotionType::Kinematic : EMotionType::Dynamic;
   PhysLayer layer = d.layer != PhysLayer::Auto ? d.layer : d.sensor ? PhysLayer::Trigger : d.motion == Motion::Static ? PhysLayer::Static : PhysLayer::Dynamic;
   if (d.sensor && mt == EMotionType::Static) mt = EMotionType::Kinematic;   // active: sees sleeping bodies too
-  BodyCreationSettings s(d.shape->s, toR(d.pos), toQ(d.rot), mt, OL(layer));
+  BodyCreationSettings s(d.shape->s, impl_->toR(d.pos), toQ(d.rot), mt, OL(layer));
   s.mFriction = d.friction;
   s.mRestitution = d.restitution;
   s.mUserData = d.user;
@@ -497,14 +546,14 @@ bool Physics::transform(BodyId id, dvec3& pos, dquat& rot) const {
   RVec3 p;
   Quat q;
   impl_->sys.GetBodyInterface().GetPositionAndRotation(BodyID(id), p, q);
-  pos = toD(p);
+  pos = impl_->toD(p);
   rot = fromQ(q);
   return true;
 }
 void Physics::setTransform(BodyId id, dvec3 pos, dquat rot, bool wake) {
   if (!impl_ || id == NO_BODY) return;
   impl_->prev.erase(id);   // moved by hand: drawn where it is (no sweep from the old place)
-  impl_->bi().SetPositionAndRotation(BodyID(id), toR(pos), toQ(rot), wake ? EActivation::Activate : EActivation::DontActivate);
+  impl_->bi().SetPositionAndRotation(BodyID(id), impl_->toR(pos), toQ(rot), wake ? EActivation::Activate : EActivation::DontActivate);
 }
 vec3 Physics::velocity(BodyId id) const { return impl_ && id != NO_BODY ? toF(impl_->sys.GetBodyInterface().GetLinearVelocity(BodyID(id))) : vec3(0); }
 vec3 Physics::angularVelocity(BodyId id) const { return impl_ && id != NO_BODY ? toF(impl_->sys.GetBodyInterface().GetAngularVelocity(BodyID(id))) : vec3(0); }
@@ -524,10 +573,10 @@ void Physics::addTorque(BodyId id, vec3 t) {
   if (impl_ && id != NO_BODY) impl_->bi().AddTorque(BodyID(id), toJ(t));
 }
 void Physics::addForceAt(BodyId id, vec3 f, dvec3 p) {
-  if (impl_ && id != NO_BODY) impl_->bi().AddForce(BodyID(id), toJ(f), toR(p));
+  if (impl_ && id != NO_BODY) impl_->bi().AddForce(BodyID(id), toJ(f), impl_->toR(p));
 }
 void Physics::addImpulseAt(BodyId id, vec3 i, dvec3 p) {
-  if (impl_ && id != NO_BODY) impl_->bi().AddImpulse(BodyID(id), toJ(i), toR(p));
+  if (impl_ && id != NO_BODY) impl_->bi().AddImpulse(BodyID(id), toJ(i), impl_->toR(p));
 }
 void Physics::addAngularImpulse(BodyId id, vec3 i) {
   if (impl_ && id != NO_BODY) impl_->bi().AddAngularImpulse(BodyID(id), toJ(i));
@@ -540,9 +589,9 @@ bool Physics::buoyancy(BodyId id, dvec3 surf, vec3 up, float density, vec3 flow,
   float vol = b.GetShape()->GetVolume();
   if (vol <= 0) return false;
   float buoy = density * vol * b.GetMotionProperties()->GetInverseMass();   // water density / body density
-  Vec3 g = toJ(gravityOf(this, toD(b.GetCenterOfMassPosition()))) * b.GetMotionProperties()->GetGravityFactor();
-  if (impl_->vehicleBodies.count(id)) g = toJ(gravityOf(this, toD(b.GetCenterOfMassPosition())));   // (vehicles apply their own gravity)
-  bool in = b.ApplyBuoyancyImpulse(toR(surf), toJ(up).NormalizedOr(Vec3::sAxisY()), buoy, linDrag, angDrag, toJ(flow), g, dt);
+  Vec3 g = toJ(gravityOf(this, impl_->toD(b.GetCenterOfMassPosition()))) * b.GetMotionProperties()->GetGravityFactor();
+  if (impl_->vehicleBodies.count(id)) g = toJ(gravityOf(this, impl_->toD(b.GetCenterOfMassPosition())));   // (vehicles apply their own gravity)
+  bool in = b.ApplyBuoyancyImpulse(impl_->toR(surf), toJ(up).NormalizedOr(Vec3::sAxisY()), buoy, linDrag, angDrag, toJ(flow), g, dt);
   if (in && !b.IsActive()) impl_->bi().ActivateBody(BodyID(id));
   return in;
 }
@@ -603,7 +652,7 @@ bool Physics::isActive(BodyId id) const { return impl_ && id != NO_BODY && impl_
 void Physics::wakeIn(dvec3 mn, dvec3 mx) {
   if (!impl_) return;
   ObjectLayer L = OL(PhysLayer::Dynamic);
-  impl_->bi().ActivateBodiesInAABox(AABox(toJ(mn - g_physOrigin), toJ(mx - g_physOrigin)), impl_->sys.GetDefaultBroadPhaseLayerFilter(L), impl_->sys.GetDefaultLayerFilter(L));
+  impl_->bi().ActivateBodiesInAABox(AABox(toJ(mn - impl_->origin), toJ(mx - impl_->origin)), impl_->sys.GetDefaultBroadPhaseLayerFilter(L), impl_->sys.GetDefaultLayerFilter(L));
 }
 void Physics::setLayer(BodyId id, PhysLayer l) {
   if (impl_ && id != NO_BODY && l != PhysLayer::Auto && l < PhysLayer::Count) impl_->bi().SetObjectLayer(BodyID(id), OL(l));
@@ -620,7 +669,7 @@ bool Physics::layersCollide(PhysLayer a, PhysLayer b) const { return impl_ && ((
 
 // ---- queries --------------------------------------------------------------------------------------------------------
 static void fillHit(const Physics::Impl* P, BodyID body, SubShapeID sub, RVec3 p, Vec3 normal, bool surfaceNormal, double dist, RayHit& hit) {
-  hit.pos = toD(p);
+  hit.pos = P->toD(p);
   hit.dist = dist;
   hit.body = body.GetIndexAndSequenceNumber();
   hit.normal = toF(normal);
@@ -637,7 +686,7 @@ bool Physics::raycast(dvec3 o, vec3 dir, double maxDist, RayHit& hit, BodyId ign
 }
 bool Physics::raycast(dvec3 o, vec3 dir, double maxDist, RayHit& hit, const QueryFilter& f) const {
   if (!impl_ || glm::length(dir) < 1e-9f) return false;
-  RRayCast ray{toR(o), toJ(glm::normalize(dir) * (float)maxDist)};
+  RRayCast ray{impl_->toR(o), toJ(glm::normalize(dir) * (float)maxDist)};
   RayCastResult res;
   QLayers lf(f.layers);
   QBodies bf(f);
@@ -648,7 +697,7 @@ bool Physics::raycast(dvec3 o, vec3 dir, double maxDist, RayHit& hit, const Quer
 int Physics::raycastAll(dvec3 o, vec3 dir, double maxDist, std::vector<RayHit>& hits, const QueryFilter& f) const {
   hits.clear();
   if (!impl_ || glm::length(dir) < 1e-9f) return 0;
-  RRayCast ray{toR(o), toJ(glm::normalize(dir) * (float)maxDist)};
+  RRayCast ray{impl_->toR(o), toJ(glm::normalize(dir) * (float)maxDist)};
   ClosestHitPerBodyCollisionCollector<CastRayCollector> col;
   QLayers lf(f.layers);
   QBodies bf(f);
@@ -663,7 +712,7 @@ int Physics::raycastAll(dvec3 o, vec3 dir, double maxDist, std::vector<RayHit>& 
 }
 static bool castShape(const Physics::Impl* P, const Shape* sh, dvec3 o, Quat rot, vec3 dir, double maxDist, RayHit& hit, const QueryFilter& f) {
   if (glm::length(dir) < 1e-9f) return false;
-  RVec3 base = toR(o);
+  RVec3 base = P->toR(o);
   RShapeCast sc = RShapeCast::sFromWorldTransform(sh, Vec3::sOne(), RMat44::sRotationTranslation(rot, base), toJ(glm::normalize(dir) * (float)maxDist));
   ShapeCastSettings ss;
   ss.mReturnDeepestPoint = true;
@@ -689,7 +738,7 @@ bool Physics::boxCast(dvec3 o, dquat rot, vec3 h, vec3 dir, double maxDist, RayH
 }
 static int overlapShape(const Physics::Impl* P, const Shape* sh, dvec3 c, Quat rot, std::vector<RayHit>& hits, const QueryFilter& f) {
   hits.clear();
-  RVec3 base = toR(c);
+  RVec3 base = P->toR(c);
   CollideShapeSettings cs;
   AllHitCollisionCollector<CollideShapeCollector> col;
   QLayers lf(f.layers);
@@ -724,7 +773,7 @@ JointId Physics::addJoint(const JointDesc& d) {
   BodyID a(d.a), b = d.b == NO_BODY ? BodyID() : BodyID(d.b);
   Vec3 axis = glm::length(d.axis) > 1e-6f ? toJ(glm::normalize(d.axis)) : Vec3::sAxisY();
   Vec3 normal = axis.GetNormalizedPerpendicular();
-  RVec3 pa = toR(d.pointA), pb = toR(d.pointB);
+  RVec3 pa = impl_->toR(d.pointA), pb = impl_->toR(d.pointB);
   SpringSettings spring(ESpringMode::FrequencyAndDamping, d.springFrequency, d.springDamping);
   Ref<TwoBodyConstraintSettings> s;
   switch (d.type) {
@@ -924,7 +973,7 @@ RagdollId Physics::addRagdoll(const RagdollDesc& d) {
   if (!impl_ || d.parts.empty()) return NO_RAGDOLL;
   Ref<RagdollSettings> rs = new RagdollSettings();
   rs->mSkeleton = new Skeleton();
-  RVec3 origin = toR(d.parts[0].pos);
+  RVec3 origin = impl_->toR(d.parts[0].pos);
   std::vector<Mat44> mats;
   ObjectLayer layer = OL(d.layer == PhysLayer::Auto ? PhysLayer::Dynamic : d.layer);
   for (size_t i = 0; i < d.parts.size(); i++) {
@@ -935,7 +984,7 @@ RagdollId Physics::addRagdoll(const RagdollDesc& d) {
     cap->SetDensity(std::max(d.density, 1.0f));
     RagdollSettings::Part part;
     part.SetShape(cap);
-    part.mPosition = toR(p.pos);
+    part.mPosition = impl_->toR(p.pos);
     part.mRotation = toQ(p.rot);
     part.mMotionType = EMotionType::Dynamic;
     part.mObjectLayer = layer;
@@ -962,7 +1011,7 @@ RagdollId Physics::addRagdoll(const RagdollDesc& d) {
       part.mToParent = c;
     }
     rs->mParts.push_back(part);
-    mats.push_back(Mat44::sRotationTranslation(toQ(p.rot), Vec3(toR(p.pos) - origin)));
+    mats.push_back(Mat44::sRotationTranslation(toQ(p.rot), Vec3(impl_->toR(p.pos) - origin)));
   }
   rs->Stabilize();
   rs->DisableParentChildCollisions(mats.data(), 0.0f);   // parents, and parts touching in the starting pose
@@ -995,7 +1044,7 @@ bool Physics::ragdollPose(RagdollId id, std::vector<dvec3>& pos, std::vector<dqu
     RVec3 p;
     Quat q;
     bi.GetPositionAndRotation(r.GetBodyID((int)i), p, q);
-    pos[i] = toD(p);
+    pos[i] = impl_->toD(p);
     rot[i] = fromQ(q);
   }
   return true;
@@ -1050,7 +1099,8 @@ void Physics::debugDraw(const PhysicsDebug& o, const DebugLineFn& line) {
   if (!impl_->dbg) impl_->dbg = std::make_unique<DbgRenderer>();
   DbgRenderer& r = *impl_->dbg;
   r.fn = &line;
-  r.SetCameraPos(toR(o.center));
+  r.P = impl_;
+  r.SetCameraPos(impl_->toR(o.center));
   if (o.shapes || o.velocities) {
     BodyManager::DrawSettings ds;
     ds.mDrawShape = o.shapes;
@@ -1058,7 +1108,7 @@ void Physics::debugDraw(const PhysicsDebug& o, const DebugLineFn& line) {
     ds.mDrawShapeColor = o.sleeping ? BodyManager::EShapeColor::SleepColor : BodyManager::EShapeColor::MotionTypeColor;
     ds.mDrawVelocity = o.velocities;
     NearFilter f;
-    f.c = toJ(o.center - g_physOrigin);
+    f.c = toJ(o.center - impl_->origin);
     f.r2 = (float)(o.radius * o.radius);
     f.terrain = o.terrain;
     impl_->sys.DrawBodies(ds, &r, &f);
@@ -1070,7 +1120,7 @@ void Physics::debugDraw(const PhysicsDebug& o, const DebugLineFn& line) {
   if (o.contacts) {
     std::lock_guard lk(impl_->cmu);
     for (auto& [p, n] : impl_->dbgContacts) {
-      dvec3 c = toD(p), nn = dvec3(toF(n));
+      dvec3 c = impl_->toD(p), nn = dvec3(toF(n));
       line(c, c + nn * 0.4, vec4(1, 0.9f, 0.1f, 1));
       line(c - dvec3(0.06, 0, 0), c + dvec3(0.06, 0, 0), vec4(1, 0.3f, 0.1f, 1));
       line(c - dvec3(0, 0.06, 0), c + dvec3(0, 0.06, 0), vec4(1, 0.3f, 0.1f, 1));
