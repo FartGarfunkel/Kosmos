@@ -195,6 +195,8 @@ Collected from every agent's report. Tick when fixed AND verified. Groups match 
 - [ ] `kit::waterAt` scans every entity per character per step (spatial index)
 - [ ] Per-voxel physics surfaces on building grids; a skid sound
 - [ ] Camera rig settings (bob, shake, FOV kick, landing dip) on the options screen
+- [ ] Seamless travel between star systems: fly out of one system and into the next without `Scene::clear()` (system
+      frames, sphere-of-influence hysteresis, velocity carried over; the neighbour system streams in, the old one out)
 
 **F. Environment** (`environment.*`, `env_*.cpp`, `anim_spring.cpp`, `fluid_water.cpp`)
 - [ ] Snow/wetness maps, tracks and poured water saved (WorldStore) and the same for every player (network)
@@ -208,3 +210,11 @@ Collected from every agent's report. Tick when fixed AND verified. Groups match 
 - [ ] Wind sources apply the frame they are added; `env.at` aboveGround includes edits
 - [ ] Explosions push the air (`env::addWindSource` from the kits' explode)
 - [ ] `env.gpucheck` says "warming up" until the wind texture is filled (a reading taken at startup looked like a 1.6 m/s error)
+
+**G. Planets and galaxy for games** (`space.*`, `planet.cpp` generator side; after polish B merges)
+- [ ] Space scale as a project setting (planet size range, AU in metres, year length, day length; real scale allowed)
+- [ ] Data-driven planet generator: the game defines layers (strata by depth), its ores (depth range, vein shape,
+      rarity, biome), cave kinds (tunnels, caverns, lava tubes), a core and mantle, biomes; the engine only runs them
+      (DokuQuest's generator as the first preset)
+- [ ] Digging reaches the planet's centre (no fixed 120 m floor), with the octree/LOD and colliders keeping up
+- [ ] More than one galaxy (a seed per galaxy), and asteroid belts/rings as places
