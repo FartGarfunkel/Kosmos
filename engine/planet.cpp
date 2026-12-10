@@ -355,6 +355,7 @@ struct PlanetTerrain::Chunk {
   u8 fadeState = 0;
   bool fadeFresh = false;
   u8 fadeOct[8] = {}, fadeSet = 0;
+  std::vector<std::pair<u64, u8>> fadeBelow;   // state 2: the nearest drawn finer nodes (key, octant), found once
 };
 
 struct PlanetTerrain::Shared {
@@ -672,11 +673,13 @@ void PlanetTerrain::applyResults() {
 void PlanetTerrain::updateColliders(const std::vector<dvec3>& viewers, bool on) {
   const double R = 14.0;   // colliders within this many metres of a viewer
   if (!on) {
-    for (auto& [k, ch] : chunks_)
-      if (ch->body != NO_BODY) {
-        if (physics().ready()) physics().remove(ch->body);
-        ch->body = NO_BODY;
-      }
+    for (u64 k : bodyKeys_) {
+      auto it = chunks_.find(k);
+      if (it == chunks_.end() || it->second->body == NO_BODY) continue;
+      if (physics().ready()) physics().remove(it->second->body);
+      it->second->body = NO_BODY;
+    }
+    bodyKeys_.clear();
     return;
   }
   std::unordered_map<u64, bool> need;
@@ -693,25 +696,44 @@ void PlanetTerrain::updateColliders(const std::vector<dvec3>& viewers, bool on) 
           if ((!ch->ready || ch->built < ch->want) && !ch->queued) request(*ch, -1.0);   // physics first
         }
   }
-  for (auto& [k, ch] : chunks_) {
-    bool n = need.count(k) && ch->ready && ch->shape;
-    if (n && ch->body == NO_BODY) {
+  // (only the chunks that have a body or want one: not the whole octree every frame)
+  for (auto& [k, yes] : need) {
+    auto it = chunks_.find(k);
+    if (it == chunks_.end()) continue;
+    Chunk* ch = it->second.get();
+    if (ch->ready && ch->shape && ch->body == NO_BODY) {
       BodyDesc d;
       d.shape = ch->shape;
       d.pos = dvec3(ch->c) * c0_;
       d.motion = Motion::Static;
       d.friction = 0.8f;
       ch->body = physics().add(d);
-    } else if (!need.count(k) && ch->body != NO_BODY) {
-      physics().remove(ch->body);
-      ch->body = NO_BODY;
+      bodyKeys_.push_back(k);
     }
   }
+  size_t n = 0;
+  for (u64 k : bodyKeys_) {
+    auto it = chunks_.find(k);
+    if (it == chunks_.end() || it->second->body == NO_BODY) continue;
+    if (!need.count(k)) {
+      physics().remove(it->second->body);
+      it->second->body = NO_BODY;
+      continue;
+    }
+    bodyKeys_[n++] = k;
+  }
+  bodyKeys_.resize(n);
+  std::sort(bodyKeys_.begin(), bodyKeys_.end());
+  bodyKeys_.erase(std::unique(bodyKeys_.begin(), bodyKeys_.end()), bodyKeys_.end());
 }
 
 void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vector<dvec3>& physicsViewers, bool phys) {
   frame_++;
-  applyResults();
+  {
+    KPROFILE("apply results");
+    applyResults();
+  }
+  KPROFILE_BEGIN(profSel, "select");
   drawSet_.clear();
   stats_.queued = 0;
   std::vector<std::pair<double, Chunk*>> want;
@@ -766,7 +788,11 @@ void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vect
   }
   lookPrev_ = lodViewers;
   lookTime_ = now;
+  KPROFILE_END(profSel);
+  KPROFILE_BEGIN(profCol, "colliders");
   updateColliders(physicsViewers, phys);
+  KPROFILE_END(profCol);
+  KPROFILE_BEGIN(profReq, "requests + evict");
   std::sort(want.begin(), want.end(), [](auto& a, auto& b) { return a.first < b.first; });
   int budget = std::max(0, jobs().threads() * 6 - shared_->inFlight.load());
   for (auto& [cost, ch] : want) {
@@ -776,29 +802,36 @@ void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vect
     budget--;
   }
   // evict chunks nobody has looked at for a while
-  if (frame_ % 30 == 0) {
-    std::vector<u64> gone;
+  // (scanned every 30 frames; at most 256 freed a frame, so a big jump never frees thousands in one frame)
+  if (frame_ % 30 == 0 && evict_.empty())
     for (auto& [k, ch] : chunks_)
-      if (!ch->queued && ch->lastUsed + 240 < frame_ && ch->body == NO_BODY) gone.push_back(k);
-    for (u64 k : gone) {
-      freeChunk(*chunks_[k]);
-      chunks_.erase(k);
-    }
+      if (!ch->queued && ch->lastUsed + 240 < frame_ && ch->body == NO_BODY) evict_.push_back(k);
+  for (int e = 0; e < 256 && !evict_.empty(); e++) {
+    u64 k = evict_.back();
+    evict_.pop_back();
+    auto it = chunks_.find(k);
+    if (it == chunks_.end() || it->second->queued || it->second->lastUsed + 240 >= frame_ || it->second->body != NO_BODY) continue;
+    freeChunk(*it->second);
+    chunks_.erase(it);
   }
+  KPROFILE_END(profReq);
   std::sort(drawSet_.begin(), drawSet_.end());
   drawSet_.erase(std::unique(drawSet_.begin(), drawSet_.end()), drawSet_.end());
-  updateFades();
+  {
+    KPROFILE("fades");
+    updateFades();
+  }
+  KPROFILE("stats");
   stats_.chunks = (int)chunks_.size();
   stats_.drawn = (int)drawSet_.size();
   stats_.queued = shared_->inFlight.load();
-  stats_.triangles = 0;
-  stats_.gpuBytes = 0;
-  stats_.colliders = 0;
-  for (auto& [k, ch] : chunks_) {
-    stats_.gpuBytes += ch->bytes;
-    stats_.colliders += ch->body != NO_BODY;
+  stats_.colliders = (int)bodyKeys_.size();
+  if (frame_ % 30 == 1) {   // (display numbers: every 30 frames, not a walk over the whole octree each frame)
+    stats_.triangles = 0;
+    stats_.gpuBytes = 0;
+    for (auto& [k, ch] : chunks_) stats_.gpuBytes += ch->bytes;
+    for (u64 k : drawSet_) stats_.triangles += chunks_[k]->tris;
   }
-  for (u64 k : drawSet_) stats_.triangles += chunks_[k]->tris;
   stats_.edits = (int)edits_->v.size();
 }
 
@@ -835,18 +868,21 @@ void PlanetTerrain::updateFades() {
   // 2. the rest of last frame's drawn nodes
   std::vector<u64> left;
   std::set_difference(shown_.begin(), shown_.end(), drawSet_.begin(), drawSet_.end(), std::back_inserter(left));
-  // the presence of the nearest drawn nodes under (level, c) in one octant (min; 0 if none), up to 3 levels down
-  std::function<float(int, ivec3, bool&, bool&, int)> below = [&](int level, ivec3 c, bool& any, bool& done, int depth) -> float {
-    if (level < 0) return 2.0f;
+  // the nearest drawn nodes under (level, c), up to 3 levels down, into `out` with the octant they are in
+  std::function<void(int, ivec3, u8, int, std::vector<std::pair<u64, u8>>&)> walk = [&](int level, ivec3 c, u8 oct, int depth,
+                                                                                       std::vector<std::pair<u64, u8>>& out) {
+    if (level < 0) return;
     if (Chunk* ch = tracked(level, c)) {
-      any = true;
-      done &= ch->fadeState == 1 && ch->fadeP >= 1.0f;
-      return ch->fadeP;
+      out.push_back({ch->key, oct});
+      return;
     }
-    if (depth <= 1 || level == 0) return 2.0f;
-    float m = 2.0f;
-    for (int i = 0; i < 8; i++) m = std::min(m, below(level - 1, c * 2 + ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1), any, done, depth - 1));
-    return m;
+    if (depth > 1 && level > 0)
+      for (int i = 0; i < 8; i++) walk(level - 1, c * 2 + ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1), oct, depth - 1, out);
+  };
+  auto findBelow = [&](Chunk& ch) {
+    ch.fadeBelow.clear();
+    if (ch.level > 0)
+      for (int o = 0; o < 8; o++) walk(ch.level - 1, ch.c * 2 + ivec3(o & 1, (o >> 1) & 1, (o >> 2) & 1), (u8)o, 3, ch.fadeBelow);
   };
   size_t n = 0;
   for (u64 k : left) {
@@ -856,19 +892,33 @@ void PlanetTerrain::updateFades() {
       ch->fadeState = 0;
       continue;
     }
-    bool any = false, done = true;
-    for (int o = 0; o < 8; o++) {
-      float q = below(ch->level - 1, ch->c * 2 + ivec3(o & 1, (o >> 1) & 1, (o >> 2) & 1), any, done, 3);
-      ch->fadeOct[o] = q > 1.5f ? 0 : (u8)std::lround(std::clamp(q, 0.0f, 1.0f) * 255.0f);
+    if (ch->fadeState == 1) {   // just left the wanted set: replaced by finer nodes (split), or going (merge)
+      findBelow(*ch);
+      ch->fadeState = ch->fadeBelow.empty() ? 3 : 2;
     }
-    if (any) {   // replaced by finer nodes: stays until they have all come in
-      if (done) {
+    memset(ch->fadeOct, 0, sizeof ch->fadeOct);
+    if (ch->fadeState == 2) {   // stays until the finer nodes have all come in
+      bool any = false, done = true;
+      float q[8] = {2, 2, 2, 2, 2, 2, 2, 2};
+      for (int pass = 0; pass < 2 && !any; pass++) {
+        if (pass) findBelow(*ch);   // the ones it knew are gone (replaced in turn): look again
+        for (auto& [dk, o] : ch->fadeBelow) {
+          Chunk* d = find(dk);
+          if (!d || !d->fadeState) continue;
+          any = true;
+          done &= d->fadeState == 1 && d->fadeP >= 1.0f;
+          q[o] = std::min(q[o], d->fadeP);
+        }
+      }
+      if (any && done) {
         ch->fadeState = 0;
         continue;
       }
-      ch->fadeState = 2;
-    } else {     // merged into a coarser node (or simply gone): falls
-      ch->fadeState = 3;
+      if (any)
+        for (int o = 0; o < 8; o++) ch->fadeOct[o] = q[o] > 1.5f ? 0 : (u8)std::lround(std::clamp(q[o], 0.0f, 1.0f) * 255.0f);
+      else ch->fadeState = 3;
+    }
+    if (ch->fadeState == 3) {   // merged into a coarser node (or simply gone): falls
       ch->fadeP -= step;
       if (ch->fadeP <= 0) {
         ch->fadeState = 0;

@@ -204,6 +204,7 @@ class PlanetTerrain {
   std::vector<u64> shown_, fadingOut_;
   double fadeNow_ = 0;
   void updateFades();
+  std::vector<u64> bodyKeys_, evict_;   // chunks with a collider; chunks to free (a few hundred a frame)
   u64 key(int level, ivec3 c) const;   // octree node key (planes: +-33,000 km at LOD0 with 0.25 m voxels)
   Chunk* touch(int level, ivec3 c);
   void request(Chunk& ch, double dist);
