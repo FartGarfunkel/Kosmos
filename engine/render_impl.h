@@ -15,6 +15,7 @@ struct Shader {
   std::unordered_map<std::string, GLint> locs;
   std::vector<std::string> files;
   std::vector<i64> mtimes;
+  std::string surface;               // (polishC) a material's surface function file: pbr.glsl's #include "@surface" (materials.h)
   Shader(const char* n, const char* d = "") : name(n), defs(d) {}
   GLint loc(const char* n) {
     auto it = locs.find(n);

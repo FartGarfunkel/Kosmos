@@ -21,6 +21,7 @@ struct Config {
   float buildRadius = 32.0f;                   // metres of mesh kept round each agent
   float regionRadius = 300.0f;                 // round planets: size of a tangent-frame region
   bool avoidWater = true;                      // ground under the sea (deeper than wading) is not walkable
+  float dropMax = 4.0f, jumpUp = 1.2f;         // ledge links: drops down to this, jumps back up within this (0: none)
   int maxJobs = 4;                             // tile builds in flight
   json toJson() const;
   void fromJson(const json& j);
@@ -43,6 +44,7 @@ struct Tile {
 // at a point with y along the radial direction there (a tangent frame).
 struct Region {
   int id = 0;
+  int size = 0;                              // agent size class (NavSize: 0 Human, 1 Large, 2 Vehicle)
   u32 frame = 0;
   bool sphere = false;
   dvec3 anchor{0};
@@ -73,15 +75,16 @@ struct Demand {
 Config& settingsConfig();            // what the panel edits
 const Config& config();              // in effect (auto agent size applied)
 void applySettings();                // after the panel changed settingsConfig(): save, rebuild if needed
-Region* regionAt(u32 frame, dvec3 p, bool create);   // the region holding p (frame-local)
-Region* newRegion(u32 frame, dvec3 anchor);           // a fresh one anchored there (planet hand-offs)
+Region* regionAt(u32 frame, dvec3 p, bool create, int size = 0);   // the region holding p (frame-local) for that size
+Region* newRegion(u32 frame, dvec3 anchor, int size = 0);           // a fresh one anchored there (planet hand-offs)
+Config configFor(int size);                                         // build settings for an agent size class
 Region* regionById(int id);
 const std::vector<std::unique_ptr<Region>>& allRegions();
 bool nearestPoly(Region& r, vec3 p, vec3 halfExt, dtPolyRef& ref, vec3& out);
 bool tileBuilt(const Region& r, vec3 p);           // the tile under p (nav coordinates) has been built
 const dtQueryFilter& filter();
 void rebuildAll();                   // drop every region (agents re-join)
-void pinArea(u32 frame, dvec3 center, float radius, double seconds);
+void pinArea(u32 frame, dvec3 center, float radius, double seconds, int size = 0);
 void drawMesh(Scene& sc);            // once per frame at most
 NavStats& stats();
 void init();                         // hooks

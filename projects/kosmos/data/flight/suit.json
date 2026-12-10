@@ -1,0 +1,4 @@
+{
+  "_about": "On top of the engine's data/flight/suit.json: this game's players wear the jetpack.",
+  "jetpack": {"wear": true}
+}

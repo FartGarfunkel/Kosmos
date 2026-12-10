@@ -1,0 +1,40 @@
+<rml>
+<head>
+  <title>Achievements</title>
+  <link type="text/rcss" href="@ui/theme.rcss"/>
+  <link type="text/rcss" href="@ui/shell/shell.rcss"/>
+</head>
+<!-- (parity2) The achievements of the game (engine/store.h, store_ui.cpp, controller "achievements"): icon, name,
+     description, unlock time or progress. Definitions: projects/<p>/data/achievements.json. Hidden ones show as "???"
+     until unlocked. Model: ach = {list: [{id, name, desc, icon, unlocked, when, hasGoal, pct, count}], summary, empty}. -->
+<body data-model="game" capture="true" onback="close" controller="achievements">
+  <div class="shade-all"></div>
+  <div class="frame fade-in">
+    <div class="frame-head">
+      <div class="frame-title">[[shell.achievements]]</div>
+      <div class="ach-summary">{{ ach.summary }}</div>
+    </div>
+    <div class="frame-body">
+      <div class="mid" data-if="ach.empty">[[store.none]]</div>
+      <div class="ach-row" data-for="a : ach.list" data-attr-id="'ach_' + a.id" data-class-on="a.unlocked">
+        <img class="ach-icon" data-if="a.icon != ''" data-attr-src="a.icon"/>
+        <div class="ach-icon noicon" data-if="a.icon == ''">?</div>
+        <div class="ach-text">
+          <span class="ach-name">{{ a.name }}</span>
+          <span class="ach-desc">{{ a.desc }}</span>
+          <div class="ach-bar" data-if="a.hasGoal"><div class="ach-fill" data-style-width="a.pct"></div></div>
+        </div>
+        <div class="ach-when">
+          <span data-if="a.unlocked">{{ a.when }}</span>
+          <span data-if="!a.unlocked &amp;&amp; a.hasGoal">{{ a.count }}</span>
+          <span data-if="!a.unlocked &amp;&amp; !a.hasGoal" class="ach-locked">[[store.locked]]</span>
+        </div>
+      </div>
+    </div>
+    <div class="frame-foot">
+      <div class="tip"></div>
+      <button id="back" class="inline" onclick="close">[[ui.back]]</button>
+    </div>
+  </div>
+</body>
+</rml>

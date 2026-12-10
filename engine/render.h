@@ -103,9 +103,14 @@ struct ModelDraw {   // one MeshRenderer: draws of the same model are instanced 
   float texGlow = 0;              //   > 0: it glows (a screen) this bright instead of being lit
   vec2 metalRough{-1};            // per-instance material override (MeshRenderer): metallic, roughness (< 0: the model's)
   vec3 emissive{0};               // extra emission (linear HDR), added to the model's
+  u32 material = 0;               // (polishC) a material asset with a surface shader (materials.h handle; 0: the model's)
   u64 entity = 0;
   const mat4* nodes = nullptr;    // animated pose: model-space matrix per node (null: rest pose)
   const mat4* joints = nullptr;   // animated pose: joint matrices, Model::jointCount (null: rest pose)
+  int morphBase = -1;             // (polishA) blend shapes: its weights in FrameScene::morphWeights (-1: none)
+  u32 screenTex = 0;              // (polishA) a VideoPlayer's picture (sRGB GL texture) as base colour + emission
+  int screenMat = -1;             //   on this material (-1: all)
+  float screenGlow = 1;           //   emission strength
 };
 enum class LightType : u8 { Directional, Point, Spot };
 struct LightDraw {
@@ -125,6 +130,7 @@ struct FrameScene {
   std::vector<GridDraw> grids;
   std::vector<ModelDraw> models;
   std::vector<LightDraw> lights;
+  std::vector<float> morphWeights;  // (polishA) blend-shape weights of the models that have some (ModelDraw::morphBase)
   double time = 0;
   u64 selected = 0;              // entity to outline in the editor
 };
@@ -250,6 +256,7 @@ class Renderer {
   void reloadShaders();
   void compileEverything();            // every program of every subsystem (addShaderSet), counted and logged
   void pollShaderChanges();
+  json dumpShaderSources(const std::string& dir);   // (platform) every program's stages, for tools/shadercheck
   const std::string& shaderLog() const { return shaderLog_; }
   RenderStats stats;
   u32 unitBox() const { return unitBox_; }

@@ -177,6 +177,17 @@ if(NOT MSVC)
   target_compile_options(recastnav PRIVATE -w)
 endif()
 
+# ufbx 0.24 (MIT / public domain; FBX and OBJ import, engine/import_fbx.cpp), pl_mpeg (MIT; MPEG-1 video + MP2
+# audio, engine/video.cpp). (meshoptimizer above also decodes EXT_meshopt_compression in glTF.)
+add_library(ufbx STATIC ufbx/ufbx.c)
+target_include_directories(ufbx PUBLIC ufbx)
+add_library(pl_mpeg STATIC pl_mpeg/pl_mpeg_impl.c)
+target_include_directories(pl_mpeg PUBLIC pl_mpeg)
+if(NOT MSVC)
+  target_compile_options(ufbx PRIVATE -w)
+  target_compile_options(pl_mpeg PRIVATE -w)
+endif()
+
 # header-only libraries: glm, nlohmann json, stb, miniaudio, FastNoiseLite
 add_library(kosmos_headers INTERFACE)
 target_include_directories(kosmos_headers SYSTEM INTERFACE glm json stb miniaudio fastnoise cgltf)
@@ -218,6 +229,10 @@ endif()
 file(READ "${BTCPP_DIR}/src/btcpp4_schematron.sch" BTCPP_SCHEMATRON_TEMPLATE)
 configure_file("${BTCPP_DIR}/src/schematron_template.h.in" "${CMAKE_CURRENT_BINARY_DIR}/btcpp_generated/schematron_template.gen.h" @ONLY)
 add_library(behaviortree_cpp STATIC ${BTCPP_SRC} ${BTCPP_DIR}/3rdparty/tinyxml2/tinyxml2.cpp)
+if(WIN32 AND CMAKE_HOST_UNIX)   # (platform) cross builds: its <Windows.h> is windows.h in MinGW's case-sensitive headers
+  file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/win_case/Windows.h "#include <windows.h>\n")
+  target_include_directories(behaviortree_cpp PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/win_case)
+endif()
 target_compile_features(behaviortree_cpp PUBLIC cxx_std_17)
 target_include_directories(behaviortree_cpp SYSTEM PUBLIC ${BTCPP_DIR}/include)
 target_include_directories(behaviortree_cpp PRIVATE ${BTCPP_DIR}/3rdparty/tinyxml2 ${BTCPP_DIR}/3rdparty/minicoro ${CMAKE_CURRENT_BINARY_DIR}/btcpp_generated)
@@ -225,4 +240,27 @@ target_compile_definitions(behaviortree_cpp PUBLIC BTCPP_SYSTEM_JSON BTCPP_LIBRA
 target_link_libraries(behaviortree_cpp PUBLIC kosmos_headers PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 if(NOT MSVC)
   target_compile_options(behaviortree_cpp PRIVATE -w)
+endif()
+
+# glslang 16.7.0 (BSD-3-Clause / BSD-2 / MIT / Apache-2.0, LICENSE.txt; the Bison-generated parser carries the Bison
+# exception): a BUILD TOOL only, never linked into the engine. tools/shadercheck.cpp compiles every shader variant to
+# SPIR-V under Vulkan rules (tools/run_tests.sh, CI). GLSL front end + SPIR-V back end; no HLSL, no optimizer.
+# Built on demand (EXCLUDE_FROM_ALL): ninja -C build kosmos_shadercheck
+if(NOT CMAKE_CROSSCOMPILING)
+  set(GLSLANG_DIR ${CMAKE_CURRENT_SOURCE_DIR}/glslang)
+  file(GLOB GLSLANG_SRC ${GLSLANG_DIR}/glslang/MachineIndependent/*.cpp ${GLSLANG_DIR}/glslang/MachineIndependent/preprocessor/*.cpp
+    ${GLSLANG_DIR}/glslang/GenericCodeGen/*.cpp ${GLSLANG_DIR}/SPIRV/*.cpp ${GLSLANG_DIR}/glslang/ResourceLimits/ResourceLimits.cpp)
+  if(WIN32)
+    list(APPEND GLSLANG_SRC ${GLSLANG_DIR}/glslang/OSDependent/Windows/ossource.cpp)
+  else()
+    list(APPEND GLSLANG_SRC ${GLSLANG_DIR}/glslang/OSDependent/Unix/ossource.cpp)
+  endif()
+  add_library(kosmos_glslang STATIC EXCLUDE_FROM_ALL ${GLSLANG_SRC})
+  file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/glslang_gen/glslang/build_info.h "#pragma once\n#define GLSLANG_VERSION_MAJOR 16\n#define GLSLANG_VERSION_MINOR 7\n#define GLSLANG_VERSION_PATCH 0\n#define GLSLANG_VERSION_FLAVOR \"\"\n")
+  target_include_directories(kosmos_glslang PUBLIC ${GLSLANG_DIR} ${CMAKE_CURRENT_BINARY_DIR}/glslang_gen)
+  target_compile_features(kosmos_glslang PUBLIC cxx_std_17)
+  target_link_libraries(kosmos_glslang PUBLIC Threads::Threads)
+  if(NOT MSVC)
+    target_compile_options(kosmos_glslang PRIVATE -w)
+  endif()
 endif()

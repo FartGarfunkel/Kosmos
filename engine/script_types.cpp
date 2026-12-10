@@ -19,7 +19,7 @@ namespace kosmos::lua {
 
 namespace {
 std::string projectAbs(const std::string& rel) {
-  if (!rel.empty() && rel[0] == '/') return rel;
+  if (isAbsPath(rel)) return rel;   // (platform)
   std::string p = paths::projectFile(rel);
   return fileExists(p) ? p : paths::root() + "/" + rel;
 }

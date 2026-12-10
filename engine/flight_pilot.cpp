@@ -15,6 +15,7 @@
 #include "kits.h"
 #include "net.h"
 #include "physics_components.h"
+#include "streaming.h"
 #include "vehicles.h"
 
 namespace kosmos {
@@ -464,6 +465,7 @@ void shipLeave(Scene& sc, Entity& ship) {
       }
       ch->setPosition(out);
       ch->setEnabled(true);
+      if (frames::kind(sc, ship.parent) == FrameKind::Planet) streaming::hold(pe->id, "out of a ship");
       ch->setVelocity(b != NO_BODY ? physics().velocity(b) : vec3(0));
     }
     if (Script* ps = pe->get<Script>()) {
@@ -711,7 +713,7 @@ void registerFlightPilot() {
     f.ignore = ch->bodyId();
     double hg = ch->world()->raycast(p, -up, 500, h, f) ? h.dist - ch->height * 0.5 : -1;
     Script* s = pe->get<Script>();
-    return json{{"fuel", st.fuel}, {"tank", ch->params().suit.tank}, {"jetting", st.jetting}, {"zeroG", st.zeroG}, {"mag", st.mag},
+    return json{{"pack", ch->params().suit.pack}, {"fuel", st.fuel}, {"tank", ch->params().suit.tank}, {"jetting", st.jetting}, {"zeroG", st.zeroG}, {"mag", st.mag},
                 {"magBoots", s ? s->props.value("mag", false) : false}, {"dampers", s ? s->props.value("dampers", true) : true},
                 {"onGround", ch->onGround()}, {"height", hg}, {"speed", glm::length(v)}, {"vUp", glm::dot(v, up)}, {"vel", v3(dvec3(v))},
                 {"thrust", v3(dvec3(st.thrust))}, {"frame", sc.get(pe->parent) ? sc.get(pe->parent)->name : ""},

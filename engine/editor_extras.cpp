@@ -12,6 +12,7 @@
 #include <filesystem>
 
 #include "editor_internal.h"
+#include "graphics.h"
 
 namespace kosmos {
 
@@ -182,7 +183,7 @@ std::vector<u32> clipboardPaste(const std::string& given) {
   while (!text.empty() && std::isspace((unsigned char)text.back())) text.pop_back();
   if (text.empty()) return {};
   if (text[0] != '{') {   // a path to a prefab or model: place it where the camera looks
-    if (fileExists(text) && (text.ends_with(".prefab.json") || text.ends_with(".gltf") || text.ends_with(".glb"))) {
+    if (fileExists(text) && (text.ends_with(".prefab.json") || assetIsModelFile(text))) {   // (polishA: + FBX, OBJ)
       u32 hitId = 0;
       dvec3 at = lookPoint(hitId);
       u32 id = spawnAsset(text, at, hitId);

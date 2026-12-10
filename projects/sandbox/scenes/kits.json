@@ -1838,6 +1838,54 @@
     1.0,
     1.0
    ]
+  },
+  {
+   "id": 33,
+   "name": "Mira",
+   "parent": 2,
+   "pos": [
+    8.0,
+    -6.734443426132179,
+    -4.0
+   ],
+   "rot": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "enabled": true,
+   "components": {
+    "Dialogue": {
+     "asset": "villager",
+     "start": "",
+     "speaker": "Mira",
+     "autoStart": false
+    },
+    "Interactable": {
+     "prompt": "Talk",
+     "range": 3.0
+    },
+    "RigidBody": {
+     "shape": "Capsule",
+     "size": [
+      0.35,
+      0.6,
+      0.35
+     ],
+     "motion": "Static",
+     "color": [
+      0.85,
+      0.55,
+      0.75
+     ]
+    }
+   }
   }
  ],
  "format": "kosmos.scene/1",

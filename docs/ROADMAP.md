@@ -169,7 +169,7 @@ Collected from every agent's report. Tick when fixed AND verified. Groups match 
 - [~] World-space UI panels lit; HarfBuzz text shaping (complex scripts, RTL); UI sounds
 - [x] Luau: type checking + a luau-lsp definitions file; editor tool scripts and autoload (entity-less) scripts; joint zero angle
 - [~] 2D: light occluders/shadows; one-way platforms; networked tile edits; tilemap mipmaps; ortho clustered lights; missing-scene fallback for 2D projects
-- [ ] The engine's hang after `quit` (seen once): find and fix
+- [x] The engine's hang after `quit` (seen once): find and fix
 - [ ] A Camera/arena template with weapons (needs the combat kit in D)
 
 **D. Networking, kits authority, voxels, persistence** (`net_*`, `kit_*` gameplay, `voxel_*`, `worldstore`, `terrain_*`)
@@ -178,26 +178,26 @@ Collected from every agent's report. Tick when fixed AND verified. Groups match 
 - [x] Player records and reconnect for split-screen players 2-4; lag compensation across frames
 - [~] IPv6 UDP; per-message-type stats; bot clients for load tests; LAN announce switch; NAT rebinding; forwards left by a crashed dedicated server
 - [x] Admin kit: ban/op lists, permissions, kick/ban by identity, token-protected remote console
-- [ ] Voxel edits replicated as operations (spheres/boxes), not per-voxel cells
-- [ ] Voxel structural support (pieces that are barely attached fall); terrain islands fall
+- [x] Voxel edits replicated as operations (spheres/boxes), not per-voxel cells
+- [~] Voxel structural support (pieces that are barely attached fall); terrain islands fall
 - [ ] Sharp-style slivers; AO on meshed cube grids; ray-march precision past 8k voxels; spot-shadow LOD
 - [ ] `.vox` materials (MATL) and layers; glTF voxelisation with vertex colours, texture transforms, data URIs
 - [ ] Navmesh builds static grids per chunk (big grids)
-- [ ] Combat kit: melee move timing, stamina, parry (DokuQuest attack_moves) and a weapons kit (hitscan/projectile guns, ammo, reload) for shooter templates
-- [ ] Item icons rendered from models; floating text in RmlUi instead of ImGui
-- [ ] Props in a saved scene sink before terrain colliders exist at Play start
+- [x] Combat kit: melee move timing, stamina, parry (DokuQuest attack_moves) and a weapons kit (hitscan/projectile guns, ammo, reload) for shooter templates
+- [x] Item icons rendered from models; floating text in RmlUi instead of ImGui
+- [x] Props in a saved scene sink before terrain colliders exist at Play start
 - [ ] World store: evict baked chunks from memory; two-level chunk map; sector-based region files; clients bake; region bandwidth budget; grids encoded off the main thread; SQLite backend for servers; client chunk cache
-- [ ] Loading saves during network sessions (host re-sends the world)
+- [x] Loading saves during network sessions (host re-sends the world)
 
 **E. Physics, vehicles, cameras, flight** (the "flight" agent's files: `physics*`, `vehicles*`, `camera_rig`, `controllers`)
-- [ ] Remote players drawn at raw positions on the host; footsteps for remote players
-- [ ] Network driving: rolled-over cars diverge; hovercraft/flyer/trailer over the network
-- [ ] Auto-crawl into low gaps; ledge hang and climb
-- [ ] Fall gravity ×1.35 vs Health fallSpeed default (falls from 3 m hurt)
-- [ ] `kit::waterAt` scans every entity per character per step (spatial index)
-- [ ] Per-voxel physics surfaces on building grids; a skid sound
-- [ ] Camera rig settings (bob, shake, FOV kick, landing dip) on the options screen
-- [ ] Flight leftovers: a client piloting (coded, untested); players in other frames freeze on the host; a lone spacewalker crossing a frame boundary online; a deployable ramp/door (a ladder stands in); landing checks only the slope and doesn't use streaming holds; interiors only for voxel-grid hulls; ships server-checked like cars
+- [x] Remote players drawn at raw positions on the host; footsteps for remote players
+- [~] Network driving: rolled-over cars diverge; hovercraft/flyer/trailer over the network
+- [x] Auto-crawl into low gaps; ledge hang and climb
+- [x] Fall gravity ×1.35 vs Health fallSpeed default (falls from 3 m hurt)
+- [x] `kit::waterAt` scans every entity per character per step (spatial index)
+- [x] Per-voxel physics surfaces on building grids; a skid sound
+- [x] Camera rig settings (bob, shake, FOV kick, landing dip) on the options screen
+- [~] Flight leftovers: a client piloting (coded, untested); players in other frames freeze on the host; a lone spacewalker crossing a frame boundary online; a deployable ramp/door (a ladder stands in); landing checks only the slope and doesn't use streaming holds; interiors only for voxel-grid hulls; ships server-checked like cars
 - [ ] Seamless travel between star systems: fly out of one system and into the next without `Scene::clear()` (system
       frames, sphere-of-influence hysteresis, velocity carried over; the neighbour system streams in, the old one out)
 
@@ -232,35 +232,42 @@ Collected from every agent's report. Tick when fixed AND verified. Groups match 
 
 **I. Engine feature parity** (from docs/audit/F_engine_parity.md: 68 MUST rows in 33 work items, ranked; sizes S-XL).
 WORK ORDER (owner): these go in, in rank order, before groups A-H's less important items. Bugs in existing features first.
-- [ ] 1 Colliders from models: mesh, convex, cylinder, continuous collision (M)
-- [ ] 2 Live prefabs: overrides, nesting, variants (L)
-- [ ] 3 Windows build, then multi-platform builds (L)
-- [ ] 4 Tweens (S); keyframes on any property, curve editor, cutscene timeline (L)
-- [ ] 5 Real release builds: packed, stripped, `--export`, Steam Deck check (M)
-- [ ] 6 FBX, OBJ, full glTF, per-asset import settings, stable asset IDs (M+M)
+- [x] 1 Colliders from models: mesh, convex, cylinder, continuous collision (M)
+- [x] 2 Live prefabs: overrides, nesting, variants (L)
+- [x] 3 Windows build, then multi-platform builds (L)
+- [x] 4 Tweens (S); keyframes on any property, curve editor, cutscene timeline (L)
+- [x] 5 Real release builds: packed, stripped, `--export`, Steam Deck check (M)
+- [x] 6 FBX, OBJ, full glTF, per-asset import settings, stable asset IDs (M+M)
 - [ ] 7 Model LODs, impostors, occlusion culling (M+M)
 - [ ] 8 Camera component and render-to-texture (M)
-- [ ] 9 Entity tags/groups; autoload scripts (S)
-- [ ] 10 Point-light shadows (M) · 11 Blend shapes (M) · 12 Compressed textures (M)
-- [ ] 13 Material editor with custom shaders per material (L) · 14 Reflection probes and HDRI skies (M)
-- [ ] 15 Unit tests, a saved regression suite, CI (M)
-- [ ] 16 Dialogue with choices, and quests (L)
-- [ ] 17 Navigation: jump/ladder links, agent sizes, moving obstacles, 2D nav and A* (M-L)
-- [ ] 18 2D: polygon colliders, one-way platforms, 2D shadows (M)
+- [x] 9 Entity tags/groups; autoload scripts (S)
+- [ ] 10 Point-light shadows (M) · 11 Blend shapes (M) ✅ · 12 Compressed textures (M)
+- [ ] 13 Material editor with custom shaders per material (L) ✅ · 14 Reflection probes and HDRI skies (M)
+- [x] 15 Unit tests, a saved regression suite, CI (M)
+- [x] 16 Dialogue with choices, and quests (L)
+- [x] 17 Navigation: jump/ladder links, agent sizes, moving obstacles, 2D nav and A* (M-L)
+- [x] 18 2D: polygon colliders, one-way platforms, 2D shadows (M)
 - [ ] 19 Text: translations, plurals, CJK fonts, IME, right-to-left (M)
-- [ ] 20 Depth of field and motion blur (M) · 21 Retargeting (M) · 22 Luau type checking and a script debugger (M)
-- [ ] 23 Add-on system and editor tool scripts (M) · 24 Steam behind a store-neutral API (M) · 25 Video playback (M)
-- [ ] 26 HTTP client, server authority, admin tools (S+M) · 27 Combat and weapons kit (L) · 28 Animation on servers (M)
-- [ ] 29 Custom cursors, sound variations, camera-shake options (S) · 30 Player mods (L) · 31 Manual and tutorials (M)
+- [ ] 20 Depth of field and motion blur (M) · 21 Retargeting (M) ✅ · 22 Luau type checking and a script debugger (M) ✅
+- [ ] 23 Add-on system and editor tool scripts (M) ✅ · 24 Steam behind a store-neutral API (M) ✅ (Steam backend compiled, never run) · 25 Video playback (M) ✅ (MPEG-1)
+- [~] 26 HTTP client (✅ HTTP; HTTPS/TLS ⬜), server authority ✅, admin tools ✅ (S+M) · 27 Combat and weapons kit (L) ✅ · 28 Animation on servers (M)
+- [~] 29 Custom cursors, sound variations, camera-shake options (S) · 30 Player mods (L) · 31 Manual and tutorials (M)
 - [ ] 32 Real-time global illumination (XL)
 - [ ] 33 Graphics backend: Windows on GL 4.5 first, keep shaders portable (SPIR-V check), then Diligent Engine (Apache-2.0) for Android, Apple (MoltenVK) and the web (XL)
 (Several overlap polish lists A-D: those agents tick them there.)
 Assignment plan (2026-12-10 night; each agent stabilises its written work first, then takes MUSTs in rank order):
-- parity1: #1 colliders, #4 tweens, #9 tags, then #6 asset import (FBX via ufbx, OBJ, full glTF, import settings, asset IDs)
+- parity1: #1 colliders, #4 tweens, #9 tags, #29, #26 HTTP
 - platform: #3 Windows (MinGW + Wine tests), #5 release builds, #15 tests/CI
 - polishC: #2 live prefabs (overrides, nesting, variants), then #13 material editor, #22 script debugger, #23 add-ons
 - polishB: #7 LODs/impostors/occlusion culling, #8 render-to-texture, #10 point shadows, #12 compressed textures, #14 probes/HDRI, #20 DoF/motion blur
-- polishA: #4 keyframes/curve editor/cutscene timeline (after tweens merge), #11 blend shapes
+- polishA: #4 timeline ✅, #11 blend shapes ✅, then #6 asset import (FBX via ufbx, OBJ, full glTF, import settings, asset IDs), #25 video playback
 - polishD: #16 dialogue and quests, #27 combat/weapons kit
 - flight2: #17 navigation (links, agent sizes, moving obstacles, 2D A*)
 - later: #18-19, #24-25, #30-33
+
+**J. Found while merging the MUST items (2026-12-11)**
+- [ ] Manual: the prefabs page still says prefabs are copies (they are live now); the RPG tutorial should use the dialogue/quest kit
+- [ ] A Create-menu entry for ships (`ship.spawn` only works in Play); a Luau `ui` library (docs use `run("ui.set ...")`)
+- [ ] Mods are checked between server and client but not downloaded from the server; the store has no "subscribed items" folder API yet (mods::addFolder is ready)
+- [ ] Draco-compressed glTF; Theora/stereo video; OBJ/FBX flat normals
+- [ ] #32 real-time GI (XL) is not assigned yet (after polishB's probes)

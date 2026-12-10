@@ -172,6 +172,9 @@ bool kick(const std::string& who, const std::string& reason = "kicked by the hos
 NetRole role();
 bool inSession();                                // hosting, or joined with the world loaded
 u8 localPeer();                                  // 0 on the server
+// a client hands an entity it drove back to the server (a car got out of): not ours from now on, drawn from the
+// server's snapshots again (the old ones are dropped; the server's say on the owner doesn't reach what we own)
+void giveBack(u32 entity);
 std::vector<NetPlayer> players();
 json status();
 std::vector<LanGame> lanGames();                 // starts listening on first use; games heard in the last 5 s
@@ -238,6 +241,12 @@ void onPlayerArrive(const std::string& name, PlayerArriveFn fn);
 // server: this machine moved a client's entity on purpose (a respawn, a teleport): its machine puts it there too, and
 // the movement checks start again from there (states it sent before it heard are ignored)
 void place(u32 entity);
+// server: the scene is about to be replaced (the host loads a save) / was replaced. Before: every client's players are
+// written to their records (players the save never saw keep what they carry). After: the save's copies of client players
+// go and every client gets the world again; its players come back from their records, which a save holding them put
+// back as they were then (no duplicating items by loading).
+void beforeWorldReplace();
+void afterWorldReplace();
 
 // ---- player records (server): each player's saved state, by name, tied to their install's identity key ----
 // Kept when they leave (and every 30 s), handed back when they come back: their machine spawns them where they were,

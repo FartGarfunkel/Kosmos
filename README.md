@@ -22,6 +22,24 @@ sudo zypper in Mesa-libGL-devel libX11-devel libXext-devel libXrandr-devel libXc
   libXfixes-devel wayland-devel wayland-protocols-devel libxkbcommon-devel libdecor-devel Mesa-libEGL-devel libglvnd-devel
 ```
 
+### Windows
+Cross-built from Linux with MinGW-w64 (posix threads; openSUSE: `mingw64-cross-gcc-c++`), into `build-win/`:
+```
+cmake -S . -B build-win -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake
+ninja -C build-win          # build-win/bin: kosmos.exe, kosmos_engine.dll, game_<project>.dll, libwinpthread-1.dll
+tools/wine.sh /tmp/kwin --project sandbox --live-port 8013   # under Wine, hidden, like tools/headless.sh
+```
+
+### Standalone builds (export)
+`kosmos --project <name> --export <folder> [--target linux|windows] [--no-pack] [--no-strip]`, the `project.export`
+command, or Project > Export. The folder has the program and libraries (stripped), `data.pak` (data, shaders, assets
+and the project in one file, unpacked into the player's folder on the first start), `licenses/`, and `play.sh` or
+`play.bat`. A Windows export from Linux takes its binaries from `build-win/bin`.
+
+### Tests
+`tools/run_tests.sh [outdir] [port] [--quick] [--wine]` runs the self-tests headless (voxel, scripts, movement feel,
+audio, wind and water GPU checks, the UI scripts) and exits non-zero on a failure. CI: `.github/workflows/build.yml`.
+
 ## Run
 `build/bin/kosmos` opens the editor. `build/bin/kosmos --game` runs the game on its own.
 

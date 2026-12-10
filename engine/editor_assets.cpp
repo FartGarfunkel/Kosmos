@@ -15,7 +15,9 @@
 #include <stb_image.h>
 #include <stb_image_write.h>
 
+#include "addons.h"
 #include "editor_internal.h"
+#include "prefabs.h"
 #include "graphics.h"
 #include "twod.h"
 
@@ -27,11 +29,11 @@ static std::string assetRef(const std::string& abs) {
   return abs.rfind(r + "/", 0) == 0 ? abs.substr(r.size() + 1) : abs;
 }
 static std::string absPath(const std::string& p) {
-  if (p.empty() || p[0] == '/') return p;
+  if (p.empty() || isAbsPath(p)) return p;   // (platform)
   if (fileExists(paths::projectFile(p))) return paths::projectFile(p);
   return paths::root() + "/" + p;
 }
-static bool isModel(const std::string& f) { return f.ends_with(".gltf") || f.ends_with(".glb"); }
+static bool isModel(const std::string& f) { return assetIsModelFile(f); }   // (polishA: + .fbx .obj)
 static bool isPrefab(const std::string& f) { return f.ends_with(".prefab.json"); }
 static bool isImage(const std::string& f) { return f.ends_with(".png") || f.ends_with(".jpg") || f.ends_with(".jpeg") || f.ends_with(".tga"); }
 
@@ -76,9 +78,7 @@ u32 spawnAsset(const std::string& path, dvec3 world, u32 hitEntity) {
   name = name.substr(0, name.find('.'));
   editorPushUndo("spawn asset");
   if (isPrefab(path)) {
-    json pf;
-    if (!loadJson(path, pf)) return 0;
-    u32 id = sc.instantiate(pf, frame, local);
+    u32 id = prefabs::instantiate(sc, path, frame, local);   // a live instance (prefab_live.cpp)
     if (Entity* e = sc.get(id)) {
       if (frame) {   // stand it upright on the ground it was dropped on
         if (Terrain* t = sc.get(frame)->get<Terrain>()) {
@@ -86,7 +86,6 @@ u32 spawnAsset(const std::string& path, dvec3 world, u32 hitEntity) {
           e->rot = glm::normalize(glm::rotation(e->rot * dvec3(0, 1, 0), up) * e->rot);
         }
       }
-      if (Component* c = sc.addComponent(e, "PrefabLink")) setFieldByName(c, "path", rel);
     }
     selectOnly(id);
     return id;
@@ -112,7 +111,13 @@ bool savePrefab(u32 id, const std::string& name) {
   json pf = sc.saveSubtree(id);
   std::string f = paths::projectFile("prefabs/" + name + ".prefab.json");
   bool ok = saveJson(f, pf);
-  if (ok) KLOG("prefab saved: %s", f.c_str());
+  if (ok) {
+    KLOG("prefab saved: %s", f.c_str());
+    if (!sc.playing) {   // the entities become its instance (an instance of another prefab: this is now its variant)
+      editorPushUndo("save as prefab");
+      prefabs::linkAsInstance(sc, id, f);
+    }
+  }
   return ok;
 }
 
@@ -367,6 +372,8 @@ std::vector<std::string> projectAssets() {
   };
   if (!paths::project().empty())
     for (auto d : {"scenes", "prefabs", "assets", "scripts", "data", "game"}) walk(paths::projectFile(d));
+  for (auto& a : addons::list())   // (polishC) enabled add-ons' files: their scripts become behaviours, assets pickable
+    if (a.enabled) walk(a.dir);
   walk(paths::data("samples"));
   return cache;
 }
@@ -453,6 +460,19 @@ void panelAssets() {
           E.clipboard = path;
         }
         if ((isPrefab(f) || isModel(f)) && ImGui::MenuItem("Render the thumbnail again")) forgetThumb(path);
+        // (polishA) rename / move: the file and its settings; the scene's references follow (and scenes saved before
+        // find it by its id)
+        static std::string renameTo;
+        if (ImGui::IsWindowAppearing()) renameTo = f;
+        ImGui::SetNextItemWidth(220);
+        ImGui::InputText("##rename", &renameTo);
+        ImGui::SameLine();
+        if (ImGui::Button("Rename") && !renameTo.empty() && renameTo != f) {
+          std::string err;
+          if (assetRename(path, renameTo, &err)) editorToast("Renamed " + f + " to " + renameTo, 1), ImGui::CloseCurrentPopup();
+          else editorToast(err, 3);
+        }
+        if (isModel(f) && ImGui::MenuItem("Import settings...")) runCommand("editor.panel Import on"), runCommand("import.panel " + path);
         ImGui::EndPopup();
       }
       ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + cell);
@@ -498,7 +518,22 @@ void openDocAt(const std::string& path, int line, int col) {
   g_gotoFrames = 30;   // (it gives up if the text box never becomes active)
   (void)col;
 }
+static std::string g_cursorPath;   // (polishC) the Code panel's file and cursor line, for F9 breakpoints (script_debug.cpp)
+static int g_cursorLine = 0, g_cursorFrame = 0;
+int codeCursorLine(std::string& path) {
+  if ((int)ImGui::GetFrameCount() - g_cursorFrame > 2) return 0;   // the text box is not being edited
+  path = g_cursorPath;
+  return g_cursorLine;
+}
 static int gotoCallback(ImGuiInputTextCallbackData* d) {
+  if (d->EventFlag == ImGuiInputTextFlags_CallbackAlways && E.activeDoc != -1) {   // where the cursor is (F9)
+    int line = 1;
+    for (int i = 0; i < d->CursorPos && i < d->BufTextLen; i++)
+      if (d->Buf[i] == '\n') line++;
+    g_cursorLine = line;
+    g_cursorFrame = ImGui::GetFrameCount();
+    if (d->UserData) g_cursorPath = *(const std::string*)d->UserData;
+  }
   if (g_gotoPath.empty() || d->EventFlag != ImGuiInputTextFlags_CallbackAlways) return 0;
   int line = 1, pos = 0;
   while (line < g_gotoLine && pos < d->BufTextLen)
@@ -583,7 +618,7 @@ void panelCode() {
             ImGui::SetNextWindowScroll(ImVec2(0, std::max(0, g_gotoLine - 6) * ImGui::GetTextLineHeightWithSpacing()));
           ImGuiID textId = ImGui::GetID("##text");
           ImGui::InputTextMultiline("##text", &d.text, ImGui::GetContentRegionAvail(), ImGuiInputTextFlags_AllowTabInput | ImGuiInputTextFlags_CallbackAlways,
-                                    gotoCallback);
+                                    gotoCallback, (void*)&d.path);
           if (jump && !ImGui::IsItemActive()) {
             ImGui::ActivateItemByID(textId);
             if (--g_gotoFrames <= 0) g_gotoPath.clear();

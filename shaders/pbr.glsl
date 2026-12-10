@@ -11,6 +11,7 @@ struct Instance {
   vec4 tint;
   uvec4 info;     // x joint base (0xffffffff: not skinned), y flags (1 selected, 2 metal/rough override, 4 extra emission),
                   // z metallic + roughness (half2x16), w emission (rgb / max, alpha: log2(max) as (a * 16 - 8))
+  uvec4 info2;    // x LOD cross-fade (render_pbr.cpp): presence | the finer level's << 8 (0: not fading)
 };
 layout(std430, binding = 4) readonly buffer InstanceBuf { Instance inst[]; };
 layout(std430, binding = 5) readonly buffer JointBuf { mat4 joints[]; };
@@ -18,6 +19,15 @@ layout(std430, binding = 5) readonly buffer JointBuf { mat4 joints[]; };
 // motion vectors for TAA (render_pbr.cpp / render_taa.cpp)
 layout(std430, binding = 24) readonly buffer PrevInstanceBuf { mat4 prevModel[]; };
 layout(std430, binding = 25) readonly buffer PrevJointBuf { mat4 prevJoints[]; };
+
+// (polishA) blend shapes: a model's morph target deltas (per primitive: base + (target * vertices + vertex) * 3 +
+// 0 position, 1 normal, 2 tangent) and this frame's weights (instance info.y bit 8, weights from info.y >> 8)
+layout(std430, binding = 30) readonly buffer MorphDeltaBuf { vec4 morphDelta[]; };
+layout(std430, binding = 31) readonly buffer MorphWeightBuf { float morphWeight[]; };
+uniform vec4 uUvXf;         // (polishA) KHR_texture_transform: offset xy, scale - 1 in zw (all zero: none)
+uniform float uUvRot;       // radians
+uniform ivec4 uMorph;       // targets (0: none), delta base, vertices, the primitive's base vertex
+uniform int uMorphOffset;   // the mesh's first weight in the model's list
 
 uniform mat4 uViewProj;
 uniform int uInstanceBase;
@@ -44,20 +54,38 @@ layout(location = 2) in vec4 aTangent;
 layout(location = 3) in vec2 aUV;
 layout(location = 4) in uvec4 aJoints;
 layout(location = 5) in vec4 aWeights;
+layout(location = 6) in vec4 aColor;   // (polishA) vertex colour
 out VS {
   vec3 worldRel;
   vec3 normal;
   vec4 tangent;
   vec2 uv;
+  vec4 color;
   flat vec4 tint;
   flat uint flags;
   flat uvec2 mat;
   vec4 curClip, prevClip;   // un-jittered, for motion vectors
+#ifdef CUSTOM_SURFACE
+  vec3 localPos;            // the model's own space (a material's surface function)
+#endif
 } vo;
 void main() {
   Instance I = inst[uInstanceBase + gl_InstanceID];
   vec4 p = vec4(aPos, 1.0), pp = p;
   vec3 n = aNormal.xyz, t = aTangent.xyz;
+  if (uMorph.x > 0 && (I.info.y & 8u) != 0u) {   // (polishA) blend shapes, before skinning (glTF)
+    int v = gl_VertexID - uMorph.w;
+    uint wb = (I.info.y >> 8) + uint(uMorphOffset);
+    for (int k = 0; k < uMorph.x; k++) {
+      float wk = morphWeight[wb + uint(k)];
+      if (wk == 0.0) continue;
+      int i = uMorph.y + (k * uMorph.z + v) * 3;
+      p.xyz += wk * morphDelta[i].xyz;
+      n += wk * morphDelta[i + 1].xyz;
+      t += wk * morphDelta[i + 2].xyz;
+    }
+    pp = p;
+  }
   if (I.info.x != 0xffffffffu) {
     uint b = I.info.x;
     mat4 S = aWeights.x * joints[b + aJoints.x] + aWeights.y * joints[b + aJoints.y] + aWeights.z * joints[b + aJoints.z] +
@@ -82,10 +110,16 @@ void main() {
   vo.worldRel = w.xyz;
   vo.normal = nm * n;
   vo.tangent = vec4(mat3(I.model) * t, aTangent.w < 0.0 ? -1.0 : 1.0);
-  vo.uv = aUV;
+  vec2 uvs = aUV * (uUvXf.zw + 1.0);
+  float cr = cos(uUvRot), sr = sin(uUvRot);
+  vo.uv = vec2(cr * uvs.x + sr * uvs.y, -sr * uvs.x + cr * uvs.y) + uUvXf.xy;   // (KHR_texture_transform's rotation sense)
+  vo.color = aColor;
   vo.tint = I.tint;
-  vo.flags = I.info.y;
+  vo.flags = (I.info.y & 0xffu) | (I.info2.x << 8);   // (the fragment's flags: low bits + the LOD fade; morph bits stay here)
   vo.mat = I.info.zw;
+#ifdef CUSTOM_SURFACE
+  vo.localPos = p.xyz;
+#endif
   gl_Position = uViewProj * w;
 #ifndef SHADOW
   vo.curClip = uViewProjNoJitter * w;
@@ -100,10 +134,14 @@ in VS {
   vec3 normal;
   vec4 tangent;
   vec2 uv;
+  vec4 color;
   flat vec4 tint;
   flat uint flags;
   flat uvec2 mat;
   vec4 curClip, prevClip;
+#ifdef CUSTOM_SURFACE
+  vec3 localPos;
+#endif
 } fi;
 
 #ifdef SHADOW
@@ -115,11 +153,42 @@ layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outVelocity;   // lighting.glsl (render_taa.cpp)
 layout(location = 2) out vec4 outIndirect;   // lighting.glsl (render_ao.cpp)
 
+#ifdef CUSTOM_SURFACE
+// A material's surface function (render_material.cpp, docs/manual/materials.md): the material's .surface.glsl file is
+// included here and its `void surface(inout Surface s, SurfaceIn i)` runs after the model's own material (textures,
+// factors, overrides) has filled `s`, before lighting. Its `uniform`s are the material's parameters (Inspector).
+uniform float uTime;       // seconds (wraps every 24 h)
+uniform vec3 uCamPos;      // the camera's world position (float: coarse far from the origin)
+uniform float uAlphaClip;  // the material's alphaClip: fragments with alpha below it are cut
+struct Surface {
+  vec3 albedo;      // base colour (linear)
+  float alpha;      // opacity (blended materials; cut below the material's alphaClip)
+  vec3 normal;      // shading normal, world orientation, unit length
+  float roughness;  // 0 mirror .. 1 matte
+  float metallic;   // 0 dielectric .. 1 metal
+  vec3 emission;    // light it gives off (linear HDR, added after lighting)
+  float ao;         // ambient occlusion 0..1
+  bool unlit;       // true: the colour is albedo as it is, no lighting
+};
+struct SurfaceIn {
+  vec2 uv;          // the mesh's first UV set
+  vec3 worldPos;    // world position
+  vec3 localPos;    // position in the model's own space (skinned: after skinning)
+  vec3 cameraRel;   // world position minus the camera's (precise at any distance)
+  vec3 normal;      // geometric normal (world orientation, faces the camera on double-sided meshes)
+  vec3 view;        // unit vector from the surface toward the camera
+  vec4 tint;        // the MeshRenderer's tint
+  vec2 fragCoord;   // pixel position on the screen
+  float time;       // = uTime
+};
+#include "@surface"
+#endif
+
 void main() {
   // LOD cross-fade (render_pbr.cpp): flags bits 8-15 presence, 16-23 the finer level's (0 and 0: not fading)
   uint fa = (fi.flags >> 8) & 255u, fb = (fi.flags >> 16) & 255u;
   if ((fa | fb) != 0u && lodFadeDiscard(gl_FragCoord.xy, float(fa) / 255.0, float(fb) / 255.0)) discard;
-  vec4 base = uBaseColor * fi.tint;
+  vec4 base = uBaseColor * fi.tint * fi.color;
   if (uTexFlags.x != 0) base *= texture(tBase, fi.uv);
   if (uFlags.y == 1 && base.a < uEmissive.a) discard;
   float metal = uMaterial.x, rough = uMaterial.y;
@@ -158,6 +227,22 @@ void main() {
       N = normalize(mat3(T, B, Ng) * tn);
     }
   }
+  bool unlit = uFlags.z != 0;
+#ifdef CUSTOM_SURFACE
+  {
+    Surface s = Surface(base.rgb, base.a, N, rough, metal, emissive, ao, unlit);
+    SurfaceIn si = SurfaceIn(fi.uv, fi.worldRel + uCamPos, fi.localPos, fi.worldRel, Ng, normalize(-fi.worldRel), fi.tint, gl_FragCoord.xy, uTime);
+    surface(s, si);
+    if (s.alpha < uAlphaClip) discard;
+    base = vec4(max(s.albedo, vec3(0.0)), clamp(s.alpha, 0.0, 1.0));
+    N = dot(s.normal, s.normal) > 1e-12 ? normalize(s.normal) : Ng;
+    rough = clamp(s.roughness, 0.03, 1.0);
+    metal = clamp(s.metallic, 0.0, 1.0);
+    emissive = max(s.emission, vec3(0.0));
+    ao = clamp(s.ao, 0.0, 1.0);
+    unlit = s.unlit;
+  }
+#endif
   vec3 albedo = base.rgb;
   vec3 V = normalize(-fi.worldRel);
   vec3 f0 = mix(vec3(0.04), albedo, metal);
@@ -185,7 +270,7 @@ void main() {
   int count;
   col += localLights(gl_FragCoord.xy, fi.worldRel, N, V, albedo, f0, rough, metal, count);
   col += emissive;
-  if (uFlags.z != 0) col = albedo;   // unlit
+  if (unlit) col = albedo;   // unlit
 
   int dv = uMisc.x;
   if (dv == 1) col = N * 0.5 + 0.5;
@@ -196,7 +281,7 @@ void main() {
   else if (dv == 9) col = cascadeColor(cascade) * (0.25 + 0.75 * sh) * (0.4 + 0.6 * max(NoL, 0.0));
   if ((fi.flags & 1u) != 0u) col = mix(col, vec3(1.0, 0.6, 0.1), 0.25);
   outColor = vec4(col, base.a);
-  outIndirect = indirectOut(dv == 0 && uFlags.z == 0 ? ambient : vec3(0.0), sunLight, col);
+  outIndirect = indirectOut(dv == 0 && !unlit ? ambient : vec3(0.0), sunLight, col);
   outVelocity = vec4(motionUv(fi.curClip, fi.prevClip), 0.0, 1.0);
 }
 #endif

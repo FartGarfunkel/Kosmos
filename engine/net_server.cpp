@@ -7,10 +7,12 @@
 #include <signal.h>
 
 #include <deque>
-#include <iostream>
 
 #include "net_internal.h"
 #include "worldstore.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace kosmos {
 
@@ -37,9 +39,11 @@ int runServer() {
     } else KLOG("server: a new world at %s (the current scene, saved every %.0f s and on quit)", d.c_str(), world::options().autosaveSeconds);
     en.scene.path.clear();   // (scene.save must not write over a file: the store keeps the world)
   }
-#ifndef _WIN32
   signal(SIGTERM, onStopSignal);
   signal(SIGINT, onStopSignal);
+#ifdef _WIN32
+  // (platform) Windows: Ctrl+C, Ctrl+Break and closing the console window stop the server the same way
+  SetConsoleCtrlHandler([](DWORD) -> BOOL { onStopSignal(0); return TRUE; }, TRUE);
 #endif
   // the world runs as in play mode, without a player of its own. Physics runs on the spawn planet.
   u32 planet = en.spawnPlanet;
@@ -75,11 +79,18 @@ int runServer() {
     std::deque<std::string> lines;
   };
   auto con = std::make_shared<Console>();
-  std::thread([con] {
-    std::string l;
-    while (std::getline(std::cin, l)) {
+  std::thread([con] {   // (raw reads: std::cin held stdin's stdio lock, and exit()'s stream flush waited on it forever)
+    std::string buf, chunk;
+    while (os::readStdin(chunk)) {
+      buf += chunk;
+      for (size_t e; (e = buf.find('\n')) != std::string::npos; buf.erase(0, e + 1)) {
+        std::lock_guard lk(con->mu);
+        con->lines.push_back(buf.substr(0, e));
+      }
+    }
+    if (!buf.empty()) {
       std::lock_guard lk(con->mu);
-      con->lines.push_back(l);
+      con->lines.push_back(buf);
     }
   }).detach();
 

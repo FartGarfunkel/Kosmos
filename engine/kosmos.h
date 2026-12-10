@@ -17,6 +17,7 @@
 #include "scene.h"
 #include "script.h"
 #include "space.h"
+#include "store.h"   // (parity2) achievements, stats, leaderboards, cloud saves, presence, lobbies
 #include "ui.h"
 #include "voxel.h"
 

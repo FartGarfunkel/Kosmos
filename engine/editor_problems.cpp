@@ -17,6 +17,7 @@
 
 #include "crash.h"
 #include "editor_internal.h"
+#include "materials.h"
 
 namespace kosmos {
 
@@ -51,7 +52,7 @@ std::string trim(std::string s) {
 }
 std::string resolvePath(const std::string& f) {   // a path from a message -> an existing absolute file (else as given)
   if (f.empty()) return f;
-  if (f[0] == '/' && fileExists(f)) return f;
+  if (isAbsPath(f) && fileExists(f)) return f;   // (platform)
   for (std::string c : {paths::projectFile(f), paths::root() + "/" + f, paths::data(f), paths::shader(f), paths::exeDir() + "/../" + f})
     if (fileExists(c)) {
       std::error_code ec;
@@ -193,7 +194,7 @@ void harvest(const LogLine& l) {
 
 // the renderer's compile log: "shader <name> (STAGE):\n<driver lines>" (Mesa "0:LINE(COL): error: ..", NVIDIA "0(LINE) : error ..")
 void readShaderLog() {
-  const std::string& log = renderer().shaderLog();
+  const std::string log = renderer().shaderLog() + matassets::log();   // (+ material assets' surface shaders)
   if (log == g_lastShaderLog) return;
   g_lastShaderLog = log;
   dropSource("shader");
@@ -242,7 +243,7 @@ bool looksLikeFile(const std::string& v) {
   return false;
 }
 bool fileFound(const std::string& v) {
-  if (v[0] == '/') return fileExists(v);
+  if (isAbsPath(v)) return fileExists(v);   // (platform)
   return fileExists(paths::projectFile(v)) || fileExists(paths::root() + "/" + v) || fileExists(paths::data(v)) || fileExists(paths::asset(v));
 }
 

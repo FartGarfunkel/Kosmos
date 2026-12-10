@@ -19,7 +19,11 @@
 
 #include "app.h"
 
-#ifndef _WIN32
+#ifdef _WIN32
+#include <windows.h>
+
+#include <ctime>
+#else
 #include <execinfo.h>
 #include <fcntl.h>
 #include <setjmp.h>
@@ -54,7 +58,7 @@ char g_terminateWhat[600] = "";
 std::vector<Failure> g_failures;
 std::set<std::pair<u32, std::string>> g_off;
 
-const char* sigName(int s) {
+[[maybe_unused]] const char* sigName(int s) {   // (platform: POSIX signals only)
   switch (s) {
     case SIGSEGV: return "segmentation fault (bad memory access)";
     case SIGABRT: return "abort";
@@ -226,6 +230,115 @@ void onSignal(int sig, siginfo_t* info, void*) {
   signal(sig, SIG_DFL);
   raise(sig);
 }
+#else
+// (platform) Windows: an unhandled-exception filter (access violations, divide by zero, stack overflow...) and SIGABRT
+// (abort, uncaught C++ exceptions). The same report: what ran, the exception, a stack walk as module+offset (no
+// minidump; addr2line -e <module> <offset> names them), the log tail, then the session and a relaunch.
+volatile LONG g_inHandler = 0;
+void wout(HANDLE f, const char* s) {
+  DWORD w = 0;
+  if (f != INVALID_HANDLE_VALUE) WriteFile(f, s, (DWORD)strlen(s), &w, nullptr);
+  fputs(s, stderr);
+}
+const char* excName(DWORD c) {
+  switch (c) {
+    case EXCEPTION_ACCESS_VIOLATION: return "access violation (bad memory access)";
+    case EXCEPTION_STACK_OVERFLOW: return "stack overflow";
+    case EXCEPTION_INT_DIVIDE_BY_ZERO: return "integer division by zero";
+    case EXCEPTION_ILLEGAL_INSTRUCTION: return "illegal instruction";
+    case EXCEPTION_IN_PAGE_ERROR: return "in-page error (a file the program maps went away)";
+    case EXCEPTION_PRIV_INSTRUCTION: return "privileged instruction";
+    case EXCEPTION_ARRAY_BOUNDS_EXCEEDED: return "array bounds exceeded";
+    case 0xE06D7363: return "unhandled Microsoft C++ exception";
+    case 0x20474343: return "uncaught C++ exception (no catch on this thread)";   // GCC's SEH code ("GCC ")
+  }
+  return "fatal exception";
+}
+void frameLine(HANDLE f, DWORD64 pc) {   // "  kosmos_engine.dll+0x1234"
+  HMODULE m = nullptr;
+  char line[MAX_PATH + 64] = "  ?";
+  if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)pc, &m)) {
+    char path[MAX_PATH] = "";
+    GetModuleFileNameA(m, path, MAX_PATH);
+    const char* base = strrchr(path, '\\') ? strrchr(path, '\\') + 1 : path;
+    snprintf(line, sizeof line, "  %s+0x%llx", base, (unsigned long long)(pc - (DWORD64)m));
+  } else snprintf(line, sizeof line, "  0x%llx", (unsigned long long)pc);
+  wout(f, line);
+  wout(f, "\n");
+}
+void report(const char* what, DWORD code, const void* addr, CONTEXT* ctx) {
+  if (InterlockedExchange(&g_inHandler, 1)) return;   // a fault while reporting: stop here
+  std::string path = g_dir + "report-" + std::to_string((long long)time(nullptr)) + ".txt";
+  HANDLE f = CreateFileW(std::filesystem::path(path).wstring().c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, 0, nullptr);
+  char line[1400];
+  snprintf(line, sizeof line, "\n==== Kosmos " KOSMOS_VERSION " crashed: %s (code 0x%08lx)\n", what, (unsigned long)code);
+  wout(f, line);
+  if (g_terminateWhat[0]) snprintf(line, sizeof line, "uncaught C++ exception: %s\n", g_terminateWhat), wout(f, line);
+  if (addr) snprintf(line, sizeof line, "address: %p\n", addr), wout(f, line);
+  wout(f, t_depth > 0 ? "while running (innermost first):\n" : "while running: engine code (no behaviour, script or game-module call)\n");
+  std::string running;
+  for (int i = std::min(t_depth, kDepth) - 1; i >= 0; i--) {
+    std::string t = frameText(t_stack[i], false);
+    wout(f, ("  " + t + "\n").c_str());
+    running += (running.empty() ? "" : " < ") + frameText(t_stack[i], true);
+  }
+  if (&t_stack[0] != g_mainStack) wout(f, "(on a worker thread)\n");
+  wout(f, "backtrace (module+offset):\n");
+  if (ctx) {   // walk the faulting thread's stack from the exception's context (x64 unwind tables)
+    CONTEXT c = *ctx;
+    for (int i = 0; i < 64 && c.Rip; i++) {
+      frameLine(f, c.Rip);
+      DWORD64 base = 0;
+      PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(c.Rip, &base, nullptr);
+      if (!fn) {   // a leaf function: the return address is on top of the stack
+        c.Rip = *(DWORD64*)c.Rsp;
+        c.Rsp += 8;
+        continue;
+      }
+      void* handlerData = nullptr;
+      DWORD64 frame = 0;
+      RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, fn, &c, &handlerData, &frame, nullptr);
+    }
+  } else {
+    void* fr[64];
+    USHORT n = RtlCaptureStackBackTrace(1, 64, fr, nullptr);
+    for (USHORT i = 0; i < n; i++) frameLine(f, (DWORD64)fr[i]);
+  }
+  std::string tail = "last log lines:\n";
+  u64 last = logLastId();
+  for (auto& l : logSince(last > 40 ? last - 40 : 0, 40)) tail += strf("  [%8.3f] %s\n", l.time, l.text.c_str());
+  wout(f, tail.c_str());
+  if (g_session && code != EXCEPTION_STACK_OVERFLOW) {   // the editor's session: every open scene with its unsaved changes
+    json s = g_session();
+    if (s.is_object() && !s.empty()) {
+      s["report"] = path;
+      s["signal"] = what;
+      s["running"] = running;
+      if (g_terminateWhat[0]) s["exception"] = g_terminateWhat;
+      s["crashedAt"] = (long long)time(nullptr);
+      if (writeFile(g_dir + "session.json", s.dump())) wout(f, "the editor's session was saved: it is offered on the next start\n");
+    }
+  }
+  if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+  fprintf(stderr, "crash report: %s\n", path.c_str());
+  fflush(stderr);
+  if (g_relaunchOk && !(g_relaunched && nowSeconds() - g_startTime < 30)) {   // start the editor again (not in a loop)
+    fprintf(stderr, "starting the editor again...\n");
+    fflush(stderr);
+    os::spawn(g_exe, std::vector<std::string>(g_argvStore.begin() + 1, g_argvStore.end()));
+  }
+}
+LONG WINAPI onException(EXCEPTION_POINTERS* ep) {
+  DWORD code = ep->ExceptionRecord->ExceptionCode;
+  const void* addr = code == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->NumberParameters >= 2
+                         ? (const void*)ep->ExceptionRecord->ExceptionInformation[1] : ep->ExceptionRecord->ExceptionAddress;
+  report(excName(code), code, addr, ep->ContextRecord);
+  return EXCEPTION_EXECUTE_HANDLER;   // (ends the process)
+}
+void onAbort(int) {
+  report("abort", 3, nullptr, nullptr);
+  _exit(3);
+}
 #endif
 }  // namespace
 
@@ -254,7 +367,7 @@ void install(int argc, char** argv) {
   g_dir = paths::userFile("crash/");
   std::error_code ec;
   std::filesystem::create_directories(g_dir, ec);
-  g_exe = paths::exeDir() + "/kosmos";
+  g_exe = paths::exeDir() + "/" + os::exeName("kosmos");   // (platform)
   auto has = [&](const char* a) {
     for (int i = 1; i < argc; i++)
       if (!strcmp(argv[i], a)) return true;
@@ -299,6 +412,12 @@ void install(int argc, char** argv) {
   al.sa_flags = SA_NODEFER;
   sigemptyset(&al.sa_mask);
   sigaction(SIGALRM, &al, nullptr);
+#else
+  ULONG guarantee = 64 * 1024;   // (platform) room for the report after a stack overflow
+  SetThreadStackGuarantee(&guarantee);
+  SetUnhandledExceptionFilter(onException);
+  signal(SIGABRT, onAbort);
+  SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);   // no "stopped working" box: the report says it
 #endif
 }
 

@@ -28,6 +28,7 @@ struct MeshRenderer : Component {
   float metallic = 0, roughness = 0.5f;
   vec3 emissive{1, 0.6f, 0.2f};    // glow colour, times emissiveStrength (0: the model's own emission only)
   float emissiveStrength = 0;
+  std::string material;        // a material asset (.material.json): its surface shader draws this model (materials.h)
   ModelRef ref;                // the loaded model (resolved from `model`)
   void resolve();
   void onAdd(Scene&) override { resolve(); }
@@ -71,6 +72,20 @@ struct Animator : Component {
   bool valid = false;
   void update(Scene&, double dt) override;
 };
+
+// (polishA) blend shapes (morph targets) of the MeshRenderer's model: weights set by hand, timelines or scripts
+// (e:set("BlendShapes.w[0]", 0.5)), added to what the Animator's clips give (glTF weight channels), or replacing it.
+struct BlendShapes : Component {
+  static constexpr const char* TYPE = "BlendShapes";
+  const char* typeName() const override { return TYPE; }
+  float w[16] = {};            // the model's first 16 blend shapes, 0..1
+  bool replace = false;        // these replace the animation's weights (else they add)
+  std::string set;             // more by name: "smile=0.5 blink=1"
+  std::string names;           // read-only: the model's blend shapes ("0 smile, 1 blink, ...")
+  void update(Scene&, double dt) override;
+};
+// the weights a model is drawn with on this entity (animation + BlendShapes); empty: none / all zero
+void blendShapeWeights(const Entity& e, const Model& m, std::vector<float>& out);
 
 void registerGraphicsComponents();                 // components, model./light./anim. commands, Rendering panel
 // ray against the entity's model bounds (an oriented box; animated models are padded). Updates best/hit/normal.

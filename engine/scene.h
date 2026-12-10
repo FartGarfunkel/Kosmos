@@ -85,6 +85,12 @@ class Entity {
   dquat rot{1, 0, 0, 0};
   vec3 scale{1};
   bool enabled = true;
+  // (parity1) tags/groups ("enemy", "door", "pickup"): saved with scenes and prefabs, edited in the Inspector, found with
+  // Scene::findTagged, the Hierarchy filter "#enemy", Luau scene.tagged / e.tags / e:hasTag
+  std::vector<std::string> tags;
+  bool hasTag(std::string_view t) const { return std::find(tags.begin(), tags.end(), t) != tags.end(); }
+  bool addTag(const std::string& t);      // false if it had it (or t is empty)
+  bool removeTag(std::string_view t);     // false if it did not have it
   std::vector<std::unique_ptr<Component>> comps;
   Component* get(const std::string& type) const;
   template <class T> T* get() const {
@@ -164,6 +170,8 @@ struct Grid : Component {   // methods in voxel_runtime.cpp
   bool destructible = false;
   u8 anchor = (u8)GridAnchor::Base;
   int anchorLayers = 1;        // Base: voxel layers at the bottom that hold the grid up
+  int support = 0;             // structural support: the voxels of weight one voxel of a thin neck holds (0 = off). A part
+                               // held only through a thin neck (a 1-voxel column, a beam) heavier than that breaks off
   int maxPieces = 16;          // per split; the smallest beyond this become debris
   int debrisVoxels = 64;       // pieces smaller than this are debris (short-lived, debris layer)
   float debrisLifetime = 5;    // seconds
@@ -184,17 +192,23 @@ struct Grid : Component {   // methods in voxel_runtime.cpp
   void load(Scene&, const json& j) override;
   void draw(const Scene&, const WorldXf&, FrameScene&) const override;
 };
-enum class PropShape : u8 { Box, Sphere, Capsule };
+// Mesh: the entity's MeshRenderer model as a triangle mesh (static/kinematic; a dynamic body uses Convex instead).
+// Convex: convex hull(s) of that model, split into up to `hulls` pieces (physics_shapes.cpp). Both follow the
+// entity's scale; `size` is unused for them.
+enum class PropShape : u8 { Box, Sphere, Capsule, Cylinder, Mesh, Convex };
 struct RigidBody : Component {
   static constexpr const char* TYPE = "RigidBody";
   const char* typeName() const override { return TYPE; }
   PropShape shape = PropShape::Box;
-  vec3 size{0.5f};             // box half extents / radius in x / capsule (radius, half height)
+  vec3 size{0.5f};             // box half extents / radius in x / capsule and cylinder (radius, half height)
+  int hulls = 1;               // Convex: most convex pieces the model is split into (1 = one hull round everything)
+  bool continuous = false;     // continuous collision (fast small things do not pass through thin walls)
   Motion motion = Motion::Dynamic;
   float density = 600, friction = 0.6f, restitution = 0.2f;
   vec3 color{0.8f, 0.5f, 0.2f};
   PhysLayer layer = PhysLayer::Auto;   // collision layer (physics.h)
   bool isSensor = false;               // trigger volume: overlap events, no collision (hidden while playing)
+  std::string triggerTags;             // (parity1) sensor: only entities with one of these tags (space-separated) trigger it
   BodyId body = NO_BODY;
   void onRemove(Scene&) override;
   void onEdited(Scene& s, const Field&) override { onRemove(s); }   // playing: re-made with the new settings
@@ -232,10 +246,23 @@ struct DayCycle : Component {
   void update(Scene&, double dt) override;
 };
 // Marks an entity made from a prefab file (for "open prefab" / "update from prefab").
+// The root of a live prefab instance (prefab_live.cpp, prefabs.h): which file, which entity of the file each entity of
+// the instance is (parts: {"<entity id>": <prefab entity id>}), and what the instance changed (overrides: "<prefab
+// id>|<what>": name pos rot scale enabled parent Type.field +Type -Type -entity). Saved with the scene, kept by undo.
 struct PrefabLink : Component {
   static constexpr const char* TYPE = "PrefabLink";
   const char* typeName() const override { return TYPE; }
   std::string path;   // project-relative
+  json parts = json::object();
+  json overrides = json::array();
+  void save(json& j) const override {
+    if (!parts.empty()) j["parts"] = parts;
+    if (!overrides.empty()) j["overrides"] = overrides;
+  }
+  void load(Scene&, const json& j) override {
+    parts = j.contains("parts") && j["parts"].is_object() ? j["parts"] : json::object();
+    overrides = j.contains("overrides") && j["overrides"].is_array() ? j["overrides"] : json::array();
+  }
 };
 struct SpawnPoint : Component {
   static constexpr const char* TYPE = "SpawnPoint";
@@ -300,7 +327,13 @@ u64 newGuid();   // a random non-zero 64-bit entity id
 // Fauna's untamed creatures). Network copies and memory snapshots (undo, play/stop) keep everything. A filter returns
 // true to leave an entity (and everything under it) out.
 void addSaveFilter(std::function<bool(const Entity&)> leaveOut);
-bool savesEntity(const Scene& sc, const Entity& e);   // false: it or an ancestor is left out of a save made now (saveFor())
+bool savesEntity(const Scene& sc, const Entity& e);
+// (polishA) stable asset ids (asset_ids.cpp): saving a component adds its asset paths' ids ("$assets": {field: id});
+// loading one whose file is gone finds the file again by its id (renamed or moved) before the fields are set
+struct AssetRefHooks {
+  static inline std::function<void(const Component&, json&)> save;
+  static inline std::function<void(const std::string& type, json&)> fix;
+};   // false: it or an ancestor is left out of a save made now (saveFor())
 
 // ---- the scene ------------------------------------------------------------------------------------------------------
 class Scene {
@@ -323,6 +356,7 @@ class Scene {
   Entity* get(u32 id) const;
   Entity* findGuid(u64 guid) const;
   Entity* find(const std::string& name) const;
+  std::vector<u32> findTagged(std::string_view tag) const;   // (parity1) every entity with the tag, by id
   std::vector<u32> roots() const;
   void setParent(u32 id, u32 parent, bool keepWorld = true);
   WorldXf world(u32 id) const;
@@ -339,7 +373,8 @@ class Scene {
   void load(const json& j);          // updates in place where it can (fast undo / play-stop restore)
   // prefabs: an entity and everything under it, as JSON (projects/<p>/prefabs/*.prefab.json)
   json saveSubtree(u32 root) const;
-  u32 instantiate(const json& prefab, u32 parent, dvec3 pos);   // new ids; returns the new root
+  // new ids; returns the new root (remap: prefab id -> new id). Prefab links inside keep pointing at their entities.
+  u32 instantiate(const json& prefab, u32 parent, dvec3 pos, std::unordered_map<u32, u32>* remapOut = nullptr);
   void clear();
   const std::unordered_map<u32, std::unique_ptr<Entity>>& entities() const { return ents_; }
   u32 nextId = 1;

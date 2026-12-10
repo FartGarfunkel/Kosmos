@@ -20,8 +20,9 @@ struct GpuInstance {   // shaders/pbr.glsl Instance (std430)
   mat4 model;
   vec4 tint;
   u32 jointBase, flags, pad0, pad1;
+  u32 lodFade = 0, pad2 = 0, pad3 = 0, pad4 = 0;   // (info2: render_pbr.cpp's LOD fade)
 };
-static_assert(sizeof(GpuInstance) == 96);
+static_assert(sizeof(GpuInstance) == 112);
 
 struct WState {
   WeatherState st;

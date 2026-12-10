@@ -21,6 +21,76 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-11 (9): polish D bugs merged
+- Fixed bugs:
+  - props are held at Play start until their ground is ready (21/60 sank without it, 0 with);
+  - the host can load a save during a session, and clients get the world again (8/8).
+- Also merged: voxel edits as operations (a 0.9 m carve costs 40 bytes; big carves no longer drop changes past
+  65,536 voxels), `Grid.support`, RmlUi floating text, item icons from models.
+- After the merge: test_net_saveload, test_voxel_ops, test_kits_net and test_props_ground all pass;
+  run_tests --quick passes.
+
+## 2026-12-11 (8): store, manual, asset import, video and mods merged
+- MUST items done:
+  - #24 store API (local backend; Steam compiled only), #31 manual (24 pages);
+  - #6 FBX/OBJ/glTF import + asset IDs, #25 video;
+  - #30 player mods.
+- Lead fixes:
+  - duplicate Luau declarations;
+  - Steam libraries in exports;
+  - run_tests' quit check matched any command line naming the port (the engine itself exits in 0.3-0.4 s);
+  - options_test assumed button positions on the title, which gained Mods and Achievements.
+- After the merges: run_tests full passes with 0 failures.
+- Budget: the owner's weekly usage is nearly spent. From here only MUST items and bugs continue; finished agents stay
+  idle.
+
+## 2026-12-11 (7): dialogue, quests, combat and weapons merged
+- MUST #16 and #27 merged (polishD).
+- Lead fix: a crash when a dialogue choice started a quest, found by running the agent's test on main.
+  - Cause: `filesStamp` returned a raw 64-bit hash as a signed number, negative for about half of all install paths.
+  - Effect: quests and dialogue read a negative stamp as "not loaded", reloaded on every lookup, and freed the
+    definitions a loop was reading. The agent's worktree path happened to hash positive.
+- After the fix: test_dialogue 22/22 on three of four runs (one run under heavy load had timing failures, with no crash),
+  test_combat 24/24, run_tests --quick passes.
+
+## 2026-12-11 (6): Windows, prefabs, materials, 2D, debugger and add-ons merged
+- MUST items done:
+  - #2 live prefabs, #13 custom material shaders, #18 2D polygons/one-way/shadows, #22 Luau debugger, #23 add-ons
+    (polishC; each has its own test script in tools/);
+  - #3 Windows (MinGW, tested under Wine), #5 release exports (Linux and Windows, stripped, data.pak),
+    #15 tools/run_tests.sh and a CI workflow (platform);
+  - the quit hang is fixed.
+- Lead fixes:
+  - `isAbsPath` in the new path checks and in two safety guards (save slots, `require`);
+  - Luau definitions for tween/http/cursor;
+  - the feel baseline recorded jetpack lifts as jumps, so I re-baselined it.
+- After the merges: run_tests.sh full and quick passed with 0 failures; polishC's five scripts pass on main (the
+  material test failed once under load and passed on its rerun).
+
+## 2026-12-11 (5): quick wins and flight 2 merged
+- MUST items done: #1 colliders from models, tweens (part of #4), #9 tags, #17 navigation (jump/drop/ladder links,
+  agent sizes, doors that reroute, grid A*), and most of #29 (cursors, sound variations, camera options).
+- Section E fixes:
+  - falls from 3 m no longer hurt;
+  - auto-crawl, and ledge hang and climb;
+  - smooth remote players with footsteps;
+  - network driving: vehicle ownership goes back to the server when you get out;
+  - a client can pilot a ship;
+  - a deployable ramp, and landing waits for the ground's colliders (streaming holds).
+- Lead fix: the jetpack was on for every character in every project. Holding jump in the air flew, and coyote time
+  stretched to 0.32 s. It is now opt-in per project; the space template and the kosmos project turn it on.
+- After the merges, all passed:
+  - the three projects play with 0 problems; feel 13/13;
+  - ui_test, options_test (0 failures), test_kits_net (0 failures);
+  - the kosmos player has its jetpack and the sandbox player doesn't.
+
+## 2026-12-11 (4): timelines and blend shapes merged
+- Merged MUST #4 (timeline / cutscene editor) and #11 (blend shapes).
+- Lead fixes:
+  - `skip_cutscene` moved to a "cutscene" set (in "always" it showed as a clash on Jump and Pause);
+  - `input.bind`, reset and `setMode` threw on a fresh profile when set back to the default.
+- After the merge, options_test (0 failures) and ui_test pass.
+
 ## 2026-12-11 (3): polish B merged
 - Merged:
   - planet fly-over: frames over 16.7 ms went from 4.5-7.7% to 1.1-2.1%, and the worst frame from 39 ms to 24-31 ms;

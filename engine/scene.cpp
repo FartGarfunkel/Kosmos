@@ -412,6 +412,7 @@ void registerBuiltinComponents() {
                 inGroup(KFIELD(Grid, destructible, FieldType::Bool, 0, 0, "pieces cut off from the anchor fall"), "Destruction"),
                 inGroup(enumField(KFIELD(Grid, anchor, FieldType::Enum), {"None", "Base", "Terrain"}), "Destruction"),
                 inGroup(KFIELD(Grid, anchorLayers, FieldType::Int, 1, 64, "Base: bottom layers that hold it up"), "Destruction"),
+                inGroup(KFIELD(Grid, support, FieldType::Int, 0, 100000, "voxels one voxel of a thin neck holds up (0 = off): heavier parts hanging by a thread break off"), "Destruction"),
                 inGroup(KFIELD(Grid, maxPieces, FieldType::Int, 1, 256, "falling pieces per split"), "Destruction"),
                 inGroup(KFIELD(Grid, debrisVoxels, FieldType::Int, 0, 100000, "smaller pieces are short-lived debris"), "Destruction"),
                 inGroup(KFIELD(Grid, debrisLifetime, FieldType::Float, 0.5f, 60, "seconds"), "Destruction"),
@@ -421,15 +422,18 @@ void registerBuiltinComponents() {
     registerComponentType(t);
   }
   {
-    ComponentType t{"RigidBody", "Physics", "A physical prop (box, sphere, capsule).", {}, [] { return std::make_unique<RigidBody>(); }};
-    t.fields = {enumField(KFIELD(RigidBody, shape, FieldType::Enum), {"Box", "Sphere", "Capsule"}),
-                KFIELD(RigidBody, size, FieldType::Vec3, 0.01f, 50),
+    ComponentType t{"RigidBody", "Physics", "A physical prop (box, sphere, capsule, cylinder, or the model's mesh / convex hulls).", {}, [] { return std::make_unique<RigidBody>(); }};
+    t.fields = {enumField(KFIELD(RigidBody, shape, FieldType::Enum, 0, 0, "Mesh/Convex: from this entity's MeshRenderer model"), {"Box", "Sphere", "Capsule", "Cylinder", "Mesh", "Convex"}),
+                KFIELD(RigidBody, size, FieldType::Vec3, 0.01f, 50, "box half extents; x radius; capsule/cylinder (radius, half height)"),
+                KFIELD(RigidBody, hulls, FieldType::Int, 1, 32, "Convex: split the model into up to this many hulls"),
+                KFIELD(RigidBody, continuous, FieldType::Bool, 0, 0, "continuous collision: fast things do not tunnel through thin walls"),
                 enumField(KFIELD(RigidBody, motion, FieldType::Enum), kMotion),
                 KFIELD(RigidBody, density, FieldType::Float, 1, 20000, "kg/m3"),
                 KFIELD(RigidBody, friction, FieldType::Float, 0, 2), KFIELD(RigidBody, restitution, FieldType::Float, 0, 1),
                 KFIELD(RigidBody, color, FieldType::Color),
                 enumField(KFIELD(RigidBody, layer, FieldType::Enum), {"Auto", "Static", "Dynamic", "Character", "Vehicle", "Trigger", "Debris"}),
-                KFIELD(RigidBody, isSensor, FieldType::Bool, 0, 0, "trigger volume: reports overlaps, nothing collides")};
+                KFIELD(RigidBody, isSensor, FieldType::Bool, 0, 0, "trigger volume: reports overlaps, nothing collides"),
+                KFIELD(RigidBody, triggerTags, FieldType::String, 0, 0, "sensor: only entities with one of these tags (space-separated) trigger it; empty: all")};
     registerComponentType(t);
   }
   {
@@ -533,6 +537,25 @@ Entity* Scene::find(const std::string& nm) const {
   for (auto& [id, e] : ents_)
     if (e->name == nm) return e.get();
   return nullptr;
+}
+// (parity1) tags
+bool Entity::addTag(const std::string& t) {
+  if (t.empty() || hasTag(t)) return false;
+  tags.push_back(t);
+  return true;
+}
+bool Entity::removeTag(std::string_view t) {
+  auto it = std::find(tags.begin(), tags.end(), t);
+  if (it == tags.end()) return false;
+  tags.erase(it);
+  return true;
+}
+std::vector<u32> Scene::findTagged(std::string_view tag) const {
+  std::vector<u32> r;
+  for (auto& [id, e] : ents_)
+    if (e->hasTag(tag)) r.push_back(id);
+  std::sort(r.begin(), r.end());
+  return r;
 }
 std::vector<u32> Scene::roots() const {
   std::vector<u32> r;
@@ -684,12 +707,13 @@ void Scene::buildFrame(FrameScene& fs) const {
       }
       fs.planets.push_back(pd);
     }
-    if (RigidBody* rb = e->get<RigidBody>(); rb && !(rb->isSensor && playing)) {
+    // (Mesh/Convex bodies are drawn by their MeshRenderer)
+    if (RigidBody* rb = e->get<RigidBody>(); rb && !(rb->isSensor && playing) && rb->shape != PropShape::Mesh && rb->shape != PropShape::Convex) {
       MeshDraw md;
       md.mesh = rb->shape == PropShape::Box ? renderer().unitBox() : renderer().unitSphere();
       md.pos = xf.pos;
       md.rot = xf.rot;
-      md.scale = rb->shape == PropShape::Box ? rb->size : vec3(rb->size.x);
+      md.scale = rb->shape == PropShape::Box ? rb->size : rb->shape == PropShape::Cylinder ? vec3(rb->size.x, rb->size.y, rb->size.x) : vec3(rb->size.x);
       md.tint = vec4(rb->color, 1);
       md.entity = id;
       fs.meshes.push_back(md);
@@ -712,12 +736,14 @@ json entityToJson(const Entity& e) {
   j["rot"] = {e.rot.w, e.rot.x, e.rot.y, e.rot.z};
   j["scale"] = {e.scale.x, e.scale.y, e.scale.z};
   j["enabled"] = e.enabled;
+  if (!e.tags.empty()) j["tags"] = e.tags;   // (parity1)
   json cs = json::object();
   for (auto& c : e.comps) {
     json cj = json::object();
     if (const ComponentType* t = componentType(c->typeName()))
       for (auto& f : t->fields) cj[f.name] = fieldGet(c.get(), f);
     c->save(cj);
+    if (AssetRefHooks::save && (saveFor() == SaveFor::File || saveFor() == SaveFor::Store)) AssetRefHooks::save(*c, cj);   // (polishA)
     cs[c->typeName()] = cj;
   }
   j["components"] = cs;
@@ -771,6 +797,10 @@ void Scene::loadEntity(const json& je, const json* versions) {
   if (je.contains("rot")) e->rot = dquat(je["rot"][0].get<double>(), je["rot"][1].get<double>(), je["rot"][2].get<double>(), je["rot"][3].get<double>());
   if (je.contains("scale")) e->scale = vec3(je["scale"][0].get<float>(), je["scale"][1].get<float>(), je["scale"][2].get<float>());
   e->enabled = je.value("enabled", true);
+  e->tags.clear();   // (parity1)
+  if (auto it = je.find("tags"); it != je.end() && it->is_array())
+    for (auto& t : *it)
+      if (t.is_string()) e->addTag(t.get<std::string>());
   const json& cs = je.contains("components") ? je["components"] : json::object();
   // drop components not in the file
   for (size_t i = 0; i < e->comps.size();) {
@@ -798,6 +828,8 @@ void Scene::loadEntity(const json& je, const json* versions) {
         cjp = &migrated;
       }
     }
+    json fixedRefs;   // (polishA) asset paths that moved: found again by id
+    if (AssetRefHooks::fix && cjp->is_object() && cjp->contains("$assets")) fixedRefs = *cjp, AssetRefHooks::fix(type, fixedRefs), cjp = &fixedRefs;
     const json& cv = *cjp;
     Component* c = e->get(type);
     bool fresh = !c;
@@ -869,7 +901,7 @@ json Scene::saveSubtree(u32 root) const {
   return json{{"format", "kosmos.prefab/2"}, {"componentVersions", componentVersions()}, {"root", root}, {"entities", es}};
 }
 
-u32 Scene::instantiate(const json& pf, u32 parent, dvec3 pos) {
+u32 Scene::instantiate(const json& pf, u32 parent, dvec3 pos, std::unordered_map<u32, u32>* remapOut) {
   if (!pf.contains("entities")) return 0;
   std::unordered_map<u32, u32> remap;   // prefab ids -> fresh ids
   for (auto& je : pf["entities"]) remap[je.value("id", 0u)] = nextId++;
@@ -880,6 +912,13 @@ u32 Scene::instantiate(const json& pf, u32 parent, dvec3 pos) {
     u32 oid = je.value("id", 0u);
     je["id"] = remap[oid];
     je["guid"] = std::to_string(newGuid());   // every instance is its own
+    if (je.contains("components") && je["components"].contains("PrefabLink"))   // (live prefabs: its parts are entity ids)
+      if (json& pl = je["components"]["PrefabLink"]; pl.contains("parts") && pl["parts"].is_object()) {
+        json np = json::object();
+        for (auto& [k, v] : pl["parts"].items())
+          if (u32 o = (u32)std::strtoul(k.c_str(), nullptr, 10); remap.count(o)) np[std::to_string(remap[o])] = v;
+        pl["parts"] = np;
+      }
     if (oid == oldRoot) {
       je["parent"] = get(parent) ? parent : 0;
       je["pos"] = {pos.x, pos.y, pos.z};
@@ -891,6 +930,7 @@ u32 Scene::instantiate(const json& pf, u32 parent, dvec3 pos) {
     if (Entity* e = get(id))
       if (Entity* p = get(e->parent)) p->children.push_back(id);
   revision++;
+  if (remapOut) *remapOut = remap;
   return remap[oldRoot];
 }
 

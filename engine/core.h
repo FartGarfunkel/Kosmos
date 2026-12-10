@@ -6,6 +6,8 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstring>
+#include <cstdio>
+#include <ctime>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -61,21 +63,21 @@ struct LogLine {
   LogLevel level;
   std::string text;
 };
-void logMsg(LogLevel lvl, const char* fmt, ...)
-#if defined(__GNUC__)
-    __attribute__((format(printf, 2, 3)))
+// (platform) MinGW: GNU printf formats (%zu, %lld), which vsnprintf follows there with __USE_MINGW_ANSI_STDIO
+#if defined(__MINGW32__)
+#define KOSMOS_PRINTF(f, a) __attribute__((format(gnu_printf, f, a)))
+#elif defined(__GNUC__)
+#define KOSMOS_PRINTF(f, a) __attribute__((format(printf, f, a)))
+#else
+#define KOSMOS_PRINTF(f, a)
 #endif
-    ;
+void logMsg(LogLevel lvl, const char* fmt, ...) KOSMOS_PRINTF(2, 3);
 std::vector<LogLine> logSince(u64 afterId, size_t max = 2000);   // lines with id > afterId
 u64 logLastId();
 #define KLOG(...) ::kosmos::logMsg(::kosmos::LogLevel::Info, __VA_ARGS__)
 #define KWARN(...) ::kosmos::logMsg(::kosmos::LogLevel::Warn, __VA_ARGS__)
 #define KERR(...) ::kosmos::logMsg(::kosmos::LogLevel::Error, __VA_ARGS__)
-std::string strf(const char* fmt, ...)
-#if defined(__GNUC__)
-    __attribute__((format(printf, 1, 2)))
-#endif
-    ;
+std::string strf(const char* fmt, ...) KOSMOS_PRINTF(1, 2);
 
 // ---- paths and files ------------------------------------------------------------------------------------------------
 // root(): the folder holding data/, shaders/, assets/ (the source tree in development, so edits hot-reload; the
@@ -93,8 +95,16 @@ std::string userFile(std::string_view rel);
 void setProject(const std::string& dir);
 const std::string& project();
 std::string projectFile(std::string_view rel);
+// (polishC) player mods (mods.cpp): a function that may answer projectFile(rel) with another file (an active mod's,
+// or game data merged with mods' patches); "" keeps the project's own
+void setProjectOverlay(std::function<std::string(std::string_view rel)> fn);
 std::string projectName();
+std::string mountPack(const std::string& pakFile, const std::string& userDir);   // export.cpp: data.pak -> root folder
 }  // namespace paths
+// "/x", "\\x" or "C:\\x" / "C:/x" (platform: Windows paths are absolute too)
+inline bool isAbsPath(std::string_view p) {
+  return !p.empty() && (p[0] == '/' || p[0] == '\\' || (p.size() > 2 && p[1] == ':' && (p[2] == '/' || p[2] == '\\')));
+}
 bool readFile(const std::string& path, std::string& out);
 bool writeFile(const std::string& path, std::string_view data);   // makes parent folders
 bool fileExists(const std::string& path);
@@ -104,6 +114,36 @@ bool loadJson(const std::string& path, json& out);
 bool saveJson(const std::string& path, const json& j);
 
 double nowSeconds();   // monotonic
+
+// ---- the operating system (core_os.cpp): the few things Linux and Windows do differently. Paths are UTF-8. --------
+namespace os {
+std::string exePath();                         // this program's file
+std::string exeName(const std::string& base);  // "kosmos" -> "kosmos" / "kosmos.exe"
+long pid();
+bool processAlive(long pid);
+// starts exe with args (not counting argv[0]); -1 if it could not start. inheritIO: the child shares our stdout/stderr
+long spawn(const std::string& exe, const std::vector<std::string>& args, bool inheritIO = true);
+bool processExited(long pid);                  // (non-blocking; reaps a finished child)
+void terminate(long pid);
+// becomes exe (POSIX execv); Windows starts it and the caller exits. Returns only if that failed
+bool replaceProcess(const std::string& exe, const std::vector<std::string>& args);
+void setEnv(const char* name, const char* value);   // value nullptr: unset
+void sleepMs(int ms);
+FILE* popenRead(const std::string& cmd);       // a shell command's output (sh -c / cmd /c)
+int pcloseRead(FILE* f);
+const char* nullDevice();                      // "/dev/null" / "NUL" (for shell redirections)
+std::string shellQuote(const std::string& s);  // one word for popenRead's shell
+bool localTime(i64 t, std::tm& out);
+void netInit();                                // sockets ready (Winsock); once, any thread
+void consoleInit();                            // Windows: a GUI program prints into the console it was started from
+FILE* fopenUtf8(const std::string& path, const char* mode);
+// blocking read of what stdin has (raw: no C stdio, whose stream lock a blocked reader would hold while exit() flushes
+// every stream: the dedicated server hung there). false at end of input or on an error
+bool readStdin(std::string& chunk);
+// ends the process now: no static destructors or DLL detach (after a finished shutdown). Windows' dedicated server
+// uses it: a thread blocked reading the console kept ExitProcess from finishing (under Wine, for ever)
+[[noreturn]] void exitNow(int code);
+}  // namespace os
 
 // ---- hashing and random numbers (deterministic everywhere: the galaxy and planets come from these) ------------------
 inline u64 hash64(u64 x) {
@@ -154,6 +194,9 @@ struct CommandInfo {
 };
 void registerCommand(const std::string& name, const std::string& help, CommandFn fn);
 json runCommand(const std::string& line);   // parses words ("quoted words" allowed)
+// (polishC) a gate every command passes first: a non-empty answer refuses it with that error (the script debugger
+// while it holds a script: only commands that cannot re-enter the paused scripts run)
+void setCommandGate(std::function<std::string(const std::string& name)> gate);
 const std::string& commandLine();           // the raw line of the command running now (for commands taking code: lua)
 std::vector<std::string> splitWords(const std::string& line);
 const std::vector<CommandInfo>& commands();

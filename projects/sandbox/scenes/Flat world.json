@@ -1,0 +1,759 @@
+{
+  "activeFrame": 2,
+  "componentVersions": {
+    "AdaptiveMusic": 1,
+    "AmbienceBed": 1,
+    "Animator": 1,
+    "Atmosphere": 1,
+    "AudioListener": 1,
+    "AudioSource": 1,
+    "BlendShapes": 1,
+    "Body": 1,
+    "Body2D": 1,
+    "Brain": 1,
+    "Camera": 1,
+    "Camera2D": 1,
+    "CameraRig": 1,
+    "Climate": 1,
+    "Clouds": 1,
+    "Collider2D": 1,
+    "Combatant": 1,
+    "CraftingStation": 1,
+    "Creature": 1,
+    "DayCycle": 1,
+    "Decal": 1,
+    "Dialogue": 1,
+    "Director": 1,
+    "Equipment": 1,
+    "Fauna": 1,
+    "Flyer": 1,
+    "FootIK": 1,
+    "Grid": 1,
+    "Health": 1,
+    "HoverCraft": 1,
+    "IKTarget": 1,
+    "Interactable": 1,
+    "Inventory": 1,
+    "ItemPickup": 1,
+    "Joint": 1,
+    "Joint2D": 1,
+    "Ladder": 1,
+    "Light": 1,
+    "Light2D": 1,
+    "LightOccluder2D": 1,
+    "Look": 1,
+    "LookAt": 1,
+    "MeshRenderer": 1,
+    "MusicZone": 1,
+    "NavAgent": 1,
+    "NavLink": 1,
+    "NetObject": 1,
+    "ParticleEmitter": 1,
+    "Perception": 1,
+    "PhysicsSurface": 1,
+    "Plant": 1,
+    "PrefabLink": 1,
+    "QuestLog": 1,
+    "Ragdoll": 1,
+    "ReverbZone": 1,
+    "RigidBody": 1,
+    "Rings": 1,
+    "RoadGenerator": 1,
+    "Scatter": 1,
+    "Script": 1,
+    "Ship": 1,
+    "SoftBody": 1,
+    "SpaceFrame": 1,
+    "SpawnPoint": 1,
+    "Spline": 1,
+    "SpringBones": 1,
+    "SpringCollider": 1,
+    "Sprite": 1,
+    "SpriteAnimator": 1,
+    "Star": 1,
+    "Stats": 1,
+    "StreamAnchor": 1,
+    "Streamed": 1,
+    "Terrain": 2,
+    "Tilemap": 1,
+    "Trail": 1,
+    "UIDocument": 1,
+    "Vehicle": 1,
+    "VehicleDamage": 1,
+    "VehiclePart": 1,
+    "VideoPlayer": 1,
+    "WaterVolume": 1,
+    "Weather": 1,
+    "World": 1
+  },
+  "entities": [
+    {
+      "components": {
+        "World": {
+          "gravity": [
+            0.0,
+            -9.8100004196167,
+            0.0
+          ]
+        }
+      },
+      "enabled": true,
+      "guid": "9692149856712168534",
+      "id": 1,
+      "name": "World",
+      "parent": 0,
+      "pos": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "Atmosphere": {
+          "density": 1.0,
+          "height": 60000.0,
+          "mie": 0.5,
+          "rayleigh": [
+            0.18000000715255737,
+            0.41999998688697815,
+            1.0
+          ]
+        },
+        "Terrain": {
+          "caves": 0.5,
+          "continentFreq": 1.0,
+          "continentHeight": 25.0,
+          "detailHeight": 1.2000000476837158,
+          "edits": [],
+          "genVersion": 1,
+          "grassColor": [
+            0.30000001192092896,
+            0.41999998688697815,
+            0.1599999964237213
+          ],
+          "heightmap": "",
+          "hillHeight": 10.0,
+          "hmBlend": 1.0,
+          "hmFade": 150.0,
+          "hmHeight": 200.0,
+          "hmOffset": 0.0,
+          "hmPixel": 4.0,
+          "hmTile": false,
+          "lodDistance": 4.0,
+          "maxDepth": 120.0,
+          "maxHeight": 220.0,
+          "mountainFreq": 0.800000011920929,
+          "mountainHeight": 120.0,
+          "ocean": true,
+          "ores": 0.5,
+          "radius": 2500.0,
+          "rockColor": [
+            0.41999998688697815,
+            0.4000000059604645,
+            0.3799999952316284
+          ],
+          "sandColor": [
+            0.7599999904632568,
+            0.6800000071525574,
+            0.47999998927116394
+          ],
+          "seaLevel": -8.0,
+          "seed": 11,
+          "shape": "Plane (endless flat world)",
+          "snowColor": [
+            0.9200000166893005,
+            0.9399999976158142,
+            0.9700000286102295
+          ],
+          "snowLine": 150.0,
+          "soilColor": [
+            0.36000001430511475,
+            0.25999999046325684,
+            0.1599999964237213
+          ],
+          "soilDepth": 1.600000023841858,
+          "style": "Smooth",
+          "voxel": 0.25,
+          "warp": 0.3499999940395355,
+          "waterColor": [
+            0.019999999552965164,
+            0.12999999523162842,
+            0.20999999344348907
+          ]
+        }
+      },
+      "enabled": true,
+      "guid": "5127630861970059203",
+      "id": 2,
+      "name": "Land",
+      "parent": 0,
+      "pos": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "DayCycle": {
+          "dayLength": 1200.0,
+          "distance": 150000000000.0,
+          "tilt": 0.45,
+          "timeOfDay": 0.32
+        },
+        "Star": {
+          "intensity": 20.0,
+          "temperature": 5800.0
+        }
+      },
+      "enabled": true,
+      "guid": "14769897957709154873",
+      "id": 3,
+      "name": "Sun",
+      "parent": 0,
+      "pos": [
+        134026069928.78168,
+        60651730498.799194,
+        29298125655.856476
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "SpawnPoint": {
+          "team": 0
+        }
+      },
+      "enabled": true,
+      "guid": "9425846658122174471",
+      "id": 4,
+      "name": "Spawn",
+      "parent": 2,
+      "pos": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "RigidBody": {
+          "color": [
+            0.800000011920929,
+            0.5,
+            0.20000000298023224
+          ],
+          "continuous": false,
+          "density": 600.0,
+          "friction": 0.6000000238418579,
+          "hulls": 1,
+          "isSensor": false,
+          "layer": "Auto",
+          "motion": "Dynamic",
+          "restitution": 0.20000000298023224,
+          "shape": "Box",
+          "size": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "triggerTags": ""
+        }
+      },
+      "enabled": true,
+      "guid": "13076621217535524050",
+      "id": 5,
+      "name": "Crate_-53",
+      "parent": 2,
+      "pos": [
+        -53.0,
+        -13.452452325820898,
+        48.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "RigidBody": {
+          "color": [
+            0.800000011920929,
+            0.5,
+            0.20000000298023224
+          ],
+          "continuous": false,
+          "density": 600.0,
+          "friction": 0.6000000238418579,
+          "hulls": 1,
+          "isSensor": false,
+          "layer": "Auto",
+          "motion": "Dynamic",
+          "restitution": 0.20000000298023224,
+          "shape": "Box",
+          "size": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "triggerTags": ""
+        }
+      },
+      "enabled": true,
+      "guid": "7122317697025857577",
+      "id": 6,
+      "name": "Crate_10",
+      "parent": 2,
+      "pos": [
+        10.0,
+        -0.33997787237164356,
+        -118.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "RigidBody": {
+          "color": [
+            0.800000011920929,
+            0.5,
+            0.20000000298023224
+          ],
+          "continuous": false,
+          "density": 600.0,
+          "friction": 0.6000000238418579,
+          "hulls": 1,
+          "isSensor": false,
+          "layer": "Auto",
+          "motion": "Dynamic",
+          "restitution": 0.20000000298023224,
+          "shape": "Box",
+          "size": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "triggerTags": ""
+        }
+      },
+      "enabled": true,
+      "guid": "13340995716549894873",
+      "id": 7,
+      "name": "Crate_101",
+      "parent": 2,
+      "pos": [
+        101.0,
+        -1.8737280130386098,
+        131.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "RigidBody": {
+          "color": [
+            0.800000011920929,
+            0.5,
+            0.20000000298023224
+          ],
+          "continuous": false,
+          "density": 600.0,
+          "friction": 0.6000000238418579,
+          "hulls": 1,
+          "isSensor": false,
+          "layer": "Auto",
+          "motion": "Dynamic",
+          "restitution": 0.20000000298023224,
+          "shape": "Box",
+          "size": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "triggerTags": ""
+        }
+      },
+      "enabled": true,
+      "guid": "11569598906785897490",
+      "id": 8,
+      "name": "Crate_-209",
+      "parent": 2,
+      "pos": [
+        -209.0,
+        -17.605150461196896,
+        -37.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "RigidBody": {
+          "color": [
+            0.800000011920929,
+            0.5,
+            0.20000000298023224
+          ],
+          "continuous": false,
+          "density": 600.0,
+          "friction": 0.6000000238418579,
+          "hulls": 1,
+          "isSensor": false,
+          "layer": "Auto",
+          "motion": "Dynamic",
+          "restitution": 0.20000000298023224,
+          "shape": "Box",
+          "size": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "triggerTags": ""
+        }
+      },
+      "enabled": true,
+      "guid": "11098716959192672549",
+      "id": 9,
+      "name": "Crate_219",
+      "parent": 2,
+      "pos": [
+        219.0,
+        -0.17619081735608977,
+        -139.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "RigidBody": {
+          "color": [
+            0.800000011920929,
+            0.5,
+            0.20000000298023224
+          ],
+          "continuous": false,
+          "density": 600.0,
+          "friction": 0.6000000238418579,
+          "hulls": 1,
+          "isSensor": false,
+          "layer": "Auto",
+          "motion": "Dynamic",
+          "restitution": 0.20000000298023224,
+          "shape": "Box",
+          "size": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "triggerTags": ""
+        }
+      },
+      "enabled": true,
+      "guid": "15789177694704832865",
+      "id": 10,
+      "name": "Crate_-79",
+      "parent": 2,
+      "pos": [
+        -79.0,
+        -10.722232091426823,
+        296.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "RigidBody": {
+          "color": [
+            0.800000011920929,
+            0.5,
+            0.20000000298023224
+          ],
+          "continuous": false,
+          "density": 600.0,
+          "friction": 0.6000000238418579,
+          "hulls": 1,
+          "isSensor": false,
+          "layer": "Auto",
+          "motion": "Dynamic",
+          "restitution": 0.20000000298023224,
+          "shape": "Box",
+          "size": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "triggerTags": ""
+        }
+      },
+      "enabled": true,
+      "guid": "17848983981729314670",
+      "id": 11,
+      "name": "Crate_-163",
+      "parent": 2,
+      "pos": [
+        -163.0,
+        -9.87766705751418,
+        -314.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "RigidBody": {
+          "color": [
+            0.800000011920929,
+            0.5,
+            0.20000000298023224
+          ],
+          "continuous": false,
+          "density": 600.0,
+          "friction": 0.6000000238418579,
+          "hulls": 1,
+          "isSensor": false,
+          "layer": "Auto",
+          "motion": "Dynamic",
+          "restitution": 0.20000000298023224,
+          "shape": "Box",
+          "size": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "triggerTags": ""
+        }
+      },
+      "enabled": true,
+      "guid": "12398364832916460764",
+      "id": 12,
+      "name": "Crate_376",
+      "parent": 2,
+      "pos": [
+        376.0,
+        -17.305465638637536,
+        137.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "RigidBody": {
+          "color": [
+            0.800000011920929,
+            0.5,
+            0.20000000298023224
+          ],
+          "continuous": false,
+          "density": 600.0,
+          "friction": 0.6000000238418579,
+          "hulls": 1,
+          "isSensor": false,
+          "layer": "Auto",
+          "motion": "Dynamic",
+          "restitution": 0.20000000298023224,
+          "shape": "Box",
+          "size": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "triggerTags": ""
+        }
+      },
+      "enabled": true,
+      "guid": "10390467034685636635",
+      "id": 13,
+      "name": "Crate_-414",
+      "parent": 2,
+      "pos": [
+        -414.0,
+        13.357138293981572,
+        170.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "components": {
+        "RigidBody": {
+          "color": [
+            0.800000011920929,
+            0.5,
+            0.20000000298023224
+          ],
+          "continuous": false,
+          "density": 600.0,
+          "friction": 0.6000000238418579,
+          "hulls": 1,
+          "isSensor": false,
+          "layer": "Auto",
+          "motion": "Dynamic",
+          "restitution": 0.20000000298023224,
+          "shape": "Box",
+          "size": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "triggerTags": ""
+        }
+      },
+      "enabled": true,
+      "guid": "2031917177723639092",
+      "id": 14,
+      "name": "Crate_209",
+      "parent": 2,
+      "pos": [
+        209.0,
+        -14.969327056407902,
+        -448.0
+      ],
+      "rot": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    }
+  ],
+  "format": "kosmos.scene/2",
+  "name": "Flat world",
+  "nextId": 15,
+  "starId": "0",
+  "time": 4.942283573007444,
+  "timeScale": 1.0
+}

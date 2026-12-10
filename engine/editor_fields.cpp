@@ -32,6 +32,7 @@ static const std::pair<const char*, const char*> kHints[] = {
     {"Animator.graph", "asset:animgraph"},   {"AudioSource.clip", "asset:audio"},    {"Sprite.texture", "asset:texture,atlas"},
     {"Sprite.normalMap", "asset:texture"},   {"Terrain.heightmap", "asset:texture"}, {"Tilemap.tileset", "asset:tileset"},
     {"UIDocument.path", "asset:ui"},         {"PrefabLink.path", "asset:prefab"},    {"Joint.other", "entity"},
+    {"MeshRenderer.material", "asset:material"},
     {"Joint2D.other", "entity"},             {"Camera2D.target", "entity"},          {"NavAgent.targetEntity", "entity"},
     {"IKTarget.character", "entityname"},    {"IKTarget.pole", "entityname"},        {"LookAt.target", "entityname"}};
 std::string fieldHint(const char* comp, const Field& f) {
@@ -49,16 +50,19 @@ static bool kindMatch(const std::string& file, const std::string& kind) {
       if (file.ends_with(e)) return true;
     return false;
   };
-  if (kind == "model") return ends({".glb", ".gltf", ".vox"});
+  if (kind == "model") return ends({".glb", ".gltf", ".vox", ".fbx", ".obj"});   // (polishA: + FBX, OBJ)
   if (kind == "texture") return ends({".png", ".jpg", ".jpeg", ".tga", ".hdr", ".ktx2"});
   if (kind == "hdri") return ends({".hdr", ".exr"});   // (polishB: Look.hdri)
   if (kind == "atlas") return ends({".atlas.json"}) || (file.ends_with(".json") && file.find("/sprites/") != std::string::npos);
   if (kind == "audio") return ends({".ogg", ".wav", ".mp3", ".flac"});
+  if (kind == "video") return ends({".mpg", ".mpeg"});   // (polishA: VideoPlayer)
   if (kind == "script") return ends({".lua", ".luau"});
   if (kind == "prefab") return ends({".prefab.json"});
   if (kind == "ui") return ends({".rml"});
   if (kind == "animgraph") return ends({".animgraph.json"});
+  if (kind == "timeline") return ends({".timeline.json"});   // (polishA: Director.timeline)
   if (kind == "tileset") return ends({".tileset.json"});
+  if (kind == "material") return ends({".material.json"});
   if (kind == "scene") return file.ends_with(".json") && file.find("/scenes/") != std::string::npos;
   return kind == "any" || kind.empty();
 }
@@ -79,7 +83,7 @@ std::string assetRefPath(const std::string& abs) {
   return abs.rfind(r + "/", 0) == 0 ? abs.substr(r.size() + 1) : abs;
 }
 static std::string assetAbs(const std::string& v) {
-  if (v.empty() || v[0] == '/') return v;
+  if (v.empty() || isAbsPath(v)) return v;   // (platform)
   if (fileExists(paths::root() + "/" + v)) return paths::root() + "/" + v;
   if (fileExists(paths::projectFile(v))) return paths::projectFile(v);
   return paths::root() + "/" + v;

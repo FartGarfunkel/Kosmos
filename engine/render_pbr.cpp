@@ -10,6 +10,7 @@
 #include <glm/gtc/packing.hpp>
 
 #include "assets.h"
+#include "materials.h"
 #include "render_impl.h"
 #include "render_terrain.h"
 #include "render_lighting.h"
@@ -30,11 +31,13 @@ struct GpuInstance {   // std430, shaders/pbr.glsl
   mat4 model;       // camera-relative
   vec4 tint;
   u32 jointBase, flags, matOverride, emissive;   // flags: 1 selected, 2 metal/rough override, 4 extra emission
+  u32 lodFade = 0, pad0 = 0, pad1 = 0, pad2 = 0;  // (polishB) LOD cross-fade: presence | finer level's << 8 (0: none)
 };
-static_assert(sizeof(GpuInstance) == 96);
+static_assert(sizeof(GpuInstance) == 112);
 
 struct Renderer::Impl::Batch {
   const Model* model = nullptr;
+  u32 material = 0;           // a material asset's surface shader (materials.h), 0: the standard one
   int node = 0;
   int lod = 0;                // 0 full detail, 1..MODEL_LODS the simplified index lists (assets_lod.cpp)
   u32 tex = 0;                // a texture shown instead of the base colour (ModelDraw::texOverride), its slot and glow
@@ -43,6 +46,9 @@ struct Renderer::Impl::Batch {
   bool noDecals = false;      // its instances take no decals (the decal mask in the stencil: render.cpp)
   u32 first = 0, count = 0;   // instance range in the instance buffer
   float dist = 0;             // nearest instance (transparent sorting)
+  u32 screenTex = 0;          // (polishA) a video on its material(s) (ModelDraw::screenTex)
+  int screenMat = -1;
+  float screenGlow = 1;
 };
 struct Renderer::Impl::PbrState {
   std::vector<GpuLight> lights;
@@ -81,6 +87,8 @@ static GLuint makeTex1(u32 rgba) {
   return t;
 }
 
+static GLuint g_morphWBuf = 0;   // (polishA) blend-shape weights (see morphBind below)
+static size_t g_morphWCap = 0;
 void pbrInit(Renderer::Impl& I) {
   I.pbrState = new Renderer::Impl::PbrState();
   GLuint& v = I.modelVao;
@@ -97,6 +105,7 @@ void pbrInit(Renderer::Impl& I) {
   attr(3, 2, GL_FLOAT, false, offsetof(ModelVertex, uv));
   attr(4, 4, GL_UNSIGNED_SHORT, false, offsetof(ModelVertex, joints), true);
   attr(5, 4, GL_UNSIGNED_SHORT, true, offsetof(ModelVertex, weights));
+  attr(6, 4, GL_UNSIGNED_BYTE, true, offsetof(ModelVertex, color));   // (polishA) vertex colour
   glCreateBuffers(1, &I.frameUbo);
   glNamedBufferStorage(I.frameUbo, sizeof(FrameUbo), nullptr, GL_DYNAMIC_STORAGE_BIT);
   glCreateBuffers(1, &I.clusterBuf);
@@ -112,6 +121,7 @@ void pbrInit(Renderer::Impl& I) {
 void pbrShutdown(Renderer::Impl& I) {
   GLuint bufs[] = {I.frameUbo, I.lightBuf, I.clusterBuf, I.indexBuf, I.counterBuf, I.instBuf, I.jointBuf, I.prevInstBuf, I.prevJointBuf};
   glDeleteBuffers(9, bufs);
+  if (g_morphWBuf) glDeleteBuffers(1, &g_morphWBuf), g_morphWBuf = 0, g_morphWCap = 0;   // (polishA)
   GLuint tex[] = {I.shadowTex, I.whiteTex, I.normalTex, I.lsAtlas};
   glDeleteTextures(4, tex);
   glDeleteFramebuffers(SHADOW_CASCADES, I.shadowFbo);
@@ -123,6 +133,21 @@ void pbrShutdown(Renderer::Impl& I) {
 }
 
 // grow-only dynamic buffer; orphaned before each upload so the GPU never waits on the previous view
+// (polishA) blend shapes: this frame's weights (FrameScene::morphWeights), SSBO 31; a model's deltas are SSBO 30
+static void upload(GLuint& buf, size_t& cap, const void* data, size_t bytes);
+static void morphUniforms(Shader& P, const Model& m, const Primitive& pr) {   // per primitive: targets, deltas, vertices
+  bool on = pr.morphTargets > 0 && m.morphBuf;
+  P.set("uMorph", on ? ivec4(pr.morphTargets, pr.morphBase, (int)pr.morphVerts, pr.baseVertex) : ivec4(0));
+  P.set("uMorphOffset", on ? pr.morphOffset : 0);
+}
+static void uvTransform(Shader& P, const PbrMaterial* mat) {   // (polishA) KHR_texture_transform
+  P.set("uUvXf", mat ? vec4(mat->uvOffset, mat->uvScale - vec2(1)) : vec4(0));
+  P.set("uUvRot", mat ? mat->uvRotation : 0.0f);
+}
+static void morphBind(const Model& m) {
+  if (m.morphBuf) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 30, m.morphBuf);
+  if (g_morphWBuf) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 31, g_morphWBuf);
+}
 static void upload(GLuint& buf, size_t& cap, const void* data, size_t bytes) {
   if (bytes == 0) bytes = 16, data = nullptr;
   if (bytes > cap) {
@@ -547,10 +572,13 @@ static void buildBatches(Renderer::Impl::PbrState& S, std::vector<Renderer::Impl
   std::vector<const Renderer::Impl::PbrState::Item*> v;
   for (auto& it : S.items)
     if (keep(it)) v.push_back(&it);
-  // (and by the decal flag: one batch draws with one stencil value)
+  // (and by the decal flag: one batch draws with one stencil value; and by material asset (polishC): one program each)
+  // (and by the video on it, polishA: one batch binds one picture)
   std::stable_sort(v.begin(), v.end(), [](auto a, auto b) {
     if (a->d->model != b->d->model) return a->d->model < b->d->model;
     if (a->d->receiveDecals != b->d->receiveDecals) return a->d->receiveDecals > b->d->receiveDecals;
+    if (a->d->material != b->d->material) return a->d->material < b->d->material;
+    if (a->d->screenTex != b->d->screenTex) return a->d->screenTex < b->d->screenTex;
     if (a->d->texOverride != b->d->texOverride) return a->d->texOverride < b->d->texOverride;
     return a->lod < b->lod;
   });
@@ -560,17 +588,21 @@ static void buildBatches(Renderer::Impl::PbrState& S, std::vector<Renderer::Impl
     bool rd = v[a]->d->receiveDecals;
     int lod = std::min(v[a]->lod, MODEL_LODS);
     const ModelDraw& d0 = *v[a]->d;
+    u32 mtl = d0.material;
+    u32 scr = d0.screenTex;   // (polishA)
     while (b < v.size() && v[b]->d->model == m && v[b]->d->receiveDecals == rd && std::min(v[b]->lod, MODEL_LODS) == lod &&
-           v[b]->d->texOverride == d0.texOverride && v[b]->d->texSlot == d0.texSlot && v[b]->d->texGlow == d0.texGlow)
+           v[b]->d->material == mtl && v[b]->d->screenTex == scr && v[b]->d->texOverride == d0.texOverride &&
+           v[b]->d->texSlot == d0.texSlot && v[b]->d->texGlow == d0.texGlow)
       b++;
     for (int ni : m->drawNodes) {
       const ModelNode& n = m->nodes[ni];
       Renderer::Impl::Batch bt;
-      bt.model = m, bt.node = ni, bt.first = (u32)S.inst.size();
+      bt.model = m, bt.material = mtl, bt.node = ni, bt.first = (u32)S.inst.size();
       bt.noDecals = !rd;
       bt.lod = lod;
       bt.tex = d0.texOverride, bt.texSlot = d0.texSlot, bt.texGlow = d0.texGlow;
       bt.dist = 1e30f;
+      bt.screenTex = scr, bt.screenMat = v[a]->d->screenMat, bt.screenGlow = v[a]->d->screenGlow;
       bool skinned = n.skin >= 0 && n.skin < (int)m->skinOffset.size();
       for (size_t k = a; k < b; k++) {
         const auto& it = *v[k];
@@ -581,7 +613,8 @@ static void buildBatches(Renderer::Impl::PbrState& S, std::vector<Renderer::Impl
         gi.tint = it.d->tint;
         gi.jointBase = skinned && it.jointBase != 0xffffffffu ? it.jointBase + (u32)m->skinOffset[n.skin] : 0xffffffffu;
         gi.flags = (it.d->entity && it.d->entity == selected) ? 1u : 0u;
-        if (it.fadeA != 255 || it.fadeB != 0) gi.flags |= u32(it.fadeA) << 8 | u32(it.fadeB) << 16;   // (LOD cross-fade dither: pbr.glsl)
+        if (it.fadeA != 255 || it.fadeB != 0) gi.lodFade = u32(it.fadeA) | u32(it.fadeB) << 8;   // (LOD cross-fade dither: pbr.glsl)
+        if (it.d->morphBase >= 0 && m->morphCount > 0) gi.flags |= 8u | ((u32)it.d->morphBase << 8);   // (polishA) blend shapes
         gi.matOverride = gi.emissive = 0;
         if (it.d->metalRough.x >= 0) {   // MeshRenderer material override: replaces the factors (textures still apply)
           gi.flags |= 2u;
@@ -698,9 +731,12 @@ static void drawCasters(Renderer::Impl& I, FrameCtx& f, RenderStats& st, const m
     glVertexArrayVertexBuffer(I.modelVao, 0, m.vbo, 0, sizeof(ModelVertex));
     glVertexArrayElementBuffer(I.modelVao, m.ibo);
     P.set("uInstanceBase", (int)b.first);
+    morphBind(m);
     for (auto& pr : m.meshes[m.nodes[b.node].mesh].prims) {
       const PbrMaterial* mat = pr.material >= 0 && pr.material < (int)m.materials.size() ? &m.materials[pr.material] : nullptr;
       if (mat && mat->alpha == AlphaMode::Blend) continue;   // see-through things cast no shadow
+      morphUniforms(P, m, pr);
+      uvTransform(P, mat);
       bool mask = mat && mat->alpha == AlphaMode::Mask;
       P.set("uAlphaMode", mask ? 1 : 0);
       if (mask) {
@@ -785,6 +821,8 @@ void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   st.modelBatches = 0;
   upload(I.instBuf, I.instCap, S.inst.data(), S.inst.size() * sizeof(GpuInstance));
   upload(I.jointBuf, I.jointCap, S.joints.data(), S.joints.size() * sizeof(mat4));
+  if (!f.sc->morphWeights.empty() || g_morphWBuf)   // (polishA) blend-shape weights (never empty: a 4-byte buffer stays bound)
+    upload(g_morphWBuf, g_morphWCap, f.sc->morphWeights.empty() ? (const void*)"\0\0\0" : f.sc->morphWeights.data(), std::max<size_t>(4, f.sc->morphWeights.size() * sizeof(float)));
   // last frame's model matrices, relative to last frame's camera (motion vectors; render_taa.cpp)
   if (f.motion) {
     S.prevInst.resize(S.inst.size());
@@ -927,8 +965,9 @@ void pbrBindFrame(Renderer::Impl& I) {
 void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transparent) {
   auto& S = *I.pbrState;
   if (S.main.empty() || !I.pbr.prog) return;
-  Shader& P = I.pbr;
-  glUseProgram(P.prog);
+  matassets::poll();   // material assets: files changed on disk (render_material.cpp)
+  Shader* Pp = &I.pbr;
+  glUseProgram(Pp->prog);
   glBindVertexArray(I.modelVao);
   pbrBindFrame(I);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, I.instBuf);
@@ -937,10 +976,13 @@ void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transpa
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 24, I.prevInstBuf);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 25, I.prevJointBuf);
   }
-  P.set("uViewProj", f.VP);
-  P.set("uPlanetCenter", f.planetCenter);
-  P.set("uSkyColor", f.skyColor);
-  P.set("uAmbient", f.rs->ambient);
+  auto common = [&](Shader& P) {
+    P.set("uViewProj", f.VP);
+    P.set("uPlanetCenter", f.planetCenter);
+    P.set("uSkyColor", f.skyColor);
+    P.set("uAmbient", f.rs->ambient);
+  };
+  common(I.pbr);
   std::vector<const Renderer::Impl::Batch*> order;
   for (auto& b : S.main) order.push_back(&b);
   if (transparent) {
@@ -953,18 +995,36 @@ void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transpa
   for (auto* b : order) {
     const Model& m = *b->model;
     bool bound = false;
+    // a material asset: its own program (pbr.glsl + its surface function) and parameters; "blend" draws it see-through
+    Shader* custom = b->material ? matassets::program(b->material) : nullptr;
+    const matassets::Info* mi = b->material ? matassets::info(b->material) : nullptr;
+    bool forceBlend = mi && mi->blend;
     for (auto& pr : m.meshes[m.nodes[b->node].mesh].prims) {
       static const PbrMaterial defMat = [] { PbrMaterial d; d.metallic = 0; d.roughness = 0.6f; return d; }();
       const PbrMaterial& mat = pr.material >= 0 && pr.material < (int)m.materials.size() ? m.materials[pr.material] : defMat;
-      if ((mat.alpha == AlphaMode::Blend) != transparent) continue;
+      if ((mat.alpha == AlphaMode::Blend || forceBlend) != transparent) continue;
       if (!bound) {
+        Shader* want = custom ? custom : &I.pbr;
+        if (want != Pp) {
+          Pp = want;
+          glUseProgram(Pp->prog);
+          if (custom) {
+            common(*custom);
+            custom->set("uTime", (float)std::fmod(f.sc->time, 86400.0));
+            custom->set("uCamPos", vec3(f.cam->pos));
+          }
+        }
+        if (custom) matassets::bind(b->material, *custom, I.whiteTex);
         glVertexArrayVertexBuffer(I.modelVao, 0, m.vbo, 0, sizeof(ModelVertex));
         glVertexArrayElementBuffer(I.modelVao, m.ibo);
-        P.set("uInstanceBase", (int)b->first);
+        Pp->set("uInstanceBase", (int)b->first);
+        morphBind(m);
         bound = true;
         st.modelBatches++;
         if (!transparent) glStencilFunc(GL_ALWAYS, b->noDecals ? 1 : 0, 1);   // the decal mask (render.cpp)
       }
+      morphUniforms(*Pp, m, pr);   // (polishC: the program in use, the material's own or the standard one)
+      uvTransform(*Pp, &mat);      // (polishA)
       auto tex = [&](int unit, const TextureRef& t, GLuint fallback) {
         bool ok = t && t->id;
         glBindTextureUnit(unit, ok ? t->id : fallback);
@@ -974,7 +1034,7 @@ void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transpa
       int emTex = tex(4, mat.emissiveTex, I.whiteTex);
       vec4 baseColor = mat.baseColor;
       vec3 emissive = emTex || glm::length2(mat.emissive) > 0 ? mat.emissive : vec3(0);
-      if (b->tex && (b->texSlot < 0 || b->texSlot == pr.material)) {   // a texture shown instead (a screen, a picture)
+      if (b->tex && (b->texSlot < 0 || b->texSlot == pr.material)) {   // a texture shown instead (a picture, a render target)
         glBindTextureUnit(0, b->tex);
         flags.x = 1;
         baseColor = vec4(1);
@@ -985,11 +1045,16 @@ void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transpa
           emissive = vec3(b->texGlow);
         }
       }
-      P.set("uBaseColor", baseColor);
-      P.set("uMaterial", vec4(mat.metallic, mat.roughness, mat.occlusionStrength, mat.normalScale));
-      P.set("uEmissive", vec4(emissive, mat.alphaCutoff));
-      P.set("uTexFlags", flags);
-      P.set("uFlags", ivec4(emTex, (int)mat.alpha, mat.unlit ? 1 : 0, mat.doubleSided ? 1 : 0));
+      if (b->screenTex && (b->screenMat < 0 || b->screenMat == pr.material)) {   // (polishA) a video screen (video.h)
+        // (a glowing screen is mostly its own light: a dark base keeps the scene's light from washing it out)
+        glBindTextureUnit(0, b->screenTex), flags.x = 1, baseColor = b->screenGlow > 0 ? vec4(vec3(0.08f), 1) : vec4(1);
+        glBindTextureUnit(4, b->screenTex), emTex = 1, emissive = vec3(b->screenGlow);
+      }
+      Pp->set("uBaseColor", baseColor);
+      Pp->set("uMaterial", vec4(mat.metallic, mat.roughness, mat.occlusionStrength, mat.normalScale));
+      Pp->set("uEmissive", vec4(emissive, mat.alphaCutoff));
+      Pp->set("uTexFlags", flags);
+      Pp->set("uFlags", ivec4(emTex, (int)mat.alpha, mat.unlit ? 1 : 0, mat.doubleSided ? 1 : 0));
       if (mat.doubleSided == culling) {
         culling = !mat.doubleSided;
         if (culling) glEnable(GL_CULL_FACE);

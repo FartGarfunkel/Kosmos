@@ -319,7 +319,8 @@ static void titleModel(int player) {
 }
 
 static void closeShellScreens(int player) {
-  for (const char* s : {"title", "pause", "load", "multiplayer", "credits", "options", "padsetup", "calibrate"}) ui::close(shellPath(s), player);
+  for (const char* s : {"title", "pause", "load", "multiplayer", "credits", "options", "padsetup", "calibrate", "achievements", "mods"})   // (parity2: achievements; polishC: mods)
+    ui::close(shellPath(s), player);
 }
 
 static void leavePlayer(int p) {   // a split-screen player (2-4) leaves: their entity goes, the others close up
@@ -534,7 +535,7 @@ void registerShell() {
     std::string name = ev.value.value("name", std::string());
     if (!name.empty() && name != settings().value("playerName", std::string())) options::set("playerName", name);
   });
-  registerCommand("shell.open", "shell.open <title|pause|options|load|save|multiplayer|credits> [player]: a screen of the game shell", [](auto& a) {
+  registerCommand("shell.open", "shell.open <title|pause|options|load|save|multiplayer|credits|achievements> [player]: a screen of the game shell", [](auto& a) {
     if (a.size() < 2) return json{{"error", "shell.open <screen> [player]"}};
     int h = ui::openShell(a[1], a.size() > 2 ? std::stoi(a[2]) : 0);
     return h ? json{{"opened", shellPath(a[1])}, {"_deferFrames", 3}} : json{{"error", "could not open (is the game playing? see ui.list)"}};

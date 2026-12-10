@@ -68,7 +68,9 @@
     "pad_unknown": "{name} is new to Kosmos: set it up in Options > Controls > Set up a controller",
     "player_left": "Player {n} left the game",
     "password": "Password",
-    "locked": "password"
+    "locked": "password",
+    "achievements": "Achievements",
+    "mods": "Mods"
   },
   "opt": {
     "page": {
@@ -106,6 +108,14 @@
     "ui_scale_tip": "How big menus and the HUD are.",
     "fov": "Field of view",
     "fov_tip": "How wide the camera sees, in degrees (vertical).",
+    "camera_shake": "Camera shake",
+    "camera_shake_tip": "How much the view shakes from explosions, hits and rough ground. 0% turns it off.",
+    "view_bob": "Head bob",
+    "view_bob_tip": "How much the view bobs while walking and running. 0% turns it off.",
+    "landing_dip": "Landing dip",
+    "landing_dip_tip": "How far the view dips when you land from a jump or fall.",
+    "fov_kick": "Speed zoom",
+    "fov_kick_tip": "How much the field of view widens at high speed (sprinting, boosting).",
     "preset": "Quality preset",
     "preset_tip": "Auto picks one for your graphics card. Changing a setting below makes it Custom.",
     "auto": "Auto",
@@ -313,5 +323,42 @@
     "vehicle": "Vehicle",
     "system": "System",
     "menus": "Menus"
+  },
+  "dlg": {
+    "continue": "Continue",
+    "end": "End",
+    "skip": "Skip"
+  },
+  "quest": {
+    "title": "Quests",
+    "active": "Active",
+    "done": "Finished",
+    "journal": "Journal",
+    "none": "No quests yet",
+    "track": "Track"
+  },
+  "store": {
+    "unlocked": "Achievement unlocked",
+    "progress": "Progress: {cur} / {max}",
+    "hidden_name": "Hidden achievement",
+    "hidden_desc": "Keep playing to find out.",
+    "summary": "{done} of {total} unlocked ({pct}%)",
+    "none": "This game has no achievements.",
+    "locked": "Locked",
+    "joining": "Joining {addr}...",
+    "invite_copied": "Address copied: {addr}. Send it to a friend."
+  },
+  "mods": {
+    "title": "Mods",
+    "none": "No mods installed. Put mods (folders or .kmod files) in this folder:",
+    "on": "On",
+    "off": "Off",
+    "apply": "Apply",
+    "rescan": "Look again",
+    "apply_note": "Your changes take effect when you press Apply (the world starts again).",
+    "tip": "Later mods win where two change the same thing.",
+    "applied": "Mods applied",
+    "stopped": "{name} was stopped: its scripts were too slow",
+    "not_allowed": "This game does not use mods."
   }
 }

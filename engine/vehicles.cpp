@@ -227,22 +227,7 @@ void carLate(Scene& sc, Entity& e, Script& s, double dt) {   // chase / cockpit 
   t.ignore[0] = b;
   if (Character* ch = en.character(s.props.value("driver", 0u), false)) t.ignore[1] = ch->bodyId();
   cameraRigUpdate(lp, e.get<CameraRig>(), t, dt);
-  // tyres: a skid event (with the surface) while a wheel slides
-  if (v && dt > 0) {
-    R.skidT -= (float)dt;
-    for (auto& w : v->telemetry.wheels)
-      if (w.contact && R.skidT <= 0 && std::abs(v->telemetry.speed) > 3 && (std::abs(w.slipLat) > 0.3f || std::abs(w.slipLong) > 0.4f)) {
-        FeelEvent fe;
-        fe.kind = "skid";
-        fe.entity = e.id;
-        fe.pos = t.frame.toWorld(e.pos + e.rot * dvec3(w.localPos));
-        fe.speed = std::abs(v->telemetry.speed);
-        fe.surface = w.surface;
-        feelEvent(fe);
-        R.skidT = 0.3f;
-        break;
-      }
-  }
+  // (tyre skids: physicsAfterStep, for every car)
 }
 
 // physics events (Behaviour::contact): hard hits count as crashes, shake the camera and the driver's pad
@@ -457,7 +442,10 @@ void exitVehicle(Scene& sc, Entity& car, Script& s, dvec3* where) {
     ps->props["pitch"] = -0.15;
   }
   if (local >= 0) cameraReset(local);
-  if (net::role() == NetRole::Client) net::rpc(0, "vehicle.exit", json{{"car", car.id}, {"pos", {out.x, out.y, out.z}}});
+  if (net::role() == NetRole::Client) {
+    net::rpc(0, "vehicle.exit", json{{"car", car.id}, {"pos", {out.x, out.y, out.z}}});
+    net::giveBack(car.id);
+  }
   KLOG("%s got out of %s", pe->name.c_str(), car.name.c_str());
 }
 

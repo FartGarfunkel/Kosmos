@@ -31,14 +31,36 @@ std::unordered_map<u32, bool>& wet() { static std::unordered_map<u32, bool> m; r
 }  // namespace
 
 namespace kit {
-WaterQuery waterAt(Scene& sc, dvec3 w) {
-  WaterQuery best;
-  best.depth = -1e30;
+// the water volumes, gathered once per frame with their bounds (not every entity per query: characters, bodies and
+// particles ask many times a step); a query only looks at the volumes whose bounding sphere holds the point
+struct VolCache {
+  u64 frame = ~0ull, rev = ~0ull;
+  struct V { u32 id; WorldXf xf; dvec3 half; double r2; const WaterVolume* v; };
+  std::vector<V> vols;
+};
+static VolCache& volCache(Scene& sc) {
+  static VolCache c;
+  if (c.frame == engine().frame && c.rev == sc.revision) return c;
+  c.frame = engine().frame, c.rev = sc.revision;
+  c.vols.clear();
   for (auto& [id, e] : sc.entities()) {
     WaterVolume* v = e->get<WaterVolume>();
     if (!v || v->global || !e->enabled) continue;
-    WorldXf xf = sc.world(e.get());
-    dvec3 half = dvec3(v->size) * dvec3(e->scale), l = xf.toLocal(w);
+    dvec3 half = dvec3(v->size) * dvec3(e->scale);
+    c.vols.push_back({id, sc.world(e.get()), half, glm::dot(half, half), v});
+  }
+  return c;
+}
+WaterQuery waterAt(Scene& sc, dvec3 w) {
+  WaterQuery best;
+  best.depth = -1e30;
+  for (auto& V : volCache(sc).vols) {
+    dvec3 d = w - V.xf.pos;
+    if (glm::dot(d, d) > V.r2) continue;   // (outside its bounding sphere)
+    const WaterVolume* v = V.v;
+    const WorldXf& xf = V.xf;
+    dvec3 half = V.half, l = xf.toLocal(w);
+    u32 id = V.id;
     if (std::abs(l.x) > half.x || std::abs(l.z) > half.z || l.y < -half.y) continue;
     double depth = half.y - l.y;
     if (depth > best.depth) {

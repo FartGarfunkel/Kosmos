@@ -116,6 +116,15 @@ struct SdfEdit {
 // big 2.5 cm structures cost a few bytes). Edits mark 32^3 "mesh chunks" dirty (with the 2-voxel border the meshers
 // read), so a big grid re-meshes, re-culls and rebuilds physics only where it changed (voxel_runtime.cpp).
 enum class GridStyle : u8 { Cubes, Smooth, Sharp };
+// a shaped edit as it travels over the network (the receiver runs the same fill: a few bytes instead of every cell)
+struct VoxelOp {
+  u8 kind = 0;                 // 0 box (a..b inclusive), 1 sphere (c, r in voxel units)
+  ivec3 a{0}, b{0};
+  vec3 c{0};
+  float r = 0;
+  u8 m = 0;
+  u32 cellsBefore = 0;         // the cell journal's length when it ran (keeps ops and single cells in order)
+};
 class VoxelGrid {
  public:
   static constexpr int GC = 16;      // storage chunk side (voxels)
@@ -146,6 +155,8 @@ class VoxelGrid {
   std::vector<u8> toBinary() const;                // compact: chunks + palette + deflate (format in voxel_grid.cpp)
   bool fromBinary(const u8* data, size_t size);
   std::shared_ptr<std::vector<std::pair<ivec3, u8>>> journal;   // when set, set() logs each change here (network sync)
+  std::shared_ptr<std::vector<VoxelOp>> opJournal;   // when set, fillBox/fillSphere log themselves here instead of their cells
+  void apply(const VoxelOp& op);                     // run a shaped edit (as fillBox / fillSphere)
 
   // ---- big grids ----
   static u64 key(ivec3 c);          // chunk coordinates (21 bits each, signed) <-> a map key

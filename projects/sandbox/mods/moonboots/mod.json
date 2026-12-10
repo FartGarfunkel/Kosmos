@@ -1,0 +1,15 @@
+{
+  "id": "moonboots",
+  "name": "Moon boots",
+  "version": "1.0.0",
+  "author": "Kosmos example",
+  "description": "The example mod: everyone gets Moon boots (+40% speed), wood turns into moon wood, a banner says the mod is on, and a moon crystal floats near where you start.",
+  "thumbnail": "thumb.png",
+  "game": "sandbox",
+  "gameVersion": "*",
+  "kosmos": ">=0.1",
+  "requires": [],
+  "conflicts": [],
+  "network": "required",
+  "permissions": []
+}

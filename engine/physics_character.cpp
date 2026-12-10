@@ -213,6 +213,29 @@ void CharacterImpl::substep(float dt) {
   if (crawlToggle) st.prone = !st.prone;
   if (swim || ladder) st.prone = false;
   Stance want = st.prone ? Stance::Crawl : (in.crouch && !swim && !ladder) ? Stance::Crouch : Stance::Stand;
+  // auto-crawl: walking into a gap too low to stand in ducks to the stance that fits (crouch, else crawl); out of it
+  // (or stopped) it stands up again by itself as soon as there is room (standing up never goes into a ceiling)
+  st.autoStance = Stance::Stand;
+  if (prm.autoCrawl && wasGround && !swim && !ladder) {
+    Vec3 mv = toJ(in.move);
+    mv -= up * mv.Dot(up);
+    if (mv.LengthSq() > 0.25f) {
+      dvec3 d = dvec3(toF(mv.Normalized()));
+      dvec3 feetP = pos - dvec3(upv) * (double)(hs * 0.5f);
+      QueryFilter f;
+      f.layers = kSolidLayers;
+      f.ignore = bodyId();
+      RayHit h;
+      double reach = prm.radius + 0.4;
+      bool lowFree = !W->raycast(feetP + dvec3(upv) * 0.3, vec3(d), reach, h, f);
+      if (lowFree && W->raycast(feetP + d * reach + dvec3(upv) * 0.3, upv, hs, h, f)) {
+        double clear = 0.3 + h.dist;   // room under the ceiling ahead
+        float hc = stanceHeight(prm, Stance::Crouch), hp = stanceHeight(prm, Stance::Crawl);
+        if (clear < hs + 0.02 && clear >= hp + 0.03) st.autoStance = clear >= hc + 0.03 ? Stance::Crouch : Stance::Crawl;
+      }
+    }
+  }
+  if ((int)st.autoStance > (int)want) want = st.autoStance;   // (the lower of the two)
   if (want != st.stance && !setStance(want) && want == Stance::Stand) setStance(Stance::Crouch);   // (under a low roof: crouch)
 
   // jump timers (coyote time: a jump just after walking off; buffer: a press just before landing)
@@ -272,6 +295,40 @@ void CharacterImpl::substep(float dt) {
       else if (ok(b)) nh = b;
       else if (ok(a)) nh = a;
       else nh = Vec3::sZero();
+    }
+  }
+
+  // ledges: jumping or falling at a wall whose top is within reach catches it; hanging and climbing over move on their own
+  if (st.climbT < 0) st.climbT = std::min(0.0f, st.climbT + dt);   // (just let go: no grabbing at once)
+  if (st.hanging || st.climbT > 0) {
+    ledgeStep(dt, pressed);
+    return;
+  }
+  if (prm.ledgeGrab && !wasGround && !swim && !ladder && st.stance == Stance::Stand && st.climbT >= 0 && vUp < 2.5f && st.air > 0.12f) {
+    Vec3 mv = toJ(in.move);
+    mv -= up * mv.Dot(up);
+    if (mv.LengthSq() > 1.0f) {
+      dvec3 d = dvec3(toF(mv.Normalized())), U = dvec3(upv);
+      dvec3 feetP = pos - U * (double)(hs * 0.5f);
+      QueryFilter f;
+      f.layers = kSolidLayers;
+      f.ignore = bodyId();
+      RayHit wall, top, over;
+      double R = prm.radius + 0.35, hi = prm.ledgeReach + 0.3;
+      if (W->raycast(feetP + U * 1.2, vec3(d), R, wall, f) && std::abs(glm::dot(dvec3(wall.normal), U)) < 0.35 &&
+          !W->raycast(feetP + U * hi, vec3(d), R + 0.3, over, f)) {
+        dvec3 n = glm::normalize(dvec3(wall.normal) - U * glm::dot(dvec3(wall.normal), U));
+        dvec3 start = wall.pos - n * 0.25 + U * (hi - 1.2);
+        if (W->raycast(start, vec3(-U), hi - 0.9, top, f) && glm::dot(dvec3(top.normal), U) > 0.7) {
+          double topH = glm::dot(top.pos - feetP, U);
+          if (topH > 1.0 && topH <= prm.ledgeReach) {
+            st.hanging = true;
+            st.ledge = vec3(top.pos + n * 0.25);   // the edge, over the wall's face
+            st.ledgeOut = vec3(n);
+            st.jumped = false;
+          }
+        }
+      }
     }
   }
 
@@ -400,7 +457,9 @@ void CharacterImpl::substep(float dt) {
   // after the move: landings, ground info, a platform's spin
   bool nowGround = onGround();
   if (nowGround && !wasGround && !swim) {
-    st.landSpeed = fallBefore;
+    // (as fast as a fall from the same height under plain gravity: the heavier falling gravity is for snappier arcs,
+    // not harder landings, so Health's fallSpeed still means "a ~4 m drop")
+    st.landSpeed = fallBefore / std::sqrt(std::max(1.0f, prm.fallGravity));
     st.landings++;
   }
   if (nowGround) {
@@ -424,6 +483,52 @@ void CharacterImpl::substep(float dt) {
     groundUsr = cv->GetGroundUserData();
     if (!gb.IsInvalid()) st.platformYaw = P->sys.GetBodyInterfaceNoLock().GetAngularVelocity(gb).Dot(up);
   }
+}
+
+// hanging on a ledge and climbing over it (st.ledge: the edge's top, st.ledgeOut: away from the wall)
+void CharacterImpl::ledgeStep(float dt, bool pressed) {
+  const Physics* W = P->owner;
+  dvec3 pos = position(), U = dvec3(upv), L = dvec3(st.ledge), n = dvec3(st.ledgeOut);
+  const float hs = std::max(prm.height, 2 * prm.radius + 0.02f);
+  dvec3 want(0);
+  Vec3 mv = toJ(in.move);
+  mv -= toJ(upv) * mv.Dot(toJ(upv));
+  double toward = -glm::dot(dvec3(toF(mv)), n);   // m/s pushed into the wall
+  if (st.hanging) {
+    // the hands on the edge, the body under it against the wall
+    dvec3 hang = L + n * (double)(prm.radius + 0.08) - U * (double)(hs * 0.5f + 0.05f);
+    want = (hang - pos) * 12.0;
+    if (in.crouch) {   // let go
+      st.hanging = false;
+      st.climbT = -0.5f;
+    } else if (pressed || in.jump || toward > 2.0) {   // up and over
+      st.hanging = false;
+      st.climbT = 0.7f;
+    }
+  } else {
+    st.climbT -= dt;
+    double h = glm::dot(pos - L, U);   // the body's middle over the edge
+    dvec3 onTop = L - n * (double)(prm.radius + 0.3) + U * (double)(hs * 0.5f + 0.04f);
+    if (h < hs * 0.5 - 0.02) want = U * 4.0 + n * 0.3;   // up first, clear of the lip
+    else {
+      dvec3 d = onTop - pos;
+      want = (d - U * glm::dot(d, U)) * 8.0 + U * std::max(0.0, glm::dot(d, U)) * 8.0;
+      if (glm::length(d - U * glm::dot(d, U)) < 0.05) st.climbT = 0;
+    }
+    if (st.climbT <= 0) st.climbT = 0;
+  }
+  if (glm::length(want) > 6) want = glm::normalize(want) * 6.0;
+  cv->SetLinearVelocity(toJ(want));
+  CharacterVirtual::ExtendedUpdateSettings s;
+  s.mStickToFloorStepDown = Vec3::sZero();
+  s.mWalkStairsStepUp = Vec3::sZero();
+  ObjectLayer Lr = OL(PhysLayer::Character);
+  cv->ExtendedUpdate(dt, Vec3::sZero(), s, P->sys.GetDefaultBroadPhaseLayerFilter(Lr), P->sys.GetDefaultLayerFilter(Lr), {}, {}, *P->temp);
+  st.air = 0;
+  st.coyote = st.buffer = 0;
+  groundSurf = -1;
+  groundUsr = 0;
+  (void)W;
 }
 
 // zero-G flight, after DokuQuest's flightStep (flight_model.cpp): thrust builds toward `top` along the way pushed; the

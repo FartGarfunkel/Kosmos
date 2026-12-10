@@ -88,6 +88,7 @@ struct SplitResult {
   int islands = 0, pieces = 0, debris = 0, dropped = 0;
   int moved = 0;              // voxels that left the grid
   int visited = 0;            // voxels the search touched
+  int snapped = 0;            // pieces that broke off at a thin neck (Grid::support)
   double ms = 0;
   std::vector<u32> spawned;   // new entities
 };

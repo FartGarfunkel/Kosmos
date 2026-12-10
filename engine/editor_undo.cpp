@@ -31,6 +31,7 @@
 #include <set>
 
 #include "editor_internal.h"
+#include "prefabs.h"
 
 namespace kosmos {
 
@@ -78,7 +79,7 @@ std::unordered_map<u32, json> snapshot() {
 std::vector<std::string> changedPaths(const json& a, const json& b) {
   std::vector<std::string> r;
   if (a.is_null() || b.is_null()) return r;
-  for (auto& k : {"name", "parent", "pos", "rot", "scale", "enabled"})
+  for (auto& k : {"name", "parent", "pos", "rot", "scale", "enabled", "tags"})   // (parity1: tags)
     if (a.value(k, json()) != b.value(k, json())) r.push_back(k);
   json ca = a.value("components", json::object()), cb = b.value("components", json::object());
   for (auto& [t, v] : ca.items()) {
@@ -163,7 +164,7 @@ void merge1(json& res, const std::string& key, const json& from, const json& to,
 json mergeEntity(const json& cur, const json& from, const json& to, Merge& m) {
   json res = cur;
   std::string nm = cur.value("name", std::string("?"));
-  for (auto& k : {"name", "parent", "pos", "rot", "scale", "enabled"})
+  for (auto& k : {"name", "parent", "pos", "rot", "scale", "enabled", "tags"})   // (parity1: tags)
     merge1(res, k, from.value(k, json()), to.value(k, json()), cur.value(k, json()), cur.contains(k), nm + "." + k, m);
   json fc = from.value("components", json::object()), tc = to.value("components", json::object());
   json& rc = res["components"];
@@ -245,6 +246,8 @@ Merge applyStep(const UndoStep& st, bool undo) {
     sc.activeFrame = ht.value("activeFrame", 0u);
   }
   relink(sc);
+  for (auto& f : st.files)   // files the step wrote (a prefab apply) as they were / will be
+    if (f.is_object()) writeFile(f.value("path", std::string()), f.value(undo ? "before" : "after", std::string()));
   return m;
 }
 
@@ -291,6 +294,16 @@ void undoFinalize() {
     return;
   }
   auto after = snapshot();
+  {   // live prefabs: an edit inside an instance changes that instance's overrides (its root, in this same step)
+    std::vector<u32> changed;
+    for (auto& [id, j] : o.before)
+      if (auto a = after.find(id); a == after.end() || a->second != j) changed.push_back(id);
+    for (auto& [id, j] : after)
+      if (!o.before.count(id)) changed.push_back(id);
+    if (!changed.empty())
+      for (u32 r : prefabs::noteEdits(en.scene, changed, o.before))
+        if (Entity* re = en.scene.get(r)) after[r] = entityState(*re);
+  }
   UndoStep& st = o.step;
   std::vector<u32> ids;
   for (auto& [id, j] : o.before) ids.push_back(id);
@@ -308,7 +321,7 @@ void undoFinalize() {
     st.headBefore = o.head;
     st.headAfter = h;
   }
-  if (st.ents.empty() && st.headBefore.is_null()) {   // nothing changed after all: no step, not unsaved
+  if (st.ents.empty() && st.headBefore.is_null() && st.files.empty()) {   // nothing changed after all: no step, not unsaved
     if (E.version == st.versionAfter) E.version = st.versionBefore;
     return;
   }
@@ -317,7 +330,7 @@ void undoFinalize() {
   if (st.author == 0 && !E.undo.empty()) {
     UndoStep& prev = E.undo.back();
     if (prev.author == 0 && prev.what == st.what && sameEnts(prev, st) && st.time - prev.time < 1.0 && prev.headBefore.is_null() &&
-        st.headBefore.is_null() && prev.seq == E.undoSeq) {
+        st.headBefore.is_null() && prev.seq == E.undoSeq && st.files.empty() && prev.files.empty()) {
       for (size_t i = 0; i < st.ents.size(); i++) prev.ents[i].after = std::move(st.ents[i].after);
       prev.time = st.time;
       prev.versionAfter = st.versionAfter;
@@ -358,6 +371,11 @@ void editorBeginUndoGroup(const std::string& what) {
 void editorEndUndoGroup() {
   if (g_groupDepth <= 0) return;
   if (--g_groupDepth == 0) undoFinalize();
+}
+// a file the open step writes (prefab_live.cpp's apply): undo puts the old text back
+void editorUndoFile(const std::string& absPath, const std::string& before, const std::string& after) {
+  if (!g_open.on || before == after) return;
+  g_open.step.files.push_back(json{{"path", absPath}, {"before", before}, {"after", after}});
 }
 void editorSetAuthor(int author, const std::string& who) {
   if (author != g_author) undoFinalize();   // (a person's half-done step stays theirs)

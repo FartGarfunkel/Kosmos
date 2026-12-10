@@ -8,6 +8,7 @@
 #include "audio.h"
 #include "graphics.h"
 #include "physics_components.h"
+#include "mods.h"
 #include "script_internal.h"
 
 namespace kosmos::lua {
@@ -55,7 +56,7 @@ static int s_spawn(lua_State* L) {   // scene.spawn(prefabOrModel, localPos[, pa
     json pf;
     if (!loadJson(path, pf)) luaL_error(L, "spawn: cannot read %s", path.c_str());
     id = S().instantiate(pf, parent, pos);
-  } else if (path.ends_with(".gltf") || path.ends_with(".glb")) {
+  } else if (assetIsModelFile(path)) {   // (polishA: glTF, FBX, OBJ)
     std::string stem = path.substr(path.find_last_of('/') + 1);
     Entity* e = S().create(stem.substr(0, stem.find('.')), parent);
     e->pos = pos;
@@ -319,6 +320,8 @@ int playClip(lua_State* L, const std::string& clip, int opts, u32 entity, const 
   p.fadeIn = (float)optField(L, opts, "fadeIn", 0);
   p.occlude = optBool(L, opts, "occlude", true);
   p.fx = optStr(L, opts, "fx", "");
+  p.pitchRandom = (float)optField(L, opts, "pitchRandom", 0);     // (parity1) variations (audio.h)
+  p.volumeRandom = (float)optField(L, opts, "volumeRandom", 0);
   if (lua_istable(L, opts)) {
     lua_getfield(L, opts, "position");
     dvec3 v;
@@ -334,7 +337,18 @@ int playClip(lua_State* L, const std::string& clip, int opts, u32 entity, const 
   lua_pushinteger(L, audio::play(clip, p));
   return 1;
 }
-static int a_play(lua_State* L) { return playClip(L, luaL_checkstring(L, 1), 2, 0, nullptr); }
+static int a_play(lua_State* L) {
+  if (lua_istable(L, 1)) {   // (parity1) {"a.wav", "b.wav"}: one of them at random, never the last one twice
+    std::string list;
+    for (int i = 1, n = lua_objlen(L, 1); i <= n; i++) {
+      lua_rawgeti(L, 1, i);
+      if (lua_isstring(L, -1)) list += (list.empty() ? "" : "|") + std::string(lua_tostring(L, -1));
+      lua_pop(L, 1);
+    }
+    return playClip(L, list, 2, 0, nullptr);
+  }
+  return playClip(L, luaL_checkstring(L, 1), 2, 0, nullptr);
+}
 static int a_stop(lua_State* L) { audio::stop(luaL_checkinteger(L, 1), (float)luaL_optnumber(L, 2, 0.03)); return 0; }
 static int a_stopAll(lua_State* L) { audio::stopAll((float)luaL_optnumber(L, 1, 0.1), lua_toboolean(L, 2)); return 0; }
 static int a_playing(lua_State* L) { lua_pushboolean(L, audio::isPlaying(luaL_checkinteger(L, 1))); return 1; }
@@ -464,8 +478,10 @@ static int t_density(lua_State* L) {
 // ---- files (project-relative; writes stay inside the project and never touch its native code) ---------------------------
 static std::string safePath(lua_State* L, int idx, bool write) {
   std::string p = luaL_checkstring(L, idx);
+  std::string mod = mods::modOfCaller(L);   // (polishC) a player mod's code: its own folder and save data only
   if (p.empty() || p[0] == '/' || p[0] == '~' || p.find('\\') != std::string::npos || p.find("..") != std::string::npos || p.find(':') != std::string::npos)
-    luaL_error(L, "files: '%s' must be a relative path inside the project", p.c_str());
+    luaL_error(L, mod.empty() ? "files: '%s' must be a relative path inside the project" : "files: '%s' is outside the mod: a mod reads only its own folder and save/", p.c_str());
+  if (!mod.empty()) return mods::modFilePath(L, mod, p, write);
   if (write && (p.starts_with("game/") || p == "project.json")) luaL_error(L, "files: scripts cannot write '%s'", p.c_str());
   return paths::projectFile(p);
 }
@@ -534,6 +550,7 @@ static int l_run(lua_State* L) {   // run("physics.debug on") -> the command's J
   auto w = splitWords(line);
   if (w.empty()) luaL_error(L, "run: empty command");
   if (!commandAllowed(w[0])) luaL_error(L, "run: '%s' is not available to scripts", w[0].c_str());
+  if (!mods::modOfCaller(L).empty()) luaL_error(L, "run: mods cannot run engine commands (use the scripting API)");   // (polishC)
   json r = runCommand(line);
   pushJson(L, r);
   return 1;

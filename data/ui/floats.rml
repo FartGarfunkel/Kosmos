@@ -1,0 +1,18 @@
+<rml>
+<head>
+  <title>Floating text</title>
+  <link type="text/rcss" href="theme.rcss"/>
+  <style>
+    body { pointer-events: none; }
+    .f { position: absolute; width: 400dp; margin-left: -200dp; margin-top: -0.6em; text-align: center; font-weight: bold;
+         font-effect: shadow(2dp 2dp #000000b0); white-space: nowrap; }
+  </style>
+</head>
+<!-- Floating text over the world (damage numbers, healing, "Halt!": kit::floatText), the engine's default (a project's
+     ui/floats.rml replaces it). Bound to "floats" [{text, x, y (% of the view), size (dp), color}]; kit_core.cpp moves
+     them every frame. Takes no input. -->
+<body data-model="game">
+  <div class="f" data-for="f : floats" data-style-left="f.x + '%'" data-style-top="f.y + '%'" data-style-font-size="f.size + 'dp'"
+       data-style-color="f.color">{{ f.text }}</div>
+</body>
+</rml>

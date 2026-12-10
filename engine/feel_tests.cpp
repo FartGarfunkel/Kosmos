@@ -348,6 +348,101 @@ json testSwim() {
   return r;
 }
 
+// falls: 3 m and 5 m drops; the landing speed Health's fall damage reads (fallSpeed 9 m/s by default: ~4 m is safe)
+json testFall() {
+  std::string err;
+  std::unique_ptr<TestWorld> W(makeWorld(err));
+  if (!W) return json{{"error", err}};
+  json r;
+  for (double drop : {3.0, 5.0}) {
+    W->box(W->at(0, -0.5, 0), vec3(10, 0.5f, 10), W->frame());
+    W->box(W->at(0, drop - 0.5, 0), vec3(0.6f, 0.5f, 0.6f), W->frame());
+    W->spawn(W->at(0, drop, 0));
+    W->in.move = vec3(W->fwd * 4.3);
+    int i = 0;
+    for (; i < 120 && W->ch->state().air < 0.1f; i++) W->step();   // off the edge
+    u32 l0 = W->ch->state().landings;
+    for (; i < 400 && W->ch->state().landings == l0; i++) W->step();
+    r[strf("drop%.0fm", drop)] = {{"landSpeed", W->ch->state().landSpeed}, {"hurts", W->ch->state().landSpeed > 9.0f}, {"steps", i}, {"along", W->along()}, {"height", W->height()}};
+    for (BodyId b : W->bodies) physics().remove(b);
+    W->bodies.clear();
+  }
+  return r;
+}
+
+// a low gap: walking in ducks by itself (crouch under 1.4 m, crawl under 1.0 m), standing again beyond it
+json testCrawl() {
+  std::string err;
+  std::unique_ptr<TestWorld> W(makeWorld(err));
+  if (!W) return json{{"error", err}};
+  static const char* names[] = {"stand", "crouch", "crawl"};
+  json r;
+  for (double gap : {1.4, 0.95}) {
+    W->box(W->at(6, -0.5, 0), vec3(12, 0.5f, 3), W->frame());
+    W->box(W->at(6, gap + 0.5, 0), vec3(2, 0.5f, 3), W->frame());   // a slab from x 4 to 8
+    W->spawn(W->at(0, 0, 0));
+    W->in.move = vec3(W->fwd * 4.3);
+    W->in.look = vec3(W->fwd);
+    int lowest = 0;
+    double through = -1;
+    for (int i = 0; i < 900 && through < 0; i++) {
+      W->step();
+      lowest = std::max(lowest, (int)W->ch->state().stance);
+      if (W->along() > 9.5) through = (i + 1) * W->h;
+    }
+    r[strf("gap%.2fm", gap)] = {{"lowest", names[lowest]}, {"throughAfterS", through}, {"stanceAfter", names[(int)W->ch->state().stance]}};
+    for (BodyId b : W->bodies) physics().remove(b);
+    W->bodies.clear();
+  }
+  return r;
+}
+
+// a 1.9 m wall: jump at it, hang on its top, push on to climb over; stand on top
+json testLedge() {
+  std::string err;
+  std::unique_ptr<TestWorld> W(makeWorld(err));
+  if (!W) return json{{"error", err}};
+  W->box(W->at(0, -0.5, 0), vec3(6, 0.5f, 3), W->frame());
+  W->box(W->at(3.5, 0.95, 0), vec3(1.5f, 0.95f, 3), W->frame());   // the wall's face at x = 2, its top at 1.9 m
+  W->spawn(W->at(0.8, 0, 0));
+  W->in.move = vec3(W->fwd * 4.3);
+  W->in.look = vec3(W->fwd);
+  W->press();
+  int hungAt = -1, topAt = -1;
+  for (int i = 0; i < 300 && topAt < 0; i++) {
+    W->step();
+    W->in.jump = i < 20;
+    if (hungAt < 0 && W->ch->state().hanging) hungAt = i;
+    if (W->ch->onGround() && W->height() > 1.8) topAt = i;
+  }
+  return json{{"hungAfterS", hungAt < 0 ? -1.0 : (hungAt + 1) * W->h}, {"onTopAfterS", topAt < 0 ? -1.0 : (topAt + 1) * W->h}, {"height", W->height()}};
+}
+
+// a building grid's voxels carry their own surfaces (an ice voxel is ice under the feet)
+json testGridSurface() {
+  std::string err;
+  std::unique_ptr<TestWorld> W(makeWorld(err));
+  if (!W) return json{{"error", err}};
+  int ice = materials().find("ice"), metal = materials().find("metal");
+  std::vector<VoxelGrid::Box> boxes = {{ivec3(0, 0, 0), ivec3(7, 0, 7), (u8)std::max(1, ice)}, {ivec3(8, 0, 0), ivec3(15, 0, 7), (u8)std::max(1, metal)}};
+  BodyDesc d;
+  d.shape = makeBoxesShape(boxes, 0.5f);
+  d.pos = W->base - W->up * 0.5 - W->fwd * 1.0 - W->side * 2.0;
+  d.rot = W->frame();
+  d.motion = Motion::Static;
+  W->bodies.push_back(physics().add(d));
+  json r;
+  W->spawn(W->at(0.2, 0.1, 0));
+  for (int i = 0; i < 30; i++) W->step();
+  r["onIce"] = W->ch->groundSurface() >= 0 ? surface(W->ch->groundSurface()).name : "";
+  r["grounded"] = W->ch->onGround();
+  r["feet"] = W->height();
+  W->spawn(W->at(5.5, 0.1, 0));
+  for (int i = 0; i < 30; i++) W->step();
+  r["onMetal"] = W->ch->groundSurface() >= 0 ? surface(W->ch->groundSurface()).name : "";
+  return r;
+}
+
 }  // namespace
 
 void registerFeelTests() {
@@ -378,7 +473,7 @@ void registerFeelTests() {
     saveSettings();
     return json("ok");
   });
-  registerCommand("feel.test", "feel.test [coyote|buffer|jump|surfaces|slope|ceiling|edge|ladder|swim|all]: movement scenarios with numbers (play first)", [](auto& a) {
+  registerCommand("feel.test", "feel.test [coyote|buffer|jump|surfaces|slope|ceiling|edge|ladder|swim|fall|crawl|ledge|gridsurface|all]: movement scenarios with numbers (play first)", [](auto& a) {
     std::string t = a.size() > 1 ? a[1] : "all";
     json r = json::object();
     if (t == "coyote" || t == "all") r["coyote"] = testCoyote();
@@ -390,6 +485,10 @@ void registerFeelTests() {
     if (t == "edge" || t == "all") r["edge"] = testEdge();
     if (t == "ladder" || t == "all") r["ladder"] = testLadder();
     if (t == "swim" || t == "all") r["swim"] = testSwim();
+    if (t == "fall" || t == "all") r["fall"] = testFall();
+    if (t == "crawl" || t == "all") r["crawl"] = testCrawl();
+    if (t == "ledge" || t == "all") r["ledge"] = testLedge();
+    if (t == "gridsurface" || t == "all") r["gridsurface"] = testGridSurface();
     return r;
   });
 }

@@ -49,6 +49,8 @@ struct GLight {
   dvec3 pos;
   vec3 color;
   float radius, falloff, height;
+  bool shadows = false;
+  float softness = 0, strength = 0;
 };
 struct Item {         // a sprite or a chunk in the view's draw order
   int layer, order;
@@ -65,6 +67,8 @@ struct LineV {
 struct LightUbo {
   vec4 pos[128], col[128];
   vec4 ambient, dirDir, dirCol;
+  vec4 shadow[128];   // x shadow map row (-1: none), y softness, z strength
+  vec4 shadowInfo;    // x rows, y 1 / width
 };
 
 struct R2D {
@@ -86,9 +90,9 @@ struct R2D {
   vec3 dirColor{0};
   vec2 dirTravel{0, -1};
   float dirHeight = 1;
-  // overlay lines (cleared by the update hook)
-  std::vector<std::pair<dvec3, dvec3>> lineAB;
-  std::vector<vec4> lineCol;
+  // overlay lines: added (line2D) until a frame's first 2D pass takes them (drawLAB/drawLCol) for all its views
+  std::vector<std::pair<dvec3, dvec3>> lineAB, drawLAB;
+  std::vector<vec4> lineCol, drawLCol;
   // GPU time: timestamp pairs, read 4 frames later
   GLuint stamps[4][2] = {};
   bool pending[4] = {};
@@ -302,10 +306,13 @@ void gather(R2D& r) {
           r.dirTravel = vec2(std::cos(l->angle), std::sin(l->angle));
           r.dirHeight = l->height;
         }
-      } else r.lights.push_back({xf.pos, col, l->radius, l->falloff, l->height});
+      } else r.lights.push_back({xf.pos, col, l->radius, l->falloff, l->height, l->shadows, l->shadowSoftness, l->shadowStrength});
     }
   }
   if (!anyAmbient) r.ambient = vec3(1);   // no ambient light: art at full brightness, lights add on top
+  bool anyShadows = false;
+  for (auto& L : r.lights) anyShadows |= L.shadows;
+  if (anyShadows) shadow2d::gather(sc);   // occluder edges (twod_shadow.cpp)
 }
 
 // the Camera2D whose background this view shows (null: none)
@@ -333,6 +340,12 @@ void pass2D(const ViewPass& v) {
   pollShaders(r);
   if (r.gatherFrame != en.frame) {
     r.gatherFrame = en.frame;
+    // (polishC) the lines added since the last frame's pass: the editor adds its 2D overlays in its UI, which runs
+    // before the update hooks, so clearing them in a hook dropped them before every render
+    r.drawLAB.swap(r.lineAB);
+    r.drawLCol.swap(r.lineCol);
+    r.lineAB.clear();
+    r.lineCol.clear();
     double c0 = nowSeconds();
     gather(r);
     r.stats.cpuMs = (nowSeconds() - c0) * 1000;
@@ -340,7 +353,7 @@ void pass2D(const ViewPass& v) {
   const Camera2D* cam2d = viewCamera2D(v.cam);
   bool bg = cam2d && cam2d->clearBackground;
   bool editor2D = v.cam == &en.editorCam && editor2DMode();
-  if (r.sprites.empty() && r.chunks.empty() && r.lineAB.empty() && !bg && !editor2D) return;
+  if (r.sprites.empty() && r.chunks.empty() && r.drawLAB.empty() && !bg && !editor2D) return;
   if (!r.sprite.prog || !r.tile.prog || !r.lines.prog) return;
   double c0 = nowSeconds();
 
@@ -448,6 +461,27 @@ void pass2D(const ViewPass& v) {
     }
     std::sort(cand.begin(), cand.end());
     int n = std::min<int>((int)cand.size(), 128);
+    // shadows: the nearest shadowed lights get a row of the polar shadow map each (twod_shadow.cpp)
+    std::vector<std::pair<dvec2, float>> sl;
+    std::vector<int> slk, rows;
+    for (int k = 0; k < n && (int)sl.size() < shadow2d::MAX_ROWS; k++)
+      if (const GLight& L = r.lights[cand[k].second]; L.shadows) {
+        sl.push_back({dvec2(L.pos), std::max(L.radius, 0.01f)});
+        slk.push_back(k);
+      }
+    u32 shadowTex = sl.empty() ? 0 : shadow2d::render(sl, rows);
+    for (int k = 0; k < n; k++) lu.shadow[k] = vec4(-1, 0, 0, 0);
+    if (shadowTex)
+      for (size_t i = 0; i < sl.size(); i++)
+        if (rows[i] >= 0) {
+          const GLight& L = r.lights[cand[slk[i]].second];
+          lu.shadow[slk[i]] = vec4((float)rows[i], L.softness, L.strength, 0);
+        }
+    lu.shadowInfo = vec4((float)shadow2d::MAX_ROWS, 1.0f / 1024.0f, 0, 0);
+    r.stats.shadowLights = 0;
+    for (int row : rows) r.stats.shadowLights += row >= 0 && shadowTex ? 1 : 0;
+    r.stats.occluderEdges = sl.empty() ? 0 : shadow2d::edgeCount();
+    glBindTextureUnit(2, shadowTex);
     for (int k = 0; k < n; k++) {
       const GLight& L = r.lights[cand[k].second];
       vec3 p = rel(L.pos, 1);
@@ -545,12 +579,12 @@ void pass2D(const ViewPass& v) {
   glBindSampler(1, 0);
 
   // overlay lines, on top of everything
-  if (!r.lineAB.empty()) {
+  if (!r.drawLAB.empty()) {
     std::vector<LineV> lv;
-    lv.reserve(r.lineAB.size() * 2);
-    for (size_t i = 0; i < r.lineAB.size(); i++) {
-      lv.push_back({vec3(r.lineAB[i].first - cp), r.lineCol[i]});
-      lv.push_back({vec3(r.lineAB[i].second - cp), r.lineCol[i]});
+    lv.reserve(r.drawLAB.size() * 2);
+    for (size_t i = 0; i < r.drawLAB.size(); i++) {
+      lv.push_back({vec3(r.drawLAB[i].first - cp), r.drawLCol[i]});
+      lv.push_back({vec3(r.drawLAB[i].second - cp), r.drawLCol[i]});
     }
     uploadLines(lv);
     glDisable(GL_DEPTH_TEST);
@@ -579,6 +613,7 @@ void pass2D(const ViewPass& v) {
 const Render2DStats& render2DStats() { return R().stats; }
 
 void line2D(dvec3 a, dvec3 b, vec4 color) {
+  if (R().lineAB.size() > 1000000) return;   // (no 2D pass for a long time: no views)
   R().lineAB.push_back({a, b});
   R().lineCol.push_back(color);
 }
@@ -594,10 +629,7 @@ void releaseGpuBuffer(u32 buf) {
 
 void registerTwoDRender() {
   renderer().addViewPass(pass2D);
-  engine().addUpdateHook([](double) {   // overlay lines live one frame (drawn by every view of the next render)
-    R().lineAB.clear();
-    R().lineCol.clear();
-  });
+  // (overlay lines: taken by the next frame's first 2D pass, see pass2D)
 }
 
 }  // namespace kosmos
