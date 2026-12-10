@@ -22,6 +22,8 @@ struct WgLayer {
   json tree;                     // choppable (Tree fields)
   std::string model;             // Model layers: the model (or prefab) they draw
   std::string prefab;            // the prefab the entry named (promotion spawns it)
+  double ms = 0;                 // main-thread update time (smoothed)
+  double acc = 0;                // time since its last update
 };
 struct WgTerrain {
   u64 key = 0;
@@ -190,10 +192,23 @@ static void updateAll(double dt) {
       dvec3 q = t->p.shape == TerrainShape::Plane ? dvec3(l.x, 0, l.z) : glm::normalize(l) * t->p.radius;
       if (alt < t->rt->gen().heightAt(q) - 3) under = true;
     }
+    // each layer every 4th frame, staggered (drawing reads the tiles every frame; placement runs on jobs anyway);
+    // choppable layers with colliders every frame while playing (players walk into them)
+    static u64 frame = 0;
+    frame++;
+    int li = 0;
     for (auto& L : T.layers) {
+      li++;
       if (L.cave >= 0 && !under) continue;
+      bool every = sc.playing && L.s->collider != ScatterCollider::None;
+      L.acc += dt;
+      if (!every && (frame + li) % 4 != 0) continue;
+      double ldt = L.acc;
+      L.acc = 0;
       L.s->entity = e.get();
-      L.s->update(sc, dt);
+      double l0 = nowSeconds();
+      L.s->update(sc, ldt);
+      L.ms = L.ms * 0.95 + (nowSeconds() - l0) * 1000 * 0.05;
     }
   }
   g_scatterMs = g_scatterMs * 0.95 + (nowSeconds() - t0) * 1000 * 0.05;
@@ -240,7 +255,7 @@ void worldgenScatterRegister() {
                         total += L.s->instances;
                         if (L.s->instances || L.s->tiles)
                           ls.push_back({{"layer", L.name}, {"kind", (int)L.s->kind}, {"instances", L.s->instances}, {"tiles", L.s->tiles},
-                                        {"genMs", L.s->rt ? scatterGenMs(*L.s) : 0.0}});
+                                        {"genMs", L.s->rt ? scatterGenMs(*L.s) : 0.0}, {"updateMs", L.ms}});
                       }
                       out["terrains"][e ? e->name : std::to_string(id)] = {{"layers", T.layers.size()}, {"instances", total}, {"hidden", T.hidden->size()}, {"active", ls}};
                     }

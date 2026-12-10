@@ -527,6 +527,11 @@ struct ScatterRt {
   u64 matMask = 0;
   double genMs = 0;
   int genCount = 0;
+  const PlanetGen* pjGen = nullptr;   // (worldgen) the terrain settings string, made once per generator
+  std::string pj;
+  std::vector<std::pair<dvec3, double>> walkViewers;   // the last tile walk's viewers, when, and what it left queued
+  double walkTime = -1e9;
+  int walkPending = 1;
   // colliders: (tile key, instance) -> body
   std::unordered_map<u64, std::unordered_map<u32, BodyId>> bodies;
   u32 physGen = 0;
@@ -734,7 +739,8 @@ void Scatter::update(Scene& sc, double) {
   double T = c0;
   while (T < want) T *= 2;
   // settings that change every tile: start over
-  std::string pj = P.toJson().dump();
+  if (R.pjGen != F.gen.get()) R.pjGen = F.gen.get(), R.pj = P.toJson().dump();
+  const std::string& pj = R.pj;
   std::string key = pj + strf("|%g|%d|%d|%d", T, (int)kind, biome, (int)cave) + (kind == ScatterKind::Flora ? "|" + species : "");
   LayerParams lp;
   lp.kind = kind, lp.seed = seed, lp.density = std::max(0.0f, density);
@@ -870,6 +876,14 @@ void Scatter::update(Scene& sc, double) {
     for (auto& [frame, local] : sc.physicsViewers)
       if (frame == te->id) viewers.push_back({local, (double)colliderRange});
   std::vector<std::pair<double, ScatterRt::Tile*>> queue;
+  // the walk over the tiles round the viewers: again when a viewer moved a quarter tile, tiles are still waiting, a
+  // second passed (it keeps them wanted), or the tiles changed
+  bool walk = R.walkPending > 0 || now - R.walkTime > 1.0 || viewers.size() != R.walkViewers.size();
+  for (size_t i = 0; i < viewers.size() && !walk; i++)
+    walk = glm::distance(viewers[i].first, R.walkViewers[i].first) > R.T * 0.25 || viewers[i].second != R.walkViewers[i].second;
+  for (auto& [k, t] : R.tiles) if (!walk && (t.built < t.version) && !t.queued) walk = true;
+  if (walk) R.walkViewers = viewers, R.walkTime = now;
+  else viewers.clear();
   for (auto& [v, range] : viewers) {
     dvec3 up = R.plane ? dvec3(0, 1, 0) : glm::normalize(v);
     dvec3 base = R.plane ? dvec3(v.x, 0, v.z) : up * R.R;
@@ -910,6 +924,7 @@ void Scatter::update(Scene& sc, double) {
   // generate, nearest first (tiles never drawn yet before tiles being refreshed)
   std::sort(queue.begin(), queue.end(), [](auto& a, auto& b) { return a.first < b.first; });
   int budget = std::max(0, jobs().threads() * 2 - R.sh->inFlight.load());
+  if (walk) R.walkPending = std::max(0, (int)queue.size() - budget);
   for (auto& [prio, t] : queue) {
     if (budget-- <= 0) break;
     t->queued = true;
@@ -939,7 +954,7 @@ void Scatter::update(Scene& sc, double) {
         pr);
   }
   // forget tiles nobody wanted for a while
-  for (auto it = R.tiles.begin(); it != R.tiles.end();) {
+  for (auto it = R.tiles.begin(); walk && it != R.tiles.end();) {
     if (!it->second.queued && now - it->second.lastWanted > 3.0) {
       if (auto b = R.bodies.find(it->first); b != R.bodies.end()) {
         if (physics().ready() && physics().generation() == R.physGen)
