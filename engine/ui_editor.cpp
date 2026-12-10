@@ -44,7 +44,7 @@ static json listJson() {
                         {"size", {s->size.x, s->size.y}}, {"dp", s->dp}, {"capturing", surfaceCaptures(s.get())}, {"focus", focusInfo(s.get())}, {"docs", docs}});
   }
   return json{{"surfaces", surfaces}, {"language", S().lang}, {"languages", ui::languages()}, {"available", listDocuments()}, {"ready", S().ready},
-              {"cpuMs", S().cpuMs}};
+              {"cpuMs", S().cpuMs}, {"handlers", (int)S().handlers.size()}};
 }
 
 static void registerCommands() {
@@ -261,6 +261,7 @@ static void panelUi() {
     return;
   }
   Engine& en = engine();
+  ImGui::SetWindowSize(ImVec2(560, 820), ImGuiCond_FirstUseEver);
   if (S().focusPanel) {
     ImGui::SetWindowFocus();
     S().focusPanel = false;
@@ -286,6 +287,14 @@ static void panelUi() {
   ImGui::SameLine();
   ImGui::TextDisabled("%.2f ms", S().cpuMs);
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("CPU time of the game UI per frame (input, data model, layout, drawing)");
+
+  // the live preview (pick a document below); it takes clicks, the wheel and arrows/Enter
+  if (!S().previewPath.empty()) {
+    ImGui::SeparatorText(("Preview: " + S().previewPath).c_str());
+    ImGui::SameLine();
+    if (ImGui::SmallButton("x")) S().previewPath.clear();
+    else previewPanel(ImGui::GetContentRegionAvail().x);
+  }
 
   // what is open
   ImGui::SeparatorText("Open");
@@ -346,10 +355,6 @@ static void panelUi() {
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Open it for player 1 (while playing)");
     ImGui::PopID();
-  }
-  if (!S().previewPath.empty()) {
-    ImGui::SeparatorText(("Preview: " + S().previewPath).c_str());
-    previewPanel(ImGui::GetContentRegionAvail().x);
   }
 
   // the data model

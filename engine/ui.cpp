@@ -354,6 +354,14 @@ static void dispatch(const ui::Event& e, Doc* d) {
     for (size_t i = 1; i < e.args.size(); i++) rest += (i > 1 ? " " : "") + e.args[i];
     json v = json::parse(rest, nullptr, false);
     ui::setVar(e.args[0], v.is_discarded() ? json(rest) : v, -1);
+    std::string root = e.args[0].substr(0, e.args[0].find('.'));
+    ui::Event ve;   // a document changed the model: code hears it like a two-way binding's change
+    ve.action = "var:" + root;
+    ve.type = "var";
+    ve.value = ui::getVar(root, pl);
+    ve.doc = e.doc;
+    ve.player = e.player;
+    dispatch(ve, d);
   } else if (a == "cmd" && !e.args.empty()) {
     std::string line;
     for (auto& w : e.args) line += (line.empty() ? "" : " ") + (w.find(' ') != std::string::npos ? "\"" + w + "\"" : w);

@@ -11,6 +11,7 @@
 #include "render.h"
 #include "scene.h"
 #include "space.h"
+#include "ui.h"
 #include "voxel.h"
 
 #include <imgui.h>
