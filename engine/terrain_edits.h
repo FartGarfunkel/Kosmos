@@ -94,6 +94,7 @@ struct EditList {
 // Baked chunks are absolute: a later generator (genVersion) or params change leaves them as they are. Every level of
 // detail an edit reaches is baked, so the edit can leave the log and coarse levels still show it.
 u64 terrainNodeKey(bool plane, int level, ivec3 c);   // the octree node key (planes: +-33,000 km)
+u64 newBakedLineage();
 struct BakedChunk {
   u64 id = 0;                // unique per bake (decode cache key)
   u64 seq = 0;               // the edits before this are in it
@@ -101,6 +102,8 @@ struct BakedChunk {
   ivec3 c{0};
   float voxel = 0;           // this chunk's voxel, metres
   bool surface = false;      // the samples cross zero (there is something to mesh)
+  bool stub = false;         // known (a region file's table, a server's list) but not here yet: never generated until
+                             // it is (PlanetTerrain asks onMissing for it and keeps the coarser node drawn)
   u64 edited[8] = {};        // level 0: 8x8x8 bits, one per 4-voxel cell some edit reached (scatter, navigation)
   std::vector<u8> blob;      // encoded samples ("KBC1": header, then deflated planes)
 };
@@ -118,10 +121,15 @@ struct BakedLayer {
   std::unordered_map<u64, std::shared_ptr<const BakedChunk>> chunks;   // terrainNodeKey -> chunk
   bool plane = false;
   float voxel = 0.25f;       // the LOD0 voxel it was baked with (another voxel size cannot use it)
-  const BakedChunk* find(int level, ivec3 c) const {
+  const BakedChunk* find(int level, ivec3 c) const {   // (stubs too)
     auto it = chunks.find(terrainNodeKey(plane, level, c));
     return it == chunks.end() || it->second->level != level || it->second->c != c ? nullptr : it->second.get();
   }
+  const BakedChunk* ready(int level, ivec3 c) const {   // resident only
+    const BakedChunk* b = find(level, c);
+    return b && !b->stub ? b : nullptr;
+  }
+  size_t stubs = 0;           // how many are not here yet
   bool edited(dvec3 p) const;                 // inside a 4-voxel cell some baked edit reached
   bool density(dvec3 p, float& d) const;      // from the LOD0 chunk holding p (false: not baked there)
   bool material(dvec3 p, u8& m) const;

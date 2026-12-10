@@ -152,6 +152,12 @@ std::vector<std::string> panelNames() {
 
 // ---- undo: whole-scene snapshots (in-place load makes them cheap); grouped steps; versions for the unsaved marker -----
 void markChanged() { E.version = E.nextVersion++; }
+// undo snapshots stay in this process: big immutable data (baked terrain) is kept by reference
+static json memSnapshot() {
+  SaveScope mem(SaveFor::Memory);
+  return engine().scene.save();
+}
+
 void editorPushUndo(const char* what) {
   if (engine().playing()) return;   // play mode has its own restore
   std::string name = what;
@@ -160,7 +166,7 @@ void editorPushUndo(const char* what) {
     E.batchPushed = true;
     name = E.batchName;
   }
-  E.undo.push_back({name, engine().scene.save(), E.selection, E.version});
+  E.undo.push_back({name, memSnapshot(), E.selection, E.version});
   if (E.undo.size() > 60) E.undo.erase(E.undo.begin());
   E.redo.clear();
   markChanged();
@@ -175,7 +181,7 @@ void editorEndUndoGroup() { E.batchDepth = std::max(0, E.batchDepth - 1); }
 bool editorUndo() {
   if (E.undo.empty() || engine().playing()) return false;
   UndoStep& s = E.undo.back();
-  E.redo.push_back({s.what, engine().scene.save(), E.selection, E.version});
+  E.redo.push_back({s.what, memSnapshot(), E.selection, E.version});
   engine().scene.load(s.scene);
   E.version = s.version;
   selectSet(s.selection);
@@ -186,7 +192,7 @@ bool editorUndo() {
 bool editorRedo() {
   if (E.redo.empty() || engine().playing()) return false;
   UndoStep& s = E.redo.back();
-  E.undo.push_back({s.what, engine().scene.save(), E.selection, E.version});
+  E.undo.push_back({s.what, memSnapshot(), E.selection, E.version});
   engine().scene.load(s.scene);
   E.version = s.version;
   selectSet(s.selection);

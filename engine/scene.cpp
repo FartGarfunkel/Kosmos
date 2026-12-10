@@ -218,7 +218,11 @@ void Terrain::save(json& j) const {
   if (saveFor() == SaveFor::Store && storeSave && storeSave(*this, j)) return;
   if (saveFor() == SaveFor::Memory) return void(j["bakedRef"] = layerRef(layer));
   json a = json::array();
-  for (auto& [k, b] : layer->chunks) a.push_back(base64Encode(b->blob.data(), b->blob.size()));
+  size_t stubs = 0;
+  for (auto& [k, b] : layer->chunks)
+    if (b->stub) stubs++;
+    else a.push_back(base64Encode(b->blob.data(), b->blob.size()));
+  if (stubs) KWARN("terrain: %zu baked chunks of '%s' are not loaded and are not in this save", stubs, entity ? entity->name.c_str() : "?");
   j["baked"] = std::move(a);
   j["bakedPlane"] = layer->plane;
   j["bakedVoxel"] = layer->voxel;
@@ -244,9 +248,8 @@ void Terrain::load(Scene&, const json& j) {
   else if (j.contains("bakedRef")) {
     layer = layerFromRef(j.value("bakedRef", std::string()));
     if (!layer) KERR("terrain: a memory snapshot's baked ground is gone (%s)", entity ? entity->name.c_str() : "?");
-  } else if (j.contains("store")) {
-    if (storeLoad) layer = storeLoad(*this, j);
-    if (!layer) KERR("terrain: the world store has no baked ground for '%s'", entity ? entity->name.c_str() : "?");
+  } else if (j.contains("store")) {   // the world store has the baked ground and the newest live edits (its journal)
+    if (!(storeLoad && storeLoad(*this, j, edits, first, layer))) KERR("terrain: no world store holds the ground of '%s'", entity ? entity->name.c_str() : "?");
   } else if (j.contains("baked") && j["baked"].is_array()) {
     auto l = std::make_shared<BakedLayer>();
     l->lineage = lineage ? lineage : newGuid();

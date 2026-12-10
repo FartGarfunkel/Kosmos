@@ -218,6 +218,11 @@ class PlanetTerrain {
   std::shared_ptr<const BakedLayer> baked() const;
   // a pass finished: its chunks (every one written at sequence `seq`); a world store writes them to its region files
   std::function<void(const std::vector<std::shared_ptr<const BakedChunk>>& chunks, u64 seq)> onBaked;
+  // baked chunks known but not here (stubs: a world store's region files, a server's): the terrain never generates
+  // them (the coarser node stays drawn) and asks this for them, every frame it wants them (dedupe there)
+  std::function<void(int level, ivec3 c)> onMissing;
+  void addBaked(const std::vector<std::shared_ptr<const BakedChunk>>& chunks);   // they arrived (or new stubs)
+  int missingWanted() const { return missingWanted_; }   // stub chunks the octree wanted last frame
   // shapers (roads, rivers: see TerrainShaper), one per key; null removes. Chunks the old or new one touches rebuild.
   void setShaper(u64 key, ShaperPtr s);
   int shaperCount() const;
@@ -230,6 +235,8 @@ class PlanetTerrain {
   struct BakePass;
   std::shared_ptr<BakePass> bakePass_;
   std::vector<std::pair<u64, double>> editTimes_;   // (sequence, when) of live edits made here: bake age
+  double bakeRetryAt_ = 0;
+  int missingWanted_ = 0, missingCount_ = 0;
   void bakeUpdate();
   void markBox(dvec3 lo, dvec3 hi);                 // chunks (every level) whose samples the box reaches rebuild
   void markAll();

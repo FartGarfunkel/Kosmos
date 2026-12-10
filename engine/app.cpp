@@ -1,6 +1,7 @@
 // app.cpp: the Engine: start-up, the main loop, game mode, play/stop, run-in-window, session restart, the game module,
 // engine commands.
 #include "app.h"
+#include "worldstore.h"
 #include "anim.h"
 #include "audio.h"
 #include "net.h"
@@ -158,6 +159,7 @@ bool Engine::init(int argc, char** argv) {
   registerAnimation();            // anim.h: anim graphs (state machines, blend spaces, events, root motion), IK, ragdolls, Animation panel
   registerVoxelTools();   // voxel_grid.h: voxel.* commands, the Voxels panel, destruction and debris each frame
   registerTerrainPersistCommands();   // terrain_bake.cpp: terrain.bake, terrain.upgrade, terrain.bench
+  registerWorldStore();               // worldstore.h: continuous world saves, player records, world.* commands
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));
@@ -526,7 +528,10 @@ static u32 physicsFrameOf(const Scene& sc, u32 id) {
 
 void Engine::play() {
   if (playing()) return;
-  impl->playSnapshot = scene.save();
+  {
+    SaveScope mem(SaveFor::Memory);   // (big immutable data, baked terrain, stays in memory by reference)
+    impl->playSnapshot = scene.save();
+  }
   impl->playReturn = mode;
   physics().clear();
   scene.playing = true;
@@ -582,6 +587,7 @@ bool Engine::loadPlayState(const json& sj) {
 
 void Engine::stop() {
   if (!playing()) return;
+  if (world::isOpen()) world::close(true);   // a world being played is saved as it was (Stop restores the edited scene)
   resetPlayWorld();
   scene.playing = false;
   scene.load(impl->playSnapshot);
@@ -692,9 +698,17 @@ void Engine::newSystem(const StarInfo& star) {
 
 void Engine::newWorld(const std::string& name, u64 seed) {
   worldName = name.empty() ? "New World" : name;
-  std::string path = paths::userFile("worlds/" + worldName + "/scene.json");
-  if (fileExists(path) && seed == 0) {
-    loadScene(path);
+  // a world store (worldstore.h): it saves itself as it is played; an old worlds/<name>/scene.json is read once
+  std::string dir = paths::userFile("worlds/" + worldName);
+  bool stored = world::open(dir);
+  if (stored && world::hasScene() && seed == 0) {
+    players.clear();
+    addLocalPlayer(-1);
+    setMode(Mode::Game);
+    if (!world::load(scene)) KERR("world %s did not load", worldName.c_str());
+    scene.path.clear();
+    input.setRelativeMouse(true);
+    return;
   } else {
     StarInfo s = galaxy.homeStar();
     if (seed) {   // another star: the seed picks a G/K star somewhere in the disc
@@ -707,12 +721,16 @@ void Engine::newWorld(const std::string& name, u64 seed) {
       }
     }
     newSystem(s);
-    scene.path = path;
+    scene.path.clear();
   }
   players.clear();
   addLocalPlayer(-1);
   setMode(Mode::Game);
   play();
+  if (stored) {
+    world::attach(scene);
+    world::save(false);
+  }
   input.setRelativeMouse(true);
 }
 
@@ -736,6 +754,10 @@ bool Engine::loadScene(const std::string& path) {
   return true;
 }
 bool Engine::saveWorld() {
+  if (world::isOpen()) {   // incremental, off the main thread (it saves itself every minute anyway)
+    world::save(false);
+    return true;
+  }
   if (worldName.empty()) return false;
   return saveScene(paths::userFile("worlds/" + worldName + "/scene.json"));
 }
@@ -817,6 +839,7 @@ void Engine::reloadGameModule() {
   std::erase_if(impl->updates, [](auto& h) { return h.first == GAME_MODULE; });
   std::erase_if(impl->shutdowns, [](auto& h) { return h.first == GAME_MODULE; });
   saves::dropModuleHooks(GAME_MODULE);
+  playersDropModuleHooks(GAME_MODULE);
   std::erase_if(impl->inputHooks, [](auto& h) { return h.first == GAME_MODULE; });
   std::erase_if(impl->viewHooks, [](auto& h) { return h.first == GAME_MODULE; });
   editorDropModulePanels(GAME_MODULE);

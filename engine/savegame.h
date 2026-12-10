@@ -57,6 +57,14 @@ using SaveReadFn = std::function<void(const json& data, const std::string& gameV
 void addHook(const std::string& key, SaveWriteFn write, SaveReadFn read);
 void removeHook(const std::string& key);
 void dropModuleHooks(int module);   // the engine calls this when a game module unloads
+
+// World stores (worldstore.h) keep the same runtime state and hook sections as slots. When a world store is open, a
+// slot is a snapshot of it (user()/saves/<project>/<slot>/world/: hard links, so a big world saves in milliseconds) and
+// loading one puts it back as the world; otherwise slots are save.ksav as before.
+json captureRuntime();                                  // velocities, which entity each local player drives, time scale
+void restoreRuntime(const json& runtime, double playSeconds);
+json captureHooks();                                    // every addHook section
+void restoreHooks(const json& data, const std::string& gameVersion);
 }  // namespace saves
 
 void registerSaveGames();   // components, commands, panel, autosave and quick save/load

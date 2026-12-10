@@ -120,7 +120,7 @@ struct Terrain : Component {
   // a world store holding this terrain's baked chunks (worldstore.cpp): saves made for it write {"store": ...} instead
   // of the chunks, and loads of such a reference ask it for them
   static inline std::function<bool(const Terrain&, json&)> storeSave;
-  static inline std::function<std::shared_ptr<const BakedLayer>(Terrain&, const json&)> storeLoad;
+  static inline std::function<bool(Terrain&, const json&, std::vector<SdfEdit>& edits, u64& first, std::shared_ptr<const BakedLayer>& baked)> storeLoad;
   void onAdd(Scene&) override;
   void onEdited(Scene&, const Field&) override;
   void update(Scene&, double dt) override;

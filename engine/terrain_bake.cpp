@@ -165,7 +165,7 @@ void bakedToSamples(const BakedChunk& b, VoxelSamples& s) {
 bool BakedLayer::edited(dvec3 p) const {
   double S = CHUNK * (double)voxel;
   ivec3 c = ivec3(glm::floor(p / S));
-  const BakedChunk* b = find(0, c);
+  const BakedChunk* b = ready(0, c);
   if (!b) return false;
   ivec3 l = glm::clamp(ivec3(glm::floor((p - dvec3(c) * S) / (voxel * 4.0))), ivec3(0), ivec3(7));
   int bit = (l.z * 8 + l.y) * 8 + l.x;
@@ -175,7 +175,7 @@ bool BakedLayer::edited(dvec3 p) const {
 bool BakedLayer::density(dvec3 p, float& d) const {
   double S = CHUNK * (double)voxel;
   ivec3 c = ivec3(glm::floor(p / S));
-  const BakedChunk* b = find(0, c);
+  const BakedChunk* b = ready(0, c);
   if (!b) return false;
   auto bs = bakedSamples(*b);
   if (!bs) return false;
@@ -192,7 +192,7 @@ bool BakedLayer::density(dvec3 p, float& d) const {
 bool BakedLayer::material(dvec3 p, u8& m) const {
   double S = CHUNK * (double)voxel;
   ivec3 c = ivec3(glm::floor(p / S));
-  const BakedChunk* b = find(0, c);
+  const BakedChunk* b = ready(0, c);
   if (!b) return false;
   auto bs = bakedSamples(*b);
   if (!bs) return false;
@@ -216,6 +216,7 @@ struct PlanetTerrain::BakePass {
   double c0 = 8;
   std::mutex mu;
   std::vector<std::shared_ptr<const BakedChunk>> done;
+  std::vector<std::pair<int, ivec3>> missing;   // previous bakes not here yet (stubs): the pass waits for them
   std::atomic<int> left{1};                 // the planning job, then one per chunk
   std::atomic<bool> planned{false};
   double started = 0, cpuMs = 0;
@@ -287,6 +288,13 @@ void PlanetTerrain::bakeNow(bool all) {
                 thread_local std::unique_ptr<VoxelSamples> s;
                 if (!s) s = std::make_unique<VoxelSamples>();
                 const PlanetParams& P = bp->gen->params();
+                if (bp->snap->baked)
+                  if (const BakedChunk* old = bp->snap->baked->find(lv, c); old && old->stub) {   // its ground is not here yet
+                    std::lock_guard lk(bp->mu);
+                    bp->missing.push_back({lv, c});
+                    bp->left--;
+                    return;
+                  }
                 float voxel = P.voxel * float(1 << lv);
                 dvec3 origin = dvec3(c) * (bp->c0 * double(1 << lv));
                 bp->gen->fillChunk(*s, origin, voxel, bp->snap.get(), true);
@@ -335,7 +343,7 @@ u64 PlanetTerrain::editBase() const { return edits_->first; }
 
 void PlanetTerrain::bakeUpdate() {
   // start a pass when enough edits are old enough
-  if (!bakePass_ && bake.enabled && edits_->count() >= (u64)std::max(1, bake.minEdits)) {
+  if (!bakePass_ && bake.enabled && edits_->count() >= (u64)std::max(1, bake.minEdits) && nowSeconds() >= bakeRetryAt_) {
     double now = nowSeconds();
     u64 old = 0;
     for (auto& [seq, t] : editTimes_)
@@ -347,6 +355,12 @@ void PlanetTerrain::bakeUpdate() {
   if (!bakePass_ || !bakePass_->planned || bakePass_->left.load() > 0) return;
   auto bp = std::move(bakePass_);
   bakePass_.reset();
+  if (!bp->missing.empty()) {   // some of its chunks were baked before and are still on disk / on the server: fetch, retry
+    for (auto& [lv, c] : bp->missing)
+      if (onMissing) onMissing(lv, c);
+    bakeRetryAt_ = nowSeconds() + 1.0;
+    return;
+  }
   // the log must still hold the cut (no undo below it, no other log loaded meanwhile)
   if (edits_->baked != bp->snap->baked || edits_->first != bp->snap->first || EditList::commonEnd(*edits_, *bp->snap) < bp->cut ||
       edits_->last < bp->cut) {
@@ -356,12 +370,16 @@ void PlanetTerrain::bakeUpdate() {
   auto layer = std::make_shared<BakedLayer>();
   if (edits_->baked) *layer = *edits_->baked;
   else {
-    layer->lineage = hashCombine((u64)(uintptr_t)this, (u64)(nowSeconds() * 1e6));
+    layer->lineage = newBakedLineage();
     layer->plane = params_.shape == TerrainShape::Plane;
     layer->voxel = params_.voxel;
   }
   layer->seq = bp->cut;
-  for (auto& b : bp->done) layer->chunks[terrainNodeKey(layer->plane, b->level, b->c)] = b;
+  for (auto& b : bp->done) {
+    auto& slot = layer->chunks[terrainNodeKey(layer->plane, b->level, b->c)];
+    if (slot && slot->stub) layer->stubs--;
+    slot = b;
+  }
   auto nl = std::make_shared<EditList>(*edits_);
   nl->baked = layer;
   nl->retire(bp->cut);
@@ -391,6 +409,11 @@ bool PlanetTerrain::bakeWait(double timeout) {
     std::this_thread::sleep_for(std::chrono::microseconds(200));
   }
   return !bakePass_;
+}
+
+u64 newBakedLineage() {
+  static std::atomic<u64> n{1};
+  return hash64((u64)(nowSeconds() * 1e9) ^ (n++ << 40));
 }
 
 // ---- tools: terrain.bake, terrain.upgrade, terrain.bench ---------------------------------------------------------------

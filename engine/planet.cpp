@@ -260,7 +260,7 @@ bool PlanetGen::fillChunk(VoxelSamples& s, dvec3 origin, float voxel, const Edit
   if (edits && edits->baked && edits->baked->voxel == p_.voxel) {
     int level = std::max(0, (int)std::lround(std::log2(voxel / p_.voxel)));
     ivec3 c = ivec3(glm::round(origin / (CHUNK * (double)voxel)));
-    if (const BakedChunk* b = edits->baked->find(level, c)) {
+    if (const BakedChunk* b = edits->baked->ready(level, c)) {
       bakedToSamples(*b, s);
       thread_local std::vector<const SdfEdit*> live;
       edits->query(origin - dvec3(SPAD * voxel), origin + dvec3((CHUNK + 2) * voxel), live);
@@ -478,7 +478,7 @@ int TerrainField::surfaceClass(int level, ivec3 c) const {
       if (s->touches(dvec3(c) * S, dvec3(c) * S + S)) margin = std::max(margin, S * 1.2 + s->maxDelta + 4.0);
   if (rc - half > surf + margin) {   // in the air, unless something was built up here
     if (edits && edits->baked && edits->baked->voxel == p.voxel)
-      if (const BakedChunk* b = edits->baked->find(level, c); b && b->surface) return 1;
+      if (const BakedChunk* b = edits->baked->find(level, c); b && (b->surface || b->stub)) return 1;
     double v = p.voxel * double(1 << level) * (SPAD + 1);
     if (edits && edits->any(dvec3(c) * S - v, dvec3(c) * S + S + v)) return 1;
     return 0;
@@ -540,10 +540,10 @@ void TerrainField::editBoxes(dvec3 lo, dvec3 hi, std::vector<std::pair<dvec3, dv
       for (int z = a.z; z <= b.z; z++)
         for (int y = a.y; y <= b.y; y++)
           for (int x = a.x; x <= b.x; x++)
-            if (const BakedChunk* bc = edits->baked->find(0, {x, y, z})) take(*bc);
+            if (const BakedChunk* bc = edits->baked->ready(0, {x, y, z})) take(*bc);
     } else
       for (auto& [k, bc] : edits->baked->chunks)
-        if (bc->level == 0) take(*bc);
+        if (bc->level == 0 && !bc->stub) take(*bc);
   }
 }
 void TerrainField::changedBoxes(const TerrainField& A, const TerrainField& B, std::vector<std::pair<dvec3, dvec3>>& out, bool& all) {
@@ -648,6 +648,12 @@ void PlanetTerrain::select(int level, ivec3 c, dvec3 cam, std::vector<std::pair<
 }
 
 void PlanetTerrain::request(Chunk& ch, double cost) {
+  if (edits_->baked && edits_->baked->stubs)   // its baked ground is not here yet: ask for it, keep the coarser node
+    if (const BakedChunk* b = edits_->baked->find(ch.level, ch.c); b && b->stub) {
+      missingCount_++;
+      if (onMissing) onMissing(ch.level, ch.c);
+      return;
+    }
   ch.queued = true;
   shared_->inFlight++;
   stats_.queued++;
@@ -782,6 +788,8 @@ void PlanetTerrain::updateColliders(const std::vector<dvec3>& viewers, bool on) 
 
 void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vector<dvec3>& physicsViewers, bool phys) {
   frame_++;
+  missingWanted_ = missingCount_;
+  missingCount_ = 0;
   applyResults();
   drawSet_.clear();
   stats_.queued = 0;
@@ -1078,6 +1086,34 @@ void PlanetTerrain::loadLog(const std::vector<SdfEdit>& in, u64 first, std::shar
   for (auto& [k, ch] : chunks_)
     if (ch->want == version_ - 1) ch->want = version_;
 }
+// chunks arriving (a region file read, the server): stubs become ground, or new chunks join the layer
+void PlanetTerrain::addBaked(const std::vector<std::shared_ptr<const BakedChunk>>& in) {
+  if (in.empty()) return;
+  auto layer = std::make_shared<BakedLayer>();
+  if (edits_->baked) *layer = *edits_->baked;
+  else {
+    layer->lineage = newBakedLineage();
+    layer->plane = params_.shape == TerrainShape::Plane;
+    layer->voxel = params_.voxel;
+  }
+  version_++;
+  for (auto& b : in) {
+    auto& slot = layer->chunks[terrainNodeKey(layer->plane, b->level, b->c)];
+    if (slot && slot->stub && !b->stub) layer->stubs--;
+    else if ((!slot || !slot->stub) && b->stub) layer->stubs++;
+    if (slot && !slot->stub && b->stub) continue;   // (never trade ground for a stub)
+    slot = b;
+    if (b->stub) continue;
+    double S = c0_ * double(1 << b->level);
+    auto it = chunks_.find(key(b->level, b->c));
+    if (it != chunks_.end()) it->second->want = version_, it->second->maySurface = -1;
+    if (b->level == 0) markBox(dvec3(b->c) * S, dvec3(b->c) * S + S);   // (finer and coarser nodes over it: density, colliders)
+  }
+  auto nl = std::make_shared<EditList>(*edits_);
+  nl->baked = layer;
+  edits_ = nl;
+}
+
 void PlanetTerrain::clearEdits() { loadLog({}, 0, nullptr); }
 
 void PlanetTerrain::setShaper(u64 k, ShaperPtr s) {
