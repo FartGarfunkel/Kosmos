@@ -170,7 +170,7 @@ void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     if (d < best) best = d, f.near = &pd;
   }
   if (f.near) {   // "up" comes from this point: a flat world's is far below its terrain
-    f.planetCenter = f.near->flat ? vec3(f.near->terrainPos - f.near->terrainRot * dvec3(0, 1e7, 0) - cam.pos) : vec3(f.near->center - cam.pos);
+    f.planetCenter = f.near->flat ? vec3(flatAnchor(*f.near, cam.pos) - f.near->terrainRot * dvec3(0, 1e7, 0) - cam.pos) : vec3(f.near->center - cam.pos);
     f.skyColor = (f.near->atmosphere ? f.near->rayleigh * 0.35f + vec3(0.05f) : vec3(0.03f)) * (f.hasSun ? f.sunStar.intensity * 0.05f : 0.0f);
   } else f.skyColor = vec3(0.03f) * (f.hasSun ? f.sunStar.intensity * 0.05f : 0.0f);
 
@@ -424,6 +424,7 @@ static void drawCasters(Renderer::Impl& I, FrameCtx& f, RenderStats& st, const m
       st.shadowDraws++;
     }
   }
+  worldShadows(I, f, VP, keep);   // scatter and spline casters (render_world.cpp)
 }
 
 void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {

@@ -254,6 +254,13 @@ class Physics {
   void destroyCharacter(Character* c);
   int bodyCount() const;
   int activeCount() const;
+  // Floating origin: Jolt simulates positions relative to this frame-space point, kept near the players (origin.cpp
+  // moves it on flat worlds), so Jolt's float parts (broadphase bounds, world-anchored joints) stay exact thousands of
+  // km out. Every position in this API stays frame space; nothing outside physics.cpp sees the shift. setOrigin moves
+  // the simulated world (bodies, characters, world-anchored joints) in one go and calls the listeners. clear() resets it.
+  void setOrigin(dvec3 o);
+  dvec3 origin() const;
+  void addRebaseListener(std::function<void(dvec3 from, dvec3 to)> fn);
   // debug: lines for shapes (wireframe), contacts, joints and wheels, velocities
   void debugDraw(const PhysicsDebug& o, const DebugLineFn& line);
   bool debugContacts = false;                // record contact points during steps (debugDraw shows them)
