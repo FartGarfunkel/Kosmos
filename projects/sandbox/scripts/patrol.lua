@@ -13,6 +13,16 @@ local Patrol = {
     home = vec3(0, 0, 0), -- where it started (set once; a vec3 default keeps saved values vec3s)
     homeSet = false,
   },
+  -- how the inspector shows the settings (optional: without it the types come from the defaults above)
+  propInfo = {
+    points = { tip = "waypoints, as offsets from where it started" },
+    speed = { min = 0, max = 20, tip = "metres per second" },
+    pause = { min = 0, max = 10, tip = "seconds it waits at each waypoint" },
+    leg = { group = "State (kept in saves)", tip = "the waypoint it heads for next" },
+    dir = { group = "State (kept in saves)", tip = "1 forwards, -1 back" },
+    home = { group = "State (kept in saves)", tip = "where it started" },
+    homeSet = { group = "State (kept in saves)" },
+  },
 }
 
 function Patrol:start()

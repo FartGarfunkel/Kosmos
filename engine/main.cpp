@@ -22,6 +22,7 @@ int main(int argc, char** argv) {
     for (auto& s : a) av.push_back(s.data());
     av.push_back(nullptr);
     std::string exe = kosmos::paths::exeDir() + "/kosmos";
+    for (int i = 0; i < 90 && !kosmos::engineBinariesReady(); i++) usleep(300000);   // (a link still writing them)
     execv(exe.c_str(), av.data());
   }
 #endif

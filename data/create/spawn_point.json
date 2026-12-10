@@ -1,0 +1,16 @@
+{
+ "name": "Spawn point",
+ "category": "Gameplay",
+ "order": 30,
+ "description": "Where players appear when Play starts (team: for team games).",
+ "entities": [
+  {
+   "name": "Spawn",
+   "components": {
+    "SpawnPoint": {
+     "team": 0
+    }
+   }
+  }
+ ]
+}

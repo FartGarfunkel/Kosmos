@@ -30,6 +30,8 @@ struct Field {
   std::string tip;
   std::vector<std::string> enumNames;
   std::string group;                 // inspector section
+  std::string hint;                  // the inspector's picker: "asset:model" (texture audio script prefab ui animgraph tileset
+                                     // scene; "asset:model,prefab"), "entity" (an Int/U64 entity id), "entityname" (a String)
 };
 json fieldGet(void* comp, const Field& f);
 bool fieldSet(void* comp, const Field& f, const json& v);
@@ -39,6 +41,8 @@ bool fieldSet(void* comp, const Field& f, const json& v);
 Field makeField(const char* path, FieldType t, std::function<void*(void*)> p, float mn = 0, float mx = 0, const char* tip = "");
 Field enumField(Field f, std::vector<std::string> names);
 Field inGroup(Field f, const char* group);
+Field assetField(Field f, const char* kinds);   // a String holding a file path: picker, thumbnail, drop from the Assets panel
+Field entityField(Field f);                     // an Int/U64 holding an entity id: picker, drop from the Hierarchy
 
 struct Component {
   virtual ~Component() = default;
@@ -225,6 +229,18 @@ struct SpawnPoint : Component {
   int team = 0;
 };
 
+// A behaviour's settings (its Script::props keys), shown in the inspector as real widgets with a reset to the default.
+// type: bool int float string vec3 color enum (options) asset:<kinds> entity list curve json; empty = from the default.
+// Behaviour code reads them as before: s.props.value("speed", 4.2).
+struct PropSpec {
+  std::string name, type;
+  json def;
+  float min = 0, max = 0;            // slider range (0,0: free drag)
+  std::string tip, group;
+  std::vector<std::string> options;  // enum choices
+};
+PropSpec propSpec(const std::string& name, json def, const std::string& tip = "", float min = 0, float max = 0, const std::string& type = "");
+
 // behaviours: game code attached to entities through Script
 struct NetCall;   // net.h
 struct Behaviour {
@@ -236,6 +252,7 @@ struct Behaviour {
   std::function<void(Scene&, Entity&, Script&, const AnimEvent&)> animEvent;   // optional: its Animator's events (anim.h)
   std::function<void(Scene&, Entity&, Script&, const NetCall&)> netEvent;       // optional: net::sendEvent (net.h)
   int module = 0;
+  std::vector<PropSpec> props;       // optional: its settings, for the inspector (and Help > Reference)
 };
 void registerBehaviour(Behaviour b);
 const Behaviour* findBehaviour(const std::string& name);

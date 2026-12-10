@@ -1,0 +1,75 @@
+{
+ "name": "Car",
+ "category": "Vehicles",
+ "order": 301,
+ "description": "A drivable car: walk up and press F (pad: Y) to get in; W/S/A/D or the triggers drive.",
+ "lift": 1.04,
+ "entities": [
+  {
+   "components": {
+    "Script": {
+     "behaviour": "Car",
+     "props": {
+      "driver": 0
+     }
+    },
+    "Vehicle": {
+     "antiRoll": 2500.0,
+     "autoGear": true,
+     "axles": 2,
+     "brakeTorque": 1500.0,
+     "clutchStrength": 10.0,
+     "color": [
+      0.7200000286102295,
+      0.11999999731779099,
+      0.10000000149011612
+     ],
+     "comOffset": [
+      0.0,
+      -0.3499999940395355,
+      0.0
+     ],
+     "drive": "RearWheel",
+     "finalDrive": 3.4200000762939453,
+     "friction": 0.5,
+     "frontAxle": 1.350000023841858,
+     "gears": "2.66 1.78 1.3 1.0 0.74",
+     "grip": 1.0,
+     "halfSize": [
+      0.8999999761581421,
+      0.3499999940395355,
+      2.0999999046325684
+     ],
+     "handbrakeTorque": 4000.0,
+     "limitedSlip": 1.399999976158142,
+     "mass": 1300.0,
+     "maxPitchRollDeg": 180.0,
+     "maxRpm": 6500.0,
+     "maxSteerDeg": 32.0,
+     "maxTorque": 450.0,
+     "minRpm": 900.0,
+     "rearAxle": 1.2999999523162842,
+     "reverseGear": -2.9000000953674316,
+     "shiftDownRpm": 2000.0,
+     "shiftUpRpm": 4800.0,
+     "suspDamping": 0.5,
+     "suspFrequency": 1.5,
+     "suspMax": 0.3799999952316284,
+     "suspMin": 0.11999999731779099,
+     "trackWidth": 0.8500000238418579,
+     "type": "Wheeled",
+     "wheelRadius": 0.36000001430511475,
+     "wheelWidth": 0.25,
+     "wheelY": -0.05000000074505806
+    }
+   },
+   "enabled": true,
+   "name": "Car",
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ ]
+}

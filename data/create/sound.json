@@ -1,0 +1,20 @@
+{
+ "name": "Sound source",
+ "category": "Audio",
+ "order": 50,
+ "description": "A looping 3D sound (a fire, a machine). Pick a file or a synth:<name> sound.",
+ "lift": 1,
+ "entities": [
+  {
+   "name": "Sound",
+   "components": {
+    "AudioSource": {
+     "clip": "synth:fire_crackle",
+     "loop": true,
+     "autoplay": true,
+     "volume": 0.8
+    }
+   }
+  }
+ ]
+}

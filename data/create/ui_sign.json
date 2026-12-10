@@ -1,0 +1,18 @@
+{
+ "name": "UI: sign in the world",
+ "category": "UI",
+ "order": 61,
+ "description": "A UI document on a panel in the world (a sign, a terminal screen).",
+ "lift": 1.6,
+ "entities": [
+  {
+   "name": "Sign",
+   "components": {
+    "UIDocument": {
+     "path": "data/create/ui/sign.rml",
+     "worldSpace": true
+    }
+   }
+  }
+ ]
+}

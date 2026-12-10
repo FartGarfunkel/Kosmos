@@ -1,0 +1,81 @@
+{
+ "name": "Dirt road with fence",
+ "category": "World",
+ "order": 406,
+ "description": "A dirt road with fences on both sides.",
+ "snapPoints": true,
+ "entities": [
+  {
+   "components": {
+    "Spline": {
+     "castShadows": true,
+     "closed": false,
+     "collide": false,
+     "conform": "Shape the terrain (live)",
+     "depth": 0.0,
+     "drape": false,
+     "falloff": 6.0,
+     "heightOffset": 0.03999999910593033,
+     "lanes": 0,
+     "points": [
+      {
+       "p": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "p": [
+        7.199999999999999,
+        0.0,
+        -15.0
+       ]
+      },
+      {
+       "p": [
+        8.817456953860943e-16,
+        0.0,
+        -30.0
+       ]
+      },
+      {
+       "p": [
+        -7.199999999999999,
+        0.0,
+        -44.99999999999999
+       ]
+      },
+      {
+       "p": [
+        -1.7634913907721887e-15,
+        0.0,
+        -59.99999999999999
+       ]
+      }
+     ],
+     "profile": "Dirt road",
+     "repeat": "Fence",
+     "repeatBothSides": true,
+     "repeatModel": "",
+     "repeatOffset": 1.5,
+     "repeatSpacing": 3.0,
+     "resolution": 2.0,
+     "shoulder": 1.0,
+     "thickness": 0.5,
+     "type": "Catmull-Rom",
+     "upMode": "Terrain up",
+     "uvTiling": 1.0,
+     "width": 4.0
+    }
+   },
+   "enabled": true,
+   "name": "Road",
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ ]
+}

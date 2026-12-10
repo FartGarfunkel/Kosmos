@@ -1,0 +1,67 @@
+{
+ "name": "Crafting station: workbench",
+ "category": "Gameplay",
+ "order": 36,
+ "lift": 0.45,
+ "description": "Players craft here (planks, bandages, a sword...): recipes in data/recipes.",
+ "entities": [
+  {
+   "components": {
+    "CraftingStation": {
+     "range": 3.0,
+     "station": "workbench"
+    },
+    "Interactable": {
+     "action": "interact",
+     "consume": false,
+     "cooldown": 0.30000001192092896,
+     "enabled": true,
+     "hold": 0.0,
+     "needLook": true,
+     "needs": "",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "prompt": "Craft",
+     "range": 2.5,
+     "uses": 0
+    },
+    "RigidBody": {
+     "color": [
+      0.6200000047683716,
+      0.44999998807907104,
+      0.2800000011920929
+     ],
+     "density": 600.0,
+     "friction": 0.6000000238418579,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Static",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.800000011920929,
+      0.44999998807907104,
+      0.4000000059604645
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 18,
+   "name": "Workbench",
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ ]
+}

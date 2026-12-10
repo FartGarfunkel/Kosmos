@@ -6,13 +6,20 @@
 //   GET  /screenshot     PNG of the current view (?window=1 for the whole window with the UI)
 //   GET  /log?since=N    log lines after id N
 //   POST /batch          body: ["cmd", "cmd", ...] or {"commands": [...], "atomic": true, "dryRun": false}: one undo step
+//   GET  /events?since=N&wait=S   the change feed (entities created/changed/deleted with author, selection, scene...);
+//                        with wait, the answer waits up to S seconds for something to happen (long poll)
 //   GET  /               what is here
-// tools/kctl is a small command-line client.
+// Every command from here is an AI agent's: it shows in the editor as "AI > ...", and an editing command becomes ONE
+// undo step tagged "agent" (the person's Ctrl+Z skips it; the agent's `undo` takes back its own). An agent may name
+// itself with the header "X-Kosmos-Agent: <name>" or ?agent=<name>.
+// A command may answer {"_poll": "<command line>"}: the request then waits, running that line each frame until its
+// answer has no "_poll" (events with wait, test.run with wait).
+// tools/kctl is a small command-line client; tools/kosmos-mcp makes this an MCP server.
 #include <algorithm>
 #include <condition_variable>
 #include <deque>
 
-#include "app.h"
+#include "editor_internal.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -21,6 +28,7 @@ typedef int socklen_t;
 #define closesock closesocket
 #else
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -31,7 +39,7 @@ typedef int socklen_t;
 namespace kosmos {
 
 struct LiveReq {
-  std::string method, path, query, body;
+  std::string method, path, query, body, agent;
   int status = 200;
   std::string type = "application/json", out;
   int defer = 0;
@@ -46,6 +54,12 @@ static std::mutex g_mu;
 static std::condition_variable g_cv;
 static std::deque<std::shared_ptr<LiveReq>> g_queue;
 static std::vector<std::shared_ptr<LiveReq>> g_deferred;
+struct Poll {
+  std::shared_ptr<LiveReq> req;
+  std::string line;
+  double until;
+};
+static std::vector<Poll> g_polls;   // requests waiting for a "_poll" command to settle
 static intptr_t g_listen = -1;
 
 static std::string urlDecode(const std::string& s) {
@@ -79,7 +93,7 @@ static void finish(LiveReq& r) {
 }
 
 static void serve(intptr_t c) {
-  std::string data;
+  std::string data, agentName;
   char buf[8192];
   size_t headerEnd = std::string::npos, need = 0;
   for (;;) {
@@ -93,6 +107,11 @@ static void serve(intptr_t c) {
         std::transform(h.begin(), h.end(), h.begin(), ::tolower);
         size_t cl = h.find("content-length:");
         need = cl == std::string::npos ? 0 : std::stoul(h.substr(cl + 15));
+        if (size_t ag = h.find("x-kosmos-agent:"); ag != std::string::npos) {   // (the original spelling)
+          std::string v = data.substr(ag + 15, data.find("\r\n", ag) - ag - 15);
+          v.erase(0, v.find_first_not_of(' '));
+          agentName = v.substr(0, 40);
+        }
       }
     }
     if (headerEnd != std::string::npos && data.size() >= headerEnd + 4 + need) break;
@@ -108,6 +127,7 @@ static void serve(intptr_t c) {
     req->path = target.substr(0, qm);
     if (qm != std::string::npos) req->query = target.substr(qm + 1);
     req->body = data.substr(headerEnd + 4, need);
+    req->agent = agentName;
     {
       std::lock_guard lk(g_mu);
       g_queue.push_back(req);
@@ -141,6 +161,9 @@ bool liveStart(int port) {
 #endif
   for (int p = port; p < port + 10; p++) {
     intptr_t s = socket(AF_INET, SOCK_STREAM, 0);
+#ifndef _WIN32
+    fcntl((int)s, F_SETFD, FD_CLOEXEC);   // a restarted editor (crash, rebuild) can take the same port
+#endif
     int yes = 1;
     setsockopt((int)s, SOL_SOCKET, SO_REUSEADDR, (const char*)&yes, sizeof yes);
     sockaddr_in a{};
@@ -170,6 +193,9 @@ bool liveStart(int port) {
 #endif
       intptr_t c = accept((int)g_listen, nullptr, nullptr);
       if (c < 0) continue;
+#ifndef _WIN32
+      fcntl((int)c, F_SETFD, FD_CLOEXEC);
+#endif
       std::thread(serve, c).detach();
     }
   });
@@ -187,11 +213,47 @@ void liveStop() {
 }
 int livePort() { return g_port; }
 
+// commands that change the scene: each one is a single undo step of the agent's, even when it does not push one itself
+static bool editsScene(const std::string& cmd) {
+  static const char* prefixes[] = {"ent.", "prefab.", "edit.", "terrain.", "scatter.", "spline.", "road.", "world.", "create", "model.spawn", "light.",
+                                   "vehicle.spawn", "nav.spawn", "script.attach", "grid.", "import", "anim.", "audio.spawn", "ui.spawn"};
+  static const char* readOnly[] = {"ent.get", "ent.list", "ent.find", "create.list", "terrain.info", "spline.info", "road.info", "scatter.info"};
+  for (auto r : readOnly)
+    if (cmd == r) return false;
+  for (auto p : prefixes)
+    if (cmd.rfind(p, 0) == 0) return true;
+  return cmd.ends_with(".spawn") || cmd.ends_with(".create") || cmd.ends_with(".add") || cmd.ends_with(".set") || cmd.ends_with(".delete");
+}
+static json runAsAgent(const std::string& line, const std::string& agent) {
+  std::string w0 = line.substr(0, line.find(' '));
+  editorSetAuthor(1, agent);
+  editorBeginUndoGroup(line.size() > 90 ? line.substr(0, 90) + "..." : line);
+  if (editsScene(w0)) editorPushUndo(w0.c_str());   // (the step takes the group's name: the command line)
+  json res = runCommand(line);
+  editorEndUndoGroup();
+  editorSetAuthor(0);
+  return res;
+}
+
 static void handle(LiveReq& r) {
+  if (r.agent.empty()) r.agent = queryParam(r.query, "agent");
+  if (r.path == "/events") {   // the change feed (long poll with wait)
+    std::string since = queryParam(r.query, "since"), wait = queryParam(r.query, "wait");
+    std::string line = "events " + (since.empty() ? std::string("0") : since) + (wait.empty() ? "" : " " + wait);
+    json res = runCommand(line);
+    if (res.is_object() && res.contains("_poll")) {
+      res.erase("_poll");
+      r.defer = -1;
+      g_polls.push_back({nullptr, line, nowSeconds() + 70});
+    }
+    r.out = res.dump(2);
+    return;
+  }
   if (r.path == "/" || r.path == "/help") {
     json h = {{"kosmos", KOSMOS_VERSION},
               {"endpoints", {"POST /cmd (body: command line)", "GET /cmd?q=<command>", "GET /screenshot[?window=1]", "GET /log?since=<id>",
-                             "POST /batch (body: JSON array of command lines, or {commands, atomic, dryRun}): one undo step"}},
+                             "POST /batch (body: JSON array of command lines, or {commands, atomic, dryRun}): one undo step",
+                             "GET /events?since=<id>&wait=<seconds>: the change feed (who changed what)"}},
               {"commands", runCommand("help")}};
     r.out = h.dump(2);
     return;
@@ -227,7 +289,13 @@ static void handle(LiveReq& r) {
       engine().agentLast = line;
       engine().agentTime = engine().time;
     }
-    json res = runCommand(line);
+    json res = runAsAgent(line, r.agent);
+    if (res.is_object() && res.contains("_poll")) {   // wait for it to settle (asked again each frame)
+      std::string again = res["_poll"].get<std::string>();
+      r.defer = -1;
+      g_polls.push_back({nullptr, again, nowSeconds() + 600});
+      return;
+    }
     if (res.is_object() && res.contains("_deferFrames")) {
       r.defer = std::max(1, res["_deferFrames"].get<int>());
       res.erase("_deferFrames");
@@ -250,7 +318,9 @@ static void handle(LiveReq& r) {
     logMsg(LogLevel::Agent, "batch of %d command(s)%s", (int)cmds.size(), dry ? " (dry run)" : "");
     engine().agentLast = strf("batch (%d)", (int)cmds.size());
     engine().agentTime = engine().time;
+    editorSetAuthor(1, r.agent);
     json res = editorBatch(cmds, atomic, dry);
+    editorSetAuthor(0);
     r.out = res.dump(2);
     if (!res.value("ok", false)) r.status = 400;
     return;
@@ -286,11 +356,38 @@ void livePump() {
     try {
       handle(*r);
     } catch (std::exception& e) {
+      editorSetAuthor(0);
       r->status = 500;
       r->out = json{{"error", e.what()}}.dump();
     }
-    if (r->defer > 0) g_deferred.push_back(r);
+    if (r->defer < 0) g_polls.back().req = r;   // waits for its poll to settle
+    else if (r->defer > 0) g_deferred.push_back(r);
     else finish(*r);
+  }
+  // long polls: run their line again; answer once it no longer asks to wait (or the time is up)
+  for (size_t i = 0; i < g_polls.size();) {
+    Poll& p = g_polls[i];
+    if (!p.req) {
+      g_polls.erase(g_polls.begin() + i);
+      continue;
+    }
+    json res;
+    try {
+      res = runCommand(p.line);
+    } catch (std::exception& e) {
+      res = json{{"error", e.what()}};
+    }
+    bool more = res.is_object() && res.contains("_poll") && nowSeconds() < p.until;
+    if (more) {
+      p.line = res["_poll"].get<std::string>();
+      i++;
+      continue;
+    }
+    if (res.is_object()) res.erase("_poll");
+    p.req->out = res.dump(2);
+    if (res.is_object() && res.contains("error")) p.req->status = 400;
+    finish(*p.req);
+    g_polls.erase(g_polls.begin() + i);
   }
 }
 

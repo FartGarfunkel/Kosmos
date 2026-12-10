@@ -1,0 +1,26 @@
+{
+ "name": "Directional light (sun)",
+ "category": "Lights",
+ "order": 22,
+ "description": "A light from far away in one direction. With no star in the scene it is the sun.",
+ "place": "origin",
+ "lift": 50,
+ "entities": [
+  {
+   "name": "Sun Light",
+   "rot": [
+    0.85,
+    -0.45,
+    0.25,
+    0
+   ],
+   "components": {
+    "Light": {
+     "type": "Directional",
+     "intensity": 3,
+     "castShadows": true
+    }
+   }
+  }
+ ]
+}

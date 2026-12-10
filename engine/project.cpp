@@ -117,7 +117,13 @@ KOSMOS_GAME_EXPORT void kosmos_game_load(Engine* en, bool reload) {
 KOSMOS_GAME_EXPORT void kosmos_game_unload(Engine*) {}
 )";
 
-bool createProject(const std::string& name, const std::string& tmpl) {
+bool createProject(const std::string& name, const std::string& tmplIn) {
+  json kit = (tmplIn == "flat" || tmplIn == "space" || tmplIn == "empty" || tmplIn == "2d") ? json() : projectTemplate(tmplIn);
+  if (tmplIn != "flat" && tmplIn != "space" && tmplIn != "empty" && tmplIn != "2d" && kit.is_null()) {
+    KERR("no project template '%s' (template.list)", tmplIn.c_str());
+    return false;
+  }
+  std::string tmpl = kit.is_null() ? tmplIn : kit.value("base", std::string("flat"));   // a genre template builds on a base world
   std::string dirName;
   for (char c : name) dirName += std::isalnum((unsigned char)c) ? (char)std::tolower((unsigned char)c) : '_';
   if (dirName.empty()) return false;
@@ -129,15 +135,17 @@ bool createProject(const std::string& name, const std::string& tmpl) {
   json pj = {{"name", name}, {"template", tmpl}, {"startScene", "scenes/main.json"},
              {"description", tmpl == "space" ? "A star system with smooth voxel planets." : tmpl == "flat" ? "An endless smooth voxel world."
                              : tmpl == "2d" ? "A 2D platformer level: sprites, tilemaps, 2D lights and physics." : "An empty stage."}};
-  saveJson(dir + "/project.json", pj);
   writeFile(dir + "/game/game.cpp", kGameTemplate);
   writeFile(dir + "/assets/.keep", "");
   Scene sc;
   if (tmpl == "space") generateSystem(sc, engine().galaxy.homeStar());
-  else if (tmpl == "flat") buildFlatWorld(sc, hashString(name));
+  else if (tmpl == "flat") buildFlatWorld(sc, kit.is_null() ? hashString(name) : kit.value("seed", hashString(name)));
   else if (tmpl == "2d") build2DWorld(sc, dir);   // twod_template.cpp: placeholder art + a level
   else buildEmptyWorld(sc);
+  if (!kit.is_null()) applyProjectTemplate(kit, sc, pj);   // editor_create.cpp: its objects, settings, checklist
+  for (const char* k : {"checklist:", "startCameraDone:", "lastScene:", "openScenes:"}) settings().erase(k + dirName);   // (an old project of that name)
   sc.name = name;
+  saveJson(dir + "/project.json", pj);
   saveJson(dir + "/scenes/main.json", sc.save());
   sc.clear();
   KLOG("project created: %s (%s). Its game code builds on the next build (F7).", dir.c_str(), tmpl.c_str());

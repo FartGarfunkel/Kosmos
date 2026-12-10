@@ -1,0 +1,42 @@
+{
+ "name": "Endless road",
+ "category": "World",
+ "order": 399,
+ "place": "terrain",
+ "description": "A road that goes on for ever: it is built ahead of the player as they drive (flat worlds). Start, heading and curviness in the Inspector.",
+ "entities": [
+  {
+   "components": {
+    "RoadGenerator": {
+     "falloff": 10.0,
+     "heading": 0.0,
+     "keepBehind": 1200.0,
+     "keepHeading": 0.6000000238418579,
+     "lanes": 2,
+     "lookAhead": 2500.0,
+     "minRadius": 300.0,
+     "poleSpacing": 45.0,
+     "poles": true,
+     "seed": 7,
+     "shape": true,
+     "shoulder": 1.2000000476837158,
+     "smoothing": 220.0,
+     "start": [
+      0,
+      0,
+      0
+     ],
+     "straightness": 0.550000011920929,
+     "width": 7.0
+    }
+   },
+   "enabled": true,
+   "name": "Endless road",
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ ]
+}

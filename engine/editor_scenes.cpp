@@ -44,6 +44,7 @@ void noteRecentScene(const std::string& path) {
 // ---- tabs -----------------------------------------------------------------------------------------------------------
 static void stashActive(bool keepScene) {   // the live scene and its editor state -> its tab
   if (E.tabs.empty()) return;
+  undoFinalize();
   Scene& sc = engine().scene;
   SceneTab& t = cur();
   t.path = sc.path;
@@ -379,6 +380,82 @@ void scenesFrame() {
 }
 
 // ---- start and end of a session -------------------------------------------------------------------------------------
+// the tabs of a saved session (restart or crash): `live` is the scene loaded now (the active tab)
+static void tabsFromSession(const json& st, const SceneTab& live) {
+  int active = st.value("active", 0);
+  json tabs = st.value("tabs", json::array());
+  bool placed = false;
+  for (int i = 0; i < (int)tabs.size(); i++) {
+    const json& j = tabs[i];
+    if (i == active) {
+      if (j.value("dirty", false)) E.savedVersion = 0;
+      E.tabs.push_back(live);
+      placed = true;
+      continue;
+    }
+    SceneTab t;
+    t.uid = g_nextUid++;
+    t.path = j.value("path", "");
+    t.name = j.value("name", "Untitled");
+    if (j.contains("scene")) t.snapshot = j["scene"];
+    t.version = E.nextVersion++;
+    t.savedVersion = j.value("dirty", false) ? 0 : t.version;
+    if (t.snapshot.is_null() && !fileExists(t.path)) continue;
+    E.tabs.push_back(std::move(t));
+  }
+  if (!placed) E.tabs.insert(E.tabs.begin(), live);
+  E.activeTab = 0;
+  for (int i = 0; i < (int)E.tabs.size(); i++)
+    if (E.tabs[i].uid == live.uid) E.activeTab = i;
+  if (st.contains("selection") && st["selection"].is_array()) selectSet(st["selection"].get<std::vector<u32>>());
+}
+
+json scenesSessionJson() {   // every tab: path, name, unsaved; the unsaved inactive ones with their scene
+  Engine& en = engine();
+  json st;
+  st["project"] = paths::projectName();
+  st["active"] = E.activeTab;
+  json tabs = json::array();
+  for (int i = 0; i < (int)E.tabs.size(); i++) {
+    SceneTab& t = E.tabs[i];
+    json j{{"path", i == E.activeTab ? en.scene.path : t.path}, {"name", i == E.activeTab ? en.scene.name : t.name}, {"dirty", tabDirty(i)}};
+    if (i != E.activeTab && !t.snapshot.is_null() && tabDirty(i)) j["scene"] = t.snapshot;
+    tabs.push_back(j);
+  }
+  st["tabs"] = tabs;
+  st["selection"] = E.selection;
+  return st;
+}
+
+// a saved session (Engine::sessionJson + "tabs": scenesSessionJson) becomes the editor's state: after a crash
+void editorRestoreSession(const json& j) {
+  Engine& en = engine();
+  if (en.playing()) en.stop();
+  en.scene.clear();
+  en.scene.load(j["scene"]);
+  en.scene.path = j.value("path", "");
+  en.scene.timeScale = j.value("timeScale", 1.0);
+  if (j.contains("cam")) {
+    auto& p = j["cam"]["pos"];
+    auto& r = j["cam"]["rot"];
+    en.editorCam.pos = dvec3(p[0].get<double>(), p[1].get<double>(), p[2].get<double>());
+    en.editorCam.rot = dquat(r[0].get<double>(), r[1].get<double>(), r[2].get<double>(), r[3].get<double>());
+  }
+  E.tabs.clear();
+  E.undo.clear();
+  E.redo.clear();
+  SceneTab live;
+  live.uid = g_nextUid++;
+  live.path = en.scene.path;
+  live.name = en.scene.name;
+  freshVersion();
+  json st = j.value("tabs", json::object());
+  if (!st.contains("tabs")) st["tabs"] = json::array({{{"path", live.path}, {"name", live.name}, {"dirty", j.value("dirty", true)}}});
+  tabsFromSession(st, live);
+  if (j.contains("selection") && j["selection"].is_array()) selectSet(j["selection"].get<std::vector<u32>>());
+  E.selectTab = E.activeTab;
+}
+
 void scenesInit() {
   Engine& en = engine();
   E.tabs.clear();
@@ -402,28 +479,7 @@ void scenesInit() {
   std::error_code ec;
   std::filesystem::remove(sf, ec);
   if (resumed && st.contains("tabs")) {
-    int active = st.value("active", 0);
-    for (int i = 0; i < (int)st["tabs"].size(); i++) {
-      json& j = st["tabs"][i];
-      if (i == active) {
-        if (j.value("dirty", false)) E.savedVersion = 0;
-        E.tabs.push_back(live);
-        continue;
-      }
-      SceneTab t;
-      t.uid = g_nextUid++;
-      t.path = j.value("path", "");
-      t.name = j.value("name", "Untitled");
-      if (j.contains("scene")) t.snapshot = j["scene"];
-      t.version = E.nextVersion++;
-      t.savedVersion = j.value("dirty", false) ? 0 : t.version;
-      if (t.snapshot.is_null() && !fileExists(t.path)) continue;
-      E.tabs.push_back(std::move(t));
-    }
-    E.activeTab = 0;
-    for (int i = 0; i < (int)E.tabs.size(); i++)
-      if (E.tabs[i].uid == live.uid) E.activeTab = i;
-    if (st.contains("selection") && st["selection"].is_array()) selectSet(st["selection"].get<std::vector<u32>>());
+    tabsFromSession(st, live);
   } else {   // the scenes that were open last time (read from disk when first shown)
     json open = settings().value("openScenes:" + paths::projectName(), json::array());
     bool placed = false;
@@ -460,21 +516,7 @@ void scenesShutdown() {
   }
   settings()["openScenes:" + paths::projectName()] = open;
   // restarting into this session (engine rebuilt): keep the other tabs, unsaved changes and all
-  if (en.restartRequested && fileExists(paths::userFile("session.json"))) {
-    json st;
-    st["project"] = paths::projectName();
-    st["active"] = E.activeTab;
-    json tabs = json::array();
-    for (int i = 0; i < (int)E.tabs.size(); i++) {
-      SceneTab& t = E.tabs[i];
-      json j{{"path", i == E.activeTab ? en.scene.path : t.path}, {"name", t.name}, {"dirty", tabDirty(i)}};
-      if (i != E.activeTab && !t.snapshot.is_null() && tabDirty(i)) j["scene"] = t.snapshot;
-      tabs.push_back(j);
-    }
-    st["tabs"] = tabs;
-    st["selection"] = E.selection;
-    saveJson(paths::userFile("session_tabs.json"), st);
-  }
+  if (en.restartRequested && fileExists(paths::userFile("session.json"))) saveJson(paths::userFile("session_tabs.json"), scenesSessionJson());
 }
 
 // ---- project settings -----------------------------------------------------------------------------------------------

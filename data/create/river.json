@@ -1,0 +1,81 @@
+{
+ "name": "River",
+ "category": "World",
+ "order": 407,
+ "description": "A river bed cut into the land (fill it with the sea, or leave it dry).",
+ "snapPoints": true,
+ "entities": [
+  {
+   "components": {
+    "Spline": {
+     "castShadows": true,
+     "closed": false,
+     "collide": false,
+     "conform": "Shape the terrain (live)",
+     "depth": 2.5,
+     "drape": false,
+     "falloff": 8.0,
+     "heightOffset": 0.03999999910593033,
+     "lanes": 2,
+     "points": [
+      {
+       "p": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "p": [
+        7.199999999999999,
+        0.0,
+        -15.0
+       ]
+      },
+      {
+       "p": [
+        8.817456953860943e-16,
+        0.0,
+        -30.0
+       ]
+      },
+      {
+       "p": [
+        -7.199999999999999,
+        0.0,
+        -45.00000000000001
+       ]
+      },
+      {
+       "p": [
+        -1.7634913907721887e-15,
+        0.0,
+        -60.00000000000001
+       ]
+      }
+     ],
+     "profile": "River",
+     "repeat": "None",
+     "repeatBothSides": false,
+     "repeatModel": "",
+     "repeatOffset": 0.0,
+     "repeatSpacing": 4.0,
+     "resolution": 2.0,
+     "shoulder": 0.0,
+     "thickness": 0.5,
+     "type": "Catmull-Rom",
+     "upMode": "Terrain up",
+     "uvTiling": 1.0,
+     "width": 9.0
+    }
+   },
+   "enabled": true,
+   "name": "River",
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ ]
+}
