@@ -77,17 +77,18 @@ out GS {
 void main() {
   uvec3 m = uvec3(gi[0].mat, gi[1].mat, gi[2].mat);
   uint sk = (gi[0].flags | gi[1].flags | gi[2].flags) & 1u;
-  // sharp (dual-contoured) triangles on a crease are shaded flat, so the edge looks as crisp as it is
+  // sharp (dual-contoured) triangles touching a crease vertex (an edge or corner the QEF found) are shaded flat, so the
+  // edge looks as crisp as it is; on a flat face the flat normal is the face's own, so no seam shows
   bool crease = false;
   vec3 fn = vec3(0.0);
-  if (((gi[0].flags & gi[1].flags & gi[2].flags) & 2u) != 0u) {
+  if (((gi[0].flags & gi[1].flags & gi[2].flags) & 2u) != 0u && ((gi[0].flags | gi[1].flags | gi[2].flags) & 4u) != 0u) {
     fn = cross(gi[1].worldRel - gi[0].worldRel, gi[2].worldRel - gi[0].worldRel);
     float fl = length(fn);
     if (fl > 1e-12) {
       fn /= fl;
       vec3 avg = gi[0].normal + gi[1].normal + gi[2].normal;
       if (dot(fn, avg) < 0.0) fn = -fn;
-      crease = min(min(dot(fn, gi[0].normal), dot(fn, gi[1].normal)), dot(fn, gi[2].normal)) < 0.88;
+      crease = true;
     }
   }
   for (int i = 0; i < 3; i++) {

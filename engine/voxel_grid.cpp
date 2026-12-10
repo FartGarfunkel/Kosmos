@@ -502,6 +502,35 @@ void meshGridCubes(const u8* block, float voxel, vec3 origin, MeshData& out) {
   out.solidIndexCount = (u32)out.indices.size();
 }
 
+void gridSamples(const u8* block, float voxel, bool sharp, VoxelSamples& s) {
+  constexpr int N = SN, N3 = SN * SN * SN;
+  for (int i = 0; i < N3; i++) {
+    s.m[i] = block[i];
+    s.d[i] = block[i] ? -0.5f * voxel : 0.5f * voxel;
+  }
+  if (!sharp) return;
+  // separable 3-tap sums of occupancy (the block's outer layer repeats itself)
+  thread_local std::vector<float> a, b;
+  a.resize(N3), b.resize(N3);
+  auto at = [](int x, int y, int z) { return (z * N + y) * N + x; };
+  for (int i = 0; i < N3; i++) a[i] = block[i] ? 1.0f : 0.0f;
+  for (int z = 0; z < N; z++)
+    for (int y = 0; y < N; y++)
+      for (int x = 0; x < N; x++) b[at(x, y, z)] = a[at(std::max(x - 1, 0), y, z)] + a[at(x, y, z)] + a[at(std::min(x + 1, N - 1), y, z)];
+  for (int z = 0; z < N; z++)
+    for (int y = 0; y < N; y++)
+      for (int x = 0; x < N; x++) a[at(x, y, z)] = b[at(x, std::max(y - 1, 0), z)] + b[at(x, y, z)] + b[at(x, std::min(y + 1, N - 1), z)];
+  for (int z = 0; z < N; z++)
+    for (int y = 0; y < N; y++)
+      for (int x = 0; x < N; x++) {
+        int i = at(x, y, z);
+        float sum27 = a[at(x, y, std::max(z - 1, 0))] + a[i] + a[at(x, y, std::min(z + 1, N - 1))];
+        float c = block[i] ? 1.0f : 0.0f;
+        float occ = 0.6f * c + 0.4f * (sum27 - c) / 26.0f;
+        s.d[i] = (0.5f - occ) * voxel;
+      }
+}
+
 void VoxelGrid::mesh(MeshData& out) const {
   out.clear();
   if (count_ == 0) return;
@@ -515,12 +544,12 @@ void VoxelGrid::mesh(MeshData& out) const {
       meshGridCubes(block.data(), voxel, vec3(o) * voxel, out);
       continue;
     }
-    // smooth / sharp: an occupancy field over voxel centres (solid -0.5, empty +0.5 voxel)
-    for (int i = 0; i < SN * SN * SN; i++) {
-      samples->d[i] = block[i] ? -0.5f * voxel : 0.5f * voxel;
-      samples->m[i] = block[i];
+    // smooth / sharp: an occupancy field over voxel centres
+    if (style == GridStyle::Sharp) meshGridSharp(block.data(), voxel, part);
+    else {
+      gridSamples(block.data(), voxel, false, *samples);
+      meshSurfaceNets(*samples, voxel, false, part);
     }
-    meshSurfaceNets(*samples, voxel, false, part, vec3(0), style == GridStyle::Sharp);
     u32 base = (u32)out.verts.size();
     vec3 off = (vec3(o) + 0.5f) * voxel;   // samples sit at voxel centres
     for (auto v : part.verts) {

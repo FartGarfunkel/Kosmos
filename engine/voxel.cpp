@@ -109,7 +109,8 @@ void meshSurfaceNets(const VoxelSamples& s, float voxel, bool skirts, MeshData& 
           g[i] = vec3(s.at(cx + 1, cy, cz) - s.at(cx - 1, cy, cz), s.at(cx, cy + 1, cz) - s.at(cx, cy - 1, cz),
                       s.at(cx, cy, cz + 1) - s.at(cx, cy, cz - 1));
         }
-        if (sharp) f = qefCellVertex(c, g, f);   // dual contouring: the vertex that best fits the crossings' planes
+        int rank = 1;
+        if (sharp) f = qefCellVertex(c, g, f, &rank);   // dual contouring: the vertex that best fits the crossings' planes
         vec3 gx0 = glm::mix(g[0], g[1], f.x), gx1 = glm::mix(g[2], g[3], f.x), gx2 = glm::mix(g[4], g[5], f.x), gx3 = glm::mix(g[6], g[7], f.x);
         vec3 grad = glm::mix(glm::mix(gx0, gx1, f.y), glm::mix(gx2, gx3, f.y), f.z);
         float gl = glm::length(grad);
@@ -129,7 +130,7 @@ void meshSurfaceNets(const VoxelSamples& s, float voxel, bool skirts, MeshData& 
         v.normal = packNormal(nrm);
         v.mat = mat;
         v.ao = (u8)(ao * 255);
-        v.flags = sharp ? 2 : 0;
+        v.flags = sharp ? (rank >= 2 ? 6 : 2) : 0;   // 2 dual-contoured, 4 on a crease (edge or corner)
         v.pad = 0;
         cellVert[cidx(x, y, z)] = (int)out.verts.size();
         out.verts.push_back(v);

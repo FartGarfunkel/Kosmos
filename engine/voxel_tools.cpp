@@ -157,6 +157,22 @@ static void buildTest(VoxelGrid& g, const std::string& kind, float voxel) {
     g.fillBox({0, 0, 0}, {m(6) - 1, m(0.2f) - 1, m(0.3f) - 1}, concrete);
     return;
   }
+  if (kind == "shapes") {   // a block with a bevel, a carved sphere, a hole and a ramp: rounded vs sharp edges
+    int w = m(2), h = m(1.5f);
+    g.fillBox({0, 0, 0}, {w - 1, h - 1, w - 1}, concrete);
+    for (int z = 0; z < w; z++)   // a 45 degree bevel along one top edge
+      for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+          if (x + y > w + h / 2 - 1) g.set({x, y, z}, 0);
+    g.fillSphere(vec3(0, (float)h, 0), (float)m(0.8f), 0);                          // a scoop off a corner
+    for (int y = 0; y < h; y++)                                                        // a round hole through
+      for (int z = 0; z < w; z++)
+        for (int x = 0; x < w; x++)
+          if (glm::length(vec2(x + 0.5f - w * 0.35f, z + 0.5f - w * 0.65f)) < m(0.25f)) g.set({x, y, z}, 0);
+    for (int s = 0; s < m(1.2f); s++)                                                  // a ramp beside it
+      g.fillBox({w + m(0.2f), 0, s}, {w + m(0.9f), std::max(0, (s * h) / m(1.6f)), s}, brick);
+    return;
+  }
   if (kind == "tower") {   // 1.6 x 1.6 m, 8 m tall, hollow, a cap
     int w = m(1.6f), h = m(8), t = m(0.25f);
     g.fillBox({0, 0, 0}, {w - 1, h - 1, w - 1}, brick);
@@ -344,7 +360,7 @@ static void voxelPanel() {
     }
   }
   if (ImGui::CollapsingHeader("Test structures")) {
-    for (const char* k : {"wall", "tower", "structure"}) {
+    for (const char* k : {"wall", "tower", "structure", "shapes"}) {
       if (ImGui::Button(k)) editorPushUndo("voxel test"), gPanelMsg = runCommand(std::string("voxel.test ") + k).dump();
       ImGui::SameLine();
     }
@@ -363,7 +379,7 @@ static json cmdTest(const std::vector<std::string>& a) {
   std::string kind = a.size() > 1 ? a[1] : "structure";
   float voxel = a.size() > 2 ? (float)atof(a[2].c_str()) : 0.025f;
   if (voxel < 0.02f || voxel > 2) return {{"error", "voxel size 0.02 .. 2"}};
-  if (kind != "wall" && kind != "tower" && kind != "structure") return {{"error", "voxel.test wall|tower|structure [voxel] [x z]"}};
+  if (kind != "wall" && kind != "tower" && kind != "structure" && kind != "shapes") return {{"error", "voxel.test wall|tower|structure|shapes [voxel] [x z]"}};
   Scene& s = engine().scene;
   dvec3 at;
   bool has = a.size() > 4;
@@ -567,6 +583,23 @@ static json cmdStats(const std::vector<std::string>& a) {
   return r;
 }
 
+// terrain edits with any brush shape (terrain.edit only makes spheres): the same SdfEdit the multitool sends
+static json cmdTerrain(const std::vector<std::string>& a) {
+  if (a.size() < 8) return {{"error", "voxel.terrain <terrain entity> dig|add|flatten sphere|cube|cylinder x y z radius [material]"}};
+  Entity* e = entityArg(a, 1);
+  Terrain* t = e ? e->get<Terrain>() : nullptr;
+  if (!t) return {{"error", "no terrain"}};
+  SdfEdit ed;
+  ed.kind = a[2] == "add" ? EditKind::Add : a[2] == "flatten" ? EditKind::Flatten : EditKind::Dig;
+  ed.shape = a[3] == "cube" ? BrushShape::Cube : a[3] == "cylinder" ? BrushShape::Cylinder : BrushShape::Sphere;
+  ed.center = dvec3(atof(a[4].c_str()), atof(a[5].c_str()), atof(a[6].c_str()));
+  ed.radius = (float)atof(a[7].c_str());
+  ed.normal = vec3(t->rt->upAt(ed.center));
+  if (a.size() > 8) ed.material = (u8)std::max(1, materials().find(a[8]));
+  t->rt->edit(ed);
+  return {{"edits", t->rt->editCount()}};
+}
+
 // a picture from any camera, also while playing (the viewport then shows the player's camera)
 static json cmdShot(const std::vector<std::string>& a) {
   if (a.size() < 2) return {{"error", "voxel.shot <file.png> [eyeX eyeY eyeZ lookX lookY lookZ] [width height]"}};
@@ -594,8 +627,9 @@ static json cmdShot(const std::vector<std::string>& a) {
 }
 
 void registerVoxelTools() {
+  registerCommand("voxel.terrain", "voxel.terrain <terrain> dig|add|flatten sphere|cube|cylinder x y z radius [material]: a shaped terrain edit", cmdTerrain);
   registerCommand("voxel.shot", "voxel.shot <file.png> [eye xyz look xyz] [w h]: render a camera (default the editor's) to a file, also in play", cmdShot);
-  registerCommand("voxel.test", "voxel.test wall|tower|structure [voxel=0.025] [x z]: a destructible test grid on the ground (where the view looks)", cmdTest);
+  registerCommand("voxel.test", "voxel.test wall|tower|structure|shapes [voxel=0.025] [x z]: a destructible test grid on the ground (where the view looks)", cmdTest);
   registerCommand("voxel.carve", "voxel.carve x y z radius [material] [blast m/s] | voxel.carve look radius ...: a sphere in every grid it touches (0 = carve; blast: an explosion)", cmdCarve);
   registerCommand("voxel.box", "voxel.box <entity> x0 y0 z0 x1 y1 z1 [material]: fill/carve a box (grid voxels)", cmdBox);
   registerCommand("voxel.slab", "voxel.slab <entity> nx ny nz d thickness: cut along a plane (grid metres)", cmdSlab);

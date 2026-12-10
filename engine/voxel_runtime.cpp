@@ -87,11 +87,11 @@ static void runChunkJob(ChunkJob& j, GridRuntime::Result& r) {
     else {
       thread_local std::unique_ptr<VoxelSamples> s;
       if (!s) s = std::make_unique<VoxelSamples>();
-      for (int i = 0; i < SN * SN * SN; i++) {
-        s->d[i] = j.block[i] ? -0.5f * j.voxel : 0.5f * j.voxel;
-        s->m[i] = j.block[i];
+      if (j.style == GridStyle::Sharp) meshGridSharp(j.block.data(), j.voxel, md);
+      else {
+        gridSamples(j.block.data(), j.voxel, false, *s);
+        meshSurfaceNets(*s, j.voxel, false, md);
       }
-      meshSurfaceNets(*s, j.voxel, false, md, vec3(0), j.style == GridStyle::Sharp);
       vec3 off = (vec3(j.mc * MC) + 0.5f) * j.voxel;   // samples sit at voxel centres
       for (auto& v : md.verts) v.x += off.x, v.y += off.y, v.z += off.z;
       md.bmin += off, md.bmax += off;

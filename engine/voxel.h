@@ -78,8 +78,10 @@ struct VoxelSamples {
 void meshSurfaceNets(const VoxelSamples& s, float voxel, bool skirts, MeshData& out, vec3 skirtDown = vec3(0), bool sharp = false);
 void addSkirts(MeshData& out, float voxel, vec3 skirtDown);   // the skirt walls (meshSurfaceNets calls it)
 // voxel_dc.cpp: the QEF vertex of one cell. c = the 8 corner values, g = their gradients (sample units); returns the
-// vertex in [0,1]^3 cell space (falls back to the mass point when the solve leaves the cell)
-vec3 qefCellVertex(const float c[8], const vec3 g[8], vec3 massPoint);
+// vertex in [0,1]^3 cell space (falls back to the mass point when the solve leaves the cell). rank: how many independent
+// planes pinned it (1 a flat or smooth surface, 2 an edge, 3 a corner)
+vec3 qefCellVertex(const float c[8], const vec3 g[8], vec3 massPoint, int* rank = nullptr);
+vec3 qefSolve(const vec3* points, const vec3* normals, int count, vec3 massPoint, int* rank = nullptr);   // cell space
 
 // Cube meshing of the same samples: the voxel at sample (x,y,z) is a cube centred there, solid where d < 0. Faces
 // between solid and air only, with per-corner ambient occlusion (the classic block look). Cells 0..CHUNK-1.
@@ -201,6 +203,14 @@ class VoxelAccess {
   u64 key_ = ~0ull;
   const VoxelGrid::Chunk* ch_ = nullptr;
 };
+// grid occupancy -> an SDF the smooth meshers read, from a padded block ((MC+4)^3 materials). Smooth: solid -0.5,
+// empty +0.5 voxel (the classic look). Sharp: a centre-weighted 3x3x3 blur of the occupancy, so flat faces stay on
+// voxel boundaries, one-voxel walls survive, and the gradients (dual contouring's normals) are smooth.
+void gridSamples(const u8* block, float voxel, bool sharp, VoxelSamples& s);
+// Sharp grid style: dual contouring of occupancy with face normals where the surface is flat and blurred-gradient
+// normals elsewhere (voxel_dc.cpp). Same block, cells and quad ownership as meshSurfaceNets; positions cell-relative to
+// voxel centres (the caller adds (origin + 0.5) * voxel).
+void meshGridSharp(const u8* block, float voxel, MeshData& out);
 // solid cells of a dense block (x fastest) -> merged boxes (in voxel units, + offset)
 void voxelGreedyBoxes(const u8* d, ivec3 size, ivec3 offset, std::vector<VoxelGrid::Box>& out);
 // Greedy cube mesh of one mesh chunk from a dense padded block (VoxelSamples layout: (MC+4)^3 materials, 2 voxels of
