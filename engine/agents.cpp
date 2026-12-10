@@ -9,6 +9,9 @@
 
 #include "app.h"
 #include "navmesh.h"
+#include <DetourCommon.h>
+#include "physics_components.h"
+#include "twod.h"
 
 namespace kosmos {
 
@@ -195,7 +198,9 @@ bool stuck(NavAgent* a, Region& r, dvec3 goal) {
       ag->targetState == DT_CROWDAGENT_TARGET_WAITING_FOR_PATH)
     return false;   // a path is on its way
   double d = glm::distance(a->entity->pos, goal);
-  if (d < rt.bestDist - 0.2) {
+  // nearer than before, or walking on at a fair pace (a way round may lead away from the goal for a while)
+  bool walking = ag->state != DT_CROWDAGENT_STATE_INVALID && dtVlen(ag->vel) > ag->params.maxSpeed * 0.3f;
+  if (d < rt.bestDist - 0.2 || walking) {
     rt.bestDist = d;
     rt.bestTime = clock_;
     return false;
@@ -458,7 +463,7 @@ void tick(Scene& sc, double dt) {
     rt.frame = frame;
     if (rt.idx >= 0 && rt.hasWritten && glm::distance(e->pos, rt.written) > 0.01) leave(a);   // moved by someone else: jump there
     Region* r = regionById(rt.region);
-    if (r && r->frame != frame) r = nullptr;
+    if (r && (r->frame != frame || r->size != navSizeIndex(a->size, a->radius))) r = nullptr;
     // planets: leaving the region, or heading out of it from well inside -> a region anchored ahead takes over
     if (r && glm::length(e->pos - r->anchor) > r->radius) r = nullptr;
     if (r && r->sphere && rt.hasGoal && glm::length(rt.goal - r->anchor) > r->radius && glm::length(e->pos - r->anchor) > r->radius * 0.6) {
@@ -466,13 +471,13 @@ void tick(Scene& sc, double dt) {
       d -= up * glm::dot(d, up);
       dvec3 ahead = glm::length(d) > 1e-6 ? e->pos + glm::normalize(d) * (r->radius * 0.5) : e->pos;
       leave(a);
-      r = newRegion(frame, glm::normalize(ahead) * glm::length(e->pos));
+      r = newRegion(frame, glm::normalize(ahead) * glm::length(e->pos), navSizeIndex(a->size, a->radius));
       if (r) KLOG("nav: %s handed to region %d (heading out of the old one)", e->name.c_str(), r->id);
       if (!r) continue;
     }
     if (!r) {
       leave(a);
-      r = regionAt(frame, e->pos, true);
+      r = regionAt(frame, e->pos, true, navSizeIndex(a->size, a->radius));
       if (!r) continue;
     }
     if (rt.region != r->id) leave(a);
@@ -582,7 +587,7 @@ void agentsAutoSize(Config& c) {
   bool any = false;
   float r = 0, h = 0, climb = 1e9f, slope = 1e9f;
   for (NavAgent* a : agents()) {
-    if (!alive(sc, a)) continue;
+    if (!alive(sc, a) || navSizeIndex(a->size, a->radius) != 0) continue;   // (the big ones have their own navmeshes)
     any = true;
     r = std::max(r, a->radius);
     h = std::max(h, a->height);
@@ -804,12 +809,21 @@ void registerNavComponents() {
       inGroup(KFIELD(NavAgent, speed, FieldType::Float, 0.0f, 20.0f, "m/s"), "Movement"),
       inGroup(KFIELD(NavAgent, acceleration, FieldType::Float, 0.5f, 50.0f, "m/s2"), "Movement"),
       inGroup(KFIELD(NavAgent, avoidance, FieldType::Bool, 0, 0, "steer round other agents"), "Movement"),
+      inGroup(enumField(KFIELD(NavAgent, size, FieldType::Enum), {"Auto", "Human", "Large", "Vehicle"}), "Size"),
       inGroup(KFIELD(NavAgent, radius, FieldType::Float, 0.1f, 3.0f, "m"), "Size"),
       inGroup(KFIELD(NavAgent, height, FieldType::Float, 0.3f, 6.0f, "m"), "Size"),
       inGroup(KFIELD(NavAgent, maxClimb, FieldType::Float, 0.0f, 2.0f, "step height, m (navmesh build: the lowest of all agents)"), "Size"),
       inGroup(KFIELD(NavAgent, maxSlope, FieldType::Float, 0.0f, 85.0f, "degrees (navmesh build: the lowest of all agents)"), "Size"),
   };
   registerComponentType(t);
+  {
+    ComponentType l{"NavLink", "AI", "A link agents may take off the navmesh (a jump, a drop, a ladder, a door): from here to `end` (this entity's space).",
+                    {}, [] { return std::make_unique<NavLink>(); }};
+    l.fields = {enumField(KFIELD(NavLink, kind, FieldType::Enum), {"Jump", "Drop", "Ladder", "Door"}), KFIELD(NavLink, end, FieldType::Vec3, 0, 0, "the far end (local)"),
+                KFIELD(NavLink, bidirectional, FieldType::Bool, 0, 0, "both ways"), KFIELD(NavLink, radius, FieldType::Float, 0.1f, 3.0f, "m"),
+                KFIELD(NavLink, enabled, FieldType::Bool)};
+    registerComponentType(l);
+  }
   navi::init();
   editorAddPanel("Navigation", panel);
 
@@ -1017,6 +1031,172 @@ void registerNavComponents() {
   registerCommand("nav.rebuild", "nav.rebuild: drop every navmesh and build again", [](auto&) {
     rebuildAll();
     return json("rebuilding");
+  });
+  // scenarios with numbers: `nav.test setup` builds them ahead of player 1 (flat worlds), `nav.test run` measures
+  // (after the tiles are in), `nav.test door` shuts the door, `nav.test grid` runs A* on a maze and a tilemap
+  registerCommand("nav.test", "nav.test setup|run|door|agents|grid: navigation scenarios (links, agent sizes, a door, grid A*) with numbers", [](auto& a) {
+    Engine& en = engine();
+    Scene& sc = en.scene;
+    static u32 frame = 0, doorId = 0;
+    static dvec3 base(0);
+    std::string what = a.size() > 1 ? a[1] : "run";
+    auto P = [&](double x, double y, double z) { return base + dvec3(x, y, z); };
+    auto pathLen = [](const std::vector<dvec3>& p) {
+      double l = 0;
+      for (size_t i = 1; i < p.size(); i++) l += glm::distance(p[i], p[i - 1]);
+      return l;
+    };
+    auto hops = [](const std::vector<dvec3>& p) {   // vertical hops in the straight path: links taken
+      int n = 0;
+      for (size_t i = 1; i < p.size(); i++) {
+        dvec3 d = p[i] - p[i - 1];
+        if (std::abs(d.y) > 0.6 && std::abs(d.y) > glm::length(dvec2(d.x, d.z)) * 0.5) n++;
+      }
+      return n;
+    };
+    if (what == "grid") {
+      // a 40 x 40 maze of walls with one way through; then the same on a Tilemap entity
+      auto wall = [](ivec2 c) { return (c.x == 10 && c.y != 35) || (c.x == 20 && c.y != 3) || (c.x == 30 && c.y != 20); };
+      std::vector<ivec2> out;
+      double t0 = nowSeconds();
+      bool ok = navGridPath({0, 0}, {39, 0}, [&](ivec2 c) { return c.x >= 0 && c.y >= 0 && c.x < 40 && c.y < 40 && !wall(c); }, out);
+      double ms = (nowSeconds() - t0) * 1000;
+      Entity* te = sc.create("Nav test tilemap", 0);
+      Tilemap* tm = sc.add<Tilemap>(te);
+      for (int y = -5; y <= 5; y++) tm->set(5, y, 1);   // a wall with no gap: the way is round its ends
+      std::vector<ivec2> tp;
+      bool tok = navTilemapPath(te->id, {0, 0}, {10, 0}, tp);
+      bool crosses = false;
+      for (auto& c : tp) crosses |= c.x == 5 && c.y >= -5 && c.y <= 5;
+      sc.destroy(te->id);
+      return json{{"maze", {{"found", ok}, {"cells", out.size()}, {"ms", ms}}}, {"tilemap", {{"found", tok}, {"cells", tp.size()}, {"crossesWall", crosses}}}};
+    }
+    if (what == "setup") {
+      Entity* pe = en.players.empty() ? nullptr : sc.get(en.players[0].entity);
+      if (!pe) return json{{"error", "play first"}};
+      frame = navFrameOf(pe->id);
+      Entity* fe = sc.get(frame);
+      Terrain* t = fe ? fe->get<Terrain>() : nullptr;
+      if (!t || t->p.shape != TerrainShape::Plane) return json{{"error", "a flat world (sandbox)"}};
+      dvec3 g = t->rt->groundBelow(pe->pos + dvec3(40, 50, 0));
+      for (int i = 0; i < 64 && t->p.ocean && g.y < t->p.seaLevel + 2; i++)   // dry land (under the sea nothing is walkable)
+        g = t->rt->groundBelow(pe->pos + dvec3(std::cos(i * 2.4) * (40 + i * 15), 50, std::sin(i * 2.4) * (40 + i * 15)));
+      base = g + dvec3(0, 6, 0);   // (a platform clear of the ground's bumps)
+      auto box = [&](const char* name, dvec3 c, vec3 half, Motion m = Motion::Static) {
+        Entity* e = sc.create(name, frame);
+        e->pos = c;
+        RigidBody* rb = sc.add<RigidBody>(e);
+        rb->shape = PropShape::Box;
+        rb->size = half;
+        rb->motion = m;
+        return e;
+      };
+      // a floor so the ground's bumps don't matter, 40 x 40 m
+      box("NT floor", P(0, 0.25, 0), vec3(20, 0.25f, 20));
+      // a 1 m block (jump up / drop down: links found at its ledges) and a 3 m tower with a ladder on its west side
+      box("NT block", P(-10, 1.0, -10), vec3(2.5f, 0.5f, 2.5f));
+      box("NT tower", P(10, 2.0, -10), vec3(2.5f, 1.5f, 2.5f));
+      Entity* lad = sc.create("NT ladder", frame);
+      lad->pos = P(7.4, 2.0, -10);
+      lad->rot = glm::angleAxis(-PI / 2, dvec3(0, 1, 0));   // its face (+Z) to the west
+      sc.add<Ladder>(lad)->size = vec3(0.3f, 1.5f, 0.05f);
+      // a wall across z = 8 with a 1.6 m gap at x = 0 (a person fits, a big creature doesn't), open at its far ends
+      box("NT wall W", P(-8.8, 1.5, 8), vec3(8, 1, 0.3f));
+      box("NT wall E", P(8.8, 1.5, 8), vec3(8, 1, 0.3f));
+      // a wall across z = 14 with a door (kinematic) beside its opening at x = 0
+      box("NT wall2 W", P(-10.75, 1.5, 14), vec3(9.25f, 1, 0.3f));
+      box("NT wall2 E", P(7.75, 1.5, 14), vec3(6.25f, 1, 0.3f));   // (open from x 14 to the edge: the long way round)
+      doorId = box("NT door", P(3.0, 1.5, 15), vec3(1.0f, 1, 0.2f), Motion::Kinematic)->id;
+      navRequestArea(frame, base, 30, 120, NavSize::Human);
+      navRequestArea(frame, base, 30, 120, NavSize::Large);
+      return json{{"base", {base.x, base.y, base.z}}};
+    }
+    if (!frame) return json{{"error", "nav.test setup first"}};
+    if (what == "door") {   // shut it
+      if (Entity* d = sc.get(doorId)) d->pos = P(0, 1.5, 14);
+      return json("shut");
+    }
+    if (what == "agents") {   // a person to the tower's top (ladder), another onto the block (jump), a big one through the wall
+      auto agent = [&](const char* name, dvec3 from, dvec3 to, float r) {
+        Entity* e = sc.create(name, frame);
+        e->pos = from;
+        NavAgent* na = sc.add<NavAgent>(e);
+        na->radius = r;
+        na->height = r > 1 ? 2.6f : 1.8f;
+        na->mode = NavMode::MoveTo;
+        na->target = to;
+        return e->id;
+      };
+      json r;
+      r["ladder"] = agent("NT climber", P(0, 0.5, -10), P(10, 3.5, -10), 0.4f);
+      r["jump"] = agent("NT jumper", P(-16, 0.5, -10), P(-10, 1.5, -10), 0.4f);
+      r["big"] = agent("NT big", P(0, 0.5, 2), P(0, 0.5, 11), 1.1f);
+      r["door"] = agent("NT walker", P(0, 0.5, 11), P(0, 0.5, 18), 0.4f);
+      return r;
+    }
+    json r;
+    std::vector<dvec3> path;
+    bool part = false;
+    bool ok = navFindPath(frame, P(-16, 0.5, -10), P(-10, 1.5, -10), path, &part);
+    r["jumpOntoBlock"] = {{"found", ok && !part}, {"length", pathLen(path)}, {"hops", hops(path)}};
+    ok = navFindPath(frame, P(-10, 1.5, -10), P(-16, 0.5, -10), path, &part);
+    r["dropOffBlock"] = {{"found", ok && !part}, {"length", pathLen(path)}, {"hops", hops(path)}};
+    ok = navFindPath(frame, P(10, 3.5, -10), P(16, 0.5, -10), path, &part);
+    r["dropOffTower"] = {{"found", ok && !part}, {"length", pathLen(path)}, {"hops", hops(path)}};
+    ok = navFindPath(frame, P(0, 0.5, -10), P(10, 3.5, -10), path, &part);
+    r["ladderToTower"] = {{"found", ok && !part}, {"length", pathLen(path)}, {"hops", hops(path)}};
+    ok = navFindPath(frame, P(0, 0.5, 2), P(0, 0.5, 11), path, &part, NavSize::Human);
+    r["gapHuman"] = {{"found", ok && !part}, {"length", pathLen(path)}};
+    ok = navFindPath(frame, P(0, 0.5, 2), P(0, 0.5, 11), path, &part, NavSize::Large);
+    r["gapLarge"] = {{"found", ok && !part}, {"length", pathLen(path)}};
+    ok = navFindPath(frame, P(0, 0.5, 11), P(0, 0.5, 18), path, &part);
+    r["throughDoorway"] = {{"found", ok && !part}, {"length", pathLen(path)}};
+    if (a.size() > 2 && a[2] == "verbose") {   // diagnostics: where the ends snap onto the mesh, links baked into the tiles
+      json snaps = json::object();
+      auto snap = [&](const char* n, dvec3 p) {
+        dvec3 q;
+        snaps[n] = navClosestPoint(frame, p, q, 2.0f) ? json::array({q.x - base.x, q.y - base.y, q.z - base.z}) : json(nullptr);
+      };
+      snap("blockTop", P(-10, 1.5, -10)), snap("towerTop", P(10, 3.5, -10)), snap("floorW", P(-16, 0.5, -10)), snap("gapSouth", P(0, 0.5, 2)), snap("gapNorth", P(0, 0.5, 11));
+      r["snaps"] = snaps;
+      std::string map;   // the platform from above, every 2 m: '#' on it, '.' only the ground below, ' ' nothing
+      for (int z = -19; z <= 19; z += 2) {
+        for (int x = -19; x <= 19; x += 2) {
+          dvec3 q;
+          map += navClosestPoint(frame, P(x, 0.5, z), q, 1.0f) ? (std::abs(q.y - base.y - 0.5) < 0.3 || std::abs(q.y - base.y - 1.5) < 0.3 || std::abs(q.y - base.y - 3.5) < 0.3 ? '#' : '.') : ' ';
+        }
+        map += "|";
+      }
+      r["map"] = map;
+      int links[3] = {0, 0, 0};
+      for (auto& rg : allRegions()) {
+        const dtNavMesh* m = rg->mesh;
+        for (int i = 0; i < m->getMaxTiles(); i++)
+          if (const dtMeshTile* tl = m->getTile(i); tl && tl->header) {
+            links[std::clamp(rg->size, 0, 2)] += tl->header->offMeshConCount;
+            if (rg->size == 0)
+              for (int k = 0; k < tl->header->offMeshConCount; k++) {
+                const dtOffMeshConnection& c = tl->offMeshCons[k];
+                dvec3 a = rg->toFrame(&c.pos[0]) - base, b = rg->toFrame(&c.pos[3]) - base;
+                r["linkList"].push_back(strf("%u: %.1f %.1f %.1f -> %.1f %.1f %.1f", c.userId, a.x, a.y, a.z, b.x, b.y, b.z));
+              }
+          }
+      }
+      r["linksHumanLargeVehicle"] = {links[0], links[1], links[2]};
+    }
+    {
+      int links[3] = {0, 0, 0};
+      for (auto& rg : allRegions())
+        for (int i = 0; i < rg->mesh->getMaxTiles(); i++)
+          if (const dtMeshTile* tl = static_cast<const dtNavMesh*>(rg->mesh)->getTile(i); tl && tl->header) links[std::clamp(rg->size, 0, 2)] += tl->header->offMeshConCount;
+      r["linksHumanLargeVehicle"] = {links[0], links[1], links[2]};
+    }
+    json ag = json::object();
+    for (auto& [id, e] : sc.entities())
+      if (NavAgent* na = e->get<NavAgent>(); na && e->name.rfind("NT ", 0) == 0)
+        ag[e->name] = {{"arrived", na->arrived}, {"pos", {e->pos.x - base.x, e->pos.y - base.y, e->pos.z - base.z}}, {"status", na->status}};
+    r["agents"] = ag;
+    return r;
   });
   registerCommand("nav.stats", "nav.stats: navmesh and agent numbers", [](auto& a) {
     NavStats s = navStats();

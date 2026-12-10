@@ -8,10 +8,13 @@
 #include <Recast.h>
 
 #include <algorithm>
+#include <queue>
 #include <unordered_set>
 
 #include "app.h"
 #include "navmesh.h"
+#include "physics_components.h"
+#include "twod.h"
 
 namespace kosmos::navi {
 
@@ -73,6 +76,7 @@ struct Result {
   double ms = 0, recastMs = 0, terrainMs = 0;   // total; Recast after rasterising; meshing terrain chunks (cache misses)
   int meshed = 0;                               // chunks meshed (not from the cache)
   bool failed = false;
+  int links = 0;                                // off-mesh links baked into it
 };
 
 struct Shared {
@@ -100,11 +104,20 @@ struct Obstacle {   // a static grid or prop on the terrain
   u64 contentHash = 0;
 };
 
+struct Link {   // an off-mesh connection (frame-local ends)
+  dvec3 a{0}, b{0};
+  float radius = 0.6f;
+  bool both = true;
+  u8 kind = 0;    // NavLinkKind
+};
+
 struct FrameState {   // a terrain entity regions live on
   TerrainField field;
   u32 epoch = 0;
   u64 serial = 1;
   std::unordered_map<u32, Obstacle> obstacles;
+  std::vector<Link> links;   // NavLink components and ladders (this frame)
+  u64 linkSig = 0;
 };
 
 struct Pin {
@@ -112,7 +125,9 @@ struct Pin {
   dvec3 c;
   float r;
   double until;
+  int size = 0;
 };
+
 
 struct JobIn {
   int region = 0;
@@ -125,6 +140,7 @@ struct JobIn {
   dquat rot{1, 0, 0, 0}, irot{1, 0, 0, 0};
   Config cfg;
   std::vector<Obstacle> obstacles;
+  std::vector<Link> links;   // authored and ladder links near the tile
 };
 
 struct State {
@@ -393,7 +409,93 @@ Result buildTile(const JobIn& in, Shared& sh) {
         pm->flags[i] = pm->areas[i] != RC_NULL_AREA ? 1 : 0;
         pm->areas[i] = 0;
       }
+      // off-mesh links whose start is in this tile: the authored ones and ladders, and drops/jumps found at ledges
+      std::vector<float> omV;
+      std::vector<float> omR;
+      std::vector<u8> omDir, omArea;
+      std::vector<u16> omFlags;
+      std::vector<unsigned int> omId;
+      auto inTile = [&](const dvec3& q) { return q.x >= in.tx * W && q.x < (in.tx + 1) * W && q.z >= in.tz * W && q.z < (in.tz + 1) * W; };
+      auto addLink = [&](dvec3 a, dvec3 b, float rad, bool both, u8 kind) {
+        if (omR.size() >= 256) return;
+        omV.insert(omV.end(), {(float)a.x, (float)a.y, (float)a.z, (float)b.x, (float)b.y, (float)b.z});
+        omR.push_back(rad);
+        omDir.push_back(both ? DT_OFFMESH_CON_BIDIR : 0);
+        omArea.push_back(0);
+        omFlags.push_back(1);
+        omId.push_back(kind);
+      };
+      for (auto& l : in.links) {
+        dvec3 a = toNav(l.a), b = toNav(l.b);
+        if (inTile(a)) addLink(a, b, l.radius, l.both, l.kind);
+        else if (l.both && inTile(b)) addLink(b, a, l.radius, true, l.kind);
+      }
+      // ledges: a border edge of the mesh with walkable ground below it within reach: a drop (and a jump back up when
+      // low enough). Found in the compact heightfield (what survived erosion is walkable)
+      if (c.dropMax > 0) {
+        const int nvp = pm->nvp;
+        std::vector<dvec3> made;
+        for (int pi = 0; pi < pm->npolys; pi++) {
+          const unsigned short* pv = &pm->polys[pi * nvp * 2];
+          for (int j = 0; j < nvp && pv[j] != RC_MESH_NULL_IDX; j++) {
+            if (pv[nvp + j] != RC_MESH_NULL_IDX) continue;   // a neighbour (or a tile portal: 0x8000 bits)
+            int k = (j + 1 < nvp && pv[j + 1] != RC_MESH_NULL_IDX) ? j + 1 : 0;
+            const unsigned short *va = &pm->verts[pv[j] * 3], *vb = &pm->verts[pv[k] * 3];
+            const float* pb = pm->bmin;   // (the polymesh's origin: the heightfield's moved in by the border)
+            dvec3 A(pb[0] + va[0] * cs, pb[1] + va[1] * ch, pb[2] + va[2] * cs), B(pb[0] + vb[0] * cs, pb[1] + vb[1] * ch, pb[2] + vb[2] * cs);
+            dvec3 E = B - A;
+            double len = glm::length(dvec3(E.x, 0, E.z));
+            if (len < 0.8) continue;
+            dvec3 side = glm::normalize(dvec3(E.z, 0, -E.x));
+            int samples = std::max(1, (int)(len / 3.0));
+            for (int sI = 0; sI < samples; sI++) {
+              dvec3 M = A + E * ((sI + 0.5) / samples);
+              if (!inTile(M)) continue;
+              bool near = false;
+              for (auto& q : made) near |= glm::distance(q, M) < 2.0;
+              if (near) continue;
+              // both sides: the polygon's own side meets ground at its level and is passed over
+              for (dvec3 out : {side, -side})
+              for (double reach : {c.agentRadius * 2.0 + 0.5, c.agentRadius * 2.0 + 1.0}) {
+                if (!made.empty() && made.back() == M) break;
+                dvec3 Q = M + out * reach;
+                int cx = (int)((Q.x - chf->bmin[0]) / cs), cz = (int)((Q.z - chf->bmin[2]) / cs);
+                if (cx < 0 || cz < 0 || cx >= chf->width || cz >= chf->height) break;
+                const rcCompactCell& cell = chf->cells[cx + cz * chf->width];
+                // the topmost walkable surface under the edge's level: within a step of it the ground just goes on
+                double top = -1e9, solid = -1e9;   // (solid: anything there up to head height, walkable or not)
+                for (int si = (int)cell.index, ni = (int)(cell.index + cell.count); si < ni; si++) {
+                  double y = chf->bmin[1] + chf->spans[si].y * ch;
+                  if (y <= M.y + c.agentHeight && y > solid) solid = y;
+                  if (chf->areas[si] == RC_NULL_AREA) continue;
+                  if (y <= M.y + c.agentClimb && y > top) top = y;
+                }
+                if (solid > M.y + c.agentClimb + 0.2) break;   // a wall or a step up: not a ledge
+                if (top > -1e9 && M.y - top <= c.agentClimb + 0.2) break;
+                double best = (top > -1e9 && M.y - top <= c.dropMax) ? top : -1e9;
+                if (best > -1e9) {
+                  dvec3 land(Q.x, best, Q.z);
+                  bool jumpBack = M.y - best <= c.jumpUp;
+                  addLink(M - out * 0.2, land, c.agentRadius, jumpBack, jumpBack ? (u8)NavLinkKind::Jump : (u8)NavLinkKind::Drop);
+                  made.push_back(M);
+                  break;
+                }
+              }
+            }
+          }
+        }
+      }
       dtNavMeshCreateParams p{};
+      if (!omR.empty()) {
+        p.offMeshConVerts = omV.data();
+        p.offMeshConRad = omR.data();
+        p.offMeshConDir = omDir.data();
+        p.offMeshConAreas = omArea.data();
+        p.offMeshConFlags = omFlags.data();
+        p.offMeshConUserID = omId.data();
+        p.offMeshConCount = (int)omR.size();
+        res.links = (int)omR.size();
+      }
       p.verts = pm->verts;
       p.vertCount = pm->nverts;
       p.polys = pm->polys;
@@ -448,11 +550,12 @@ void destroyRegions(u32 frame /* 0 = all */) {
   std::erase_if(v, [&](auto& r) { return !r->mesh; });
 }
 
-Region* makeRegion(u32 frame, dvec3 p, const Terrain& t) {
+Region* makeRegion(u32 frame, dvec3 p, const Terrain& t, int size) {
   State& s = S();
   auto r = std::make_unique<Region>();
   r->id = s.nextRegion++;
   r->frame = frame;
+  r->size = std::clamp(size, 0, NAV_SIZES - 1);
   r->sphere = t.p.shape == TerrainShape::Sphere;
   float W = s.eff.tileWidth();
   if (r->sphere) {   // a tangent frame: y along the radial direction at the anchor
@@ -473,7 +576,7 @@ Region* makeRegion(u32 frame, dvec3 p, const Terrain& t) {
   r->query = dtAllocNavMeshQuery();
   r->crowd = dtAllocCrowd();
   if (!r->mesh || dtStatusFailed(r->mesh->init(&np)) || !r->query || dtStatusFailed(r->query->init(r->mesh, 8192)) || !r->crowd ||
-      !r->crowd->init(MAX_AGENTS_PER_REGION, std::max(1.0f, s.eff.agentRadius * 2), r->mesh)) {
+      !r->crowd->init(MAX_AGENTS_PER_REGION, std::max(1.0f, configFor(r->size).agentRadius * 2), r->mesh)) {
     KERR("nav: could not make a navmesh region");
     freeRegion(*r);
     return nullptr;
@@ -489,7 +592,8 @@ Region* makeRegion(u32 frame, dvec3 p, const Terrain& t) {
     r->crowd->setObstacleAvoidanceParams(i, &ap);
   }
   r->lastUsed = nowSeconds();
-  KLOG("nav: region %d on %u (%s) anchored at %.1f %.1f %.1f", r->id, frame, r->sphere ? "tangent frame" : "flat", r->anchor.x, r->anchor.y, r->anchor.z);
+  KLOG("nav: region %d on %u (%s, %s agents) anchored at %.1f %.1f %.1f", r->id, frame, r->sphere ? "tangent frame" : "flat",
+       r->size == 0 ? "human" : r->size == 1 ? "large" : "vehicle", r->anchor.x, r->anchor.y, r->anchor.z);
   s.regions.push_back(std::move(r));
   return s.regions.back().get();
 }
@@ -504,7 +608,7 @@ Tile& tileAt(Region& r, int x, int z) {
 // mark tiles touching a frame-local box for rebuild (terrain edits, grids, props)
 void dirtyBox(u32 frame, dvec3 lo, dvec3 hi) {
   State& s = S();
-  float W = s.eff.tileWidth(), m = (std::ceil(s.eff.agentRadius / s.eff.cellSize) + 4) * s.eff.cellSize;
+  float W = s.eff.tileWidth(), m = (std::ceil(configFor(NAV_SIZES - 1).agentRadius / s.eff.cellSize) + 4) * s.eff.cellSize;
   for (auto& r : s.regions) {
     if (r->frame != frame) continue;
     vec3 nlo(1e30f), nhi(-1e30f);
@@ -517,13 +621,14 @@ void dirtyBox(u32 frame, dvec3 lo, dvec3 hi) {
     int z0 = (int)std::floor((nlo.z - m) / W), z1 = (int)std::floor((nhi.z + m) / W);
     if ((i64)(x1 - x0 + 1) * (z1 - z0 + 1) > (i64)r->tiles.size() * 4) {   // a huge box: walk the tiles instead
       for (auto& [k, t] : r->tiles)
-        if (t.tx >= x0 && t.tx <= x1 && t.tz >= z0 && t.tz <= z1) t.want = t.built + 1;
+        if (t.tx >= x0 && t.tx <= x1 && t.tz >= z0 && t.tz <= z1) t.want = std::max(t.want, (t.queued ? t.want : t.built) + 1);
       continue;
     }
     for (int z = z0; z <= z1; z++)
       for (int x = x0; x <= x1; x++) {
         auto it = r->tiles.find(tileKey(x, z));
-        if (it != r->tiles.end()) it->second.want = std::max(it->second.want, it->second.built + 1);
+        // (a tile being built now was started without this change: it builds again after)
+        if (it != r->tiles.end()) it->second.want = std::max(it->second.want, (it->second.queued ? it->second.want : it->second.built) + 1);
       }
   }
 }
@@ -556,7 +661,7 @@ void watchObstacles(Scene& sc, u32 frame, FrameState& fs, double now) {
     Grid* g = e->get<Grid>();
     RigidBody* rb = e->get<RigidBody>();
     if (g && (g->physicsMode != GridPhysics::Static || g->grid.count() == 0)) g = nullptr;
-    if (rb && rb->motion == Motion::Dynamic) rb = nullptr;
+    if (rb && rb->motion == Motion::Dynamic && (rb->body == NO_BODY || physics().isActive(rb->body))) rb = nullptr;   // (moving: not yet)
     if ((!g && !rb) || !e->enabled || navFrameOf(id) != frame || id == frame) continue;
     if (e->parent != frame) continue;   // (a box carried by an agent or a player is not ground: only things standing in the world)
     WorldXf ex = sc.world(e.get());
@@ -609,6 +714,31 @@ void watchObstacles(Scene& sc, u32 frame, FrameState& fs, double now) {
       it = fs.obstacles.erase(it);
     } else ++it;
   }
+}
+
+// links agents may take: NavLink components and ladders (foot to top) on this terrain; a change rebuilds the tiles
+void watchLinks(Scene& sc, u32 frame, FrameState& fs) {
+  std::vector<Link> ls;
+  WorldXf fx = sc.world(frame);
+  for (auto& [id, e] : sc.entities()) {
+    if (!e->enabled || navFrameOf(id) != frame) continue;
+    if (NavLink* l = e->get<NavLink>(); l && l->enabled) {
+      WorldXf w = sc.world(e.get());
+      ls.push_back({fx.toLocal(w.pos), fx.toLocal(w.toWorld(dvec3(l->end))), l->radius, l->bidirectional, (u8)l->kind});
+    }
+    if (Ladder* L = e->get<Ladder>()) {   // its foot (in front of it, +Z) to its top (onto what it leans on, -Z)
+      WorldXf w = sc.world(e.get());
+      ls.push_back({fx.toLocal(w.toWorld(dvec3(0, -L->size.y, 0.5))), fx.toLocal(w.toWorld(dvec3(0, L->size.y, -0.6))), 0.5f, true, (u8)NavLinkKind::Ladder});
+    }
+  }
+  u64 sig = ls.size();
+  for (auto& l : ls)
+    for (double v : {l.a.x, l.a.y, l.a.z, l.b.x, l.b.y, l.b.z}) sig = hashCombine(sig, (u64)std::llround(v * 100));
+  if (sig == fs.linkSig) return;
+  for (auto* v : {&fs.links, &ls})
+    for (auto& l : *v) dirtyBox(frame, glm::min(l.a, l.b) - 1.0, glm::max(l.a, l.b) + 1.0);
+  fs.links = std::move(ls);
+  fs.linkSig = sig;
 }
 
 void watchFrames(Scene& sc, double now) {
@@ -669,6 +799,7 @@ void watchFrames(Scene& sc, double now) {
       fs.field = nf;
     }
     watchObstacles(sc, f, fs, now);
+    watchLinks(sc, f, fs);
   }
 }
 
@@ -702,8 +833,10 @@ void wantLine(Region& r, vec3 a, vec3 b, double now) {   // tiles along the way 
 }
 
 void submit(State& s, Region& r, Tile& t, u64 key) {
+  auto fit = s.frames.find(r.frame);
+  if (fit == s.frames.end() || !fit->second.field.gen) return;   // (its terrain not watched yet: next frame)
   auto in = std::make_shared<JobIn>();
-  FrameState& fs = s.frames[r.frame];
+  FrameState& fs = fit->second;
   in->region = r.id;
   in->key = key;
   in->version = t.want;
@@ -716,8 +849,15 @@ void submit(State& s, Region& r, Tile& t, u64 key) {
   in->anchor = r.anchor;
   in->rot = r.rot;
   in->irot = r.irot;
-  in->cfg = s.eff;
-  float W = s.eff.tileWidth(), m = (std::ceil(s.eff.agentRadius / s.eff.cellSize) + 4) * s.eff.cellSize;
+  in->cfg = configFor(r.size);
+  float W = s.eff.tileWidth(), m = (std::ceil(in->cfg.agentRadius / s.eff.cellSize) + 4) * s.eff.cellSize;
+  for (auto& l : fs.links) {
+    vec3 a = r.toNav(l.a), b = r.toNav(l.b);
+    float tw = W + 4;
+    if ((a.x > t.tx * W - 4 && a.x < t.tx * W + tw && a.z > t.tz * W - 4 && a.z < t.tz * W + tw) ||
+        (b.x > t.tx * W - 4 && b.x < t.tx * W + tw && b.z > t.tz * W - 4 && b.z < t.tz * W + tw))
+      in->links.push_back(l);
+  }
   vec2 lo(t.tx * W - m, t.tz * W - m), hi((t.tx + 1) * W + m, (t.tz + 1) * W + m);
   for (auto& [id, o] : fs.obstacles) {
     vec3 nlo(1e30f), nhi(-1e30f);
@@ -822,7 +962,7 @@ void update(double) {
   agentDemands(sc, ds);
   std::erase_if(s.pins, [&](auto& p) { return p.until < now || !terrainOf(sc, p.frame); });
   for (auto& p : s.pins)
-    if (Region* r = regionAt(p.frame, p.c, true)) ds.push_back({r->id, r->toNav(p.c), p.r});
+    if (Region* r = regionAt(p.frame, p.c, true, p.size)) ds.push_back({r->id, r->toNav(p.c), p.r});
   for (auto& d : ds) {
     Region* r = regionById(d.region);
     if (!r) continue;
@@ -918,11 +1058,11 @@ Region* regionById(int id) {
 }
 const std::vector<std::unique_ptr<Region>>& allRegions() { return S().regions; }
 
-Region* regionAt(u32 frame, dvec3 p, bool create) {
+Region* regionAt(u32 frame, dvec3 p, bool create, int size) {
   Region* best = nullptr;
   double bd = 1e300;
   for (auto& r : S().regions)
-    if (r->frame == frame) {
+    if (r->frame == frame && r->size == size) {
       double d = glm::length(p - r->anchor) / r->radius;
       if (d < bd) bd = d, best = r.get();
     }
@@ -931,12 +1071,20 @@ Region* regionAt(u32 frame, dvec3 p, bool create) {
   Terrain* t = terrainOf(engine().scene, frame);
   if (!t) return nullptr;
   if (best && bd < 1.0 && !best->sphere) return best;
-  return makeRegion(frame, p, *t);
+  return makeRegion(frame, p, *t, size);
 }
 
-Region* newRegion(u32 frame, dvec3 anchor) {
+Region* newRegion(u32 frame, dvec3 anchor, int size) {
   Terrain* t = terrainOf(engine().scene, frame);
-  return t ? makeRegion(frame, anchor, *t) : nullptr;
+  return t ? makeRegion(frame, anchor, *t, size) : nullptr;
+}
+
+// the build settings per agent size: Human is what the settings (and auto sizing) say; the big ones are fixed classes
+Config configFor(int size) {
+  Config c = S().eff;
+  if (size == 1) c.agentRadius = 1.1f, c.agentHeight = 2.8f, c.agentClimb = 0.5f, c.agentSlope = 40, c.jumpUp = 0, c.dropMax = 1.2f;
+  else if (size >= 2) c.agentRadius = 1.7f, c.agentHeight = 2.2f, c.agentClimb = 0.3f, c.agentSlope = 25, c.jumpUp = 0, c.dropMax = 0;
+  return c;
 }
 
 const dtQueryFilter& filter() { return S().filter; }
@@ -958,15 +1106,15 @@ void rebuildAll() {
   destroyRegions(0);
 }
 
-void pinArea(u32 frame, dvec3 c, float radius, double seconds) {
+void pinArea(u32 frame, dvec3 c, float radius, double seconds, int size) {
   double until = nowSeconds() + seconds;
   for (auto& p : S().pins)
-    if (p.frame == frame && glm::distance(p.c, c) < 1.0) {
+    if (p.frame == frame && p.size == size && glm::distance(p.c, c) < 1.0) {
       p.r = std::max(p.r, radius);
       p.until = std::max(p.until, until);
       return;
     }
-  S().pins.push_back({frame, c, radius, until});
+  S().pins.push_back({frame, c, radius, until, size});
 }
 
 void drawMesh(Scene& sc) {
@@ -1038,20 +1186,27 @@ u32 navFrameOf(u32 entity) {
   return 0;
 }
 
-static Region* queryRegion(u32 frame, dvec3 p) {
-  Region* r = regionAt(frame, p, true);
+int navSizeIndex(NavSize s, float radius) {
+  if (s == NavSize::Human) return 0;
+  if (s == NavSize::Large) return 1;
+  if (s == NavSize::Vehicle) return 2;
+  return radius <= 0.6f ? 0 : radius <= 1.4f ? 1 : 2;
+}
+
+static Region* queryRegion(u32 frame, dvec3 p, int size = 0) {
+  Region* r = regionAt(frame, p, true, size);
   if (r) r->lastUsed = nowSeconds();
   return r;
 }
 static bool placeOn(Region& r, u32 frame, dvec3 p, vec3 ext, dtPolyRef& ref, vec3& out) {
   if (nearestPoly(r, r.toNav(p), ext, ref, out)) return true;
-  pinArea(frame, p, config().tileWidth(), 15);   // build it for next time
+  pinArea(frame, p, config().tileWidth(), 15, r.size);   // build it for next time
   return false;
 }
 
-bool navFindPath(u32 frame, dvec3 from, dvec3 to, std::vector<dvec3>& out, bool* partial) {
+bool navFindPath(u32 frame, dvec3 from, dvec3 to, std::vector<dvec3>& out, bool* partial, NavSize size) {
   out.clear();
-  Region* r = queryRegion(frame, from);
+  Region* r = queryRegion(frame, from, navSizeIndex(size));
   if (!r) return false;
   dtPolyRef ra, rb;
   vec3 pa, pb, ext(2, 4, 2);
@@ -1134,7 +1289,9 @@ bool navMoveAlong(u32 frame, dvec3 from, dvec3 to, dvec3& out) {
   return true;
 }
 
-void navRequestArea(u32 frame, dvec3 center, float radius, double keepSeconds) { pinArea(frame, center, radius, keepSeconds); }
+void navRequestArea(u32 frame, dvec3 center, float radius, double keepSeconds, NavSize size) {
+  pinArea(frame, center, radius, keepSeconds, navSizeIndex(size));
+}
 
 bool navAreaReady(u32 frame, dvec3 center, float radius) {
   Region* r = regionAt(frame, center, false);
@@ -1150,5 +1307,83 @@ bool navAreaReady(u32 frame, dvec3 center, float radius) {
 }
 
 NavStats navStats() { return S().stats; }
+
+// ---- grids and tilemaps: A* ---------------------------------------------------------------------------------------------
+bool navGridPath(ivec2 from, ivec2 to, const std::function<bool(ivec2)>& walkable, std::vector<ivec2>& out, bool diagonal, int maxNodes) {
+  out.clear();
+  auto key = [](ivec2 c) { return ((u64)(u32)c.x << 32) | (u32)c.y; };
+  auto h = [&](ivec2 c) {   // octile distance (manhattan without diagonals)
+    int dx = std::abs(c.x - to.x), dy = std::abs(c.y - to.y);
+    return diagonal ? (double)std::max(dx, dy) + 0.41421356 * std::min(dx, dy) : (double)(dx + dy);
+  };
+  struct Node { double g; ivec2 parent; bool closed; };
+  std::unordered_map<u64, Node> nodes;
+  using QE = std::pair<double, ivec2>;
+  auto cmp = [](const QE& a, const QE& b) { return a.first > b.first; };
+  std::priority_queue<QE, std::vector<QE>, decltype(cmp)> open(cmp);
+  nodes[key(from)] = {0, from, false};
+  open.push({h(from), from});
+  ivec2 best = from;
+  double bestH = h(from);
+  bool found = false;
+  int expanded = 0;
+  static const ivec2 dirs[8] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+  while (!open.empty() && expanded < maxNodes) {
+    ivec2 c = open.top().second;
+    open.pop();
+    Node& n = nodes[key(c)];
+    if (n.closed) continue;
+    n.closed = true;
+    expanded++;
+    if (h(c) < bestH) bestH = h(c), best = c;
+    if (c == to) {
+      found = true;
+      break;
+    }
+    for (int d = 0; d < (diagonal ? 8 : 4); d++) {
+      ivec2 nc = c + dirs[d];
+      if (!walkable(nc)) continue;
+      if (d >= 4 && (!walkable(ivec2(c.x + dirs[d].x, c.y)) || !walkable(ivec2(c.x, c.y + dirs[d].y)))) continue;   // no corner cutting
+      double g = n.g + (d >= 4 ? 1.41421356 : 1.0);
+      auto it = nodes.find(key(nc));
+      if (it != nodes.end() && (it->second.closed || it->second.g <= g)) continue;
+      nodes[key(nc)] = {g, c, false};
+      open.push({g + h(nc), nc});
+    }
+  }
+  ivec2 c = found ? to : best;
+  for (int guard = 0; guard < 1000000; guard++) {
+    out.push_back(c);
+    if (c == from) break;
+    c = nodes[key(c)].parent;
+  }
+  std::reverse(out.begin(), out.end());
+  return found;
+}
+
+bool navTilemapPath(u32 tilemap, ivec2 from, ivec2 to, std::vector<ivec2>& out, bool diagonal) {
+  Entity* e = engine().scene.get(tilemap);
+  Tilemap* tm = e ? e->get<Tilemap>() : nullptr;
+  if (!tm) return false;
+  ivec2 mn(0), mx(0);
+  tm->bounds(mn, mx);
+  mn = glm::min(glm::min(mn, from), to) - 8, mx = glm::max(glm::max(mx, from), to) + 8;   // (a margin round what's drawn)
+  return navGridPath(from, to, [&](ivec2 c) {
+    if (c.x < mn.x || c.y < mn.y || c.x > mx.x || c.y > mx.y) return false;
+    u16 id = tm->get(c.x, c.y);
+    if (!id) return true;
+    const TileDef* d = tm->ts ? tm->ts->tile(id) : nullptr;
+    return d ? !d->solid : false;
+  }, out, diagonal);
+}
+
+void NavLink::draw(const Scene&, const WorldXf& xf, FrameScene&) const {
+  if (!navi::showMesh()) return;
+  dvec3 a = xf.pos, b = xf.toWorld(dvec3(end));
+  vec4 col = kind == NavLinkKind::Ladder ? vec4(0.3f, 0.9f, 1, 1) : kind == NavLinkKind::Drop ? vec4(1, 0.6f, 0.2f, 1) : vec4(0.4f, 1, 0.4f, 1);
+  dvec3 mid = (a + b) * 0.5 + glm::normalize(xf.rot * dvec3(0, 1, 0)) * (glm::distance(a, b) * 0.25);
+  renderer().line(a, mid, col);
+  renderer().line(mid, b, col);
+}
 
 }  // namespace kosmos

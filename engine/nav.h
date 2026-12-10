@@ -13,6 +13,14 @@
 //  - NavAgent: a component that walks its entity over the mesh with DetourCrowd (path following, steering, local
 //    avoidance): Idle, MoveTo a point, Follow an entity, Wander round where it started, Patrol a list of points.
 //    Agents are kinematic (no physics body yet). The entity's pos is the agent's FEET (frame-local).
+//  - Agent sizes: each size class has its own navmeshes (Human: the build settings, Large: big creatures ~1.1 m radius,
+//    Vehicle: ~1.7 m, low climb and slope), so a big agent routes round a gap a small one walks through.
+//  - Links (Detour off-mesh connections): NavLink components (jump, drop, ladder, door: start at the entity, end at
+//    `end`), every Ladder component (foot to top), and drop/jump links found by themselves at ledges while a tile builds
+//    (down to dropMax, back up when within jumpUp). Agents cross them along a short arc.
+//  - Moving obstacles: static and kinematic bodies (doors) are baked where they are and re-baked when they move;
+//    dynamic bodies count once they come to rest.
+//  - Grids and tilemaps: navGridPath (A* on any 2D grid), navTilemapPath (a Tilemap's non-solid cells).
 // All positions below are dvec3 in the frame (terrain entity) local coordinates. Main thread only.
 #pragma once
 #include "scene.h"
@@ -20,6 +28,21 @@
 namespace kosmos {
 
 enum class NavMode : u8 { Idle, MoveTo, Follow, Wander, Patrol };
+enum class NavSize : u8 { Auto, Human, Large, Vehicle };   // Auto: by the agent's radius (<= 0.6 Human, <= 1.4 Large)
+enum class NavLinkKind : u8 { Jump, Drop, Ladder, Door };
+constexpr int NAV_SIZES = 3;   // Human, Large, Vehicle navmeshes
+
+// An off-mesh link agents may take: from the entity's place to `end` (in the entity's own space)
+struct NavLink : Component {
+  static constexpr const char* TYPE = "NavLink";
+  const char* typeName() const override { return TYPE; }
+  NavLinkKind kind = NavLinkKind::Jump;
+  vec3 end{0, 0, 2};
+  bool bidirectional = true;
+  float radius = 0.6f;             // how near its ends an agent must be to take it
+  bool enabled = true;
+  void draw(const Scene&, const WorldXf& xf, FrameScene& fs) const override;   // (nav.debug: the link as a line)
+};
 
 struct NavAgentRt;   // runtime state (crowd slot, region, timers): engine-internal
 
@@ -40,6 +63,7 @@ struct NavAgent : Component {
   float pause = 1.5f;              // Wander/Patrol: seconds to wait at each point
   std::string patrol;              // Patrol: "x y z; x y z; ..." frame-local points, visited in a loop
   bool avoidance = true;           // steer round other agents
+  NavSize size = NavSize::Auto;    // which navmesh it walks (agents of other sizes have their own)
   // read-only state (not saved)
   bool arrived = false;            // reached its MoveTo/Follow target (cleared when the target changes)
   int arrivals = 0;                // counts arrivals (MoveTo, Follow, each patrol point)
@@ -72,13 +96,14 @@ u32 navFrameOf(u32 entity);                                  // the Terrain enti
 // ---- queries ------------------------------------------------------------------------------------------------------
 // They see the tiles built so far. A query where no tiles exist yet asks for them (built in the background) and fails
 // this time; call navRequestArea() ahead (a level start, a quest area) to have them ready.
-bool navFindPath(u32 frame, dvec3 from, dvec3 to, std::vector<dvec3>& out, bool* partial = nullptr);
+bool navFindPath(u32 frame, dvec3 from, dvec3 to, std::vector<dvec3>& out, bool* partial = nullptr, NavSize size = NavSize::Human);
+int navSizeIndex(NavSize s, float radius = 0.4f);   // 0 Human, 1 Large, 2 Vehicle (Auto: by radius)
 bool navRaycast(u32 frame, dvec3 from, dvec3 to, dvec3* hit = nullptr);   // true if a straight walk is blocked
 bool navClosestPoint(u32 frame, dvec3 p, dvec3& out, float searchRadius = 4.0f);
 bool navRandomPoint(u32 frame, dvec3 center, float radius, dvec3& out);     // reachable from center
 // slide from a point toward another over the mesh, stopping at its edges (formations, knockback): reachable from `from`
 bool navMoveAlong(u32 frame, dvec3 from, dvec3 to, dvec3& out);
-void navRequestArea(u32 frame, dvec3 center, float radius, double keepSeconds = 30);
+void navRequestArea(u32 frame, dvec3 center, float radius, double keepSeconds = 30, NavSize size = NavSize::Human);
 bool navAreaReady(u32 frame, dvec3 center, float radius);                  // every tile there is built
 
 struct NavStats {
@@ -95,6 +120,12 @@ struct NavStats {
   size_t cacheBytes = 0;
 };
 NavStats navStats();
+
+// A* on a 2D grid (tile games, board games, rooms): `walkable(cell)` says which cells can be entered; diagonal moves
+// don't cut corners. out: the cells from `from` to `to` (both included). false: no way (out: toward the nearest reached).
+bool navGridPath(ivec2 from, ivec2 to, const std::function<bool(ivec2)>& walkable, std::vector<ivec2>& out, bool diagonal = true, int maxNodes = 200000);
+// the same over a Tilemap entity's cells: a cell is walkable when its tile is empty or not solid
+bool navTilemapPath(u32 tilemap, ivec2 from, ivec2 to, std::vector<ivec2>& out, bool diagonal = true);
 
 void registerNavComponents();      // Engine::init: the NavAgent component, nav.* commands, the Navigation panel
 
