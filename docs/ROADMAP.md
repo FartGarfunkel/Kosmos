@@ -228,7 +228,8 @@ Collected from every agent's report. Tick when fixed AND verified. Groups match 
 - [ ] glTF car bodies tested with a real model; dents on a dedicated server for glTF bodies
 - [ ] Free soft bodies (jelly) synced over the network; sharper crumples in node-beam mode
 
-**I. Engine feature parity** (from docs/audit/F_engine_parity.md: 68 MUST rows in 33 work items, ranked; sizes S-XL)
+**I. Engine feature parity** (from docs/audit/F_engine_parity.md: 68 MUST rows in 33 work items, ranked; sizes S-XL).
+WORK ORDER (owner): these go in, in rank order, before groups A-H's less important items. Bugs in existing features first.
 - [ ] 1 Colliders from models: mesh, convex, cylinder, continuous collision (M)
 - [ ] 2 Live prefabs: overrides, nesting, variants (L)
 - [ ] 3 Windows build, then multi-platform builds (L)
