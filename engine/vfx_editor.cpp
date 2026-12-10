@@ -232,8 +232,18 @@ static void timingsLine() {
                       g.tParticles.minMs, g.tClouds.minMs, g.tWeather.minMs, g.tDecals.minMs, g.tSurface.minMs);
 }
 
+static int focusPanel = 0;   // vfx.panel: 1 Particles, 2 Weather & Clouds to the front
+static void bringToFront(int which) {
+  if (focusPanel != which) return;
+  focusPanel = 0;
+  ImGui::SetWindowFocus();
+  ImGui::SetWindowPos(ImVec2(320, 70));
+  ImGui::SetWindowSize(ImVec2(620, 760));
+}
+
 static void panelParticles() {
   auto& g = vfxG();
+  bringToFront(1);
   Engine& en = engine();
   Scene& sc = en.scene;
   ParticleStats ps = particlesStats();
@@ -317,6 +327,7 @@ static void panelParticles() {
 
 static void panelWeather() {
   Engine& en = engine();
+  bringToFront(2);
   const WeatherState& w = weatherState();
   const char* tn[] = {"clear", "rain", "snow", "storm", "dust"};
   ImGui::Text("here: %s %.2f  (rain %.2f snow %.2f dust %.2f storm %.2f)  wind %.1f m/s", tn[(int)w.type], w.intensity, w.rain, w.snow, w.dust,
@@ -578,6 +589,10 @@ static void registerCommands() {
   registerCommand("vfx.enable", "vfx.enable <0|1>: every VFX pass off/on (to compare frame times)", [](auto& a) {
     if (a.size() > 1) vfxG().enabled = a[1] != "0" && a[1] != "off" && a[1] != "false";
     return json{{"enabled", vfxG().enabled}};
+  });
+  registerCommand("vfx.panel", "vfx.panel <particles|weather>: bring that editor panel to the front", [](auto& a) {
+    focusPanel = a.size() > 1 && a[1] == "weather" ? 2 : 1;
+    return json("ok");
   });
   registerCommand("vfx.textures", "the built-in VFX texture names (particles and decals)", [](auto&) { return json(vfxTextureNames()); });
 }
