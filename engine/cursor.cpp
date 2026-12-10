@@ -30,7 +30,7 @@ State& st() {
 
 std::string findImage(const std::string& p) {
   if (p.empty()) return "";
-  if (p[0] == '/') return fileExists(p) ? p : "";
+  if (isAbsPath(p)) return fileExists(p) ? p : "";   // (platform)
   std::vector<std::string> tries;
   if (!paths::project().empty()) tries = {paths::projectFile(p), paths::projectFile("assets/" + p)};
   tries.push_back(paths::data(p));
