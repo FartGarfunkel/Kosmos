@@ -45,7 +45,9 @@ $K stop >/dev/null; $K wait 5 >/dev/null
 ok "stop restores the scene" "$(y $E)" "$Y0"
 echo "4 hot reload: a new prop becomes a field, values kept"
 sed -i 's/props = { height = 0.5, speed = 1.0, active = true },/props = { height = 0.5, speed = 1.0, active = true, phase = 0.25 },/' $P/addons/bobbing/components/bobbing.lua
-$K wait 90 >/dev/null
+for i in $(seq 1 20); do   # (types are checked once a second: slower under load)
+  $K addon.components | grep -q '"phase"' && break; sleep 0.5
+done
 ok "new field" "$($K addon.components | jq_ "sorted(f['name'] for f in d[0]['fields'])")" "['active', 'height', 'phase', 'speed']"
 ok "old value kept" "$($K ent.get $E Bobbing.height)" "2.0"
 ok "new default" "$($K ent.get $E Bobbing.phase)" "0.25"
