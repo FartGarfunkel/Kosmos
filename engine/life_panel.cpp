@@ -383,6 +383,11 @@ void lifeRegisterPanel() {
                 {"bank", r.bank}, {"lean", r.pose.lean}, {"springChains", r.pose.chains.size()}, {"state", c->state},
                 {"avoids", r.avoids}, {"feelClear", r.feelClear}};
   });
+  registerCommand("life.ground", "life.ground [on|off]: serpents' bodies follow the ground along their length (default on)", [](auto& a) {
+    extern bool g_serpentGround;
+    if (a.size() > 1) g_serpentGround = a[1] != "off";
+    return json{{"ground", g_serpentGround}};
+  });
   registerCommand("life.goto", "life.goto <flyer|swimmer entity> <x y z> [speed m/s]: steer it to a terrain-local point (tests; its Brain may change "
                   "the goal again: ent.set <id> Brain.enabled false)", [](auto& a) {
     Entity* e = a.size() > 4 ? kit::entityArg(a[1]) : nullptr;

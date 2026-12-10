@@ -124,6 +124,7 @@ void creaturePoseLayer(Entity& e, const Model& m, const AnimSkeleton& sk, Pose& 
 // the clip gives it over the ground under it (rays, reused as planes near where they hit, as FootIK does): the pelvis
 // moves along up, then every bone turns (in its vertical plane) so the next joint lands on its spot, from the pelvis
 // out to the head and to the tail tip.
+bool g_serpentGround = true;   // life.ground on|off (comparisons)
 namespace {
 void groundSetGlobalRot(const AnimSkeleton& sk, Pose& p, const std::vector<mat4>& g, int n, quat R) {
   int par = sk.parent[n];
@@ -159,7 +160,7 @@ void buildGround(BodyGround& G, const Model& m) {
 }
 void serpentGroundLayer(Entity& e, const Model& m, const AnimSkeleton& sk, Pose& p, std::vector<mat4>& g, double dt) {
   Creature* cr = e.get<Creature>();
-  if (!cr || !cr->rt || cr->plan != BodyPlan::Serpent || engine().server) return;
+  if (!cr || !cr->rt || cr->plan != BodyPlan::Serpent || engine().server || !g_serpentGround) return;
   CreatureRt& rt = *cr->rt;
   BodyGround& G = rt.ground;
   if (rt.deadSeen || cr->medium != CreatureMedium::Ground) {
@@ -216,8 +217,8 @@ void serpentGroundLayer(Entity& e, const Model& m, const AnimSkeleton& sk, Pose&
     animPoseGlobals(sk, p, g);
   }
   // 2. out along both chains: each bone turns so the next joint sits at its height over the ground
-  auto chain = [&](const std::vector<int>& nodes, std::vector<BodyGround::Joint>& js, const std::vector<float>& ha) {
-    for (size_t i = 0; i + 1 < nodes.size(); i++) {
+  auto chain = [&](const std::vector<int>& nodes, std::vector<BodyGround::Joint>& js, const std::vector<float>& ha, size_t first) {
+    for (size_t i = first; i + 1 < nodes.size(); i++) {
       int b = nodes[i], c = nodes[i + 1];
       vec3 pb = vec3(g[b][3]), pc = vec3(g[c][3]);
       float hc = 0;
@@ -231,8 +232,8 @@ void serpentGroundLayer(Entity& e, const Model& m, const AnimSkeleton& sk, Pose&
       animPoseGlobals(sk, p, g);
     }
   };
-  chain(G.fwd, G.fj, hf);
-  chain(G.back, G.bj, hb);
+  chain(G.fwd, G.fj, hf, 0);
+  chain(G.back, G.bj, hb, 1);   // (the pelvis was turned for the front: the tail bends from its first joint)
   G.init = true;
   g_poseNs.fetch_add((u64)((nowSeconds() - t0) * 1e9));
 }
