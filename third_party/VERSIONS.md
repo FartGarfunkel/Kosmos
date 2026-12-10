@@ -16,6 +16,7 @@
 | miniupnpc | 2.3.5 (tag miniupnpc_2_3_5, github.com/miniupnp/miniupnp; library sources only) | BSD-3-Clause | UPnP port mapping for hosts |
 | miniz | 3.0.2 | MIT | compression (saves, net) |
 | meshoptimizer | master c7d40a1 (2026-12-08; github.com/zeux/meshoptimizer, `src/` only) | MIT | model LOD generation: `meshopt_simplify` (`engine/assets_lod.cpp`) |
+| bc7enc | master f66c2e4 (2022-07-03; github.com/richgel999/bc7enc: `bc7enc.c/.h`, `rgbcx.h`, `rgbcx_table4.h`, LICENSE; `rgbcx.cpp` is ours) | MIT (or Unlicense) | model textures block-compressed: BC7, BC5, BC4 (`engine/assets_texcomp.cpp`) |
 | miniaudio | 0.11.21 | MIT-0 | audio device, WAV/MP3/FLAC decoders (`engine/audio.cpp`) |
 | Recast/Detour (+DetourCrowd) | v1.6.0 (recastnavigation release) | zlib | navigation meshes, paths, crowd steering |
 | Luau | 0.749 (github.com/luau-lang/luau, tag 0.749; Common, Ast, Bytecode, Compiler, VM; Analysis + Config for type checking, library `luau_analysis`) | MIT (+ Lua 5.1 MIT, `lua_LICENSE.txt`) | scripting (`engine/script*.cpp`), built with double-precision vectors |

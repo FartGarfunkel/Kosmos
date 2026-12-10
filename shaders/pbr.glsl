@@ -152,7 +152,8 @@ void main() {
     if (dot(T, T) > 1e-10) {
       T = normalize(T);
       vec3 B = cross(Ng, T) * fi.tangent.w;
-      vec3 tn = texture(tNormal, fi.uv).xyz * 2.0 - 1.0;
+      vec2 txy = texture(tNormal, fi.uv).xy * 2.0 - 1.0;   // (z rebuilt: normal maps may be two-channel BC5)
+      vec3 tn = vec3(txy, sqrt(max(1.0 - dot(txy, txy), 0.0)));
       tn.xy *= uMaterial.w;
       N = normalize(mat3(T, B, Ng) * tn);
     }

@@ -19,6 +19,7 @@ struct Texture {
   u32 id = 0;                        // GL texture, 0 until uploaded
   ivec2 size{0};
   bool srgb = false;                 // colour data (base colour, emissive) vs linear data (normals, roughness...)
+  u8 kind = 0;                       // (polishB) TexKind (assets_texcomp.h): 0 plain RGBA8, else block-compressed for models
   std::atomic<AssetState> state{AssetState::Loading};
   size_t bytes = 0;
   ~Texture();
@@ -187,6 +188,7 @@ class Assets {
   void shutdown();                   // GL is going away: free everything now, later frees skip GL
   AssetStats stats() const;
   std::vector<ModelRef> models() const;
+  bool compressTextures = true;      // (polishB) model textures block-compressed (BC7/BC5/BC4, assets_texcomp.cpp)
   float anisotropy = 16.0f;
   struct Impl;
   Impl* impl_access();               // internal (assets.cpp)
