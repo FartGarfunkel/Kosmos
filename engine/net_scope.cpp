@@ -322,7 +322,7 @@ struct SnapOut {
   u32 prevId = 0;
   bool first = true;
   std::vector<SentSnap::Rec> sent;
-  size_t bytes = 0;
+  size_t bytes = 0, recBytes = 0;   // all packets / the records in them (charged as they were added)
   explicit SnapOut(Peer& pp, double t) : p(pp), now(t) {}
   void flush(bool force) {
     if (!n && !force) return;
@@ -380,6 +380,7 @@ struct SnapOut {
     g.sendIdx++;
     sent.push_back({id, g.sendIdx, c});
     n++;
+    recBytes += recs.b.size() - at;
     return recs.b.size() - at;
   }
 };
@@ -556,7 +557,7 @@ static void peerPass(Peer& p, Tick& T, double now) {
   for (size_t k = served; k < cands.size(); k++)
     if (auto it = p.ghosts.find(cands[k].id); it != p.ghosts.end()) it->second.skips = (u16)std::min(60000, it->second.skips + 1);
   out.flush(true);
-  p.credit -= (double)out.bytes;
+  p.credit -= (double)out.bytes - (double)out.recBytes;   // (headers and acks; the records were charged one by one)
   p.inScope = live;
   p.pending = (int)(cands.size() - served);
 }

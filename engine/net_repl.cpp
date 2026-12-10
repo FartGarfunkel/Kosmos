@@ -622,7 +622,7 @@ void peerGone(Peer& p, bool keep) {   // its players leave with it (or wait for 
     std::vector<u32> tree;
     collectTree(id, tree);
     destroyHere(id);
-    for (u32 t : tree) ghostGone(t);
+    for (u32 t : tree) predictForget(t), ghostGone(t);
   }
   S().playersDirty = true;
 }
@@ -651,6 +651,7 @@ void serverTick(double now, bool fieldsDue) {
   std::sort(born.begin(), born.end());
   for (u32 id : gone) {
     st.known.erase(id), st.reps.erase(id), st.journals.erase(id), st.terrains.erase(id);
+    predictForget(id);   // (ids come back: a rejoining machine numbers its new player as before)
     ghostGone(id);
   }
   for (u32 id : born) {
@@ -808,6 +809,7 @@ void onClientMessage(Peer& p, u8 type, Reader& r) {
       st.known.insert(id);
       rebase(*e, st.reps[id]);
       attachJournals();
+      predictForget(id);
       ghostMade(p, id, owner != p.id);   // the maker has it (it hears it back if it lost the ownership); others by scope
       st.playersDirty |= player;
       break;
@@ -825,6 +827,7 @@ void onClientMessage(Peer& p, u8 type, Reader& r) {
       collectTree(id, tree);
       destroyHere(id);
       for (u32 t : tree) {
+        predictForget(t);
         p.ghosts.erase(t);   // (the sender destroyed it already)
         ghostGone(t);
       }
