@@ -33,7 +33,7 @@ static std::string absPath(const std::string& p) {
   if (fileExists(paths::projectFile(p))) return paths::projectFile(p);
   return paths::root() + "/" + p;
 }
-static bool isModel(const std::string& f) { return f.ends_with(".gltf") || f.ends_with(".glb"); }
+static bool isModel(const std::string& f) { return assetIsModelFile(f); }   // (polishA: + .fbx .obj)
 static bool isPrefab(const std::string& f) { return f.ends_with(".prefab.json"); }
 static bool isImage(const std::string& f) { return f.ends_with(".png") || f.ends_with(".jpg") || f.ends_with(".jpeg") || f.ends_with(".tga"); }
 
@@ -460,6 +460,19 @@ void panelAssets() {
           E.clipboard = path;
         }
         if ((isPrefab(f) || isModel(f)) && ImGui::MenuItem("Render the thumbnail again")) forgetThumb(path);
+        // (polishA) rename / move: the file and its settings; the scene's references follow (and scenes saved before
+        // find it by its id)
+        static std::string renameTo;
+        if (ImGui::IsWindowAppearing()) renameTo = f;
+        ImGui::SetNextItemWidth(220);
+        ImGui::InputText("##rename", &renameTo);
+        ImGui::SameLine();
+        if (ImGui::Button("Rename") && !renameTo.empty() && renameTo != f) {
+          std::string err;
+          if (assetRename(path, renameTo, &err)) editorToast("Renamed " + f + " to " + renameTo, 1), ImGui::CloseCurrentPopup();
+          else editorToast(err, 3);
+        }
+        if (isModel(f) && ImGui::MenuItem("Import settings...")) runCommand("editor.panel Import on"), runCommand("import.panel " + path);
         ImGui::EndPopup();
       }
       ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + cell);

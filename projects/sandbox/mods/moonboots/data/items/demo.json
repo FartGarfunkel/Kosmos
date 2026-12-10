@@ -1,0 +1,8 @@
+{
+  "_comment": "Merged into the sandbox's data/items/demo.json: only what changes (objects key by key).",
+  "items": {
+    "wood": { "name": "Moon wood", "desc": "Light as air (Moon boots mod)." },
+    "moon_boots": { "name": "Moon boots", "desc": "Springy boots from the Moon boots mod.", "color": "#9fd8ff", "stack": 1, "weight": 0.5,
+                    "tags": ["equipment"], "equip": "feet", "stats": { "speed": 0.4 } }
+  }
+}

@@ -107,13 +107,14 @@ bool exportProject(const ExportOptions& o, std::string& err) {
   // 1. binaries (+ Windows runtime DLLs), stripped
   std::vector<std::string> files = {win ? "kosmos.exe" : "kosmos", libName("kosmos_engine", win)};
   if (hasCode) files.push_back(libName("game_" + proj, win));
+  if (!win && fileExists(bin + "/libsteam_api.so")) files.push_back("libsteam_api.so");   // (parity2) a build with the Steam store
   if (win)
     for (auto& f : listDir(bin))
       if (f.ends_with(".dll") && !f.starts_with("game_") && f != "kosmos_engine.dll") files.push_back(f);
   for (auto& f : files) {
     fs::copy_file(bin + "/" + f, outDir + "/" + f, fs::copy_options::overwrite_existing, ec);
     if (ec) return err = "copy " + f + ": " + ec.message(), false;
-    if (o.strip && !f.starts_with("libwinpthread")) stripFile(outDir + "/" + f, win, f == files[0]);
+    if (o.strip && !f.starts_with("libwinpthread") && f.find("steam_api") == std::string::npos) stripFile(outDir + "/" + f, win, f == files[0]);   // (Steam's own libraries as shipped)
   }
   // 2. data: one pack, or loose folders
   for (auto d : {"data", "shaders", "assets", "projects"}) fs::remove_all(outDir + "/" + d, ec);

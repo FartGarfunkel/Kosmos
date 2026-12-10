@@ -1,0 +1,17 @@
+<rml>
+<head>
+  <title>Moon boots</title>
+  <link type="text/rcss" href="@ui/theme.rcss"/>
+  <style>
+    body { position: absolute; top: 16dp; left: 50%; margin-left: -190dp; width: 380dp; height: 46dp; padding: 10dp; text-align: center;
+           background-color: #14223ad0; border: 2dp #9fd8ff; border-radius: 10dp; }
+    .t { display: block; color: #ffffff; font-weight: bold; }
+    .s { display: block; color: #9fd8ff; font-size: 0.8em; }
+  </style>
+</head>
+<!-- The Moon boots mod's own document: its autoload shows it with a UIDocument (mods/moonboots/ui/banner.rml). -->
+<body data-model="game">
+  <span class="t">[[moonboots.banner]]</span>
+  <span class="s">[[moonboots.sub]]</span>
+</body>
+</rml>

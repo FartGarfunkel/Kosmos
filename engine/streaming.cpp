@@ -23,8 +23,10 @@ namespace {
 struct Hold {
   u32 frame = 0;
   dvec3 pos{0};
+  dquat rot{1, 0, 0, 0};
   double since = 0;
   std::string why;
+  bool body = false;           // a prop's body (pinned here each frame), not a character
 };
 struct Additive {
   std::string path;
@@ -89,6 +91,44 @@ void streaming::hold(u32 entity, const char* why) {
   S().holds[entity] = h;
 }
 bool streaming::held(u32 entity) { return S().holds.count(entity) > 0; }
+
+// a prop's body: kept still where it was put until the ground (and its colliders) under it is in. Play start puts every
+// dynamic body standing in the physics frame on hold whose ground is not ready yet (a saved scene's props sank through
+// ground whose colliders were still being built).
+static BodyId bodyOfEntity(Entity& e) {
+  if (auto* rb = e.get<RigidBody>(); rb && rb->motion == Motion::Dynamic) return rb->body;
+  if (auto* g = e.get<Grid>(); g && g->physicsMode == GridPhysics::Dynamic) return g->body;
+  return NO_BODY;
+}
+static bool dynamicBody(Entity& e) {
+  if (auto* rb = e.get<RigidBody>()) return rb->motion == Motion::Dynamic && !rb->isSensor;
+  if (auto* g = e.get<Grid>()) return g->physicsMode == GridPhysics::Dynamic;
+  return false;
+}
+void streaming::holdBody(u32 entity, const char* why) {
+  Scene& sc = engine().scene;
+  Entity* e = sc.get(entity);
+  if (!e || !dynamicBody(*e)) return;
+  Hold h;
+  h.frame = frameOf(sc, entity);
+  if (!h.frame || e->parent != h.frame) return;   // (bodies of the frame physics runs in only)
+  h.pos = e->pos, h.rot = e->rot, h.since = nowSeconds(), h.why = why ? why : "", h.body = true;
+  if (ready(h.frame, h.pos, 4.0)) return;
+  S().holds[entity] = h;
+}
+static bool g_holdProps = true;   // stream.props off: the old behaviour (tests compare)
+static void holdPropsAtPlay(Scene& sc) {
+  if (!g_holdProps) return;
+  if (engine().simulates && net::role() == NetRole::Client) return;   // (a client's copies follow the server)
+  int n = 0;
+  for (auto& [id, e] : sc.entities())
+    if (e->parent == sc.activeFrame && dynamicBody(*e) && !engine().character(id, false)) {
+      size_t before = S().holds.size();
+      streaming::holdBody(id, "props at play start");
+      n += S().holds.size() > before;
+    }
+  if (n) KLOG("streaming: %d prop(s) held until the ground under them is in", n);
+}
 
 bool streaming::pinCharacter(u32 entity, Character& c) {
   auto it = S().holds.find(entity);
@@ -176,13 +216,27 @@ void streaming::update(double) {
       vec3 v = c->velocity();
       if (glm::length(v) > 4.0f) sc.physicsViewers.push_back({sc.activeFrame, c->position() + dvec3(v) * 0.6}), st.predicted++;
     }
+  static bool wasPlaying = false;   // play started: props wait for their ground
+  if (sc.playing && !wasPlaying) holdPropsAtPlay(sc);
+  wasPlaying = sc.playing;
+  for (auto& [id, h] : st.holds)   // held props: colliders are built round them, and they stay put meanwhile
+    if (h.body && sc.playing && h.frame == sc.activeFrame) {
+      sc.physicsViewers.push_back({h.frame, h.pos});
+      if (Entity* e = sc.get(id); e && physics().ready())
+        if (BodyId b = bodyOfEntity(*e); b != NO_BODY && physics().exists(b)) {
+          physics().setTransform(b, h.pos, h.rot, false);
+          physics().setVelocity(b, vec3(0));
+          physics().setAngularVelocity(b, vec3(0));
+          e->pos = h.pos, e->rot = h.rot;
+        }
+    }
   st.sources = (int)(sc.lodViewers.size() + sc.streamViewers.size() + sc.physicsViewers.size());
   // holds: let go once the ground under them is in
   double now = nowSeconds();
   for (auto it = st.holds.begin(); it != st.holds.end();) {
     Hold& h = it->second;
     Entity* e = sc.get(it->first);
-    bool gone = !e || !sc.playing, ok = !gone && ready(h.frame, h.pos, budgets().colliderRadius);
+    bool gone = !e || !sc.playing, ok = !gone && ready(h.frame, h.pos, h.body ? 4.0 : budgets().colliderRadius);
     bool late = now - h.since > budgets().holdSeconds;
     if (gone || ok || late) {
       double ms = (now - h.since) * 1000;
@@ -190,7 +244,7 @@ void streaming::update(double) {
         st.lastHoldMs = ms;
         st.worstHoldMs = std::max(st.worstHoldMs, ms);
         (ok ? st.holdsReleased : st.holdsTimedOut)++;
-        if (ok) KLOG("streaming: %s ready after %.0f ms (%s)", e->name.c_str(), ms, h.why.c_str());
+        if (ok && !h.body) KLOG("streaming: %s ready after %.0f ms (%s)", e->name.c_str(), ms, h.why.c_str());
         else KWARN("streaming: the ground under %s was not ready after %.0f s (%s): let go", e->name.c_str(), ms / 1000, h.why.c_str());
       }
       it = st.holds.erase(it);
@@ -231,7 +285,7 @@ json streaming::stats() {
   State& st = S();
   Scene& sc = engine().scene;
   json holds = json::array();
-  for (auto& [id, h] : st.holds) holds.push_back({{"entity", id}, {"frame", h.frame}, {"seconds", nowSeconds() - h.since}, {"why", h.why}});
+  for (auto& [id, h] : st.holds) holds.push_back({{"entity", id}, {"frame", h.frame}, {"seconds", nowSeconds() - h.since}, {"why", h.why}, {"body", h.body}});
   int missing = 0;
   for (auto& [id, e] : sc.entities())
     if (Terrain* t = e->get<Terrain>(); t && t->rt) missing += t->rt->missingWanted();
@@ -263,6 +317,18 @@ void registerStreaming() {
   registerCommand("stream.ready", "stream.ready <frame entity> <x y z> [radius]: is the ground round a frame-local point loaded", [num](auto& a) {
     if (a.size() < 5) return json{{"error", "stream.ready <frame> x y z [radius]"}};
     return json{{"ready", streaming::ready((u32)std::stoul(a[1]), dvec3(std::stod(a[2]), std::stod(a[3]), std::stod(a[4])), num(a, 5, 14.0))}};
+  });
+  registerCommand("stream.props", "stream.props [on|off]: hold props at play start until their ground is in (default on)", [](auto& a) {
+    if (a.size() > 1) g_holdProps = a[1] != "off";
+    return json{{"holdProps", g_holdProps}};
+  });
+  registerCommand("stream.ground", "stream.ground <terrain entity> <x y z>: the ground point under (or over) a frame-local point", [](auto& a) {
+    if (a.size() < 5) return json{{"error", "stream.ground <terrain> x y z"}};
+    Entity* e = engine().scene.get((u32)std::stoul(a[1]));
+    Terrain* t = e ? e->get<Terrain>() : nullptr;
+    if (!t || !t->rt) return json{{"error", "not a terrain"}};
+    dvec3 g = t->rt->groundBelow(dvec3(std::stod(a[2]), std::stod(a[3]), std::stod(a[4])));
+    return json{{"ground", {g.x, g.y, g.z}}};
   });
   registerCommand("stream.hold", "stream.hold <entity>: hold a character until the ground under it is loaded", [](auto& a) {
     if (a.size() < 2) return json{{"error", "stream.hold <entity>"}};

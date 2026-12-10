@@ -95,6 +95,9 @@ std::string userFile(std::string_view rel);
 void setProject(const std::string& dir);
 const std::string& project();
 std::string projectFile(std::string_view rel);
+// (polishC) player mods (mods.cpp): a function that may answer projectFile(rel) with another file (an active mod's,
+// or game data merged with mods' patches); "" keeps the project's own
+void setProjectOverlay(std::function<std::string(std::string_view rel)> fn);
 std::string projectName();
 std::string mountPack(const std::string& pakFile, const std::string& userDir);   // export.cpp: data.pak -> root folder
 }  // namespace paths

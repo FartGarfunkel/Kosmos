@@ -11,6 +11,7 @@
 #include "anim.h"
 #include "graphics.h"
 #include "kit_internal.h"
+#include "mods.h"
 #include "nav.h"
 #include "savegame.h"
 #include "ui.h"
@@ -140,12 +141,15 @@ std::vector<std::string> dataFiles(const std::string& dir) {
     std::sort(fs.begin(), fs.end());
     out.insert(out.end(), fs.begin(), fs.end());
   }
+  mods::extendDataFiles(dir, out);   // (polishC) player mods' data: merged into these, and their own files
   return out;
 }
 i64 filesStamp(const std::vector<std::string>& files) {
   u64 h = files.size();
   for (auto& f : files) h = hashCombine(h, hashCombine(hashString(f), (u64)fileMTime(f)));
-  return (i64)h;
+  // never negative: callers keep -1 for "not loaded yet". A raw 64-bit hash was negative for about half of all install
+  // paths, and then quests/dialogue reloaded on every lookup, freeing the definitions a loop was reading (crash)
+  return (i64)(h >> 1);
 }
 std::string resolveData(const std::string& rel) {
   if (!paths::project().empty()) {
@@ -286,7 +290,13 @@ void floatText(dvec3 pos, const std::string& text, vec4 color, float seconds, fl
 }  // namespace kit
 
 namespace kiti {
-static void drawFloats(LocalPlayer& p, ivec4 r) {
+// Floating text (damage numbers, "Halt!") is drawn by the game UI: ui/floats.rml (engine default in data/ui; a project's
+// file wins) bound to "floats" [{text, x, y (% of the view), size (dp), color, alpha}], one document per local player,
+// so it is styled, localised and scaled like the rest of the game's UI. Without RmlUi (a document that would not
+// open) the old ImGui drawing stays as a fallback.
+static const char* FLOATS_DOC = "ui/floats.rml";
+static void drawFloatsImGui(LocalPlayer& p, ivec4 r) {
+
   auto& v = kit::floats();
   if (v.empty() || r.z <= 0 || r.w <= 0) return;
   ImDrawList* dl = ImGui::GetForegroundDrawList();
@@ -309,6 +319,42 @@ static void drawFloats(LocalPlayer& p, ivec4 r) {
     dl->AddText(font, size, ImVec2(at.x + 2, at.y + 2), shadow, f.text.c_str());
     dl->AddText(font, size, at, col, f.text.c_str());
   }
+}
+
+// the floats as the game UI shows them to one local player (false: no UI document: the ImGui fallback draws)
+static bool floatsUi(LocalPlayer& p, ivec4 r) {
+  static std::array<int, 8> state{};   // 0 not tried, 1 open, -1 could not open
+  static std::array<size_t, 8> shown{};
+  if (p.index < 0 || p.index >= 8 || r.z <= 0 || r.w <= 0) return false;
+  int& st = state[(size_t)p.index];
+  auto& v = kit::floats();
+  if (st < 0) return false;
+  if (st == 0) {
+    if (v.empty()) return true;
+    st = ui::open(FLOATS_DOC, p.index) >= 0 && ui::isOpen(FLOATS_DOC, p.index) ? 1 : -1;
+    if (st < 0) KWARN("kits: %s did not open: floating text drawn with ImGui", FLOATS_DOC);
+    if (st < 0) return false;
+  }
+  if (!ui::isOpen(FLOATS_DOC, p.index)) ui::open(FLOATS_DOC, p.index);   // (closed by a "close all": back)
+  if (v.empty() && shown[(size_t)p.index] == 0) return true;
+  mat4 vp = p.cam.proj(r.z / (float)r.w) * p.cam.view();
+  json a = json::array();
+  for (auto& f : v) {
+    float k = f.t / f.life;
+    dvec3 w = f.pos + f.up * (double)(f.rise * k);
+    vec4 c = vp * vec4(vec3(w - p.cam.pos), 1);
+    if (c.w <= 0.01f) continue;
+    vec2 ndc = vec2(c) / c.w;
+    if (std::abs(ndc.x) > 1.1f || std::abs(ndc.y) > 1.1f) continue;
+    float dist = (float)glm::distance(w, p.cam.pos);
+    float alpha = (k < 0.7f ? 1.0f : 1.0f - (k - 0.7f) / 0.3f) * f.color.a;
+    a.push_back(json{{"text", f.text}, {"x", (ndc.x * 0.5f + 0.5f) * 100.0f}, {"y", (0.5f - ndc.y * 0.5f) * 100.0f},
+                     {"size", std::clamp(34.0f * 6.0f / std::max(dist, 1.0f), 14.0f, 34.0f)},
+                     {"color", strf("rgba(%d,%d,%d,%d)", (int)(f.color.r * 255), (int)(f.color.g * 255), (int)(f.color.b * 255), (int)(alpha * 255))}});
+  }
+  shown[(size_t)p.index] = a.size();
+  ui::setVar("floats", a, p.index);
+  return true;
 }
 
 // ---- players: components from project.json "kits": {"player": {"Health": {...}, ...}} ------------------------------------------------
@@ -339,8 +385,9 @@ void applyPlayerTemplate(Scene& sc, Entity& e) {
   if (!pj.contains("kits") || !pj["kits"].contains("player") || !pj["kits"]["player"].is_object()) return;
   for (auto& [type, cj] : pj["kits"]["player"].items()) applyComponentJson(sc, e, type, cj, false);
 }
+static std::set<u32> g_setUp;   // players given the template this play (cleared at stop: ids come back next play)
 static void setupPlayers(Scene& sc) {
-  static std::set<u32> done;
+  auto& done = g_setUp;
   for (auto& lp : engine().players) {
     Entity* e = sc.get(lp.entity);
     if (!e || done.count(e->id)) continue;
@@ -603,6 +650,11 @@ void registerKits() {
   registerWater();
   registerPerception();
   registerBrains();
+  registerDialogue();
+  registerQuests();
+  registerDialogueEditor();
+  registerCombat();
+  registerWeapons();
   registerKitLua();
   registerKitNet();
   // kits + animation: a Ragdoll on the actor (or on its model) takes over at death, pushed the way the blow went;
@@ -659,6 +711,7 @@ void registerKits() {
     // (in a network session each machine simulates the entities it owns: kit_net.cpp)
     double step = E.paused || !sc.playing ? 0.0 : dt;
     if (sc.playing) setupPlayers(sc);
+    else g_setUp.clear();
     stats::update(sc, step);
     healthFrame(sc, step);
     itemsFrame(sc, step);
@@ -667,9 +720,15 @@ void registerKits() {
     waterFrame(sc, step);
     perceptionFrame(sc, step);
     brainsFrame(sc, step);
+    dialogueFrame(sc, dt);
+    combatFrame(sc, step);
+    weaponsFrame(sc, step);
+    questFrame(sc, step);
     itemsUi(sc);
   });
-  en.addHud([](LocalPlayer& p, ivec4 r) { drawFloats(p, r); });
+  en.addHud([](LocalPlayer& p, ivec4 r) {
+    if (!floatsUi(p, r)) drawFloatsImGui(p, r);
+  });
   // dice streams travel with save games, so rolls replay the same after a load
   saves::addHook("kits.dice", [] {
     json st = json::object();

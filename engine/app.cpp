@@ -1,6 +1,8 @@
 // app.cpp: the Engine: start-up, the main loop, game mode, play/stop, run-in-window, session restart, the game module,
 // engine commands.
 #include "app.h"
+#include "mods.h"
+#include "store.h"   // (parity2)
 #include "streaming.h"
 #include "worldstore.h"
 #include "anim.h"
@@ -111,6 +113,7 @@ bool Engine::init(int argc, char** argv) {
     loadJson(paths::projectFile("project.json"), project);
     settings()["lastProject"] = paths::projectName();
   }
+  mods::startup(argc, argv);   // (polishC) player mods: before any project data loads (mods.cpp)
   KLOG("Kosmos %s | project %s | root %s | user %s", KOSMOS_VERSION, proj.empty() ? "(none)" : paths::projectName().c_str(),
        paths::root().c_str(), paths::user().c_str());
   if (argFlag(argc, argv, "--export")) {   // (platform) kosmos --project P --export DIR [--target linux|windows] [--no-pack] [--no-strip]
@@ -191,6 +194,7 @@ bool Engine::init(int argc, char** argv) {
   registerTerrainPersistCommands();   // terrain_bake.cpp: terrain.bake, terrain.upgrade, terrain.bench
   registerWorldStore();               // worldstore.h: continuous world saves, player records, world.* commands
   registerStreaming();                // streaming.h: stream anchors, readiness holds, additive loads, stream.* commands
+  store::registerStore();             // store.h (parity2): achievements, stats, leaderboards, cloud saves, presence, lobbies; store.*
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));
@@ -918,6 +922,7 @@ void Engine::reloadGameModule() {
   std::erase_if(impl->updates, [](auto& h) { return h.first == GAME_MODULE; });
   std::erase_if(impl->shutdowns, [](auto& h) { return h.first == GAME_MODULE; });
   saves::dropModuleHooks(GAME_MODULE);
+  store::dropModuleCallbacks();   // (parity2) a join handler set by the game
   playersDropModuleHooks(GAME_MODULE);
   std::erase_if(impl->inputHooks, [](auto& h) { return h.first == GAME_MODULE; });
   std::erase_if(impl->viewHooks, [](auto& h) { return h.first == GAME_MODULE; });

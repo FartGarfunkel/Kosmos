@@ -48,11 +48,19 @@ start() {   # the sandbox project in the editor, headless
   sleep 3
   timeout 400 $K wait-ready 360 > /dev/null 2>&1
 }
+# the engine process itself (kosmos or kosmos.exe with this live port), not anything whose command line mentions the
+# port (the launcher script, the shell running this test)
+engine_on_port() {
+  for p in $(pgrep -x kosmos; pgrep -x kosmos.exe); do
+    tr '\0' ' ' < /proc/$p/cmdline 2> /dev/null | grep -q -- "--live-port $PORT\b" && return 0
+  done
+  return 1
+}
 stop() {   # quit, and time it: a normal quit ends the process in under 2 s (the shutdown watchdog is not an exit path)
   local t0 t1 n=0
   t0=$(date +%s.%N)
   $K quit > /dev/null 2>&1
-  while pgrep -f -- "--live-port $PORT" > /dev/null && [ $n -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
+  while engine_on_port && [ $n -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
   t1=$(date +%s.%N)
   QUIT_S=$(python3 -c "print(round($t1 - $t0, 2))")
   # (Wine: the test prefix's wineserver goes too; tools/wine.sh's default prefix, never ~/.wine)
@@ -82,7 +90,7 @@ if [ "$QUICK" = 0 ]; then
   [ "$errs" = 0 ] && ok "shaders (no compile errors in the log)" || bad "shaders" "$errs compile errors in the log"
 fi
 stop
-if pgrep -f -- "--live-port $PORT" > /dev/null; then bad "quit" "an instance on port $PORT is still running"
+if engine_on_port; then bad "quit" "the engine on port $PORT is still running 20 s after quit"
 elif python3 -c "import sys; sys.exit(0 if $QUIT_S < 2.0 else 1)" && ! grep -q "shutdown took over" "$OUT/userdir/engine.log"; then
   ok "quit in ${QUIT_S} s ($(grep -o "shutdown: [0-9]* ms" "$OUT/userdir/engine.log" | tail -1))"
 else bad "quit" "took ${QUIT_S} s (log: $(grep -o "shutdown: [0-9]* ms\|shutdown took over 15 s" "$OUT/userdir/engine.log" | tail -1))"; fi

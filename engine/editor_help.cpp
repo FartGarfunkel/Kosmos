@@ -54,9 +54,14 @@ void loadPages() {
   };
   scan(paths::root() + "/docs/manual");
   if (!paths::project().empty()) scan(paths::projectFile("docs"));
-  static const char* order[] = {"getting-started", "editor-basics", "game-types", "scripting-luau", "working-with-ai", "troubleshooting"};
+  // (parity2) tutorials after the first page, then the systems a person meets, in the order they meet them
+  static const char* order[] = {"getting-started",       "tutorial-walkaround",   "tutorial-driving",       "tutorial-space",  "tutorial-platformer",
+                                "tutorial-rpg",          "editor-basics",         "scenes-and-entities",    "prefabs",         "game-types",
+                                "scripting-luau",        "luau-api",              "input-actions",          "game-ui",         "audio",
+                                "physics-and-vehicles",  "animation-and-timelines", "ai-and-navigation",    "networking",      "saving-games",
+                                "achievements-and-stores", "exporting",           "working-with-ai",        "troubleshooting"};
   auto rank = [](const std::string& k) {
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < (int)std::size(order); i++)
       if (k == order[i]) return i;
     return 100;
   };

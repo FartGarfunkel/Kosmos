@@ -29,10 +29,10 @@ echo "3 set a parameter, undo, redo"
 $K material.set TestStripes pulse 3 >/dev/null; $K wait 3 >/dev/null
 ok "saved in the file" "$(python3 -c "import json;print(json.load(open('$M/TestStripes.material.json'))['params'].get('pulse'))")" "3"
 ok "info shows it" "$($K material.info TestStripes | jq_ "[p['value'] for p in d['params'] if p['name']=='pulse'][0]")" "3"
-$K undo >/dev/null; $K wait 3 >/dev/null
+$K undo >/dev/null; $K wait 30 >/dev/null; sleep 0.5   # (the material file is read again on a 0.3 s poll)
 ok "undo: file back" "$(python3 -c "import json;print(json.load(open('$M/TestStripes.material.json'))['params'].get('pulse'))")" "None"
 ok "undo: value back" "$($K material.info TestStripes | jq_ "[p['value'] for p in d['params'] if p['name']=='pulse'][0]")" "0.0"
-$K redo >/dev/null; $K wait 3 >/dev/null
+$K redo >/dev/null; $K wait 30 >/dev/null; sleep 0.5
 ok "redo" "$($K material.info TestStripes | jq_ "[p['value'] for p in d['params'] if p['name']=='pulse'][0]")" "3"
 echo "4 a compile error, hot reload"
 cp $M/TestStripes.surface.glsl $M/TestStripes.surface.glsl.bak

@@ -39,7 +39,19 @@ return Spinner
 - `physics.raycast(origin, direction)`, `audio.play("synth:door_open")`, `terrain.dig(position, radius)`.
 - `timer.after(2, function() ... end)`, `events.on("doorOpened", function(door) ... end)`.
 
-The full list is in **Help > Reference > Luau scripting API**.
+- `store.unlock("first_kill")`, `store.addStat("jumps", 1)`, `store.submitScore("fastest_lap", ms)`: achievements,
+  stats and leaderboards ([Achievements, leaderboards and stores](achievements-and-stores.md)).
+
+Every function is listed in [the Luau API list](luau-api.md) and in **Help > Reference > Luau scripting API**.
+
+## Scripts without an entity
+A script in `scripts/autoload/` runs by itself while the game plays, with no entity: good for game rules, scores and
+achievements. The sandbox project's `scripts/autoload/achievements.lua` is one.
+
+## Editor help while you type
+`script.defs` in the Console writes the API's type definitions into your project (`types/kosmos.d.luau`) with
+settings for VS Code's Luau extension (luau-lsp): it then completes names and checks types as you type. Scripts are
+also checked when you save them; type warnings go to the Problems panel.
 
 ## When a script has an error
 The error appears in the **Problems** panel with the file and line. Click it to open the script at that line. A

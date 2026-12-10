@@ -170,6 +170,8 @@ struct Grid : Component {   // methods in voxel_runtime.cpp
   bool destructible = false;
   u8 anchor = (u8)GridAnchor::Base;
   int anchorLayers = 1;        // Base: voxel layers at the bottom that hold the grid up
+  int support = 0;             // structural support: the voxels of weight one voxel of a thin neck holds (0 = off). A part
+                               // held only through a thin neck (a 1-voxel column, a beam) heavier than that breaks off
   int maxPieces = 16;          // per split; the smallest beyond this become debris
   int debrisVoxels = 64;       // pieces smaller than this are debris (short-lived, debris layer)
   float debrisLifetime = 5;    // seconds
@@ -325,7 +327,13 @@ u64 newGuid();   // a random non-zero 64-bit entity id
 // Fauna's untamed creatures). Network copies and memory snapshots (undo, play/stop) keep everything. A filter returns
 // true to leave an entity (and everything under it) out.
 void addSaveFilter(std::function<bool(const Entity&)> leaveOut);
-bool savesEntity(const Scene& sc, const Entity& e);   // false: it or an ancestor is left out of a save made now (saveFor())
+bool savesEntity(const Scene& sc, const Entity& e);
+// (polishA) stable asset ids (asset_ids.cpp): saving a component adds its asset paths' ids ("$assets": {field: id});
+// loading one whose file is gone finds the file again by its id (renamed or moved) before the fields are set
+struct AssetRefHooks {
+  static inline std::function<void(const Component&, json&)> save;
+  static inline std::function<void(const std::string& type, json&)> fix;
+};   // false: it or an ancestor is left out of a save made now (saveFor())
 
 // ---- the scene ------------------------------------------------------------------------------------------------------
 class Scene {

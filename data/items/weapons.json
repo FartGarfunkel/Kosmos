@@ -1,0 +1,25 @@
+{
+  "_doc": "The combat kit's weapons (kits.h §8): \"weapon\" makes an item a gun (hitscan/projectile) or sets a melee weapon's damage; \"moveset\" picks its melee moves. Engine defaults: a project's data/items/ may replace any of them.",
+  "items": {
+    "pistol":   { "name": "Pistol", "desc": "Semi-automatic, 12 rounds.", "color": "#5a6470", "weight": 1.0, "equip": "mainhand", "tags": ["weapon", "gun"],
+                  "weapon": { "kind": "hitscan", "damage": 18, "rate": 6, "mode": "semi", "mag": 12, "ammo": "ammo_pistol", "reload": 1.3, "spread": 0.6, "spreadMove": 1.5, "recoil": 1.2, "range": 120 } },
+    "rifle":    { "name": "Rifle", "desc": "Automatic or bursts of three, 30 rounds.", "color": "#3e4a3a", "weight": 3.5, "equip": "mainhand", "tags": ["weapon", "gun"],
+                  "weapon": { "kind": "hitscan", "damage": 14, "rate": 10, "mode": "auto", "modes": ["auto", "burst", "semi"], "burst": 3, "mag": 30, "ammo": "ammo_rifle", "reload": 2.0, "spread": 0.4, "spreadMove": 2.0, "bloom": 0.25, "recoil": 0.6, "range": 250 } },
+    "shotgun":  { "name": "Shotgun", "desc": "Eight pellets a shell, 6 shells.", "color": "#6b4a30", "weight": 3.2, "equip": "mainhand", "tags": ["weapon", "gun"],
+                  "weapon": { "kind": "hitscan", "damage": 64, "pellets": 8, "rate": 1.4, "mode": "semi", "mag": 6, "ammo": "shells", "reload": 2.4, "spread": 5.5, "recoil": 4, "range": 40, "knockback": 4 } },
+    "rocket_launcher": { "name": "Rocket launcher", "desc": "A rocket that flies straight and bursts.", "color": "#4a5a3a", "weight": 6, "equip": "mainhand", "tags": ["weapon", "gun"],
+                  "weapon": { "kind": "projectile", "damage": 30, "speed": 35, "gravity": 0, "rate": 0.8, "mode": "semi", "mag": 1, "ammo": "rockets", "reload": 2.2, "spread": 0.2, "recoil": 3, "explode": { "radius": 4, "damage": 70, "impulse": 12, "dig": 1.5 }, "sound": "synth:firework_launch" } },
+    "crossbow": { "name": "Crossbow", "desc": "Bolts that drop with distance.", "color": "#7a5a38", "weight": 2.5, "equip": "mainhand", "tags": ["weapon", "gun"],
+                  "weapon": { "kind": "projectile", "damage": 40, "speed": 55, "gravity": 1, "rate": 1, "mode": "semi", "mag": 1, "ammo": "bolts", "reload": 1.2, "spread": 0.1, "recoil": 0.5, "pierce": 0.3, "sound": "synth:bow" } },
+    "ammo_pistol": { "name": "Pistol rounds", "color": "#c8a050", "stack": 120, "weight": 0.01, "tags": ["ammo"] },
+    "ammo_rifle":  { "name": "Rifle rounds", "color": "#b89048", "stack": 180, "weight": 0.012, "tags": ["ammo"] },
+    "shells":      { "name": "Shells", "color": "#b04838", "stack": 60, "weight": 0.04, "tags": ["ammo"] },
+    "rockets":     { "name": "Rockets", "color": "#607050", "stack": 10, "weight": 1.5, "tags": ["ammo"] },
+    "bolts":       { "name": "Bolts", "color": "#8a7050", "stack": 50, "weight": 0.05, "tags": ["ammo"] },
+    "dagger":     { "name": "Dagger", "desc": "Quick stabs.", "color": "#c8d0d8", "weight": 0.8, "equip": "mainhand", "tags": ["weapon"], "moveset": "dagger", "weapon": { "damage": 10 } },
+    "battleaxe":  { "name": "Battle axe", "desc": "Heavy chops that pierce armour.", "color": "#a09080", "weight": 3.0, "equip": "mainhand", "tags": ["weapon"], "moveset": "axe", "weapon": { "damage": 20 } },
+    "spear":      { "name": "Spear", "desc": "Long thrusts.", "color": "#b09070", "weight": 2.2, "equip": "mainhand", "tags": ["weapon"], "moveset": "spear", "weapon": { "damage": 15 } },
+    "greatsword": { "name": "Greatsword", "desc": "Wide, slow cuts.", "color": "#d0d8e0", "weight": 5.0, "equip": "mainhand", "tags": ["weapon"], "moveset": "greatsword", "weapon": { "damage": 24 } },
+    "mace":       { "name": "Mace", "desc": "Short and heavy.", "color": "#8a8a90", "weight": 3.0, "equip": "mainhand", "tags": ["weapon"], "moveset": "mace", "weapon": { "damage": 19 } }
+  }
+}

@@ -94,8 +94,37 @@ if(MINGW)
     "-Wl,--exclude-libs,libJolt.a:libbox2d.a:librmlui.a:libfreetype.a:libluau.a:libluau_analysis.a:librecastnav.a:libbehaviortree_cpp.a:libminiz.a:libminiupnpc.a:libenet.a:libkosmos_miniaudio.a"
     "-Wl,--exclude-libs,libgcc.a:libgcc_eh.a:libstdc++.a:libsupc++.a")   # (each module has its own C++ runtime)
 endif()
-target_link_libraries(kosmos_engine PRIVATE behaviortree_cpp)   # gameplay kits: AI brains (engine/kit_ai.cpp)
+target_link_libraries(kosmos_engine PRIVATE behaviortree_cpp meshoptimizer)   # gameplay kits: AI brains (engine/kit_ai.cpp)
 target_include_directories(kosmos_engine SYSTEM PRIVATE third_party/httplib)   # cpp-httplib (MIT): engine/http.cpp (parity1)
+target_link_libraries(kosmos_engine PRIVATE ufbx pl_mpeg)   # (polishA) FBX/OBJ import, video
+if(MINGW)   # (polishA) these stay inside the engine DLL too
+  target_link_options(kosmos_engine PRIVATE "-Wl,--exclude-libs,libufbx.a:libpl_mpeg.a:libmeshoptimizer.a")
+endif()
+
+# (parity2) Steam backend of the store (engine/store_steam.cpp): only with Valve's Steamworks SDK, which can't be
+# vendored. -DKOSMOS_STEAMWORKS_SDK=<folder with public/steam and redistributable_bin>; libsteam_api is copied to bin/.
+set(KOSMOS_STEAMWORKS_SDK "" CACHE PATH "Steamworks SDK folder (empty: no Steam backend; games use the local store)")
+if(KOSMOS_STEAMWORKS_SDK)
+  if(WIN32)
+    set(_steam_lib "${KOSMOS_STEAMWORKS_SDK}/redistributable_bin/win64/steam_api64.lib")
+    set(_steam_bin "${KOSMOS_STEAMWORKS_SDK}/redistributable_bin/win64/steam_api64.dll")
+  elseif(APPLE)
+    set(_steam_lib "${KOSMOS_STEAMWORKS_SDK}/redistributable_bin/osx/libsteam_api.dylib")
+    set(_steam_bin "${_steam_lib}")
+  else()
+    set(_steam_lib "${KOSMOS_STEAMWORKS_SDK}/redistributable_bin/linux64/libsteam_api.so")
+    set(_steam_bin "${_steam_lib}")
+  endif()
+  if(NOT EXISTS "${KOSMOS_STEAMWORKS_SDK}/public/steam/steam_api_flat.h" OR NOT EXISTS "${_steam_lib}")
+    message(FATAL_ERROR "KOSMOS_STEAMWORKS_SDK=${KOSMOS_STEAMWORKS_SDK}: no public/steam/steam_api_flat.h or ${_steam_lib}")
+  endif()
+  target_include_directories(kosmos_engine SYSTEM PRIVATE "${KOSMOS_STEAMWORKS_SDK}/public")
+  target_compile_definitions(kosmos_engine PRIVATE KOSMOS_STEAMWORKS=1)
+  target_link_libraries(kosmos_engine PRIVATE "${_steam_lib}")
+  add_custom_command(TARGET kosmos_engine POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_steam_bin}" "$<TARGET_FILE_DIR:kosmos_engine>")
+  install(FILES "${_steam_bin}" DESTINATION .)
+  message(STATUS "Kosmos: Steam backend ON (${KOSMOS_STEAMWORKS_SDK})")
+endif()
 
 # ---- game projects: projects/<name>/game/*.cpp -> libgame_<name>.so, hot-swapped by the editor while it runs -------
 file(GLOB KOSMOS_PROJECT_DIRS LIST_DIRECTORIES true CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/projects/*")

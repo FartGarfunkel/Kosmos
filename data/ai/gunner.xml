@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<!-- An engine example brain for the combat kit (kits.h §8): shoot a hostile it sees with the gun in its main hand
+     (Shoot), fight hand to hand when it is close (Melee), else wander. Give it a gun: weapon.give <npc> rifle 60. -->
+<root BTCPP_format="4" main_tree_to_execute="Gunner">
+  <BehaviorTree ID="Gunner">
+    <ReactiveFallback>
+      <ReactiveSequence>
+        <HasTarget/>
+        <Fallback>
+          <Melee target="{target}" range="1.8"/>
+          <Shoot target="{target}" range="40"/>
+        </Fallback>
+      </ReactiveSequence>
+      <Wander radius="8"/>
+    </ReactiveFallback>
+  </BehaviorTree>
+</root>

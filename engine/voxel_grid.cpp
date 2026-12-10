@@ -10,6 +10,7 @@
 //       kind 0: uniform, u8 material
 //       kind 1: local palette: u8 count (2..16), count x u8 material, then 4096 indices packed at 1, 2 or 4 bits
 //       kind 2: raw, 4096 bytes
+#include <optional>
 #include "voxel.h"
 
 #include <miniz.h>
@@ -127,7 +128,30 @@ void VoxelGrid::set(ivec3 p, u8 m) {
   if (ch.n == 0) chunks_.erase(it), boundsValid_ = false;
 }
 
+// a shaped edit logged as itself (network: one small message), its cells not journaled one by one
+struct OpScope {
+  VoxelGrid& g;
+  std::shared_ptr<std::vector<std::pair<ivec3, u8>>> keep;
+  explicit OpScope(VoxelGrid& grid, const VoxelOp& op) : g(grid) {
+    VoxelOp o = op;
+    o.cellsBefore = g.journal ? (u32)g.journal->size() : 0;
+    if (g.opJournal->size() < 4096) g.opJournal->push_back(o);
+    keep = g.journal;
+    g.journal.reset();
+  }
+  ~OpScope() { g.journal = keep; }
+};
+void VoxelGrid::apply(const VoxelOp& op) {
+  if (op.kind == 0) fillBox(op.a, op.b, op.m);
+  else fillSphere(op.c, op.r, op.m);
+}
 void VoxelGrid::fillBox(ivec3 a, ivec3 b, u8 m) {
+  std::optional<OpScope> logged;
+  if (opJournal) {
+    VoxelOp op;
+    op.kind = 0, op.a = a, op.b = b, op.m = m;
+    logged.emplace(*this, op);
+  }
   ivec3 lo = glm::min(a, b), hi = glm::max(a, b);
   bool slow = journal != nullptr;
   ivec3 c0 = lo >> 4, c1 = hi >> 4;
@@ -197,6 +221,12 @@ void VoxelGrid::fillBox(ivec3 a, ivec3 b, u8 m) {
 }
 
 void VoxelGrid::fillSphere(vec3 c, float r, u8 m) {
+  std::optional<OpScope> logged;
+  if (opJournal) {
+    VoxelOp op;
+    op.kind = 1, op.c = c, op.r = r, op.m = m;
+    logged.emplace(*this, op);
+  }
   ivec3 lo = ivec3(glm::floor(c - r)), hi = ivec3(glm::ceil(c + r));
   float r2 = r * r;
   auto inside = [&](ivec3 p) { return glm::distance2(vec3(p) + 0.5f, c) <= r2; };

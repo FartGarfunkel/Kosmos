@@ -1,0 +1,57 @@
+<rml>
+<head>
+  <title>Mods</title>
+  <link type="text/rcss" href="@ui/theme.rcss"/>
+  <link type="text/rcss" href="@ui/shell/shell.rcss"/>
+  <style>
+    .mod-row { display: flex; flex-direction: row; align-items: center; padding: 10dp; margin-bottom: 8dp; border: 2dp #2a3a4e;
+               border-radius: 8dp; background-color: #101a26e6; }
+    .mod-row.on { border-color: #3fae6a99; }
+    .mod-row.problem { border-color: #ff6b6b99; }
+    .mod-row img, .mod-row .noimg { width: 96dp; height: 96dp; border-radius: 6dp; background-color: #050a12; margin-right: 14dp; }
+    .mod-row .noimg { text-align: center; padding-top: 30dp; height: 66dp; color: #4b5b6e; font-size: 1.4em; }
+    .mod-text { flex: 1; display: block; }
+    .mod-name { display: block; color: #ffffff; }
+    .mod-sub { display: block; font-size: 0.75em; color: #9fb0c2; margin-top: 2dp; }
+    .mod-desc { display: block; font-size: 0.8em; color: #c8d4e0; margin-top: 4dp; }
+    .mod-bad { display: block; font-size: 0.75em; color: #ff8a8a; margin-top: 4dp; }
+    .mod-warn { display: block; font-size: 0.75em; color: #ffcf6b; margin-top: 4dp; }
+    .mod-order { display: block; color: #5fd4ff; width: 34dp; text-align: center; }
+    .mods-note { display: block; color: #ffcf6b; text-align: center; margin: 6dp; }
+  </style>
+</head>
+<!-- Player mods (engine/mods.cpp, controller "mods"): everything installed in <user folder>/mods/, in load order (later
+     mods win where two change the same thing). Changes are kept at once and take effect with Apply (the world starts again). -->
+<body data-model="game" capture="true" onback="close" controller="mods">
+  <div class="shade-all"></div>
+  <div class="frame fade-in">
+    <div class="frame-head"><div class="frame-title">[[mods.title]]</div></div>
+    <div class="frame-body">
+      <div class="mid" data-if="!mods.allowed">[[mods.not_allowed]]</div>
+      <div class="mid" data-if="mods.empty">[[mods.none]]<br/><span class="mod-sub">{{ mods.folder }}</span></div>
+      <div class="mods-note" data-if="mods.dirty">[[mods.apply_note]]</div>
+      <div data-for="m : mods.list" data-attr-id="'mod_' + m.id" class="mod-row" data-class-on="m.state == 'on'" data-class-problem="m.state == 'problem'">
+        <span class="mod-order">{{ m.n }}</span>
+        <img data-if="m.thumb != ''" data-attr-src="m.thumb"/>
+        <div class="noimg" data-if="m.thumb == ''">mod</div>
+        <div class="mod-text">
+          <span class="mod-name">{{ m.name }} <span class="mod-sub" style="display: inline;">{{ m.version }}<span data-if="m.author != ''"> · {{ m.author }}</span><span data-if="m.origin != ''"> · {{ m.origin }}</span></span></span>
+          <span class="mod-desc">{{ m.desc }}</span>
+          <span class="mod-bad" data-if="m.notes != ''">{{ m.notes }}</span>
+          <span class="mod-warn" data-if="m.warn != ''">{{ m.warn }}</span>
+        </div>
+        <button class="inline" data-attr-id="'toggle_' + m.id" data-event-click="emit('mods', 'toggle', m.id)">
+          <span data-if="m.enabled">[[mods.on]]</span><span data-if="!m.enabled">[[mods.off]]</span></button>
+        <button class="inline" data-attr-id="'up_' + m.id" data-if="!m.first" data-event-click="emit('mods', 'up', m.id)">&#9650;</button>
+        <button class="inline" data-attr-id="'down_' + m.id" data-if="!m.last" data-event-click="emit('mods', 'down', m.id)">&#9660;</button>
+      </div>
+    </div>
+    <div class="frame-foot">
+      <div class="tip">[[mods.tip]]</div>
+      <button id="rescan" class="inline" onclick="mods rescan">[[mods.rescan]]</button>
+      <button id="apply" class="inline primary" onclick="mods apply">[[mods.apply]]</button>
+      <button id="back" class="inline" onclick="close">[[ui.back]]</button>
+    </div>
+  </div>
+</body>
+</rml>

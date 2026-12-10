@@ -170,7 +170,9 @@ void Grid::update(Scene& s, double dt) {
       Entity* se = s.get((u32)splitFrom);
       if (Grid* sg = se ? se->get<Grid>() : nullptr) {
         auto keep = sg->grid.journal;   // somebody else's edit: not sent back
+        auto keepOps = sg->grid.opJournal;
         sg->grid.journal.reset();
+        sg->grid.opJournal.reset();
         bool track = sg->grid.trackRemovals;
         sg->grid.trackRemovals = false;
         ivec3 off = ivec3(glm::round(splitOffset));
@@ -185,6 +187,7 @@ void Grid::update(Scene& s, double dt) {
         KLOG("voxel: piece '%s' (%d voxels) cut out of '%s': %d -> %d", entity->name.c_str(), grid.count(), se->name.c_str(), before, sg->grid.count());
         sg->grid.trackRemovals = track;
         sg->grid.journal = keep;
+        sg->grid.opJournal = keepOps;
       }
       R.splitApplied = true;
     } else if (R.sinceSpawn > 3.0 && !(net::inSession() && net::role() == NetRole::Client))

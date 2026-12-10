@@ -109,7 +109,7 @@ std::string refusal(Scene& sc, int peer, const json& op) {
     return between(sc, to, t) > 4.5 + L.slack ? "out of range" : "";
   }
   if (kind == "use" || kind == "equip" || kind == "unequip" || kind == "drop" || kind == "split" || kind == "sort" || kind == "craft" ||
-      kind == "remove") {
+      kind == "remove" || kind == "combat" || kind == "weapon") {
     return mine(t) ? "" : "not its own";
   }
   if (kind == "move") {
@@ -206,6 +206,17 @@ void applyOp(Scene& sc, const json& op, int from) {
   else if (kind == "revive" && te) kit::revive(sc, t, op.value("fraction", 1.0f));
   else if (kind == "effect" && te) stats::applyEffect(sc, t, op.value("id", std::string()), op.value("secs", 0.0f), op.value("level", 0), idOf(op, "source"));
   else if (kind == "clearEffect" && te) stats::clearEffect(sc, t, op.value("id", std::string()));
+  else if (kind == "combat" && te) combatOp(sc, t, op);
+  else if (kind == "weapon" && te) weaponOp(sc, t, op, from);
+  else if (kind == "flag" && te) dialogue::setFlag(sc, t, op.value("name", std::string()), op.value("value", json()));
+  else if (kind == "quest" && te) {   // (the server's own, or a game that allows it: kit::allowClientOps)
+    std::string q = op.value("id", std::string()), what = op.value("what", std::string());
+    if (what == "start") quests::start(sc, t, q);
+    else if (what == "progress") quests::progress(sc, t, q, op.value("objective", std::string()), op.value("n", 1));
+    else if (what == "advance") quests::advance(sc, t, q);
+    else if (what == "complete") quests::complete(sc, t, q);
+    else if (what == "fail") quests::fail(sc, t, q);
+  }
   else if (kind == "mod" && te) {
     Modifier m;
     m.stat = op.value("stat", std::string());
@@ -289,13 +300,13 @@ void pushRemote(Scene& sc, Entity& e, dvec3 dv) {
 
 void registerKitNet() {
   // the server decides these on every entity, the clients' players too (net_repl.cpp refuses clients' changes to them)
-  for (const char* t : {"Health", "Inventory", "Equipment", "Stats"}) {
+  for (const char* t : {"Health", "Inventory", "Equipment", "Stats", "QuestLog", "Combatant"}) {
     net::playerSpawnable().push_back(t);
     net::serverOwned().push_back(t);
   }
   RpcOptions o;
   o.from = RpcFrom::AnyPeer;   // clients ask (checked below)
-  o.perSecond = 60;
+  o.perSecond = 90;   // (an automatic gun's shots are ops too)
   net::rpcRegister("kits.op", [](const NetCall& c) {
     Scene& sc = engine().scene;
     if (net::role() == NetRole::Client) return;   // (only the server runs requests)
@@ -368,7 +379,7 @@ void registerKitNet() {
   players::addHook("kits", [](const Entity& e, json& rec) {   // what the server keeps of a player's kits
     if (net::role() == NetRole::Client) return;
     json k = json::object();
-    for (const char* t : {"Health", "Inventory", "Equipment", "Stats"})
+    for (const char* t : {"Health", "Inventory", "Equipment", "Stats", "QuestLog", "Combatant"})
       if (const Component* c = e.get(t)) k[t] = componentJson(*c);
     if (!k.empty()) rec["kits"] = k;
   }, [](Entity&, const json&) {});   // (read on the server, when the player arrives: onPlayerArrive above)

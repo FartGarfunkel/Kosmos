@@ -398,6 +398,26 @@ void builtins() {
     kit::send(c.sc, "attacked", c.self.id, t.ent, json{{"dealt", d.dealt}});
     return Status::Success;
   }, {"target", "damage", "range", "cooldown", "type", "knockback"});
+  // the combat kit (kits.h §8): a melee move of what it holds (a Combatant is added if missing), and a gun's shot
+  ai::registerAction("Melee", [](ai::NodeCtx& c) {
+    Tgt t = target(c, "target");
+    if (!t.ok || !t.ent || distTo(c, t) > c.portNum("range", 2.4)) return Status::Failure;
+    face(c, t.w);
+    if (!c.self.get<Combatant>()) c.sc.add<Combatant>(&c.self);
+    Combatant* cb = c.self.get<Combatant>();
+    if (cb->move) return Status::Running;
+    return combat::attack(c.sc, c.self.id) ? Status::Success : Status::Failure;
+  }, {"target", "range"});
+  ai::registerAction("Shoot", [](ai::NodeCtx& c) {
+    Tgt t = target(c, "target");
+    if (!t.ok || !t.ent || distTo(c, t) > c.portNum("range", 40) || !weapons::def(c.sc, c.self.id)) return Status::Failure;
+    face(c, t.w);
+    ActorShape s;
+    kit::actorShape(c.sc, c.self, s);
+    dvec3 o = s.base + s.up * (double)(s.height * 0.85f);
+    if (Entity* te = c.sc.get(t.ent)) t.w = kit::actorCenter(c.sc, *te);
+    return weapons::trigger(c.sc, c.self.id, true, true, o, t.w - o) ? Status::Success : Status::Running;
+  }, {"target", "range"});
   ai::registerAction("Wait", [](ai::NodeCtx& c) {
     if (c.first) c.state()["until"] = g_clock + c.portNum("seconds", 1);
     return g_clock >= c.state().value("until", 0.0) ? Status::Success : Status::Running;

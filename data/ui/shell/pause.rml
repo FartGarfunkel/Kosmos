@@ -15,6 +15,7 @@
       <button id="save" data-if="shell.canSave &amp;&amp; shell.player == 0" onclick="shell open save">[[shell.save]]</button>
       <button id="load" data-if="!shell.session &amp;&amp; shell.player == 0" onclick="shell open load">[[shell.load]]</button>
       <button id="options" onclick="shell open options">[[shell.options]]</button>
+      <button id="achievements" data-if="store.hasAchievements" onclick="shell open achievements">[[shell.achievements]]</button>  <!-- (parity2) -->
       <button id="multiplayer" data-if="shell.player == 0" onclick="shell open multiplayer">[[shell.multiplayer]]</button>
       <div class="sep"></div>
       <button id="leave" class="danger" data-if="shell.canLeave" onclick="shell leave">[[shell.leave]]</button>
