@@ -136,6 +136,7 @@ struct HostOptions {
   int port = NET_DEFAULT_PORT;
   bool upnp = true;                // ask the router (UPnP IGD; IPv6 pinholes too)
   bool tcp = true;                 // also listen for TCP on the port (players whose network drops incoming UDP)
+  bool lan = true;                 // announce the game on the local network (off: only those given the address find it)
   bool dedicated = false;
   std::string password, motd;      // empty: none
   int maxPlayers = 16;
@@ -195,7 +196,7 @@ void setVisibility(std::function<int(const Entity&, int peer)> fn);
 bool rewindRaycast(int peer, dvec3 origin, dvec3 dir, double maxDist, NetRewindHit& hit, u32 ignore = 0);
 bool rewindRaycastAt(double serverT, dvec3 origin, dvec3 dir, double maxDist, NetRewindHit& hit, u32 ignore = 0);
 double viewTime(int peer);                       // the server time `peer` last saw (now, for the server itself)
-bool rewoundPose(u32 entity, double serverT, dvec3& pos, dquat& rot);   // where it was then (parent frame)
+bool rewoundPose(u32 entity, double serverT, dvec3& pos, dquat& rot);   // where it was then (the active physics frame)
 double serverTime();                             // the server's clock (on a client: its estimate)
 
 // RPCs: string-keyed, usable from C++ now and from scripting later. target: 0 = the server, a peer id, or
@@ -223,11 +224,26 @@ std::vector<std::string>& playerSpawnable();
 void setSpawnFilter(std::function<bool(int peer, const json& entity)> fn);   // final say on a client's spawn
 // May this client change this component of an entity it does not own? (default: never)
 void setPatchFilter(std::function<bool(int peer, const Entity& e, const std::string& component)> fn);
+// Components the server decides even on entities a client owns (anti-cheat; the kits add Health, Inventory, Equipment
+// and Stats). A client never sends field changes for them (the server would refuse them) and its player's spawn cannot
+// set them: it asks the server through RPCs ("kits.op") and gets the server's values back as field patches. The
+// server's onPlayerArrive hooks give a client's new player its values (the kits: the project's player template and the
+// player's record).
+std::vector<std::string>& serverOwned();
+bool isServerOwned(const std::string& component);
+// server: a client's player entity has arrived (its spawn, or the kept entity of a reconnect: resumed = true).
+// local: its split-screen index on that machine; record: its saved record (null if none). Dropped with its module.
+using PlayerArriveFn = std::function<void(int peer, int local, Entity& player, const json& record, bool resumed)>;
+void onPlayerArrive(const std::string& name, PlayerArriveFn fn);
+// server: this machine moved a client's entity on purpose (a respawn, a teleport): its machine puts it there too, and
+// the movement checks start again from there (states it sent before it heard are ignored)
+void place(u32 entity);
 
 // ---- player records (server): each player's saved state, by name, tied to their install's identity key ----
 // Kept when they leave (and every 30 s), handed back when they come back: their machine spawns them where they were,
 // with their Script props, and game hooks restore the rest. Saved in user()/netplayers/<world>.json; playerRecords()
-// / setPlayerRecords() let a world save carry them instead.
+// / setPlayerRecords() let a world save carry them instead. Split-screen players 2-4 of a machine have records of
+// their own ("name__2".."name__4", same identity) and come back after a drop like player 1.
 using PlayerSaveFn = std::function<void(const Entity& player, json& record)>;   // server: add game data to the record
 using PlayerLoadFn = std::function<void(Entity& player, const json& record)>;   // the player's machine: restore it
 void addPlayerRecordHook(const std::string& name, PlayerSaveFn save, PlayerLoadFn load);   // dropped with its module

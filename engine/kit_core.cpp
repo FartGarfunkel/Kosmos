@@ -197,6 +197,7 @@ void send(Scene& sc, const std::string& name, u32 entity, u32 other, const json&
     }
   luaSend(sc, ev);
   g_depth--;
+  kiti::netForward(sc, ev);   // the server: events about a client's player also reach its machine (kit_net.cpp)
 }
 
 // ---- entities ---------------------------------------------------------------------------------------------------------------
@@ -309,29 +310,40 @@ static void drawFloats(LocalPlayer& p, ivec4 r) {
 }
 
 // ---- players: components from project.json "kits": {"player": {"Health": {...}, ...}} ------------------------------------------------
-static void setupPlayers(Scene& sc) {
-  static std::set<u32> done;
+void applyComponentJson(Scene& sc, Entity& e, const std::string& type, const json& cj, bool replace) {
+  const ComponentType* t = componentType(type);
+  if (!t) {
+    KWARN("kits: unknown component '%s'", type.c_str());
+    return;
+  }
+  Component* c = e.get(type);
+  if (c && !replace) return;   // (a loaded save already has it, with its own values)
+  if (!c) c = sc.addComponent(&e, type);
+  if (!c) return;
+  for (auto& f : t->fields)
+    if (cj.contains(f.name)) fieldSet(c, f, cj[f.name]);
+  c->load(sc, cj);
+  c->onEdited(sc, t->fields.empty() ? Field{} : t->fields[0]);
+}
+json componentJson(const Component& c) {
+  json j = json::object();
+  if (const ComponentType* t = componentType(c.typeName()))
+    for (auto& f : t->fields) j[f.name] = fieldGet(const_cast<Component*>(&c), f);
+  c.save(j);
+  return j;
+}
+void applyPlayerTemplate(Scene& sc, Entity& e) {
   const json& pj = engine().project;
   if (!pj.contains("kits") || !pj["kits"].contains("player") || !pj["kits"]["player"].is_object()) return;
-  const json& want = pj["kits"]["player"];
+  for (auto& [type, cj] : pj["kits"]["player"].items()) applyComponentJson(sc, e, type, cj, false);
+}
+static void setupPlayers(Scene& sc) {
+  static std::set<u32> done;
   for (auto& lp : engine().players) {
     Entity* e = sc.get(lp.entity);
     if (!e || done.count(e->id)) continue;
     done.insert(e->id);
-    for (auto& [type, cj] : want.items()) {
-      const ComponentType* t = componentType(type);
-      if (!t) {
-        KWARN("kits: project.json kits.player names an unknown component '%s'", type.c_str());
-        continue;
-      }
-      if (e->get(type)) continue;   // (a loaded save already has it, with its own values)
-      Component* c = sc.addComponent(e, type);
-      if (!c) continue;
-      for (auto& f : t->fields)
-        if (cj.contains(f.name)) fieldSet(c, f, cj[f.name]);
-      c->load(sc, cj);
-      c->onEdited(sc, t->fields.empty() ? Field{} : t->fields[0]);
-    }
+    applyPlayerTemplate(sc, *e);   // (a client's: the server's own template and record replace these: kit_net.cpp)
   }
   if (done.size() > 4096) done.clear();
 }

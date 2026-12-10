@@ -44,12 +44,21 @@ void loadPlayerRecords() {
   if (!players::keys().empty()) KLOG("net: %d player record(s) for this world", (int)players::keys().size());
 }
 
-// what the server keeps of a player now
+static int localOf(const Entity& e) { return e.get<Script>() ? std::clamp(e.get<Script>()->props.value("local", 0), 0, 3) : 0; }
+std::string recordKeyFor(const Peer& p, int local) {
+  if (p.recordKey.empty()) return "";
+  return local <= 0 ? p.recordKey : players::keyFor(p.recordKey + "__" + std::to_string(local + 1));   // ("name__2": file-safe)
+}
+static std::string keptKey(const std::string& idHash, int local) { return local <= 0 ? idHash : idHash + "#" + std::to_string(local + 1); }
+
+// what the server keeps of a player now (split-screen players 2-4 of a machine: records of their own)
 static void capture(const Peer& p, Entity& e) {
-  if (p.recordKey.empty()) return;
-  json r = players::get(p.recordKey);
+  int local = localOf(e);
+  std::string key = recordKeyFor(p, local);
+  if (key.empty()) return;
+  json r = players::get(key);
   if (!r.is_object()) r = json::object();
-  r["name"] = p.name;
+  r["name"] = local ? strf("%s (%d)", p.name.c_str(), local + 1) : p.name;
   r["id"] = p.idHash;
   r["parent"] = e.parent;
   r["pos"] = {e.pos.x, e.pos.y, e.pos.z};
@@ -61,11 +70,11 @@ static void capture(const Peer& p, Entity& e) {
   }
   r["seen"] = (double)std::time(nullptr);
   players::runWriteHooks(e, r);
-  players::set(p.recordKey, r);
+  players::set(key, r);
 }
 static void captureAll(const Peer& p) {
   for (auto& [id, e] : sc().entities())
-    if (auto* n = e->get<NetObject>(); n && n->owner == p.id && isPlayerEntity(*e) && e->get<Script>()->props.value("local", 0) == 0) capture(p, *e);
+    if (auto* n = e->get<NetObject>(); n && n->owner == p.id && isPlayerEntity(*e)) capture(p, *e);
 }
 void savePlayerRecords() {
   if (!isServer()) return;
@@ -87,41 +96,56 @@ std::string claimRecord(Peer& p) {
   }
   p.recordKey = key;
   if (!have.is_object()) players::set(key, {{"name", p.name}, {"id", p.idHash}, {"seen", (double)std::time(nullptr)}});
-  auto it = st.kept.find(p.idHash);
-  if (it != st.kept.end()) {
-    if (sc().get(it->second.entity)) p.resume = it->second.entity;
+  p.resumes.clear();
+  for (int k = 0; k < 4; k++) {   // its players kept from a drop: those its machine has again come back to it
+    auto it = st.kept.find(keptKey(p.idHash, k));
+    if (it == st.kept.end() || k >= p.locals) continue;
+    if (sc().get(it->second.entity)) p.resumes.push_back({k, it->second.entity});
     st.kept.erase(it);
   }
   return "";
 }
-json recordFor(const Peer& p) { return p.recordKey.empty() ? json() : players::get(p.recordKey); }
+json recordForLocal(const Peer& p, int local) {
+  std::string key = recordKeyFor(p, local);
+  return key.empty() ? json() : players::get(key);
+}
+json recordFor(const Peer& p) {
+  json all = json::object();
+  for (int k = 0; k < 4; k++)
+    if (json r = recordForLocal(p, k); r.is_object()) {
+      r.erase("id");   // (identity hashes stay on the server)
+      all[std::to_string(k)] = r;
+    }
+  return all;
+}
 
 // a player's machine left: its record is written; a drop (not a goodbye) keeps the player in the world a while
 bool keepOrDropPlayer(const Peer& p, Entity& e, bool keep) {
-  if (e.get<Script>()->props.value("local", 0) == 0) capture(p, e);
-  if (!keep || p.idHash.empty() || e.get<Script>()->props.value("local", 0) != 0) return false;
+  capture(p, e);
+  if (!keep || p.idHash.empty()) return false;
   State& st = S();
-  st.kept[p.idHash] = {e.id, nowSeconds() + KEEP_SECONDS, p.name};
+  int local = localOf(e);
+  st.kept[keptKey(p.idHash, local)] = {e.id, nowSeconds() + KEEP_SECONDS, local ? strf("%s (%d)", p.name.c_str(), local + 1) : p.name};
   if (auto* n = e.get<NetObject>()) n->owner = 0;   // nobody's while it waits: it stands still
   e.enabled = false;
   if (Character* c = engine().character(e.id, false)) c->manual = true;   // (no gravity, no physics: frozen)
-  KLOG("net: %s dropped: their player waits %.0f s for them to come back", p.name.c_str(), KEEP_SECONDS);
+  KLOG("net: %s dropped: their player %u waits %.0f s for them to come back", p.name.c_str(), e.id, KEEP_SECONDS);
   return true;
 }
 
-// WELCOME: a resumed player's entity goes back to its machine
+// WELCOME: resumed players' entities go back to their machine
 void resumePlayer(Peer& p) {
-  Entity* e = p.resume ? sc().get(p.resume) : nullptr;
-  if (!e) {
-    p.resume = 0;
-    return;
+  for (auto& [local, id] : p.resumes) {
+    Entity* e = sc().get(id);
+    if (!e) continue;
+    if (auto* n = e->get<NetObject>()) n->owner = p.id;
+    e->enabled = true;
+    if (Character* c = engine().character(e->id, false)) c->manual = false;
+    predictForget(e->id);
+    ghostMade(p, e->id, true);   // (it has no copy: spawned to it, and it takes it as its own player)
+    playerArrived(p, *e, true);
+    KLOG("net: %s has their player %d back (%u)", p.name.c_str(), local + 1, e->id);
   }
-  if (auto* n = e->get<NetObject>()) n->owner = p.id;
-  e->enabled = true;
-  if (Character* c = engine().character(e->id, false)) c->manual = false;
-  predictForget(e->id);
-  ghostMade(p, e->id, true);   // (it has no copy: spawned to it, and it takes it as its own player)
-  KLOG("net: %s has their player back (%u)", p.name.c_str(), e->id);
 }
 
 void playerRecordsFrame(double now) {

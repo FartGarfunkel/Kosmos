@@ -5,6 +5,9 @@
 //  past: NetCmd::viewT), so a shot it fires is traced against where everything was at that moment
 //  (net::rewindRaycast), and against the static world as it is now. The approach is Valve's ("Latency Compensating
 //  Methods in Client/Server In-game Protocol Design", 2001) and O3DE Multiplayer's rewind; the code is Kosmos's own.
+//  Poses are kept in the active physics frame (the frame rays are cast in), through every parent between: a player
+//  standing on a moving ship or platform is rewound to where the ship had carried it, not only where it stood on it.
+//  Entities outside the active frame (another planet) are not tracked; a frame change empties a track.
 #include <algorithm>
 
 #include "net_internal.h"
@@ -59,16 +62,27 @@ void historyClear() {
   g_lastRecord = g_lastSweep = 0;
 }
 
+static bool under(u32 id, u32 ancestor);
 void historyRecord(double now) {
   if (now - g_lastRecord < 1.0 / 120.0) return;
   g_lastRecord = now;
-  for (auto& [id, e] : sc().entities()) {
+  Scene& s = sc();
+  u32 frame = s.activeFrame;
+  WorldXf fx = frame ? s.world(frame) : WorldXf{};
+  dquat ifr = glm::inverse(fx.rot);
+  for (auto& [id, e] : s.entities()) {
     if (!e->get<NetObject>()) continue;
+    if (frame && e->parent != frame && !under(e->parent, frame)) continue;   // (not in the frame rays are cast in)
     HitShape sh;
     if (!shapeOf(*e, sh)) continue;
     Track& tr = g_tracks[id];
     tr.shape = sh;
-    Sample cur{now, e->parent, e->pos, e->rot};
+    Sample cur{now, frame, e->pos, e->rot};
+    if (e->parent != frame) {   // riding something (a ship, a platform): where its parents carry it, in the frame
+      WorldXf w = s.world(e.get());
+      cur.pos = fx.toLocal(w.pos);
+      cur.rot = glm::normalize(ifr * w.rot);
+    }
     auto same = [&](const Sample& a) { return a.parent == cur.parent && a.pos == cur.pos && a.rot == cur.rot; };
     size_t n = tr.s.size();
     if (n >= 2 && same(tr.s[n - 1]) && same(tr.s[n - 2])) tr.s[n - 1].t = now;   // still: the last sample stretches
@@ -162,7 +176,7 @@ static bool rayBox(dvec3 o, dvec3 d, dvec3 c, dquat q, vec3 half, double& t, dve
 }
 
 static bool under(u32 id, u32 ancestor) {
-  for (Entity* e = sc().get(id); e; e = sc().get(e->parent))
+  for (Entity* e = sc().get(id); e; e = e->parent ? sc().get(e->parent) : nullptr)
     if (e->id == ancestor) return true;
   return false;
 }
@@ -289,12 +303,23 @@ void registerLagCommands() {
     return json{{"fired", tgt->id}, {"distance", glm::distance(o, tgt->pos)}, {"interpDelayMs", meanDelay() * 1000.0}, {"rttMs", st.rtt},
                 {"then", "net.lagtest result"}};
   });
-  registerCommand("net.rewind", "net.rewind <peer> <ox oy oz> <dx dy dz> [maxDist]: (server) a ray rewound to what that client saw", [](auto& a) -> json {
-    if (a.size() < 8) return json{{"error", "net.rewind <peer> ox oy oz dx dy dz [maxDist]"}};
+  registerCommand("net.rewind", "net.rewind <peer | -msAgo> <ox oy oz> <dx dy dz> [maxDist]: (server) a ray (active frame) rewound to what that "
+                  "client saw, or to that many ms ago", [](auto& a) -> json {
+    if (a.size() < 8) return json{{"error", "net.rewind <peer | -msAgo> ox oy oz dx dy dz [maxDist]"}};
     dvec3 o(std::stod(a[2]), std::stod(a[3]), std::stod(a[4])), d(std::stod(a[5]), std::stod(a[6]), std::stod(a[7]));
     NetRewindHit h;
-    bool hit = rewindRaycast(std::stoi(a[1]), o, d, a.size() > 8 ? std::stod(a[8]) : 1000, h);
-    return json{{"hit", hit}, {"entity", h.entity}, {"dist", h.dist}, {"rewindMs", (nowSeconds() - h.at) * 1000.0}, {"tracked", g_tracks.size()}};
+    double maxD = a.size() > 8 ? std::stod(a[8]) : 1000;
+    bool hit = a[1][0] == '-' ? rewindRaycastAt(nowSeconds() + std::stod(a[1]) * 0.001, o, d, maxD, h) : rewindRaycast(std::stoi(a[1]), o, d, maxD, h);
+    json r = {{"hit", hit}, {"entity", h.entity}, {"dist", h.dist}, {"rewindMs", (nowSeconds() - h.at) * 1000.0}, {"tracked", g_tracks.size()}};
+    if (hit) r["pos"] = {h.pos.x, h.pos.y, h.pos.z};
+    return r;
+  });
+  registerCommand("net.pose", "net.pose <entity> [msAgo]: (server) where lag compensation has it (active frame), now or that long ago", [](auto& a) -> json {
+    if (a.size() < 2) return json{{"error", "net.pose <entity> [msAgo]"}};
+    dvec3 p;
+    dquat q;
+    if (!rewoundPose((u32)std::stoul(a[1]), nowSeconds() - (a.size() > 2 ? std::stod(a[2]) * 0.001 : 0.0), p, q)) return json{{"error", "not tracked"}};
+    return json{{"pos", {p.x, p.y, p.z}}};
   });
 }
 

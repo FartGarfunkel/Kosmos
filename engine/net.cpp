@@ -104,10 +104,16 @@ static void rawSend(ENetPeer* p, int ch, const u8* d, size_t n) {
   ENetPacket* pk = enet_packet_create(d, n, packetFlags(ch, n));
   if (enet_peer_send(p, (u8)ch, pk) < 0) enet_packet_destroy(pk);
 }
+void countMsg(bool out, u8 type, size_t bytes) {
+  MsgCount& c = (out ? S().typeOut : S().typeIn)[type];
+  c.msgs++;
+  c.bytes += bytes;
+}
 void sendTo(ENetPeer* p, int ch, const Writer& w) {
   if (!p || w.b.empty()) return;
   S().msgsOut++;
   S().appOut += w.b.size();
+  countMsg(true, w.b[0], w.b.size());
   if (Peer* pp = peerOf(p)) pp->bytesOut += w.b.size();
   if (!simHold(p, ch, false, w.b.data(), w.b.size())) rawSend(p, ch, w.b.data(), w.b.size());
 }
@@ -126,6 +132,7 @@ void broadcast(int ch, const Writer& w, int exceptPeer) {
       p.bytesOut += w.b.size();
       S().appOut += w.b.size();
       S().msgsOut++;
+      countMsg(true, w.b[0], w.b.size());
     }
   if (pk && pk->referenceCount == 0) enet_packet_destroy(pk);
 }
@@ -141,7 +148,7 @@ static void steady(ENetPeer* p) {   // ENet's own throttle would drop unreliable
 }
 
 // the component types and their fields, by name: peers must agree (field indices travel on the wire)
-static u64 schemaHash() {
+u64 schemaHash() {
   std::vector<std::string> parts;
   for (auto& t : componentTypes()) {
     std::string s = t.name;
@@ -253,7 +260,9 @@ static void resetSession() {
   st.lan.reset();
   st.join = JoinState{};
   st.kept.clear();
-  st.resumeEntity = 0;
+  st.resumeEntities.clear();
+  st.records = json::object();
+  st.recordApplied.clear();
   st.patchPending.clear();
 }
 
@@ -314,6 +323,8 @@ bool host(const HostOptions& o) {
   }
   const char* noUpnp = getenv("KOSMOS_NO_UPNP");   // test runs (tools/headless.sh sets it): never touch the real router
   bool testRun = noUpnp && *noUpnp && std::string(noUpnp) != "0";
+  const char* fakeRouter = getenv("KOSMOS_UPNP_URL");   // tests: a pretend router on 127.0.0.1 (net_connect.cpp asks only it)
+  if (fakeRouter && std::string(fakeRouter).rfind("http://127.0.0.1:", 0) == 0) testRun = false;
   if (o.upnp && testRun) connLog("Not asking the router (KOSMOS_NO_UPNP is set: a test run)");
   else if (o.upnp) {
     st.upnp = std::make_unique<PortMapper>();
@@ -459,6 +470,7 @@ static void sayHello() {
   w.str(st.name);
   w.str(st.join.opts.password);
   w.str(identityKey());
+  w.u8_((u8)std::clamp((int)engine().players.size(), 1, 4));   // our split-screen players (kept ones come back)
   toServer(CH_EVENT, w);
   st.cstate = 1;
 }
@@ -628,6 +640,7 @@ static void onHello(Peer& p, Reader& r) {
   u16 proto = r.u16_();
   u64 schema = r.u64_();
   std::string version = r.str(), name = r.str(), password = r.str(), key = r.str();
+  p.locals = std::clamp((int)r.u8_(), 1, 4);
   if (!r.ok || proto != PROTO) return refuse(p, strf("A different network protocol (%d; this server speaks %d): update the game", proto, PROTO));
   if (schema != schemaHash()) return refuse(p, "A different build of the engine or game (component fields differ): " + version + " vs " KOSMOS_VERSION);
   HostOptions& o = st.hostOpts;
@@ -650,13 +663,14 @@ static void onHello(Peer& p, Reader& r) {
     }
   Peer* me = peerOf(p.peer);   // (the list may have changed)
   if (!me) return;
+  if (std::string why = banRefusal(*me); !why.empty()) return refuse(*me, why);   // (by identity, name or address: net_admin.cpp)
   if (std::string why = claimRecord(*me); !why.empty()) return refuse(*me, why);
   int playing = 0;
   for (auto& q : st.peers) playing += q.state >= 1;
   if (playing >= o.maxPlayers) return refuse(*me, strf("The server is full (%d players). Try again in a while.", o.maxPlayers));
   if (lowerName(me->name) == lowerName(st.name) && !st.dedicated) me->name = uniqueName(me->name);   // (the host's own name)
   me->state = 1;   // the world goes out on the next tick
-  connLog(strf("%s joined from %s (peer %d%s)", me->name.c_str(), me->address.c_str(), me->id, me->resume ? ", taking its player back" : ""));
+  connLog(strf("%s joined from %s (peer %d%s)", me->name.c_str(), me->address.c_str(), me->id, me->resumes.empty() ? "" : strf(", taking %d player(s) back", (int)me->resumes.size()).c_str()));
 }
 
 static bool flooding(Peer& p, size_t size) {   // more than 1 MB or 3000 messages a second for 5 s in a row: kicked
@@ -685,6 +699,11 @@ static void onServerPacket(Peer& p, const u8* data, size_t size) {
     if (p.state == 0) onHello(p, r);
     return;
   }
+  if (p.rebindNonce) {   // at a new address, on trial: nothing but its proof is taken (net_connect.cpp rebindFrom)
+    if (type == C_REBIND) rebindAnswer(p, r);
+    return;
+  }
+  if (type == C_REBIND) return;
   if (type == C_CHAT) {
     std::string text = r.str().substr(0, 400);
     if (!r.ok || text.empty() || p.state != 2) return;
@@ -692,6 +711,8 @@ static void onServerPacket(Peer& p, const u8* data, size_t size) {
       st_rejected();
       return;
     }
+    if (chatCommand(p, text)) return;   // "/kick bob": a command, with the player's permission level
+    if (isMuted(p)) return;
     Writer w(S_CHAT);
     w.str(p.name);
     w.str(text);
@@ -738,14 +759,28 @@ static void onClientPacket(const u8* data, size_t size) {
       st.dedicated = r.u8_() != 0;
       st.tickRate = r.f32();
       st.serverMove = r.u8_() != 0;
-      st.resumeEntity = (u32)r.var();
+      st.resumeEntities.clear();
+      for (u64 i = 0, n = std::min<u64>(r.var(), 4); i < n && r.ok; i++) {   // our players the server kept: [local][entity]
+        int local = r.u8_();
+        st.resumeEntities[(u32)r.var()] = std::clamp(local, 0, 3);
+      }
       std::vector<u8> rec = r.blob();
-      st.record = rec.empty() ? json() : json::from_msgpack(rec, true, false);
-      if (st.record.is_discarded()) st.record = nullptr;
+      st.records = rec.empty() ? json() : json::from_msgpack(rec, true, false);
+      if (!st.records.is_object()) st.records = json::object();
+      st.recordApplied.clear();
       if (!r.ok) return;
       st.serverClock.heard(serverT, nowSeconds());
       st.cstate = 2;
       KLOG("net: welcome to '%s': we are peer %d, loading the world...", st.sessionName.c_str(), st.me);
+      return;
+    }
+    case S_REBIND: {   // our packets reach the server from a new address (our router moved us): prove it is us
+      u64 nonce = r.u64_();
+      if (!r.ok) return;
+      Writer w(C_REBIND);
+      w.str(rebindProof(identityHash(identityKey()), nonce));
+      toServer(CH_EVENT, w);
+      KLOG("net: the server sees us at a new address: answered its check");
       return;
     }
     case S_SCENE:
@@ -786,6 +821,7 @@ static void dispatch(ENetPeer* from, const u8* data, size_t size) {
   if (!size) return;
   st.msgsIn++;
   st.appIn += size;
+  countMsg(false, data[0], size);
   try {
     if (st.role == NetRole::Host) {
       if (Peer* p = peerOf(from)) onServerPacket(*p, data, size);
@@ -991,11 +1027,12 @@ static void frame(double dt) {
     if (isServer()) {
       serverTick(now, fieldsDue);
       updatePlayers(now);
+      rebindFrame(now);
     } else clientTick(now, fieldsDue);
   }
   simPump();
   if (st.host) enet_host_flush(st.host);
-  if (isServer() && st.lan)
+  if (isServer() && st.lan && st.hostOpts.lan)   // (HostOptions.lan off: not announced)
     st.lan->announce({{"kosmos", 1}, {"name", st.sessionName}, {"host", st.name}, {"port", st.port}, {"players", (int)st.playerList.size()},
                       {"max", st.hostOpts.maxPlayers}, {"proto", PROTO}, {"version", KOSMOS_VERSION}, {"dedicated", st.dedicated},
                       {"password", !st.hostOpts.password.empty()}, {"motd", st.hostOpts.motd}});
@@ -1080,6 +1117,7 @@ json status() {
   j["players"] = pl;
   if (st.role == NetRole::Host) {
     j["bandwidthKBs"] = st.bandwidth / 1024.0;
+    j["lanAnnounce"] = st.hostOpts.lan;
     j["serverTickMs"] = st.tickMs;
     j["serverTickMsMax"] = st.tickMsMax;
     j["scopeMs"] = st.scopeMs;
@@ -1110,8 +1148,8 @@ json status() {
 static json fail(const std::string& m) { return json{{"error", m}}; }
 
 static void registerNetCommands() {
-  registerCommand("net.host", "net.host [port] [noupnp] [notcp] [password=..] [motd=..] [max=n]: host the scene (starts play; the router is "
-                  "asked to forward the port unless noupnp)", [](auto& a) {
+  registerCommand("net.host", "net.host [port] [noupnp] [notcp] [nolan] [password=..] [motd=..] [max=n]: host the scene (starts play; the router is "
+                  "asked to forward the port unless noupnp; announced on the LAN unless nolan)", [](auto& a) {
     HostOptions o = S().hostOpts;
     o.port = a.size() > 1 && isdigit((unsigned char)a[1][0]) ? std::stoi(a[1]) : NET_DEFAULT_PORT;
     o.dedicated = engine().server;
@@ -1120,6 +1158,8 @@ static void registerNetCommands() {
       if (w == "noupnp") o.upnp = false;
       else if (w == "upnp") o.upnp = true;
       else if (w == "notcp") o.tcp = false;
+      else if (w == "nolan") o.lan = false;
+      else if (w == "lan") o.lan = true;
       else if (w.rfind("password=", 0) == 0) o.password = w.substr(9);
       else if (w.rfind("motd=", 0) == 0) o.motd = w.substr(5);
       else if (w.rfind("max=", 0) == 0) o.maxPlayers = std::clamp(atoi(w.c_str() + 4), 1, MAX_PEERS - 1);
@@ -1166,6 +1206,13 @@ static void registerNetCommands() {
     return json("left");
   });
   registerCommand("net.status", "role, players, ping, bandwidth, replication numbers", [](auto&) { return status(); });
+  registerCommand("net.msgstats", "net.msgstats [reset]: messages and bytes per message type and per RPC name, both ways", [](auto& a) -> json {
+    if (a.size() > 1 && a[1] == "reset") {
+      S().typeIn.fill({}), S().typeOut.fill({}), S().rpcIn.clear(), S().rpcOut.clear();
+      return json{{"ok", true}};
+    }
+    return msgStats();
+  });
   registerCommand("net.lan", "games heard on the local network (listening starts on first use; they announce every 1.5 s)", [](auto&) {
     json r = json::array();
     for (auto& g : lanGames())
@@ -1249,6 +1296,8 @@ static void registerNetCommands() {
   registerPlayerCommands();
   registerLagCommands();
   registerRpcCommands();
+  registerAdmin();
+  registerBots();
   registerScopeCommands();
 }
 

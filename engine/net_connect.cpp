@@ -15,6 +15,8 @@
 //  - firewalls: firewalld on Linux (the exact command, or run it through pkexec: the system asks for the password);
 //    Windows Firewall through one UAC prompt (netsh), compiled on Windows only.
 //  - identity: a random key per install (user()/identity.key), so a player's record and session belong to them.
+//  - forwards a crashed or killed game left on the router are taken back by the next game (a ledger per process).
+//  - NAT rebinding: a player whose packets start coming from another address keeps its session once it proves who it is.
 #ifdef _WIN32
 #define FD_SETSIZE 256   // (Windows' default 64 would cap the relay at ~31 TCP players; before the socket headers)
 #include <winsock2.h>
@@ -30,15 +32,19 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
+#include <signal.h>
 #include <unistd.h>
 #include <cerrno>
 #endif
 #include <enet/enet.h>
+#include <enet/time.h>
 #include <miniupnpc.h>
 #include <upnpcommands.h>
 #include <upnperrors.h>
 
 #include <algorithm>
+#include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <thread>
@@ -305,6 +311,65 @@ static std::string askGatewayDirect(const std::string& gw) {
 #endif
   return out;
 }
+// Forwards a game made and never took back (it crashed or was killed: SIGKILL, a power cut) stay on the router, and the
+// permanent ones a router insists on (error 725) never expire. Each game writes what it forwarded to its own ledger
+// (user()/upnp/forwards-<pid>.json, gone once taken back) and names the forward "Kosmos <pid>"; the next game to ask the
+// router takes back the forwards of games no longer running that point at this computer: from the ledgers, and from
+// the router's own list.
+static std::string ledgerFile(long pid) { return paths::userFile(strf("upnp/forwards-%ld.json", pid)); }
+static long myPid() {
+#ifdef _WIN32
+  return (long)GetCurrentProcessId();
+#else
+  return (long)getpid();
+#endif
+}
+static bool pidAlive(long pid) {
+  if (pid <= 0) return false;
+#ifdef _WIN32
+  HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pid);
+  if (!h) return false;
+  DWORD code = 0;
+  bool alive = GetExitCodeProcess(h, &code) && code == STILL_ACTIVE;
+  CloseHandle(h);
+  return alive;
+#else
+  return kill((pid_t)pid, 0) == 0 || errno == EPERM;
+#endif
+}
+static int cleanStaleForwards(const UPNPUrls& urls, const IGDdatas& data, const char* lan, const std::function<void(const std::string&)>& say) {
+  int gone = 0;
+  long me = myPid();
+  std::error_code ec;
+  std::filesystem::path dir = paths::userFile("upnp");
+  if (std::filesystem::is_directory(dir, ec))
+    for (auto& f : std::filesystem::directory_iterator(dir, ec)) {
+      std::string n = f.path().filename().string();
+      if (n.rfind("forwards-", 0) != 0) continue;
+      long pid = std::atol(n.c_str() + 9);
+      if (pid == me || pidAlive(pid)) continue;
+      json j;
+      if (loadJson(f.path().string(), j) && j.is_object() && j.value("lan", std::string()) == lan)
+        for (auto& fw : j.value("forwards", json::array())) {
+          std::string ps = std::to_string(fw.value("port", 0)), pr = fw.value("proto", std::string("UDP"));
+          if (UPNP_DeletePortMapping(urls.controlURL, data.first.servicetype, ps.c_str(), pr.c_str(), nullptr) == UPNPCOMMAND_SUCCESS) gone++;
+        }
+      std::filesystem::remove(f.path(), ec);
+    }
+  for (int i = 0, seen = 0; seen < 256; seen++) {   // the router's list: "Kosmos <pid>" forwards here whose game is gone
+    char ext[8] = "", ic[48] = "", ip[8] = "", pr[8] = "", desc[96] = "", en[8] = "", rh[72] = "", dur[24] = "";
+    if (UPNP_GetGenericPortMappingEntry(urls.controlURL, data.first.servicetype, std::to_string(i).c_str(), ext, ic, ip, pr, desc, en, rh, dur) != UPNPCOMMAND_SUCCESS) break;
+    long pid = std::strncmp(desc, "Kosmos ", 7) == 0 ? std::atol(desc + 7) : 0;
+    if (pid && pid != me && !pidAlive(pid) && !std::strcmp(ic, lan) &&
+        UPNP_DeletePortMapping(urls.controlURL, data.first.servicetype, ext, pr, nullptr) == UPNPCOMMAND_SUCCESS) {
+      gone++;
+      continue;   // (the next entry has this index now)
+    }
+    i++;
+  }
+  if (gone) say(strf("Took back %d router forward(s) left by a Kosmos that stopped without cleaning up (crashed or killed)", gone));
+  return gone;
+}
 static void portMapRun(std::shared_ptr<PortMapper::Shared> S, int port) {
   struct Done {
     PortMapper::Shared* s;
@@ -321,12 +386,24 @@ static void portMapRun(std::shared_ptr<PortMapper::Shared> S, int port) {
   char lan[64] = "", wan[64] = "";
   int igd = UPNP_NO_IGD;
   say("Asking the router to let friends in (UPnP)...");
-  if (UPNPDev* devs = upnpDiscover(2000, nullptr, nullptr, UPNP_LOCAL_PORT_ANY, 0, 2, &err)) {
+  const char* testUrl = getenv("KOSMOS_UPNP_URL");   // tests: a pretend router on this computer (never the real one)
+  if (testUrl && *testUrl) {
+    if (std::strncmp(testUrl, "http://127.0.0.1:", 17) != 0) {
+      say("KOSMOS_UPNP_URL must be a router on 127.0.0.1 (a test): not asking anyone");
+      return;
+    }
+    if (UPNP_GetIGDFromUrl(testUrl, &urls, &data, lan, sizeof lan) > 0) {
+      igd = UPNP_CONNECTED_IGD;
+      snprintf(lan, sizeof lan, "%s", localAddress().empty() ? "127.0.0.1" : localAddress().c_str());
+      UPNP_GetExternalIPAddress(urls.controlURL, data.first.servicetype, wan);
+      say(std::string("Test router at ") + testUrl);
+    }
+  } else if (UPNPDev* devs = upnpDiscover(2000, nullptr, nullptr, UPNP_LOCAL_PORT_ANY, 0, 2, &err)) {
     igd = UPNP_GetValidIGD(devs, &urls, &data, lan, sizeof lan, wan, sizeof wan);
     freeUPNPDevlist(devs);
     if (igd == UPNP_UNKNOWN_DEVICE) FreeUPNPUrls(&urls), igd = UPNP_NO_IGD;   // (another computer's UPnP, not a router)
   }
-  if (igd == UPNP_NO_IGD && on()) {   // nobody answered the search everyone hears: ask the router itself
+  if (igd == UPNP_NO_IGD && on() && !(testUrl && *testUrl)) {   // nobody answered the search everyone hears: ask the router itself
     std::string gw = gatewayIPv4(), url = askGatewayDirect(gw);
     if (!url.empty() && UPNP_GetIGDFromUrl(url.c_str(), &urls, &data, lan, sizeof lan) > 0) {
       igd = UPNP_CONNECTED_IGD;
@@ -349,13 +426,22 @@ static void portMapRun(std::shared_ptr<PortMapper::Shared> S, int port) {
         "homes (CGNAT: then use the IPv6 address, or ask the provider for a public IPv4 address)");
   else if (wan[0])
     say(std::string("The router's internet address is ") + wan + ": friends join " + wan + ":" + std::to_string(port));
-  std::string ps = std::to_string(port);
+  cleanStaleForwards(urls, data, lan, say);
+  std::string ps = std::to_string(port), desc = strf("Kosmos %ld", myPid());
   bool mapped[2] = {false, false};
   const char* proto[2] = {"TCP", "UDP"};
+  auto writeLedger = [&] {   // what we forwarded, until we take it back (a crash leaves it for the next game)
+    json fw = json::array();
+    for (int k = 0; k < 2; k++)
+      if (mapped[k]) fw.push_back({{"port", port}, {"proto", proto[k]}});
+    std::error_code ec;
+    std::filesystem::create_directories(paths::userFile("upnp"), ec);
+    if (!fw.empty()) saveJson(ledgerFile(myPid()), json{{"pid", myPid()}, {"lan", lan}, {"forwards", fw}, {"at", (double)std::time(nullptr)}});
+  };
   auto addAll = [&](bool quiet) {
     for (int k = 0; k < 2 && on(); k++) {
-      int r = UPNP_AddPortMapping(urls.controlURL, data.first.servicetype, ps.c_str(), ps.c_str(), lan, "Kosmos", proto[k], nullptr, "3600");
-      if (r == 725) r = UPNP_AddPortMapping(urls.controlURL, data.first.servicetype, ps.c_str(), ps.c_str(), lan, "Kosmos", proto[k], nullptr, "0");   // (only permanent ones allowed)
+      int r = UPNP_AddPortMapping(urls.controlURL, data.first.servicetype, ps.c_str(), ps.c_str(), lan, desc.c_str(), proto[k], nullptr, "3600");
+      if (r == 725) r = UPNP_AddPortMapping(urls.controlURL, data.first.servicetype, ps.c_str(), ps.c_str(), lan, desc.c_str(), proto[k], nullptr, "0");   // (only permanent ones allowed)
       mapped[k] = mapped[k] || r == UPNPCOMMAND_SUCCESS;
       if (quiet) continue;
       if (r == UPNPCOMMAND_SUCCESS) say(std::string("The router forwarded ") + proto[k] + " port " + ps + " to this computer (" + lan + ") by itself (UPnP)");
@@ -365,6 +451,7 @@ static void portMapRun(std::shared_ptr<PortMapper::Shared> S, int port) {
     }
   };
   addAll(false);
+  writeLedger();
   char pin[2][16] = {"", ""};   // IPv6: routers with IPv6 firewall control open this computer's own address on the port
   std::string six = internetAddress6();
   if (on() && !six.empty() && data.IPv6FC.controlurl[0])
@@ -390,6 +477,8 @@ static void portMapRun(std::shared_ptr<PortMapper::Shared> S, int port) {
   for (int k = 0; k < 2; k++)
     if (pin[k][0]) back += UPNP_DeletePinhole(urls.controlURL_6FC, data.IPv6FC.servicetype, pin[k]) == UPNPCOMMAND_SUCCESS;
   if (back) KLOG("net: the router's forwards for port %s were taken back (%d)", ps.c_str(), back);
+  std::error_code ec;
+  std::filesystem::remove(ledgerFile(myPid()), ec);
   FreeUPNPUrls(&urls);
 }
 void PortMapper::start(int port) {
@@ -770,12 +859,73 @@ void TcpRelayClient::run(std::string host, int port) {
 
 // ---- intercepts: "Heard from X" (server) and the hairpin answer (client) ------------------------------------------------
 static std::unordered_map<std::string, double> g_knocks;
+// NAT rebinding: a player's packets now come from another address (its router gave it a new port, a phone moved to
+// another network, its TCP relay connected again): ENet would drop them all until the line timed out. A packet whose
+// header names a connected player's peer and session, once its old address has been quiet 1.5 s, moves the peer to the
+// new address on trial: the server asks it to prove who it is (S_REBIND: a nonce; the answer is a hash of its identity
+// and the nonce, which only it and the server know) and takes nothing else from it meanwhile. Without the answer within
+// 5 s the old address is put back (so a forged packet costs a real player a few seconds at most, never the session).
+static bool rebindFrom(_ENetHost* h) {
+  if (h->receivedDataLength < 2) return false;
+  u16 hdr = ENET_NET_TO_HOST_16(*(const enet_uint16*)h->receivedData);
+  u16 peerID = hdr & ~(ENET_PROTOCOL_HEADER_FLAG_MASK | ENET_PROTOCOL_HEADER_SESSION_MASK);
+  u8 session = (u8)((hdr & ENET_PROTOCOL_HEADER_SESSION_MASK) >> ENET_PROTOCOL_HEADER_SESSION_SHIFT);
+  if (peerID >= h->peerCount) return false;
+  ENetPeer* pe = &h->peers[peerID];
+  if (pe->state != ENET_PEER_STATE_CONNECTED || pe->outgoingPeerID >= ENET_PROTOCOL_MAXIMUM_PEER_ID || session != pe->incomingSessionID) return false;
+  Peer* p = nullptr;
+  for (auto& q : S().peers)
+    if (q.peer == pe) p = &q;
+  double now = nowSeconds();
+  if (!p || p->state != 2 || p->idHash.empty() || p->rebindNonce || now - p->rebindAt < 10) return false;
+  if (ENET_TIME_DIFFERENCE(h->serviceTime, pe->lastReceiveTime) < 1500) return false;   // (its old address still talks)
+  char was[64] = "?", is[64] = "?";
+  enet_address_get_host_ip(&pe->address, was, sizeof was);
+  enet_address_get_host_ip(&h->receivedAddress, is, sizeof is);
+  p->oldHost = pe->address.host, p->oldPort = pe->address.port, p->oldAddress = p->address;
+  pe->address = h->receivedAddress;
+  std::random_device rd;
+  p->rebindNonce = ((u64)rd() << 32 | rd()) | 1;
+  p->rebindAt = now;
+  p->rebindUntil = now + 5;
+  p->address = strf("%s:%u", is, (unsigned)h->receivedAddress.port);
+  Writer w(S_REBIND);
+  w.u64_(p->rebindNonce);
+  sendTo(pe, CH_EVENT, w);
+  connLog(strf("%s's packets come from %s now (was %s:%u): checking it is them", p->name.c_str(), p->address.c_str(), was, (unsigned)p->oldPort));
+  return true;
+}
+std::string rebindProof(const std::string& idHash, u64 nonce) { return identityHash(idHash + strf(":%016llx", (unsigned long long)nonce)); }
+void rebindFrame(double now) {   // a peer on trial that did not prove it in time goes back to its old address
+  for (auto& p : S().peers)
+    if (p.rebindNonce && now > p.rebindUntil) {
+      p.peer->address.host = p.oldHost, p.peer->address.port = p.oldPort;
+      connLog(strf("%s did not prove it was them from %s: their old address %s is back", p.name.c_str(), p.address.c_str(), p.oldAddress.c_str()));
+      p.address = p.oldAddress;
+      p.rebindNonce = 0;
+    }
+}
+bool rebindAnswer(Peer& p, Reader& r) {   // C_REBIND: [proof]
+  std::string proof = r.str();
+  if (!p.rebindNonce || !r.ok) return false;
+  if (proof != rebindProof(p.idHash, p.rebindNonce)) {
+    connLog(p.name + " answered the address check wrongly: the old address is back");
+    p.rebindUntil = 0;   // (rebindFrame puts it back)
+    return false;
+  }
+  p.rebindNonce = 0;
+  p.rebinds++;
+  connLog(strf("%s is now at %s (checked: their router moved them)", p.name.c_str(), p.address.c_str()));
+  return true;
+}
+
 int ENET_CALLBACK knockIntercept(_ENetHost* h, _ENetEvent*) {
   State& st = S();
   for (size_t i = 0; i < h->peerCount; i++) {   // one of ours already: nothing to say
     const ENetPeer& pe = h->peers[i];
     if (pe.state != ENET_PEER_STATE_DISCONNECTED && pe.address.host == h->receivedAddress.host && pe.address.port == h->receivedAddress.port) return 0;
   }
+  if (rebindFrom(h)) return 0;   // (a known player at a new address: ENet takes the packet now)
   char ip[64] = "?";
   enet_address_get_host_ip(&h->receivedAddress, ip, sizeof ip);
   if (std::string(ip) == "127.0.0.1" && st.tcp && !st.tcp->realAddress(h->receivedAddress.port).empty()) return 0;   // (a TCP player's relay)

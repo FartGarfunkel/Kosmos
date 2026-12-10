@@ -234,8 +234,10 @@ const StatInfo* info(const std::string& stat) {
 }
 float get(Scene& sc, u32 e, const std::string& stat, float def) { return statOr(sc, e, stat, def); }
 void addModifier(Scene& sc, u32 e, const Modifier& m) {
+  if (m.stat.empty()) return;
+  if (routeOp(sc, e, json{{"op", "mod"}, {"stat", m.stat}, {"kind", (int)m.op}, {"value", m.value}, {"source", m.source}, {"secs", m.secs}})) return;
   Stats* s = statsOf(sc, e, true);
-  if (!s || m.stat.empty()) return;
+  if (!s) return;
   std::erase_if(s->mods, [&](const Modifier& x) { return x.stat == m.stat && x.source == m.source && !m.source.empty(); });
   s->mods.push_back(m);
   s->rev++;
@@ -243,6 +245,7 @@ void addModifier(Scene& sc, u32 e, const Modifier& m) {
 int removeModifiers(Scene& sc, u32 e, const std::string& source, const std::string& stat) {
   Stats* s = statsOf(sc, e, false);
   if (!s) return 0;
+  if (routeOp(sc, e, json{{"op", "unmod"}, {"source", source}, {"stat", stat}})) return 0;
   size_t n = s->mods.size();
   std::erase_if(s->mods, [&](const Modifier& x) { return x.source == source && (stat.empty() || x.stat == stat); });
   if (n != s->mods.size()) s->rev++;
@@ -298,6 +301,7 @@ bool applyEffect(Scene& sc, u32 target, const std::string& id, float secs, int l
 int clearEffect(Scene& sc, u32 target, const std::string& id) {
   Stats* s = statsOf(sc, target, false);
   if (!s) return 0;
+  if (routeOp(sc, target, json{{"op", "clearEffect"}, {"id", id}})) return 0;
   std::vector<std::string> gone;
   for (auto& a : s->effects)
     if (id.empty() || a.id == id) gone.push_back(a.id);
@@ -324,7 +328,7 @@ void update(Scene& sc, double dt) {
   std::vector<std::pair<u32, std::string>> ended;
   for (auto& [id, e] : sc.entities()) {
     Stats* s = e->get<Stats>();
-    if (!s || !e->enabled || !ownsHere(sc, id)) continue;
+    if (!s || !e->enabled || !authority(sc, id)) continue;   // (the server runs clients' players' effects too)
     bool dead = e->get<Health>() && e->get<Health>()->dead;
     size_t n = s->mods.size();
     for (auto& m : s->mods)   // timed modifiers count down (secs -1 = until removed)
