@@ -70,6 +70,9 @@ const char* luauType(FieldType t) {
 }
 bool identifier(const std::string& s) {
   if (s.empty() || std::isdigit((unsigned char)s[0])) return false;
+  for (const char* k : {"and", "break", "do", "else", "elseif", "end", "false", "for", "function", "if", "in", "local", "nil", "not",
+                        "or", "repeat", "return", "then", "true", "until", "while", "continue", "export", "type"})
+    if (s == k) return false;   // (reach those with e:get("Type.field"))
   for (char c : s)
     if (!std::isalnum((unsigned char)c) && c != '_') return false;
   return true;
@@ -85,7 +88,7 @@ std::string luauDefinitions() {
   for (auto& t : componentTypes()) {
     if (!identifier(t.name)) continue;
     std::string cls = t.name + "Component";
-    std::string body = "declare class " + cls + " extends Component\n";
+    std::string body = "declare extern type " + cls + " extends Component with\n";
     std::set<std::string> seen;
     for (auto& f : t.fields) {
       std::string n = f.name;

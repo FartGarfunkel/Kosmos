@@ -19,8 +19,9 @@
 
 namespace kosmos {
 
-static void GLAPIENTRY glDebugCb(GLenum, GLenum type, GLuint id, GLenum severity, GLsizei, const GLchar* msg, const void*) {
+static void GLAPIENTRY glDebugCb(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei, const GLchar* msg, const void*) {
   if (severity == GL_DEBUG_SEVERITY_NOTIFICATION) return;
+  if (source == GL_DEBUG_SOURCE_SHADER_COMPILER) return;   // (the renderer reports those itself, at the file and line: render.cpp)
   if (type == GL_DEBUG_TYPE_ERROR) KERR("GL error %u: %s", id, msg);
   else if (severity == GL_DEBUG_SEVERITY_HIGH) KWARN("GL: %s", msg);
 }

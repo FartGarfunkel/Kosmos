@@ -123,6 +123,7 @@ bool toolCall(Tool& t, Callback cb, const char* method, double dt) {
     return true;
   }
   editorBeginUndoGroup(std::string("tool: ") + t.name);
+  editorPushUndo(("tool: " + t.name).c_str());   // (the step opens now: script edits do not open one themselves)
   bool ok = callMethod(t.id, method, 0, 0);
   editorEndUndoGroup();
   return ok;
@@ -169,6 +170,7 @@ int ed_undo(lua_State* L) {   // editor.undo(label, fn): what fn changes is one 
   std::string label = luaL_checkstring(L, 1);
   luaL_checktype(L, 2, LUA_TFUNCTION);
   editorBeginUndoGroup(label);
+  editorPushUndo(label.c_str());
   lua_pushvalue(L, 2);
   int st = lua_pcall(L, 0, 0, 0);
   editorEndUndoGroup();
@@ -296,13 +298,6 @@ void registerToolCommands() {
   });
 }
 
-}  // namespace kosmos::lua
-
-namespace kosmos::lua {
-// (WIP polishC: the Luau.Analysis type checker is in script_types.cpp.wip, not built yet; these keep the API working)
-json typeCheck(const std::string&, bool) { return json::array(); }
-void registerTypeCommands() {}
-std::vector<std::string> projectScripts() { return {}; }
 }  // namespace kosmos::lua
 
 namespace kosmos::script {

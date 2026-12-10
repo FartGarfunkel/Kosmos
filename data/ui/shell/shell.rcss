@@ -38,7 +38,7 @@
 /* ---- a framed screen (options, load, multiplayer, credits) ---- */
 .frame {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  width: 1120dp; height: 82%;
+  width: 1120dp; max-width: 96%; height: 82%;   /* (max-width: half-width split-screen views) */
   display: flex; flex-direction: column;
   background-color: #0b1220f2; border: 1dp #5fd4ff40; border-radius: 12dp;
   box-shadow: #000c 0 10dp 40dp 0dp;

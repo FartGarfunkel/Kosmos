@@ -705,6 +705,15 @@ static json buildModel(int player) {
       addSettingRows(s, player, rows, "", any);
     }
   }
+  {   // a heading with nothing under it (split-screen players see only their own settings) goes
+    json kept = json::array();
+    for (size_t i = 0; i < rows.size(); i++) {
+      bool head = rows[i].value("type", "") == "header";
+      bool next = i + 1 < rows.size() && rows[i + 1].value("type", "") != "header";
+      if (!head || next) kept.push_back(rows[i]);
+    }
+    rows = kept;
+  }
   for (auto& r : rows)   // every row has every field (bindings read them)
     for (const char* f : {"value", "tip", "kb", "pad", "id", "kbRml", "padRml"})
       if (!r.contains(f)) r[f] = "";
@@ -1322,7 +1331,9 @@ static void registerOptionCommands() {
   registerCommand("options.get", "options.get <id> [player]: a player setting (player 1-3: a split-screen player's own)", [](auto& a) {
     if (a.size() < 2) return fail("options.get <id> [player]");
     int p = a.size() > 2 ? std::stoi(a[2]) : 0;
-    return json{{a[1], options::get(a[1], p)}, {"default", options::isDefault(a[1], p)}, {"perPlayer", options::perPlayer(a[1])}};
+    json r{{a[1], options::get(a[1], p)}, {"default", options::isDefault(a[1], p)}};
+    if (p > 0) r["perPlayer"] = options::perPlayer(a[1]);   // (only when asked: callers read the first non-default key)
+    return r;
   });
   registerCommand("options.set", "options.set <id> <json> [player]: change a player setting (applies live, saved; player 1-3: split-screen "
                                  "players' own settings)",

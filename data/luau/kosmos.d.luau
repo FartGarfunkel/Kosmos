@@ -4,7 +4,7 @@
 -- points luau-lsp at it (.luaurc, .vscode/settings.json), so editors complete and check against the same API.
 -- Keep in step with engine/script.h (the API reference), script_api.cpp, script_libs.cpp, kit_lua.cpp.
 
-declare class vec3
+declare extern type vec3 with
 	x: number
 	y: number
 	z: number
@@ -21,7 +21,7 @@ declare class vec3
 	function __unm(self): vec3
 end
 
-declare class quat
+declare extern type quat with
 	w: number
 	x: number
 	y: number
@@ -36,13 +36,13 @@ declare class quat
 	function __mul(self, other: vec3): vec3
 end
 
-declare class Component
+declare extern type Component with
 	entity: Entity
 	type: string
 	fields: { string }
 end
 
-declare class Entity
+declare extern type Entity with
 	id: number
 	name: string
 	enabled: boolean
@@ -83,7 +83,7 @@ declare class Entity
 	function vehicle(self): { [string]: any }?
 	function motor(self, mode: "off" | "velocity" | "position", target: number?, maxForce: number?): ()
 	function jointValue(self): number
-	function send(self, method: string, ...any): any
+	function send(self, method: string, ...: any): any
 	function play(self, clip: string, opts: AudioOptions?): number
 	function lookAt(self, target: vec3 | Entity, up: vec3?): ()
 	function translate(self, v: vec3, ownAxes: boolean?): ()
@@ -199,12 +199,12 @@ declare events: {
 	off: (id: number) -> (),
 	emit: (name: string, ...any) -> number,
 }
-declare function spawn(fn: (...any) -> (), ...any): thread
+declare function spawn(fn: (...any) -> (), ...: any): thread
 declare function wait(seconds: number?): ()
 declare function require(name: string): any
 declare function run(command: string): any
-declare function log(...any): ()
-declare function warn(...any): ()
+declare function log(...: any): ()
+declare function warn(...: any): ()
 
 declare json: {
 	encode: (value: any, pretty: boolean?) -> string,

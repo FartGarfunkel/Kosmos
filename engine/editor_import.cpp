@@ -182,9 +182,10 @@ float modelAutoScale(const std::string& abs, std::string* why) {
   if (!modelBounds(abs, lo, hi)) return 1;
   vec3 size = hi - lo;
   float big = std::max(size.x, std::max(size.y, size.z));
-  // the samples and the props scenes hold are 2 cm .. 300 m: beyond that, other units (cm, mm; or an exporter's 0.01)
+  // props a scene holds are 2 cm .. 100 m (bigger: a level, made in pieces); beyond that, other units (cm, mm, an exporter's 0.01)
   float s = 1;
-  while (big * s > 300.0f && s > 1e-4f) s *= 0.1f;
+  if (big > 100.0f) s = 0.01f;   // too big: centimetres first (the usual culprit), then millimetres and smaller
+  while (big * s > 100.0f && s > 1e-4f) s *= 0.1f;
   while (big > 0 && big * s < 0.02f && s < 1e4f) s *= 10.0f;
   s = std::round(std::log10(s)) == 0 ? 1.0f : std::pow(10.0f, std::round(std::log10(s)));
   if (s == 1.0f) return 1;

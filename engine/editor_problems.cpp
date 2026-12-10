@@ -131,10 +131,16 @@ void harvest(const LogLine& l) {
     add(g_logProblems, p);
     return;
   }
+  if (t.rfind("[lua] types ok: ", 0) == 0) {   // (polishC) a script checked clean: its old type warnings go
+    std::string f = resolvePath(trim(t.substr(16)));
+    std::erase_if(g_logProblems, [&](const Problem& q) { return q.source == "lua" && q.file == f && q.message.rfind("type: ", 0) == 0; });
+    return;
+  }
+  if (t.rfind("[lua] ", 0) == 0 && l.level == LogLevel::Info) return;   // (notes: autoloads started, types ok...)
   if (t.rfind("[lua] ", 0) == 0) {
     std::string first = t.substr(6, t.find('\n') == std::string::npos ? std::string::npos : t.find('\n') - 6);
     p.source = "lua";
-    p.severity = 2;
+    p.severity = first.find(": type: ") != std::string::npos ? 1 : 2;   // type errors: warnings (the script still runs)
     if (parseFileLine(first, file, line, col, rest) && (file.ends_with(".lua") || file.ends_with(".luau"))) {
       p.file = resolvePath(file);
       p.line = line;
