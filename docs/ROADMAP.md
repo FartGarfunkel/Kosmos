@@ -279,6 +279,9 @@ Assignment plan (2026-12-10 night; each agent stabilises its written work first,
 - [x] A retro PS1 look (per project or camera): vertex snapping, affine texture warp, colour depth + dithering, low internal resolution with crisp upscale, distance fog; and a flat/toon option for the stylized kits
 - [x] Modular characters: clothing/hair/parts skinned to one skeleton, colour tint masks, blend-shape sliders, sockets for held items and tool heads; a character customiser kit (the parts themselves are game content)
 - [~] Retargeting the packs' humanoid animation library onto our characters (uses #21) verified with a real pack
+- [ ] Read heyheythere's per-pack `props.json` (pieces, groups, sizes, animations, "what it does when used", demo layouts) in `import.pack`, so doors, keypads, levers and machines come in working (Interactable/tween/timeline), not as still models
+- [ ] Projects outside the engine folder (the game lives in `DokuQuest-Space/Project-Kosmos/`, a sibling of Kosmos)
+- Licence note (owner bought the PSX packs 2026-12-11; zips in `Project-Kosmos/assets/`, the `-assets.zip` of each pack is the one we use): use in any games, modified or not, no credit needed; NOT redistributable alone or in packs/templates/libraries, so never inside the engine repo, its templates, sample projects or example mods. Their Godot `psx_look` addon is a reference for tuning our PS1 look only (no code copied).
 - [~] Restyle tool (`import.restyle <src> --match <ref>`): the Stylized low-poly kits made to match the PSX packs (palette from the PSX textures, dithering, PS1 grain by material class, 64-128 px, nearest filtering, optional decimation); originals untouched; side-by-side previews; then run over all 17 kits once downloaded and tune by eye
 
 **L. Found with GI (2026-12-11)**
