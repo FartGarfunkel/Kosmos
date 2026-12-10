@@ -27,6 +27,7 @@
 #include <mutex>
 
 #include "editor_internal.h"
+#include "assets.h"
 
 namespace fs = std::filesystem;
 
@@ -203,7 +204,7 @@ u32 place(const std::string& abs, ImVec2 at) {
   Engine& en = engine();
   if (en.playing()) return 0;
   std::string f = lower(abs);
-  if (!(f.ends_with(".glb") || f.ends_with(".gltf") || f.ends_with(".prefab.json") || f.ends_with(".vox"))) return 0;
+  if (!(assetIsModelFile(f) || f.ends_with(".prefab.json") || f.ends_with(".vox"))) return 0;
   dvec3 o = en.editorCam.pos, d = en.editorCam.forward(), hit, n;
   if (at.x >= 0 && E.vpSize.x > 0) {
     vec2 uv((at.x - E.vpMin.x) / E.vpSize.x, (at.y - E.vpMin.y) / E.vpSize.y);

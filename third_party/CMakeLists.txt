@@ -60,6 +60,15 @@ else()
   target_compile_options(miniupnpc PRIVATE -w)
 endif()
 
+# meshoptimizer (model LOD generation: simplify; engine/assets_lod.cpp)
+file(GLOB MESHOPT_SRC meshoptimizer/*.cpp)
+add_library(meshoptimizer STATIC ${MESHOPT_SRC})
+target_include_directories(meshoptimizer SYSTEM PUBLIC meshoptimizer)
+set_target_properties(meshoptimizer PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(NOT MSVC)
+  target_compile_options(meshoptimizer PRIVATE -w)
+endif()
+
 # miniz (zlib-compatible compression for saves)
 add_library(miniz STATIC miniz/miniz.c miniz/miniz_tdef.c miniz/miniz_tinfl.c miniz/miniz_zip.c)
 target_include_directories(miniz PUBLIC miniz ${CMAKE_CURRENT_BINARY_DIR}/miniz_export)
@@ -149,6 +158,17 @@ target_include_directories(recastnav PUBLIC ${RCN_DIR}/Recast/Include ${RCN_DIR}
 target_compile_definitions(recastnav PUBLIC DT_POLYREF64=1)
 if(NOT MSVC)
   target_compile_options(recastnav PRIVATE -w)
+endif()
+
+# ufbx 0.24 (MIT / public domain; FBX and OBJ import, engine/import_fbx.cpp), pl_mpeg (MIT; MPEG-1 video + MP2
+# audio, engine/video.cpp). (meshoptimizer above also decodes EXT_meshopt_compression in glTF.)
+add_library(ufbx STATIC ufbx/ufbx.c)
+target_include_directories(ufbx PUBLIC ufbx)
+add_library(pl_mpeg STATIC pl_mpeg/pl_mpeg_impl.c)
+target_include_directories(pl_mpeg PUBLIC pl_mpeg)
+if(NOT MSVC)
+  target_compile_options(ufbx PRIVATE -w)
+  target_compile_options(pl_mpeg PRIVATE -w)
 endif()
 
 # header-only libraries: glm, nlohmann json, stb, miniaudio, FastNoiseLite

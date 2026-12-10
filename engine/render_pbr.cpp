@@ -88,6 +88,7 @@ void pbrInit(Renderer::Impl& I) {
   attr(3, 2, GL_FLOAT, false, offsetof(ModelVertex, uv));
   attr(4, 4, GL_UNSIGNED_SHORT, false, offsetof(ModelVertex, joints), true);
   attr(5, 4, GL_UNSIGNED_SHORT, true, offsetof(ModelVertex, weights));
+  attr(6, 4, GL_UNSIGNED_BYTE, true, offsetof(ModelVertex, color));   // (polishA) vertex colour
   glCreateBuffers(1, &I.frameUbo);
   glNamedBufferStorage(I.frameUbo, sizeof(FrameUbo), nullptr, GL_DYNAMIC_STORAGE_BIT);
   glCreateBuffers(1, &I.clusterBuf);
@@ -120,6 +121,10 @@ static void morphUniforms(Shader& P, const Model& m, const Primitive& pr) {   //
   bool on = pr.morphTargets > 0 && m.morphBuf;
   P.set("uMorph", on ? ivec4(pr.morphTargets, pr.morphBase, (int)pr.morphVerts, pr.baseVertex) : ivec4(0));
   P.set("uMorphOffset", on ? pr.morphOffset : 0);
+}
+static void uvTransform(Shader& P, const PbrMaterial* mat) {   // (polishA) KHR_texture_transform
+  P.set("uUvXf", mat ? vec4(mat->uvOffset, mat->uvScale - vec2(1)) : vec4(0));
+  P.set("uUvRot", mat ? mat->uvRotation : 0.0f);
 }
 static void morphBind(const Model& m) {
   if (m.morphBuf) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 30, m.morphBuf);
@@ -476,6 +481,7 @@ static void drawCasters(Renderer::Impl& I, FrameCtx& f, RenderStats& st, const m
       const PbrMaterial* mat = pr.material >= 0 && pr.material < (int)m.materials.size() ? &m.materials[pr.material] : nullptr;
       if (mat && mat->alpha == AlphaMode::Blend) continue;   // see-through things cast no shadow
       morphUniforms(P, m, pr);
+      uvTransform(P, mat);
       bool mask = mat && mat->alpha == AlphaMode::Mask;
       P.set("uAlphaMode", mask ? 1 : 0);
       if (mask) {
@@ -666,6 +672,7 @@ void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transpa
         if (!transparent) glStencilFunc(GL_ALWAYS, b->noDecals ? 1 : 0, 1);   // the decal mask (render.cpp)
       }
       morphUniforms(P, m, pr);
+      uvTransform(P, &mat);
       auto tex = [&](int unit, const TextureRef& t, GLuint fallback) {
         bool ok = t && t->id;
         glBindTextureUnit(unit, ok ? t->id : fallback);

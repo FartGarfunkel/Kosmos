@@ -620,6 +620,7 @@ static void panelRendering() {
 }
 
 void registerGraphicsComponents() {
+  registerAssetIds();   // (polishA) stable asset ids, import settings, the Import panel (asset_ids.cpp)
   {
     ComponentType t{"MeshRenderer", "Rendering", "Draws a glTF model (.gltf/.glb). Copies of one model are drawn instanced.", {},
                     [] { return std::make_unique<MeshRenderer>(); }};

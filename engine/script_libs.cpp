@@ -55,7 +55,7 @@ static int s_spawn(lua_State* L) {   // scene.spawn(prefabOrModel, localPos[, pa
     json pf;
     if (!loadJson(path, pf)) luaL_error(L, "spawn: cannot read %s", path.c_str());
     id = S().instantiate(pf, parent, pos);
-  } else if (path.ends_with(".gltf") || path.ends_with(".glb")) {
+  } else if (assetIsModelFile(path)) {   // (polishA: glTF, FBX, OBJ)
     std::string stem = path.substr(path.find_last_of('/') + 1);
     Entity* e = S().create(stem.substr(0, stem.find('.')), parent);
     e->pos = pos;

@@ -718,6 +718,7 @@ json entityToJson(const Entity& e) {
     if (const ComponentType* t = componentType(c->typeName()))
       for (auto& f : t->fields) cj[f.name] = fieldGet(c.get(), f);
     c->save(cj);
+    if (AssetRefHooks::save && (saveFor() == SaveFor::File || saveFor() == SaveFor::Store)) AssetRefHooks::save(*c, cj);   // (polishA)
     cs[c->typeName()] = cj;
   }
   j["components"] = cs;
@@ -798,6 +799,8 @@ void Scene::loadEntity(const json& je, const json* versions) {
         cjp = &migrated;
       }
     }
+    json fixedRefs;   // (polishA) asset paths that moved: found again by id
+    if (AssetRefHooks::fix && cjp->is_object() && cjp->contains("$assets")) fixedRefs = *cjp, AssetRefHooks::fix(type, fixedRefs), cjp = &fixedRefs;
     const json& cv = *cjp;
     Component* c = e->get(type);
     bool fresh = !c;

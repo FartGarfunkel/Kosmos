@@ -22,6 +22,8 @@ layout(std430, binding = 25) readonly buffer PrevJointBuf { mat4 prevJoints[]; }
 // 0 position, 1 normal, 2 tangent) and this frame's weights (instance info.y bit 8, weights from info.y >> 8)
 layout(std430, binding = 30) readonly buffer MorphDeltaBuf { vec4 morphDelta[]; };
 layout(std430, binding = 31) readonly buffer MorphWeightBuf { float morphWeight[]; };
+uniform vec4 uUvXf;         // (polishA) KHR_texture_transform: offset xy, scale - 1 in zw (all zero: none)
+uniform float uUvRot;       // radians
 uniform ivec4 uMorph;       // targets (0: none), delta base, vertices, the primitive's base vertex
 uniform int uMorphOffset;   // the mesh's first weight in the model's list
 
@@ -50,11 +52,13 @@ layout(location = 2) in vec4 aTangent;
 layout(location = 3) in vec2 aUV;
 layout(location = 4) in uvec4 aJoints;
 layout(location = 5) in vec4 aWeights;
+layout(location = 6) in vec4 aColor;   // (polishA) vertex colour
 out VS {
   vec3 worldRel;
   vec3 normal;
   vec4 tangent;
   vec2 uv;
+  vec4 color;
   flat vec4 tint;
   flat uint flags;
   flat uvec2 mat;
@@ -101,7 +105,10 @@ void main() {
   vo.worldRel = w.xyz;
   vo.normal = nm * n;
   vo.tangent = vec4(mat3(I.model) * t, aTangent.w < 0.0 ? -1.0 : 1.0);
-  vo.uv = aUV;
+  vec2 uvs = aUV * (uUvXf.zw + 1.0);
+  float cr = cos(uUvRot), sr = sin(uUvRot);
+  vo.uv = vec2(cr * uvs.x + sr * uvs.y, -sr * uvs.x + cr * uvs.y) + uUvXf.xy;   // (KHR_texture_transform's rotation sense)
+  vo.color = aColor;
   vo.tint = I.tint;
   vo.flags = I.info.y;
   vo.mat = I.info.zw;
@@ -119,6 +126,7 @@ in VS {
   vec3 normal;
   vec4 tangent;
   vec2 uv;
+  vec4 color;
   flat vec4 tint;
   flat uint flags;
   flat uvec2 mat;
@@ -135,7 +143,7 @@ layout(location = 1) out vec4 outVelocity;   // lighting.glsl (render_taa.cpp)
 layout(location = 2) out vec4 outIndirect;   // lighting.glsl (render_ao.cpp)
 
 void main() {
-  vec4 base = uBaseColor * fi.tint;
+  vec4 base = uBaseColor * fi.tint * fi.color;
   if (uTexFlags.x != 0) base *= texture(tBase, fi.uv);
   if (uFlags.y == 1 && base.a < uEmissive.a) discard;
   float metal = uMaterial.x, rough = uMaterial.y;
