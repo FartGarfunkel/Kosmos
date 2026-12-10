@@ -444,6 +444,9 @@ int Engine::run(int argc, char** argv) {
   if (server) {   // net_server.cpp: fixed tick, console on stdin
     int rc = runServer();
     shutdown();
+#ifdef _WIN32
+    os::exitNow(rc);   // (platform) all saved; the console reader's pending ReadFile kept ExitProcess from ending
+#endif
     return rc;
   }
   double last = nowSeconds();

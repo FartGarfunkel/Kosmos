@@ -370,4 +370,12 @@ bool readStdin(std::string& chunk) {
   return true;
 }
 
+void exitNow(int code) {
+  fflush(nullptr);
+#ifdef _WIN32
+  TerminateProcess(GetCurrentProcess(), (UINT)code);
+#endif
+  _exit(code);
+}
+
 }  // namespace kosmos::os
