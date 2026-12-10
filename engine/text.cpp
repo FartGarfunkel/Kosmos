@@ -559,6 +559,16 @@ bool pieces(Rml::FontFaceHandle h, Rml::StringView s, Rml::Style::Direction dir,
 
 class KosmosFontEngine final : public FontEngineInterfaceHarfBuzz {
  public:
+  // text drawn with a fallback face uses that face's glyph textures: its changes must regenerate the text too
+  int GetVersion(Rml::FontFaceHandle h) override {
+    int v = FontEngineInterfaceHarfBuzz::GetVersion(h);
+    auto* doc = reinterpret_cast<FontFaceHandleHarfBuzz*>(h);
+    if (!doc) return v;
+    int size = doc->GetFontMetrics().size;
+    for (int i = 0, n = FontProvider::CountFallbackFontFaces(); i < n; i++)
+      if (FontFaceHandleHarfBuzz* f = FontProvider::GetFallbackFontFace(i, size); f && f != doc) v = v * 31 + f->GetVersion();
+    return v;
+  }
   int GetStringWidth(Rml::FontFaceHandle h, Rml::StringView s, const Rml::TextShapingContext& c, Rml::Character prior) override {
     std::vector<Piece> ps;
     if (!pieces(h, s, c.text_direction, ps)) return FontEngineInterfaceHarfBuzz::GetStringWidth(h, s, c, prior);
@@ -579,9 +589,12 @@ class KosmosFontEngine final : public FontEngineInterfaceHarfBuzz {
       Rml::TextShapingContext rc{c.language, r.rtl ? Rml::Style::Direction::Rtl : Rml::Style::Direction::Ltr, c.font_kerning, c.letter_spacing};
       // a fallback face draws its run without the document's font effects (their layers belong to the document's face)
       Rml::FontFaceHandle fh = r.face ? reinterpret_cast<Rml::FontFaceHandle>(r.face) : h;
+      // (the sample's GenerateString fills its list from the start: each piece gets its own, appended afterwards)
+      Rml::TexturedMeshList part;
       w += FontEngineInterfaceHarfBuzz::GenerateString(rm, fh, r.face ? Rml::FontEffectsHandle(0) : fx,
                                                        Rml::StringView(s.begin() + r.offset, s.begin() + r.offset + r.length),
-                                                       pos + Rml::Vector2f((float)w, 0), colour, opacity, rc, meshes);
+                                                       pos + Rml::Vector2f((float)w, 0), colour, opacity, rc, part);
+      for (auto& m : part) meshes.push_back(std::move(m));
     }
     return w;
   }
