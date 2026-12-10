@@ -227,7 +227,7 @@ struct SpringBones : Component {
   float stiffness = 2.0f;      // 1/s: how fast a bone swings back to its animated direction (per its length)
   float stiffnessTip = 0.5f;   // x stiffness at the chain's tip (softer ends)
   float drag = 0.25f;          // 0..1: velocity lost each step (60 Hz)
-  float gravity = 0.4f;        // m/s pull down (sag)
+  float gravity = 0.25f;       // m/s pull down (sag)
   float wind = 1.0f;           // share of the environment's wind felt
   float radius = 0.02f;        // m: joints' collision radius
   std::string colliders;       // "bone r; boneA boneB r; ...": spheres and capsules on bones (r in m)

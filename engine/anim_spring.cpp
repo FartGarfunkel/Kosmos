@@ -61,10 +61,22 @@ std::vector<std::string> splitSemi(const std::string& s) {
   }
   return out;
 }
+// a bone name's words (b_LeftEar_01 -> b, left, ear; tail03 -> tail): a word that starts with a key matches ("forearm"
+// does not hold an ear)
 bool springLike(const std::string& n) {
-  std::string l = lowerStr(n);
-  for (const char* k : {"tail", "hair", "ear", "cape", "cloak", "skirt", "braid", "ponytail", "antenna", "chain", "tentacle", "scarf", "coat"})
-    if (l.find(k) != std::string::npos) return true;
+  std::vector<std::string> words;
+  std::string cur;
+  for (size_t i = 0; i < n.size(); i++) {
+    char c = n[i];
+    bool sep = !std::isalpha((unsigned char)c);
+    bool camel = i > 0 && std::isupper((unsigned char)c) && std::islower((unsigned char)n[i - 1]);
+    if ((sep || camel) && !cur.empty()) words.push_back(cur), cur.clear();
+    if (!sep) cur += (char)std::tolower((unsigned char)c);
+  }
+  if (!cur.empty()) words.push_back(cur);
+  for (auto& w : words)
+    for (const char* k : {"tail", "hair", "ear", "cape", "cloak", "skirt", "braid", "ponytail", "antenna", "chain", "tentacle", "scarf", "coat"})
+      if (w.rfind(k, 0) == 0) return true;
   return false;
 }
 int firstChild(const AnimSkeleton& sk, int b) {
