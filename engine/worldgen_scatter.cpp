@@ -14,6 +14,7 @@
 
 namespace kosmos {
 
+std::string worldgenMeshPath(const Scatter& s, const PlanetParams& P);   // tree.cpp
 struct WgLayer {
   std::unique_ptr<Scatter> s;
   int biome = -1, cave = -1;
@@ -26,6 +27,7 @@ struct WgTerrain {
   u64 key = 0;
   std::vector<WgLayer> layers;
   std::shared_ptr<std::unordered_set<u64>> hidden = std::make_shared<std::unordered_set<u64>>();
+  std::unordered_map<u64, dvec3> hiddenPos;
 };
 static std::unordered_map<u32, WgTerrain>& terrains() {
   static std::unordered_map<u32, WgTerrain> m;
@@ -58,7 +60,7 @@ static void buildLayer(WgTerrain& T, Entity* te, const Climate& clim, const Plan
     u64 seed = hashCombine(hashString(owner), (u64)idx * 31 + mi);
     if (!models[mi].empty()) {
       scatterPreset(L, ScatterKind::Model);
-      L.model = prefabModel(models[mi]);
+      L.model = wgAssetPath(prefabModel(models[mi]));
       if (L.model.empty()) {
         KWARN("worldgen: %s: no model in '%s'", owner.c_str(), models[mi].c_str());
         continue;
@@ -122,13 +124,16 @@ static void buildLayer(WgTerrain& T, Entity* te, const Climate& clim, const Plan
     W.name = owner + "/" + std::to_string(idx) + (models.size() > 1 ? "/" + std::to_string(mi) : "");
     W.tree = e.tree;
     W.model = W.s->model;
-    W.prefab = models[mi].ends_with(".json") ? models[mi] : "";
+    W.prefab = models[mi].ends_with(".json") ? wgAssetPath(models[mi]) : "";
+    if (W.model.empty()) W.model = worldgenMeshPath(*W.s, P);   // procedural: served as a model (tree.cpp)
     T.layers.push_back(std::move(W));
   }
 }
 
 static void rebuild(WgTerrain& T, Entity* te, Terrain& t) {
   T.layers.clear();
+  T.hidden = std::make_shared<std::unordered_set<u64>>();
+  for (auto& [id, p] : T.hiddenPos) T.hidden->insert(id);
   auto D = worldgenData();
   const PlanetParams& P = t.p;
   Climate clim = lifeClimateOf(engine().scene, te->id);
@@ -202,29 +207,23 @@ void worldgenTreeLayers(u32 terrain, std::vector<WgTreeLayer>& out) {
   for (auto& L : it->second.layers)
     if (!L.tree.is_null()) out.push_back({L.s.get(), L.tree, L.model, L.prefab, L.name});
 }
-void worldgenHide(u32 terrain, const std::vector<u64>& ids, dvec3 local) {
+// the instances promoted to entities (Tree.source of the terrain's trees): hidden from the layers; only the tiles round
+// the ones that came or went regenerate
+void worldgenSyncHidden(u32 terrain, const std::unordered_map<u64, dvec3>& ids) {
   auto it = terrains().find(terrain);
   if (it == terrains().end()) return;
   WgTerrain& T = it->second;
-  auto h = std::make_shared<std::unordered_set<u64>>(*T.hidden);
-  bool changed = false;
-  for (u64 id : ids) changed |= h->insert(id).second;
-  if (!changed) return;
+  std::vector<dvec3> changed;
+  for (auto& [id, p] : ids) if (!T.hiddenPos.count(id)) changed.push_back(p);
+  for (auto& [id, p] : T.hiddenPos) if (!ids.count(id)) changed.push_back(p);
+  if (changed.empty()) return;
+  T.hiddenPos = ids;
+  auto h = std::make_shared<std::unordered_set<u64>>();
+  for (auto& [id, p] : ids) h->insert(id);
   T.hidden = h;
   for (auto& L : T.layers) {
     L.s->hidden = h;
-    scatterRefresh(*L.s, local - dvec3(2), local + dvec3(2));
-  }
-}
-void worldgenSetHidden(u32 terrain, const std::unordered_set<u64>& ids) {
-  auto it = terrains().find(terrain);
-  if (it == terrains().end()) return;
-  WgTerrain& T = it->second;
-  if (*T.hidden == ids) return;
-  T.hidden = std::make_shared<std::unordered_set<u64>>(ids);
-  for (auto& L : T.layers) {
-    L.s->hidden = T.hidden;
-    scatterRefresh(*L.s, dvec3(-1e300), dvec3(1e300));
+    for (dvec3 p : changed) scatterRefresh(*L.s, p - dvec3(1), p + dvec3(1));
   }
 }
 

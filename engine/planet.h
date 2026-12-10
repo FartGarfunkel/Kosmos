@@ -146,6 +146,7 @@ class PlanetGen {
   float wgHeight(dvec3 q, float c, float land, float mountain, float hills, BiomeHit* bh, bool pads) const;
   float wgCarve(dvec3 p, float d, float voxel, const std::vector<WgPlaced>* st) const;
   float wgRooms(dvec3 p, float d, const std::vector<WgPlaced>& st) const;
+  std::shared_ptr<const WgPlaced> placeCell(int def, int face, i64 x, i64 z, int N) const;   // a structure cell (cached per thread)
   void wgOre(dvec3 p, float depth, int biome, WgSample& s) const;
   u8 wgMaterial(dvec3 p, float d, const WgSample& s, float voxel) const;
   float baseField(dvec3 p, float* oreOut, float* soilOut, float voxel = 0, WgSample* ws = nullptr, const std::vector<WgPlaced>* st = nullptr) const;

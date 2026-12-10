@@ -688,6 +688,16 @@ void scatterNear(const Scatter& s, dvec3 local, double radius, std::vector<Scatt
     }
   }
 }
+bool scatterBuildMesh(const Scatter& s, const PlanetParams& P, bool lo, WMesh& out) {
+  if (s.kind == ScatterKind::Model) return false;
+  if (s.kind == ScatterKind::Flora) {
+    auto prov = speciesProvider();
+    if (!prov.mesh || s.species.empty()) return false;
+    return prov.mesh(s.species, P, lo, out) && !out.empty();
+  }
+  buildKind(s.kind, lo, out);
+  return !out.empty();
+}
 double scatterGenMs(const Scatter& s) { return s.rt ? s.rt->genMs : 0.0; }
 void scatterRefresh(Scatter& s, dvec3 lo, dvec3 hi) {
   if (!s.rt) return;

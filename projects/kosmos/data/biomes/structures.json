@@ -1,0 +1,17 @@
+// Kosmos (the sample game): structures on its planets, using engine sample models as stand-ins (no bought art in this
+// repo). Format: engine/worldgen.h. Rooms are carved into the ground; prefabs/models are spawned while playing.
+{
+  "structures": [
+    {"name": "ruin", "placement": "surface", "spacing": 320, "chance": 0.6, "size": [10, 6, 10], "pad": 9,
+     "biomes": ["grassland", "steppe", "desert", "savanna", "tundra"],
+     "prefab": "data/samples/Lantern/Lantern.glb", "event": "ruinSpawned"},
+    {"name": "crypt", "placement": "underground", "spacing": 360, "chance": 0.7, "depth": [16, 34], "tiers": [1, 10],
+     "roomCount": [6, 10],
+     "rooms": [
+       {"name": "hall",     "size": [12, 6, 12], "weight": 1, "max": 2},
+       {"name": "chamber",  "size": [8, 4, 8],   "weight": 3},
+       {"name": "corridor", "size": [4, 3, 12],  "weight": 3, "doors": [[2, 0, 12, 2], [2, 0, 0, 3]]},
+       {"name": "gallery",  "size": [12, 3, 4],  "weight": 2, "doors": [[12, 0, 2, 0], [0, 0, 2, 1]]}
+     ]}
+  ]
+}

@@ -83,7 +83,8 @@ void scatterPreset(Scatter& s, ScatterKind k);
 struct ScatterInstance { u64 id = 0; dvec3 pos{0}; quat rot{1, 0, 0, 0}; float scale = 1; vec3 tint{1}; };
 void scatterNear(const Scatter& s, dvec3 local, double radius, std::vector<ScatterInstance>& out);
 void scatterRefresh(Scatter& s, dvec3 lo, dvec3 hi);
-double scatterGenMs(const Scatter& s);                 // a tile's placement time (job thread, smoothed)   // regenerate this layer's tiles in a terrain-local box
+double scatterGenMs(const Scatter& s);
+bool scatterBuildMesh(const Scatter& s, const PlanetParams& terrain, bool lo, WMesh& out);   // a layer's procedural mesh                 // a tile's placement time (job thread, smoothed)   // regenerate this layer's tiles in a terrain-local box
 void scatterInvalidate(u32 terrainEntity, dvec3 lo, dvec3 hi);   // regenerate every layer's tiles in a terrain-local box
 // Flora layers: a subsystem (life_flora.cpp) grows the meshes of a species id and may refuse a candidate point (its
 // biome niche). `mesh` runs on the main thread (lo: the simpler LOD); `keep` runs on placement jobs (thread-safe):

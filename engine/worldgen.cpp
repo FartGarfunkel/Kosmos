@@ -216,6 +216,39 @@ void registerWorldgen() {
                     }
                     return fail("not found on a sunlit side");
                   });
+  registerCommand("worldgen.cavecam", "worldgen.cavecam [min height m=5] [range m=60]: put the editor camera in the biggest open cave near the camera/player (tests)",
+                  [](auto& a) {
+                    dvec3 l;
+                    Entity* e = viewTerrain(l, a, 99);
+                    if (!e) return fail("no terrain");
+                    Terrain* t = e->get<Terrain>();
+                    double minH = a.size() > 1 ? std::stod(a[1]) : 5, range = a.size() > 2 ? std::stod(a[2]) : 60;
+                    dvec3 g = t->rt->groundBelow(l), up = t->rt->upAt(g);
+                    dvec3 e1 = glm::normalize(glm::cross(up, std::abs(up.y) < 0.9 ? dvec3(0, 1, 0) : dvec3(1, 0, 0))), e2 = glm::cross(up, e1);
+                    double best = 0;
+                    dvec3 bp(0);
+                    for (double x = -range; x <= range; x += 6)
+                      for (double z = -range; z <= range; z += 6) {
+                        dvec3 c = t->rt->groundBelow(g + e1 * x + e2 * z);
+                        double top = -1;
+                        for (double d = 6; d < t->p.maxDepth; d += 1) {
+                          bool air = t->rt->density(c - up * d) > 0;
+                          if (air && top < 0) top = d;
+                          if (!air && top >= 0) {
+                            double h = d - top;
+                            if (h > best && h >= minH) best = h, bp = c - up * (d - 1.7);
+                            top = -1;
+                          }
+                        }
+                      }
+                    if (best <= 0) return fail("no cave that tall here");
+                    Engine& en = engine();
+                    WorldXf xf = en.scene.world(e);
+                    dvec3 wp = xf.toWorld(bp), wu = xf.rot * up, wf = xf.rot * e1;
+                    en.editorCam.pos = wp;
+                    en.editorCam.rot = glm::quatLookAt(glm::normalize(wf), glm::normalize(wu));
+                    return json{{"terrain", e->name}, {"height", best}, {"depth", glm::length(g - bp)}};
+                  });
   worldgenScatterRegister();
   worldgenStructRegister();
   treeRegister();

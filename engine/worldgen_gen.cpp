@@ -386,13 +386,22 @@ float PlanetGen::wgHeight(dvec3 q, float c, float land, float mountain, float hi
     bh->blend = s0 + s1 > 0 ? s1 / (s0 + s1) : 0;
     bh->temperature = t, bh->humidity = m;
   }
-  if (pads && !W.structs.empty()) {   // surface structures flatten their pad
-    thread_local std::vector<WgPlaced> near;
-    near.clear();
-    structuresIn(q - dvec3(1), q + dvec3(1), near);
-    for (auto& s : near) {
-      const WgStructure& S = D.structures[s.def];
+  if (pads && !W.structs.empty()) {   // surface structures flatten their pad (inside their own cell: one lookup)
+    for (int di : W.structs) {
+      const WgStructure& S = D.structures[di];
       if (S.underground || S.pad <= 0) continue;
+      int f = -1, N = 1;
+      i64 cx, cz;
+      if (flat()) cx = (i64)std::floor(q.x / S.spacing), cz = (i64)std::floor(q.z / S.spacing);
+      else {
+        N = std::max(1, (int)std::ceil(p_.radius * PI * 0.5 / S.spacing));
+        double u, v;
+        dirToFace(glm::normalize(q), f, u, v);
+        cx = std::clamp((i64)std::floor((u + 1) * 0.5 * N), (i64)0, (i64)N - 1), cz = std::clamp((i64)std::floor((v + 1) * 0.5 * N), (i64)0, (i64)N - 1);
+      }
+      auto P = placeCell(di, f, cx, cz, N);
+      if (!P) continue;
+      const WgPlaced& s = *P;
       dvec3 up = flat() ? dvec3(0, 1, 0) : glm::normalize(s.pos);
       dvec3 basePt = flat() ? dvec3(s.pos.x, 0, s.pos.z) : up * p_.radius;
       double dist = glm::length(q - basePt);
@@ -468,7 +477,7 @@ void PlanetGen::wgOre(dvec3 p, float depth, int biome, WgSample& s) const {
       thr = glm::mix(0.86f, 0.95f, o.rarity);
     } else {
       v = W.oreA[k].GetNoise((float)p.x, (float)p.y, (float)p.z);
-      thr = glm::mix(0.32f, 0.7f, o.rarity);
+      thr = glm::mix(0.52f, 0.78f, o.rarity);
     }
     thr -= (p_.ores - 0.5f) * 0.15f + 0.08f * std::log2(bias);
     thr += (1 - glm::smoothstep(o.depth.x, o.depth.x + 3, depth)) * 0.3f + (1 - glm::smoothstep(o.depth.y, o.depth.y - 3, depth)) * 0.3f;
@@ -586,13 +595,63 @@ void layoutRooms(const WgStructure& S, Rng& r, std::vector<WgPlaced::Room>& out)
 }
 }  // namespace
 
+std::shared_ptr<const WgPlaced> PlanetGen::placeCell(int di, int f, i64 x, i64 z, int N) const {
+  const Wg& W = *wg_;
+  const WorldgenData& D = *W.data;
+  const WgStructure& S = D.structures[di];
+  double sp = S.spacing;
+  if (t_cells.map.size() > 4096) t_cells.map.clear();
+      u64 ck = hashCombine(hashCombine(W.key, (u64)di * 977 + (u64)(f + 1)), (u64(x) & 0xffffffffULL) << 32 | (u64(z) & 0xffffffffULL));
+  auto it = t_cells.map.find(ck);
+  if (it == t_cells.map.end()) {
+    std::shared_ptr<WgPlaced> P;
+    Rng r(ck);
+    if (r.uniform() < S.chance) {
+      float reach = std::max({S.size.x, S.size.z, S.pad * 1.4f});
+      double m = std::clamp(reach / sp, 0.05, 0.4);
+      double s = r.range(m, 1 - m), t = r.range(m, 1 - m);
+      dvec3 q, up;
+      if (f < 0) q = dvec3((x + s) * sp, 0, (z + t) * sp), up = dvec3(0, 1, 0);
+      else {
+        double du = 2.0 / N;
+        up = cubeDir(f, -1 + (x + s) * du, -1 + (z + t) * du);
+        q = up * p_.radius;
+      }
+      BiomeHit bh;
+      float h = heightBiome(q, &bh, false);
+      bool ok = !(S.biomes.size() && (bh.biome < 0 || std::find(S.biomes.begin(), S.biomes.end(), D.biomes[bh.biome].name) == S.biomes.end()));
+      if (!S.underground && p_.ocean && h < p_.seaLevel + 1) ok = false;
+      if (ok) {
+        P = std::make_shared<WgPlaced>();
+        P->def = di;
+        P->id = ck;
+        double depth = S.underground ? r.range(S.depth.x, std::max(S.depth.x, S.depth.y)) : 0.0;
+        P->pos = q + up * (double)h - up * depth;
+        double yaw = r.irange(0, 3) * PI * 0.5;
+        P->rot = dquat(glm::rotation(dvec3(0, 1, 0), up)) * glm::angleAxis(yaw, dvec3(0, 1, 0));
+        if (S.rooms.empty()) P->rooms.push_back({vec3(-S.size.x * 0.5f, 0.05f, -S.size.z * 0.5f), vec3(S.size.x * 0.5f, S.size.y, S.size.z * 0.5f), -1});
+        else {
+          layoutRooms(S, r, P->rooms);
+          if (S.underground && !P->rooms.empty()) {   // an entrance shaft up from the first room
+            auto& R0 = P->rooms[0];
+            vec3 c = (R0.lo + R0.hi) * 0.5f;
+            P->rooms.push_back({vec3(c.x - 1.5f, R0.hi.y - 0.5f, c.z - 1.5f), vec3(c.x + 1.5f, (float)depth + 4.0f, c.z + 1.5f), -2});
+          }
+        }
+        for (auto& rm : P->rooms) P->radius = std::max(P->radius, std::max(glm::length(rm.lo), glm::length(rm.hi)));
+      }
+    }
+    it = t_cells.map.emplace(ck, P).first;
+  }
+  return it->second;
+}
+
 void PlanetGen::structuresIn(dvec3 lo, dvec3 hi, std::vector<WgPlaced>& out) const {
   if (!wg_ || wg_->structs.empty()) return;
   const Wg& W = *wg_;
   const WorldgenData& D = *W.data;
   if (t_cells.map.size() > 4096) t_cells.map.clear();
   dvec3 mid = (lo + hi) * 0.5;
-  double half = glm::length(hi - lo) * 0.5;
   for (int di : W.structs) {
     const WgStructure& S = D.structures[di];
     double sp = S.spacing;
@@ -600,68 +659,36 @@ void PlanetGen::structuresIn(dvec3 lo, dvec3 hi, std::vector<WgPlaced>& out) con
     std::vector<std::tuple<int, i64, i64>> cells;
     int N = 1;
     if (flat()) {
-      i64 cx = (i64)std::floor(mid.x / sp), cz = (i64)std::floor(mid.z / sp);
-      for (int dz = -1; dz <= 1; dz++)
-        for (int dx = -1; dx <= 1; dx++) cells.push_back({-1, cx + dx, cz + dz});
-    } else {
+      i64 x0 = (i64)std::floor(lo.x / sp) - 1, x1 = (i64)std::floor(hi.x / sp) + 1;
+      i64 z0 = (i64)std::floor(lo.z / sp) - 1, z1 = (i64)std::floor(hi.z / sp) + 1;
+      for (i64 z = z0; z <= z1; z++)
+        for (i64 x = x0; x <= x1; x++) cells.push_back({-1, x, z});
+    } else {   // the cells of the box's corners and centre, and their neighbours
       N = std::max(1, (int)std::ceil(p_.radius * PI * 0.5 / sp));
-      int f;
-      double u, v;
-      dirToFace(glm::normalize(mid), f, u, v);
-      i64 cx = (i64)std::floor((u + 1) * 0.5 * N), cz = (i64)std::floor((v + 1) * 0.5 * N);
-      for (int dz = -1; dz <= 1; dz++)
-        for (int dx = -1; dx <= 1; dx++) {
-          i64 x = cx + dx, z = cz + dz;
-          if (x >= 0 && z >= 0 && x < N && z < N) cells.push_back({f, x, z});
-        }
+      for (int c = 0; c < 9; c++) {
+        dvec3 q = c == 8 ? mid : dvec3(c & 1 ? hi.x : lo.x, c & 2 ? hi.y : lo.y, c & 4 ? hi.z : lo.z);
+        if (glm::length(q) < 1e-6) continue;
+        int f;
+        double u, v;
+        dirToFace(glm::normalize(q), f, u, v);
+        i64 cx = (i64)std::floor((u + 1) * 0.5 * N), cz = (i64)std::floor((v + 1) * 0.5 * N);
+        for (int dz = -1; dz <= 1; dz++)
+          for (int dx = -1; dx <= 1; dx++) {
+            i64 x = cx + dx, z = cz + dz;
+            if (x < 0 || z < 0 || x >= N || z >= N) continue;
+            auto key = std::make_tuple(f, x, z);
+            if (std::find(cells.begin(), cells.end(), key) == cells.end()) cells.push_back(key);
+          }
+      }
     }
     for (auto [f, x, z] : cells) {
-      u64 ck = hashCombine(hashCombine(W.key, (u64)di * 977 + (u64)(f + 1)), (u64(x) & 0xffffffffULL) << 32 | (u64(z) & 0xffffffffULL));
-      auto it = t_cells.map.find(ck);
-      if (it == t_cells.map.end()) {
-        std::shared_ptr<WgPlaced> P;
-        Rng r(ck);
-        if (r.uniform() < S.chance) {
-          float reach = std::max({S.size.x, S.size.z, S.pad * 1.4f});
-          double m = std::clamp(reach / sp, 0.05, 0.4);
-          double s = r.range(m, 1 - m), t = r.range(m, 1 - m);
-          dvec3 q, up;
-          if (f < 0) q = dvec3((x + s) * sp, 0, (z + t) * sp), up = dvec3(0, 1, 0);
-          else {
-            double du = 2.0 / N;
-            up = cubeDir(f, -1 + (x + s) * du, -1 + (z + t) * du);
-            q = up * p_.radius;
-          }
-          BiomeHit bh;
-          float h = heightBiome(q, &bh, false);
-          bool ok = !(S.biomes.size() && (bh.biome < 0 || std::find(S.biomes.begin(), S.biomes.end(), D.biomes[bh.biome].name) == S.biomes.end()));
-          if (!S.underground && p_.ocean && h < p_.seaLevel + 1) ok = false;
-          if (ok) {
-            P = std::make_shared<WgPlaced>();
-            P->def = di;
-            P->id = ck;
-            double depth = S.underground ? r.range(S.depth.x, std::max(S.depth.x, S.depth.y)) : 0.0;
-            P->pos = q + up * (double)h - up * depth;
-            double yaw = r.irange(0, 3) * PI * 0.5;
-            P->rot = dquat(glm::rotation(dvec3(0, 1, 0), up)) * glm::angleAxis(yaw, dvec3(0, 1, 0));
-            if (S.rooms.empty()) P->rooms.push_back({vec3(-S.size.x * 0.5f, 0.05f, -S.size.z * 0.5f), vec3(S.size.x * 0.5f, S.size.y, S.size.z * 0.5f), -1});
-            else {
-              layoutRooms(S, r, P->rooms);
-              if (S.underground && !P->rooms.empty()) {   // an entrance shaft up from the first room
-                auto& R0 = P->rooms[0];
-                vec3 c = (R0.lo + R0.hi) * 0.5f;
-                P->rooms.push_back({vec3(c.x - 1.5f, R0.hi.y - 0.5f, c.z - 1.5f), vec3(c.x + 1.5f, (float)depth + 4.0f, c.z + 1.5f), -2});
-              }
-            }
-            for (auto& rm : P->rooms) P->radius = std::max(P->radius, std::max(glm::length(rm.lo), glm::length(rm.hi)));
-          }
-        }
-        it = t_cells.map.emplace(ck, P).first;
-      }
-      const auto& P = it->second;
+      auto P = placeCell(di, f, x, z, N);
       if (!P) continue;
-      if (glm::length(P->pos - mid) > P->radius + half + 1.0) continue;
-      out.push_back(*P);
+      dvec3 cl = glm::clamp(P->pos, lo, hi);
+      if (glm::length(P->pos - cl) > P->radius + 1.0) continue;
+      bool dup = false;
+      for (auto& o : out) dup |= o.id == P->id;
+      if (!dup) out.push_back(*P);
     }
   }
 }

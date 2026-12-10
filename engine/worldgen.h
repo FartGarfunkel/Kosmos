@@ -26,7 +26,11 @@
 #pragma once
 #include "planet.h"
 
+#include <functional>
+
 namespace kosmos {
+
+class Scene;
 
 struct WgScatter {   // one scatter layer of a biome or cave biome (becomes engine-owned Scatter layers)
   std::string kind = "grass", flora;
@@ -121,6 +125,11 @@ struct BiomeHit {
 BiomeHit biomeAt(const PlanetGen& gen, dvec3 p);
 json worldgenBiomeJson(const PlanetGen& gen, dvec3 p);   // {name, second, blend, temperature, humidity}; null: no biomes
 std::string materialName(u8 m);
+
+// structures spawned near players (worldgen_struct.cpp): root entity (tagged "structure", "structure:<name>"), the
+// definition's name, its stable id, and whether this is the first time this session (loot, creatures)
+void worldgenOnStructure(std::function<void(Scene&, u32 root, const std::string& name, u64 id, bool first)> fn);
+std::string wgAssetPath(const std::string& p);   // project-relative data paths -> what the asset cache reads
 
 void registerWorldgen();   // commands (biome.*, worldgen.*), the biome scatter manager, structures, trees
 
