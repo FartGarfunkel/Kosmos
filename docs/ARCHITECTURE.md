@@ -325,6 +325,28 @@ Update this file when a design decision changes.
 - Decals (entity or a 2048 ring for gameplay) and trails.
 - Costs: 1M particles 1.3 ms GPU; clouds 0.1-0.5 ms.
 
+## 9q. Voxels v2 (merged 2026-12-09)
+- Storage:
+  - 16³ chunks, either uniform, packed (1/2/4-bit palette indices) or dense while being edited; repacked 2 s after the
+    last edit;
+  - KVX1 binary (local palettes + deflate) as `vbin` in scenes, saves and the network; the old `voxels` JSON still
+    loads.
+- Meshing and physics:
+  - 32³ mesh chunks re-meshed on jobs only where dirty, drawn from one buffer with a merged multi-draw;
+  - physics as a compound of per-chunk box/triangle parts swapped in on a job.
+- Destruction:
+  - deterministic connectivity searches from the removed voxels' neighbours toward anchors (Base, Terrain or None);
+  - pieces become dynamic Grids; tiny ones become debris;
+  - clients cut the same pieces from the spawn message.
+- Micro-voxels: ray-marched bricks (8³ bricks, a region map, a 4-level DDA). They write reversed-Z depth, are lit
+  like terrain, and have a shadow variant. Auto mode applies at ≤5 cm voxels and ≥2M voxels.
+- Sharp style:
+  - terrain: dual contouring with a QEF (from BinaryMeshFitting, MIT);
+  - grids: a face-normal mesher;
+  - crease triangles are flat-shaded.
+- 20×20×5 m at 2.5 cm (25M voxels): 7.9 MB RAM, 75 KB on disk; an edit shows the next frame.
+- Grid physics bodies exist only for grids that are direct children of the active frame.
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular

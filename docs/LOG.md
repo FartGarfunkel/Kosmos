@@ -21,6 +21,11 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-09 (night, 8): voxels v2 merged
+- Merged voxels v2 (§9q) with no conflicts. Checked after the merge: `voxel.selftest` (round trips, 300/300 ray casts)
+  and a 5 cm tower drawn with a shadow.
+- Scenes now store grids as binary, so older engine builds can't read grids in new scenes.
+
 ## 2026-12-09 (night, 7): netcode checked against the owner's DokuQuest alpha.42
 - The owner: their netcode is known to work in DokuQuest v1.0.0-alpha.42 / android-latest (before the space overhaul).
   Fetched that tag (`~/.cache/kosmos-ref/dokuquest-a42`).

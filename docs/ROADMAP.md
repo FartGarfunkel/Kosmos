@@ -25,8 +25,8 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 | Skeletal animation + crossfade | all | ✅ |
 | Animation state machines, blend spaces, IK, root motion, ragdolls | R M F S | ✅ (retargeting ⬜, powered ragdolls ⬜) |
 | Physics: bodies, characters, vehicles, joints, triggers, queries, buoyancy | all | ✅ |
-| Destruction (blocks fall as bodies) | F S | 🔄 |
-| Micro-voxels (2.5 cm) at scale: chunked grids, ray-marched bricks, sharp (dual contouring) meshing, .vox import | S F | 🔄 |
+| Destruction (blocks fall as bodies) | F S | ✅ grids (terrain islands ⬜, structural stress ⬜) |
+| Micro-voxels (2.5 cm) at scale: chunked grids, ray-marched bricks, sharp (dual contouring) meshing, .vox import | S F | ✅ (edit operations over the network ⬜) |
 | Navigation (navmesh, crowds) | R M S | ✅ flat worlds, 🔶 planets (long trips) |
 | AI behaviour trees / state machines / perception | R M S F | ⬜ |
 | Audio: 3D, buses, synth, procedural music | all | ✅ (occlusion ⬜) |
