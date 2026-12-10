@@ -1,0 +1,495 @@
+// kits.h: gameplay kits. Reusable engine features that most games need, as components and APIs:
+//   1. Interaction: Interactable, look/proximity targeting per local player, prompt with the bound key/button, holds.
+//   2. Health and damage: Health, a damage pipeline (hooks, resistances, armour, hit zones, knockback), death and
+//      respawn, explode() (physics impulses + terrain dig + damage falloff), hitscan against actors, floating numbers.
+//   3. Items: an item database (data/items/*.json + projects/<p>/data/items), ItemStack, Inventory, Equipment, world
+//      pickups, item use, recipes (data/recipes + the project's) and crafting with stations and craft times.
+//   4. Stats and effects: Stats with base values and modifiers (add / percent / override, source, duration) that
+//      explain their sources; timed status effects (data/effects) with stacking rules and ticks; seeded dice.
+//   5. Water: WaterVolume (box or the frame's sea), waterAt(), buoyancy and drag for bodies, enter/exit events,
+//      a basic float/swim for characters.
+//   6. AI: Perception (sight cone + line of sight, hearing, memory, factions) and Brain (BehaviorTree.CPP XML trees
+//      on a tick budget, a blackboard, built-in Kosmos nodes, custom nodes from C++ and Luau).
+// Everything is reflected (KFIELD), so it is saved (scenes and save games), shown in the inspector, reachable from
+// Luau (e:get("Health.current")) and replicated. Lists (inventory slots, modifiers, effects, the blackboard) are the
+// components' extra data: saved and replicated as JSON. Files: kit_core.cpp (events, players, dice, panel, commands),
+// kit_interact.cpp, kit_health.cpp, kit_items.cpp, kit_crafting.cpp, kit_stats.cpp, kit_water.cpp, kit_ai.cpp,
+// kit_brain.cpp, kit_lua.cpp. Engine::init calls registerKits().
+//
+// Events: every kit reports what happened through kit::send(name, entity, other, args). They reach
+//   - C++: kit::on(name, fn) (any entity) and kit::onBehaviour(behaviour, name, fn) (entities running that behaviour);
+//   - Luau: the entity's script method of that name (function Door:interact(user, args)) and events.on(name, fn)
+//     listeners (fn(entity, other, args));
+//   names: interact, hurt, died, killed (to the killer), revived, healed, pickup, dropped, used, equipped, unequipped,
+//   crafted, effectStart, effectEnd, waterEnter, waterExit, say, spotted (a perceiver saw a hostile), lost, heard,
+//   explosion (entity 0, args.pos).
+// Players: project.json "kits": {"player": {"Health": {...}, "Inventory": {...}, ...}} adds those components (with
+// those fields) to every local player's entity. Input actions used (engine defaults are added if a project has none):
+// interact (E / pad X), inventory (I, Tab / pad D-pad up).
+#pragma once
+#include <map>
+
+#include "app.h"
+
+namespace kosmos {
+
+// an actor's shape for hits, sight and interaction: feet, up and size (agents, characters, bodies), world space
+struct ActorShape { dvec3 base{0}; dvec3 up{0, 1, 0}; float height = 1.0f, radius = 0.4f; };
+
+// ---- events -----------------------------------------------------------------------------------------------------------
+namespace kit {
+struct Event {
+  std::string name;
+  u32 entity = 0;            // whom it happened to
+  u32 other = 0;             // who caused it (the user, attacker, collector...)
+  json args = json::object();
+};
+using EventFn = std::function<void(Scene&, const Event&)>;
+using BehaviourEventFn = std::function<void(Scene&, Entity&, Script&, const Event&)>;
+void on(const std::string& name, EventFn fn);   // "*": every event. Game-module registrations go with the module.
+void onBehaviour(const std::string& behaviour, const std::string& name, BehaviourEventFn fn);
+void send(Scene& sc, const std::string& name, u32 entity, u32 other = 0, const json& args = json::object());
+
+// entities: "player" / "player2" (a local player's entity), "selected", an id or a name
+Entity* entityArg(const std::string& s);
+u32 playerEntity(int localPlayer = 0);
+int localPlayerOf(u32 entity);                 // -1: not a local player
+std::string displayName(const Entity& e);      // the entity's name without " (123)" style suffixes
+// an actor's shape (ActorShape above): agents, characters, bodies, anything with Health
+bool actorShape(const Scene& sc, const Entity& e, ActorShape& out);   // world space
+dvec3 actorCenter(const Scene& sc, const Entity& e);                // world space, the middle of its shape
+// floating text in the world (damage numbers, "Halt!"), drawn on every local player's view
+void floatText(dvec3 worldPos, const std::string& text, vec4 color = vec4(1), float seconds = 1.2f, float rise = 0.8f);
+}  // namespace kit
+
+// ---- 1. interaction -----------------------------------------------------------------------------------------------------
+struct Interactable : Component {
+  static constexpr const char* TYPE = "Interactable";
+  const char* typeName() const override { return TYPE; }
+  std::string prompt = "Use";        // shown as "[E] Use" (a localisation key works too)
+  std::string action = "interact";   // input action that triggers it
+  float range = 2.5f;                // metres from the user's eye to the focus point
+  float hold = 0;                    // seconds to hold the action (0 = press)
+  bool needLook = true;              // must be looked at; off: the nearest in range wins (pickups, doors)
+  bool enabled = true;
+  vec3 offset{0};                    // focus point, local to the entity
+  std::string needs;                 // item id or #tag the user must carry ("" = nothing)
+  bool consume = false;              // use up one `needs` item
+  float cooldown = 0.3f;             // seconds between uses
+  int uses = 0;                      // times it was used (read-only)
+  double lastUsed = -1e9;            // runtime
+};
+namespace kit {
+u32 interactTarget(int localPlayer);           // what this local player would interact with now (0 = nothing)
+float interactProgress(int localPlayer);       // 0..1 while holding
+// run an interaction now (as if `user` pressed the action): checks range/needs unless force. why: the reason it failed
+bool interact(Scene& sc, u32 user, u32 target, bool force = false, std::string* why = nullptr);
+}  // namespace kit
+
+// ---- 2. health and damage -------------------------------------------------------------------------------------------
+struct DamageInfo {
+  float amount = 0;
+  std::string type = "physical";    // physical, fire, frost, poison, explosion, fall, drown, magic... (resistances)
+  u32 source = 0;                   // attacker entity (0 = the world)
+  dvec3 point{0};                   // world hit point (hasPoint)
+  bool hasPoint = false;
+  vec3 dir{0};                      // world direction of the blow (knockback); 0 = from the source
+  float knockback = 0;              // m/s given to the target (bodies: times their mass)
+  std::string zone;                 // "head", "leg"... or a bone name; "" = from the hit point (top 12% = head)
+  float pierce = 0;                 // share of the target's armour ignored (0..1)
+  bool ignoreArmour = false, ignoreInvuln = false, cancel = false;
+  // results
+  float dealt = 0, multiplier = 1;
+  bool killed = false;
+};
+struct Health : Component {
+  static constexpr const char* TYPE = "Health";
+  const char* typeName() const override { return TYPE; }
+  float max = 100, current = 100;
+  float regen = 0;                  // per second
+  float regenDelay = 3;             // seconds after a hit before regen starts
+  float armour = 0;                 // points: 3.2% less damage each, at most 80%, never under a fifth of the blow
+  std::string resist;               // "fire:0.5 poison:1 explosion:-0.5": share taken off by type (negative = weak)
+  std::string zones = "head:1.75 neck:1.5 arm:0.85 hand:0.7 leg:0.85 foot:0.7 tail:0.7 wing:0.85";
+  float invulnTime = 0.25f;         // seconds immune after a hit
+  bool invulnerable = false;        // takes no damage at all
+  bool dead = false;
+  float respawnTime = 0;            // > 0: alive again after this long (players: at a SpawnPoint / where they began)
+  float destroyAfter = -1;          // >= 0: non-players are removed this long after death
+  float knockbackScale = 1;
+  float fallDamage = 0;             // characters: damage per m/s of landing speed over fallSpeed (0 = none)
+  float fallSpeed = 9;              // m/s landing speed that does no harm (~4 m drop)
+  std::string hurtSound = "synth:hurt", deathSound = "synth:death";   // "" = silent
+  bool numbers = true;              // floating damage numbers over it
+  // runtime (not saved)
+  float invulnLeft = 0, sinceHit = 1e9f, deadFor = 0, fallV = 0;
+  u32 lastAttacker = 0;
+  std::string lastType;
+  float fraction() const { return max > 0 ? std::clamp(current / max, 0.0f, 1.0f) : 0.0f; }
+};
+struct ExplodeOpts {
+  float radius = 4;                 // damage and push reach (m)
+  float damage = 60;                // at the centre, falling off linearly to 0 at the radius
+  float impulse = 12;               // m/s given at the centre (bodies, characters), falling off the same way
+  float dig = 0;                    // terrain crater radius (0 = none)
+  u32 source = 0;                   // who set it off (not hurt by it unless selfDamage)
+  bool selfDamage = false;
+  std::string type = "explosion";
+  bool sound = true;
+};
+struct ActorHit {
+  u32 entity = 0;                   // the entity hit (0: terrain / nothing; the frame for terrain hits)
+  dvec3 point{0};                   // world
+  dvec3 normal{0, 1, 0};
+  double dist = 0;
+  std::string zone;                 // head/body for actors
+  bool actor = false;               // an entity with Health (or a character / agent)
+};
+namespace kit {
+float damage(Scene& sc, u32 target, DamageInfo& d);              // -> dealt
+float damage(Scene& sc, u32 target, float amount, const std::string& type = "physical", u32 source = 0);
+float heal(Scene& sc, u32 target, float amount, u32 source = 0); // -> healed
+void kill(Scene& sc, u32 target, u32 source = 0, const std::string& type = "generic");
+void revive(Scene& sc, u32 target, float fraction = 1);
+// hooks: onDamage runs first (set d.cancel or change d.amount / d.type); onDeath after "died" (ragdolls, loot)
+using DamageHook = std::function<void(Scene&, Entity&, DamageInfo&)>;
+void onDamage(DamageHook fn);
+void onDeath(std::function<void(Scene&, Entity&, const DamageInfo&)> fn);
+int explode(Scene& sc, dvec3 worldPos, const ExplodeOpts& o = {});   // -> entities hurt
+// the first thing a ray hits: terrain/bodies, or an actor's capsule (ignore: the shooter)
+bool hitscan(Scene& sc, dvec3 origin, dvec3 dir, double maxDist, ActorHit& out, u32 ignore = 0);
+}  // namespace kit
+
+// ---- 3. items, inventory, crafting -----------------------------------------------------------------------------------
+struct ItemDef {
+  std::string id, name, desc;
+  std::string icon;                 // image path for UIs ("" = use color)
+  std::string model;                // glTF for pickups ("" = a coloured box)
+  std::string color = "#9aa7b4";    // UI swatch / pickup colour
+  std::string rarity = "common";
+  int maxStack = 64;
+  float weight = 0;                 // kg each
+  std::vector<std::string> tags;
+  std::string equip;                // equipment slot ("" = not wearable): head, body, mainhand...
+  json stats = json::object();      // while equipped: {"armour": 3, "damageDealt": 0.1, "speed": {"pct": -0.05}}
+                                    // (a number adds; {"add", "pct", "set"} pick the modifier kind)
+  json use;                         // {"heal": 25} {"effect": "regen", "secs": 10, "level": 0} {"event": "eat"}
+                                    // {"stat": "maxHealth", "add": 10, "secs": 60} {"kind": "custom"}; "consume": false keeps it
+  json data = json::object();       // anything else the game reads
+  std::string file;                 // where it was defined
+  bool hasTag(const std::string& t) const;
+};
+struct ItemStack {
+  std::string id;
+  int n = 0;
+  float wear = 0;                   // 0 new .. 1 broken
+  json tag;                         // per-stack data (null if none): custom names, contents...
+  ItemStack() = default;
+  ItemStack(std::string i, int count, float w = 0) : id(std::move(i)), n(count), wear(w) {}
+  bool empty() const { return id.empty() || n <= 0; }
+  void clear() { id.clear(); n = 0; wear = 0; tag = nullptr; }
+  bool canMerge(const ItemStack& o) const;
+  json toJson() const;              // {"id", "n", "wear"?, ...tag}; null when empty
+  static ItemStack fromJson(const json& j);
+};
+struct Inventory : Component {
+  static constexpr const char* TYPE = "Inventory";
+  const char* typeName() const override { return TYPE; }
+  int size = 24;                    // slots
+  float maxWeight = 0;              // kg (0 = no limit)
+  bool autoPickup = false;          // collect ItemPickups that come within pickupRadius
+  float pickupRadius = 1.6f;
+  std::string title;                // shown on container screens ("" = the entity's name)
+  std::vector<ItemStack> slots;     // saved as "items"
+  json crafting = json::array();    // timed crafts in progress [{recipe, left, times}]
+  u64 rev = 1;                      // runtime: bumps on every change (UIs refresh)
+  float weight() const;
+  void fit();                       // slots.size() == size
+  void changed() { rev++; }
+  void onAdd(Scene&) override { fit(); }
+  void onEdited(Scene&, const Field&) override { fit(); changed(); }
+  void save(json& j) const override;
+  void load(Scene&, const json& j) override;
+};
+struct Equipment : Component {
+  static constexpr const char* TYPE = "Equipment";
+  const char* typeName() const override { return TYPE; }
+  std::string slotNames = "head body legs feet hands mainhand offhand";
+  std::map<std::string, ItemStack> worn;   // saved as "worn"
+  u64 rev = 1;
+  std::vector<std::string> names() const;
+  void save(json& j) const override;
+  void load(Scene&, const json& j) override;
+};
+struct ItemPickup : Component {       // an item lying in the world (made by spawnPickup / dropItem, or placed)
+  static constexpr const char* TYPE = "ItemPickup";
+  const char* typeName() const override { return TYPE; }
+  std::string item;
+  int count = 1;
+  float wear = 0;
+  bool autoPickup = true;           // Inventories with autoPickup collect it by walking over it
+  float despawn = 0;                // seconds until it disappears (0 = never)
+  json tag;                         // the stack's data
+  float age = 0;                    // runtime: seconds since it appeared (auto pickup waits 1 s after a drop)
+  ItemStack stack() const { ItemStack s(item, count, wear); s.tag = tag; return s; }
+  void save(json& j) const override { if (!tag.is_null()) j["tag"] = tag; }
+  void load(Scene&, const json& j) override { tag = j.contains("tag") ? j["tag"] : json(); }
+};
+struct CraftingStation : Component {
+  static constexpr const char* TYPE = "CraftingStation";
+  const char* typeName() const override { return TYPE; }
+  std::string station = "workbench";   // recipes with this station need one within range
+  float range = 3;
+};
+struct Ingredient { std::string item; int n = 1; };   // item: id or #tag
+struct Recipe {
+  std::string id, name;
+  std::vector<Ingredient> inputs;
+  std::vector<ItemStack> outputs;
+  std::string station;              // "" = anywhere
+  float time = 0;                   // seconds (0 = at once)
+  std::vector<std::string> keep;    // inputs (ids or #tags) that are needed but not used up (tools)
+  std::vector<std::string> pattern; // optional shaped grid ("AB", " A"), with key {A: id|#tag}
+  std::map<char, std::string> key;
+  std::string file;
+};
+namespace items {
+const ItemDef* def(const std::string& id);
+const std::vector<ItemDef>& all();
+bool matches(const std::string& want, const std::string& id);   // want: an id or "#tag"
+int maxStack(const std::string& id);
+std::string name(const std::string& id);
+void reload();                                                  // items and recipes (files hot-reload by themselves)
+// inventory operations (DokuQuest's inv_ops, general): counts left over / moved
+int add(Inventory& inv, ItemStack& s);                          // merge, then empty slots; weight limit; -> left (s.n too)
+int remove(Inventory& inv, const std::string& want, int n);     // -> what could not be removed
+int count(const Inventory& inv, const std::string& want);
+bool move(Inventory& from, int slot, Inventory& to, int toSlot, int n = -1);   // move / merge / swap
+bool split(Inventory& inv, int slot, int n = -1);               // n (half by default) into the first empty slot
+int transfer(Inventory& from, int slot, Inventory& to);         // the whole stack, merging -> moved
+int transferAll(Inventory& from, Inventory& to);
+bool sort(Inventory& inv);                                      // like with like, by kind then name
+// entities
+int give(Scene& sc, u32 entity, const std::string& id, int n = 1, bool dropRest = true);   // -> given
+int take(Scene& sc, u32 entity, const std::string& want, int n = 1);                       // -> taken
+int count(Scene& sc, u32 entity, const std::string& want);
+bool use(Scene& sc, u32 user, int slot);
+bool equip(Scene& sc, u32 entity, int slot);                    // inventory slot -> its equipment slot (swaps)
+bool unequip(Scene& sc, u32 entity, const std::string& slotName);
+u32 drop(Scene& sc, u32 entity, int slot, int n = -1);          // a pickup in front of it
+u32 spawnPickup(Scene& sc, const ItemStack& s, dvec3 worldPos, vec3 velocity = vec3(0));
+bool pickUp(Scene& sc, u32 collector, u32 pickup);
+// custom "use" kinds: an item whose use is {"kind": "teleport", ...} calls fn; return true if it was used
+using UseFn = std::function<bool(Scene&, u32 user, const ItemStack&, const json& use)>;
+void onUse(const std::string& kind, UseFn fn);
+// UI: the local player's inventory and an open container/crafting screen go into the game UI's data model
+void openContainer(int localPlayer, u32 container);             // shows ui/container.rml bound to it
+void openCrafting(int localPlayer, u32 station);                // shows ui/crafting.rml
+}  // namespace items
+namespace crafting {
+const Recipe* recipe(const std::string& id);
+const std::vector<Recipe>& all();
+bool stationNear(Scene& sc, u32 crafter, const std::string& station);
+bool canCraft(Scene& sc, u32 crafter, const Recipe& r, std::map<std::string, int>* missing = nullptr, int times = 1);
+bool craft(Scene& sc, u32 crafter, const std::string& recipeId, int times = 1, std::string* why = nullptr);
+const Recipe* matchGrid(const std::vector<ItemStack>& grid, int width, const std::string& station = "");
+void update(Scene& sc, double dt);                              // timed crafts (the kits' frame hook calls it)
+}  // namespace crafting
+
+// ---- 4. stats, modifiers, effects, dice ----------------------------------------------------------------------------
+enum class ModOp : u8 { Add, Percent, Override };
+struct Modifier {
+  std::string stat;
+  ModOp op = ModOp::Add;
+  float value = 0;                  // Add: + value; Percent: +value*100 % (0.1 = +10%); Override: the value
+  std::string source;               // "Iron helmet", "effect:poison", "talent:tough"
+  float secs = -1;                  // seconds left (-1 = until removed)
+};
+struct StatSource { std::string what; float value = 0; ModOp op = ModOp::Add; float secs = -1; };
+struct StatLine {
+  std::string stat, name, unit;
+  float base = 0, total = 0;
+  bool clamped = false;
+  std::vector<StatSource> sources;  // the base first, then every modifier
+};
+struct ActiveEffect {
+  std::string id;
+  float secs = 0;                   // left (-1 = until cleared)
+  int level = 0;                    // 0 = I
+  int stacks = 1;
+  u32 source = 0;
+  float tickT = 0;
+};
+struct Stats : Component {
+  static constexpr const char* TYPE = "Stats";
+  const char* typeName() const override { return TYPE; }
+  std::string base = "";            // "strength:10 dexterity:14 speed:4.2 maxHealth:120"
+  std::vector<Modifier> mods;       // saved as "mods"
+  std::vector<ActiveEffect> effects;   // saved as "effects"
+  u64 rev = 1;
+  mutable std::string baseParsed_;   // cache of `base`
+  mutable std::map<std::string, float> baseMap_;
+  float baseOf(const std::string& stat, float def = 0) const;
+  void setBase(const std::string& stat, float v);
+  bool has(const std::string& stat) const;   // a base value or a modifier
+  float value(const std::string& stat, float def = 0) const;   // (base + adds) * (1 + percents), or an override; clamped
+  StatLine explain(const std::string& stat) const;
+  std::vector<std::string> names() const;   // every stat with a base or a modifier
+  void save(json& j) const override;
+  void load(Scene&, const json& j) override;
+  void onEdited(Scene&, const Field&) override { rev++; }
+};
+struct EffectDef {
+  std::string id, name, desc;
+  bool bad = false;
+  std::string stack = "refresh";    // refresh (longest time, highest level), extend (add time), stack (+1 stack,
+                                    // up to maxStacks, scales mods and ticks), replace, ignore (keep the old one)
+  int maxStacks = 1;
+  float duration = 10;              // default seconds (-1 = until cleared)
+  float tick = 0;                   // seconds between ticks (0 = none)
+  float damage = 0, heal = 0;       // per tick, times (level + 1) * stacks
+  std::string damageType = "magic";
+  bool lethal = true;               // tick damage may kill (false: stops at 1)
+  std::vector<Modifier> mods;       // while active, times (level + 1) * stacks
+  json data = json::object();
+};
+namespace stats {
+float get(Scene& sc, u32 entity, const std::string& stat, float def = 0);
+void addModifier(Scene& sc, u32 entity, const Modifier& m);    // replaces one with the same stat and source
+int removeModifiers(Scene& sc, u32 entity, const std::string& source, const std::string& stat = "");
+const EffectDef* effect(const std::string& id);
+const std::vector<EffectDef>& effects();
+bool applyEffect(Scene& sc, u32 target, const std::string& id, float secs = 0, int level = 0, u32 source = 0);   // secs 0 = the default
+int clearEffect(Scene& sc, u32 target, const std::string& id = "");   // "" = all; -> removed
+float effectTime(Scene& sc, u32 target, const std::string& id);       // seconds left, 0 = not under it
+void update(Scene& sc, double dt);                                    // timers and ticks (the kits' frame hook)
+// stat names the other kits read: maxHealth, armour, healthRegen, resist.<type>, damageDealt (+share),
+// damageTaken (+share), knockbackResist, sightRange, speed (a hook for movement), carryWeight
+struct StatInfo { std::string name, unit; float min = -1e30f, max = 1e30f; };
+const StatInfo* info(const std::string& stat);                        // data/stats.json (+ the project's)
+}  // namespace stats
+// Dice (SRD 5.2 style): "2d6+3", "1d20+5", "4d6kh3" (keep highest 3), "2d20kh1" (advantage), "2d20kl1"
+// (disadvantage), "d%", "3d8-1d4+2", "1d20adv+4" / "1d20dis". Every roll lists its dice; streams are seeded.
+struct DiceRoll {
+  int total = 0;
+  std::vector<int> rolls;           // every die rolled, in order
+  std::vector<int> kept;            // the ones that counted (keep highest/lowest)
+  std::string expr, error;
+  bool crit = false, fumble = false;   // a d20 that came up 20 / 1 (single d20 rolls and adv/dis)
+  bool ok() const { return error.empty(); }
+  std::string text() const;         // "2d6+3 = [4, 2] + 3 = 9"
+};
+namespace dice {
+DiceRoll roll(const std::string& expr, Rng& rng);
+DiceRoll roll(const std::string& expr, const std::string& stream = "dice");   // a named, seeded stream
+int d20(int modifier = 0, int advantage = 0, const std::string& stream = "dice");   // +1 advantage, -1 disadvantage
+Rng& stream(const std::string& name);       // per-purpose streams: seed(name hash ^ world seed); replayable
+void seed(u64 seed);                        // reseeds every stream (saved with the game)
+u64 seed();
+}  // namespace dice
+
+// ---- 5. water --------------------------------------------------------------------------------------------------------
+struct WaterVolume : Component {
+  static constexpr const char* TYPE = "WaterVolume";
+  const char* typeName() const override { return TYPE; }
+  vec3 size{4, 1, 4};               // half extents of the box (the entity's frame); its top face is the surface
+  bool global = false;              // the active frame's sea instead of a box (its density/flow/drag apply there)
+  float density = 1000;             // kg/m3 (lava ~3000, oil ~900)
+  vec3 flow{0};                     // current, m/s in the entity's frame (rivers)
+  float drag = 1.0f;                // linear drag (1/s) relative to the flow
+  bool affectCharacters = true;     // characters float, tread water and drift with the flow
+  bool outline = true;              // draw the box in the editor (and while playing with physics.debug)
+  vec3 color{0.1f, 0.45f, 0.8f};
+};
+struct WaterQuery {
+  bool inWater = false;
+  double depth = 0;                 // metres below the surface (negative: above it)
+  dvec3 surface{0};                 // world point on the surface above/below the query
+  dvec3 up{0, 1, 0};
+  vec3 flow{0};                     // world m/s
+  float density = 0, drag = 0;
+  u32 volume = 0;                   // the WaterVolume entity (0: the frame's sea)
+};
+namespace kit {
+WaterQuery waterAt(Scene& sc, dvec3 worldPos);   // the deepest volume holding the point, else the sea
+}
+
+// ---- 6. AI: perception and brains -----------------------------------------------------------------------------------
+struct Perception : Component {
+  static constexpr const char* TYPE = "Perception";
+  const char* typeName() const override { return TYPE; }
+  float sight = 25;                 // metres
+  float fov = 120;                  // degrees, full cone
+  float hearing = 15;               // metres (noises add their own radius)
+  float memory = 8;                 // seconds a lost target is remembered
+  float eyeHeight = 1.6f;           // metres above the feet
+  std::string faction = "neutral";
+  std::string hostileTo;            // extra hostile factions, space-separated ("player bandits")
+  float tickRate = 5;               // updates per second (staggered)
+  // runtime (not saved)
+  struct Known {
+    u32 entity = 0;
+    dvec3 lastPos{0};               // world, where it was last seen or heard
+    double lastSeen = -1e9, lastHeard = -1e9;
+    bool visible = false, hostile = false;
+    float dist = 0;
+  };
+  std::vector<Known> known;
+  u32 target = 0;                   // the nearest visible (or remembered) hostile
+  double nextTick = 0;
+  const Known* find(u32 e) const;
+};
+struct BrainRt;
+struct Brain : Component {
+  static constexpr const char* TYPE = "Brain";
+  const char* typeName() const override { return TYPE; }
+  std::string tree = "ai/guard.xml";   // BehaviorTree.CPP v4 XML, project-relative (data/ai/ is the fallback)
+  bool enabled = true;
+  float tickRate = 10;              // ticks per second
+  bool debug = false;               // log node status changes
+  std::string status;               // read-only: running / success / failure / error...
+  std::string node;                 // read-only: the action running now
+  json blackboard = json::object(); // saved: the blackboard's plain values (numbers, strings, bools)
+  BrainRt* rt = nullptr;
+  Brain();
+  ~Brain() override;
+  void onEdited(Scene&, const Field&) override;
+  void onRemove(Scene&) override;
+  void save(json& j) const override;
+  void load(Scene&, const json& j) override;
+};
+namespace ai {
+enum class Relation : u8 { Friendly, Neutral, Hostile };
+Relation relation(const std::string& a, const std::string& b);    // data/ai/factions.json (+ the project's)
+std::string factionOf(Scene& sc, u32 entity);                      // Perception.faction; players: "player"
+bool hostile(Scene& sc, u32 a, u32 b);                             // a treats b as an enemy
+bool canSee(Scene& sc, u32 viewer, u32 target);                    // range, cone and line of sight now
+void noise(Scene& sc, dvec3 worldPos, float radius, u32 source, const std::string& kind = "noise");
+// blackboard (JSON values: numbers, strings, bools)
+json get(Scene& sc, u32 entity, const std::string& key);
+void set(Scene& sc, u32 entity, const std::string& key, const json& v);
+// custom nodes. ports: names of the node's input attributes (strings in XML; {key} reads the blackboard)
+enum class Status : u8 { Running, Success, Failure };
+struct NodeCtx {
+  Scene& sc;
+  Entity& self;
+  Brain& brain;
+  double dt;                        // seconds since this node last ticked (0 on its first tick)
+  bool first;                       // the node just started
+  void* impl = nullptr;
+  std::string port(const std::string& name, const std::string& def = "") const;   // an input (blackboard refs resolved)
+  double portNum(const std::string& name, double def = 0) const;
+  json get(const std::string& key) const;                                         // blackboard
+  void set(const std::string& key, const json& v);
+  json& state() const;                                                            // this node's own scratch values
+};
+using NodeFn = std::function<Status(NodeCtx&)>;
+void registerAction(const std::string& name, NodeFn tick, std::vector<std::string> ports = {}, std::function<void(NodeCtx&)> halt = {});
+void registerCondition(const std::string& name, std::function<bool(NodeCtx&)> check, std::vector<std::string> ports = {});
+void reloadTrees();                 // every brain rebuilds its tree (files hot-reload by themselves)
+double budgetMs();                  // the per-frame brain tick budget (ai.budget)
+}  // namespace ai
+
+void registerKits();   // Engine::init: every kit's components, commands, hooks, Luau libraries and the Gameplay panel
+
+}  // namespace kosmos

@@ -1,0 +1,13 @@
+{
+  "_comment": "The sandbox's recipes (kits.h §3). inputs/outputs {id|#tag: n}; station: a CraftingStation kind needed nearby (\"\" = by hand); time: seconds; keep: needed but not used up; pattern + key: a shaped grid recipe.",
+  "recipes": [
+    { "id": "planks", "inputs": { "wood": 1 }, "outputs": { "plank": 4 } },
+    { "id": "bandage", "inputs": { "cloth": 2 }, "outputs": { "bandage": 1 }, "time": 1.5 },
+    { "id": "iron_ingot", "name": "Smelt iron", "inputs": { "iron_ore": 2, "#fuel": 1 }, "outputs": { "iron_ingot": 1 }, "station": "forge", "time": 3 },
+    { "id": "sword", "inputs": { "iron_ingot": 2, "plank": 1 }, "outputs": { "sword": 1 }, "station": "workbench", "time": 2 },
+    { "id": "helmet", "inputs": { "iron_ingot": 3 }, "outputs": { "helmet": 1 }, "station": "workbench", "time": 2 },
+    { "id": "medkit", "inputs": { "bandage": 2, "cloth": 1 }, "outputs": { "medkit": 1 }, "station": "workbench", "keep": ["#metal"] },
+    { "id": "bomb", "inputs": { "stone": 2, "iron_ore": 1 }, "outputs": { "bomb": 2 }, "station": "workbench", "time": 1 },
+    { "id": "sword_grid", "name": "Iron sword (grid)", "pattern": [" I ", " I ", " P "], "key": { "I": "#metal", "P": "plank" }, "outputs": { "sword": 1 }, "station": "workbench" }
+  ]
+}

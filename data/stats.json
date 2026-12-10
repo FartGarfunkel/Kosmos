@@ -1,0 +1,15 @@
+{
+  "_comment": "Stat names and limits (kits.h §4: Stats). The kits read: maxHealth, armour, healthRegen, resist.<type>, damageDealt, damageTaken, knockbackResist, sightRange (x), visibility (x). A project's data/stats.json adds or replaces rows.",
+  "stats": {
+    "maxHealth":       { "name": "Max health", "min": 1 },
+    "armour":          { "name": "Armour", "unit": "points", "min": 0 },
+    "healthRegen":     { "name": "Health regeneration", "unit": "/s", "min": 0 },
+    "damageDealt":     { "name": "Damage dealt", "unit": "share", "min": -0.9, "max": 3 },
+    "damageTaken":     { "name": "Damage taken", "unit": "share", "min": -0.9, "max": 3 },
+    "knockbackResist": { "name": "Knockback resistance", "min": 0, "max": 1 },
+    "speed":           { "name": "Speed", "unit": "m/s", "min": 0, "max": 50 },
+    "sightRange":      { "name": "Sight range", "unit": "x", "min": 0, "max": 5 },
+    "visibility":      { "name": "Visibility", "unit": "x", "min": 0.02, "max": 5 },
+    "carryWeight":     { "name": "Carry weight", "unit": "kg", "min": 0 }
+  }
+}
