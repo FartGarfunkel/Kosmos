@@ -1,5 +1,6 @@
 // Engine default input actions. A project overrides any of them in projects/<p>/data/input.json (the editor's Input
 // panel writes that file). Bindings: key:<SDL key name>, mouse:left|right|middle, pad:<button>, axis:<LX+|LX-|LY+|LY-|RX+|RX-|RY+|RY-|LT|RT>.
+// ui_*: game UI navigation on gamepads (menus); the keyboard player's arrows/Enter/Tab go to the UI directly.
 {
   "actions": {
     "move_forward": ["key:W", "key:Up", "axis:LY-"],
@@ -25,7 +26,16 @@
     "steer_left":   ["key:A", "axis:LX-"],
     "steer_right":  ["key:D", "axis:LX+"],
     "handbrake":    ["key:Space", "pad:B"],
+    "vehicle_toggle": ["key:F", "pad:Y"],
     "quick_save":   ["key:F5"],
-    "quick_load":   ["key:F9"]
+    "quick_load":   ["key:F9"],
+    "ui_up":        ["pad:Up", "axis:LY-"],
+    "ui_down":      ["pad:Down", "axis:LY+"],
+    "ui_left":      ["pad:Left", "axis:LX-"],
+    "ui_right":     ["pad:Right", "axis:LX+"],
+    "ui_confirm":   ["pad:A"],
+    "ui_back":      ["key:Escape", "pad:B"],
+    "ui_next":      ["pad:RB"],
+    "ui_prev":      ["pad:LB"]
   }
 }

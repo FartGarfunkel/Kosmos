@@ -1,0 +1,7 @@
+// Sandbox input actions on top of the engine's data/input.json (game UI demo: ui/inventory.rml, ui/dialogue.rml).
+{
+  "actions": {
+    "inventory": ["key:I", "key:Tab", "pad:Y"],
+    "talk":      ["key:T"]
+  }
+}

@@ -1,0 +1,228 @@
+/*
+  Kosmos default game UI theme (engine data: data/ui/theme.rcss). Documents link it with
+      <link type="text/rcss" href="theme.rcss"/>      (from projects/<p>/ui/: the project's copy wins, else this one)
+      <link type="text/rcss" href="@engine/theme.rcss"/>  (always this one)
+  Sizes are in dp: 1dp = 1 pixel at 1080 lines (the UI scales with the view; settings gameUiScale / uiScaleMode).
+  Gamepads: buttons, inputs and .slot get `nav: auto` (D-pad/stick walk them) and `tab-index: auto` (Enter/A clicks).
+  Keyboard/pad focus shows through :focus-visible, the mouse through :hover.
+*/
+
+/* ---- element defaults (RmlUi has no built-in style sheet) ---- */
+div, p, h1, h2, h3, h4, ul, ol, li, form, section, header, footer, nav, article, aside, main, label.block, hr { display: block; }
+em, i { font-style: italic; }
+strong, b { font-weight: bold; }
+table { box-sizing: border-box; display: table; }
+tr { box-sizing: border-box; display: table-row; }
+td, th { box-sizing: border-box; display: table-cell; }
+col { box-sizing: border-box; display: table-column; }
+colgroup { display: table-column-group; }
+thead, tbody, tfoot { display: table-row-group; }
+tabset tabs { display: block; }
+
+body {
+  font-family: Roboto;
+  font-weight: normal;
+  font-size: 20dp;
+  color: #e6edf5;
+  width: 100%;
+  height: 100%;
+  nav: auto;
+}
+h1 { font-size: 40dp; font-weight: bold; margin-bottom: 16dp; color: #ffffff; letter-spacing: 1dp; }
+h2 { font-size: 28dp; font-weight: bold; margin-bottom: 12dp; color: #f2f6fa; }
+h3 { font-size: 22dp; font-weight: bold; margin-bottom: 8dp; color: #cfe3f2; }
+p { margin-bottom: 10dp; line-height: 1.35em; }
+hr { height: 1dp; background-color: #ffffff22; margin: 12dp 0; }
+.dim { color: #9fb0c2; }
+.small { font-size: 16dp; }
+.center { text-align: center; }
+.right { text-align: right; }
+.accent { color: #5fd4ff; }
+.warn { color: #ffb454; }
+.danger { color: #ff6b6b; }
+.row { display: flex; flex-direction: row; align-items: center; }
+.col { display: flex; flex-direction: column; }
+.grow { flex: 1; }
+.spacer { height: 16dp; }
+
+/* ---- layout helpers ---- */
+.fill { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+.dim-backdrop { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-color: #050a12b0; }
+.centered { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+
+/* ---- panels ---- */
+.panel {
+  background-color: #0e1622e6;
+  border: 1dp #5fd4ff40;
+  border-radius: 14dp;
+  padding: 28dp 32dp;
+  box-shadow: #000a 0 8dp 32dp 0dp;
+}
+.panel.glass { background-color: #0e162299; }
+.panel .title {
+  font-size: 30dp;
+  font-weight: bold;
+  color: #ffffff;
+  margin-bottom: 18dp;
+  padding-bottom: 10dp;
+  border-bottom: 2dp #5fd4ff;
+}
+
+/* ---- buttons ---- */
+button, .button {
+  display: block;
+  tab-index: auto;
+  focus: auto;
+  nav: auto;
+  box-sizing: border-box;
+  padding: 12dp 26dp;
+  margin: 6dp 0;
+  min-width: 200dp;
+  text-align: center;
+  font-size: 22dp;
+  color: #e6edf5;
+  background-color: #1a2636;
+  border: 1dp #2d3d52;
+  border-radius: 8dp;
+  transition: background-color border-color color transform 0.12s cubic-out;
+}
+button.inline, .button.inline { display: inline-block; min-width: 0; margin: 4dp; }
+button:hover, .button:hover { background-color: #243449; border-color: #5fd4ff80; }
+button:focus-visible, .button:focus-visible {
+  background-color: #1d4a63;
+  border-color: #5fd4ff;
+  color: #ffffff;
+  transform: scale(1.04);
+}
+button:active, .button:active { background-color: #2a6a8c; }
+button:disabled, .button:disabled { color: #6b7886; background-color: #141c27; }
+button.primary { background-color: #1f5f7e; border-color: #5fd4ff99; }
+button.danger:focus-visible, button.danger:hover { background-color: #6b2630; border-color: #ff6b6b; }
+
+/* menus: a vertical list of buttons */
+.menu { display: flex; flex-direction: column; align-items: stretch; width: 340dp; }
+
+/* hint line: "A Select   B Back" with key caps */
+.hints { font-size: 16dp; color: #9fb0c2; margin-top: 18dp; text-align: center; }
+.key {
+  display: inline-block;
+  min-width: 18dp;
+  padding: 2dp 7dp;
+  margin: 0 4dp 0 12dp;
+  border-radius: 5dp;
+  background-color: #2d3d52;
+  color: #ffffff;
+  font-weight: bold;
+  text-align: center;
+}
+
+/* ---- bars (HUD meters): an outer .bar with an inner .fill whose width is bound: data-style-width="hp + '%'" ---- */
+.bar {
+  position: relative;
+  height: 16dp;
+  background-color: #0b1119c0;
+  border: 1dp #ffffff26;
+  border-radius: 8dp;
+  overflow: hidden;
+}
+.bar .fill {
+  position: absolute; left: 0; top: 0; bottom: 0;
+  border-radius: 8dp;
+  decorator: horizontal-gradient(#3ddc84 #7cf0b0);
+  transition: width 0.25s cubic-out;
+}
+.bar.health .fill { decorator: horizontal-gradient(#e5484d #ff8a73); }
+.bar.stamina .fill { decorator: horizontal-gradient(#f0b429 #ffe08a); }
+.bar.mana .fill { decorator: horizontal-gradient(#3d7bff #7fb2ff); }
+.bar .label { position: absolute; left: 8dp; right: 8dp; top: -2dp; font-size: 14dp; font-weight: bold; color: #ffffffe0; }
+progress { display: block; height: 14dp; background-color: #0b1119c0; border-radius: 7dp; }
+progress fill { decorator: horizontal-gradient(#3ddc84 #7cf0b0); border-radius: 7dp; }
+
+/* ---- form controls ---- */
+input, select, textarea { nav: auto; tab-index: auto; }
+input.text, input.password, textarea {
+  box-sizing: border-box;
+  padding: 8dp 10dp;
+  background-color: #0b1119;
+  border: 1dp #2d3d52;
+  border-radius: 6dp;
+  color: #e6edf5;
+  cursor: text;
+  text-align: left;
+}
+input.text:focus-visible, input.text:focus, textarea:focus { border-color: #5fd4ff; }
+input.text:placeholder-shown { color: #6b7886; }
+input.checkbox, input.radio {
+  width: 24dp; height: 24dp;
+  background-color: #0b1119;
+  border: 2dp #2d3d52;
+  border-radius: 5dp;
+  vertical-align: -6dp;
+}
+input.radio { border-radius: 12dp; }
+input.checkbox:checked, input.radio:checked { background-color: #5fd4ff; border-color: #5fd4ff; }
+input.checkbox:focus-visible, input.radio:focus-visible, input.checkbox:hover { border-color: #9fe6ff; }
+input.range { width: 260dp; height: 28dp; vertical-align: -8dp; }
+input.range slidertrack { margin-top: 11dp; height: 6dp; background-color: #2d3d52; border-radius: 3dp; }
+input.range sliderprogress { margin-top: 11dp; height: 6dp; background-color: #5fd4ff; border-radius: 3dp; }
+input.range sliderbar { margin-top: 2dp; width: 24dp; height: 24dp; border-radius: 12dp; background-color: #e6edf5; }
+input.range:focus-visible sliderbar, input.range sliderbar:hover { background-color: #5fd4ff; }
+input.range sliderarrowdec, input.range sliderarrowinc { width: 0; height: 0; }
+select { width: 260dp; height: 40dp; background-color: #0b1119; border: 1dp #2d3d52; border-radius: 6dp; }
+select:focus-visible { border-color: #5fd4ff; }
+select selectvalue { padding: 8dp 10dp; height: 24dp; margin-right: 30dp; }
+select selectarrow { width: 30dp; height: 40dp; decorator: vertical-gradient(#2d3d52 #1a2636); }
+select selectbox { margin-top: 2dp; background-color: #0e1622f2; border: 1dp #2d3d52; padding: 4dp; }
+select selectbox option { padding: 6dp 10dp; }
+select selectbox option:hover, select selectbox option:checked { background-color: #1d4a63; }
+
+/* ---- scrollbars ---- */
+scrollbarvertical { width: 10dp; margin-left: 4dp; }
+scrollbarvertical slidertrack { background-color: #ffffff10; border-radius: 5dp; }
+scrollbarvertical sliderbar { width: 10dp; min-height: 30dp; background-color: #5fd4ff80; border-radius: 5dp; }
+scrollbarvertical sliderbar:hover, scrollbarvertical sliderbar:active { background-color: #5fd4ff; }
+scrollbarvertical sliderarrowdec, scrollbarvertical sliderarrowinc { width: 0; height: 0; }
+scrollbarhorizontal { height: 10dp; }
+scrollbarhorizontal slidertrack { background-color: #ffffff10; border-radius: 5dp; }
+scrollbarhorizontal sliderbar { height: 10dp; min-width: 30dp; background-color: #5fd4ff80; border-radius: 5dp; }
+scrollbarhorizontal sliderarrowdec, scrollbarhorizontal sliderarrowinc { width: 0; height: 0; }
+
+/* ---- grids of slots (inventories, hotbars, shops) ---- */
+.grid { display: flex; flex-wrap: wrap; flex-direction: row; }
+.slot {
+  nav: auto;
+  tab-index: auto;
+  focus: auto;
+  box-sizing: border-box;
+  position: relative;
+  width: 84dp;
+  height: 84dp;
+  margin: 5dp;
+  background-color: #111a26d9;
+  border: 1dp #2d3d52;
+  border-radius: 10dp;
+  text-align: center;
+  transition: border-color background-color transform 0.1s cubic-out;
+}
+.slot:hover { border-color: #5fd4ff80; }
+.slot:focus-visible, .slot.selected { border-color: #5fd4ff; background-color: #173247; transform: scale(1.06); }
+.slot .icon { display: block; margin: 10dp auto 0 auto; width: 48dp; height: 48dp; border-radius: 8dp; }
+.slot .count { position: absolute; right: 7dp; bottom: 4dp; font-size: 16dp; font-weight: bold; color: #ffffff; font-effect: outline(1dp #000c); }
+.slot .name { position: absolute; left: 0; right: 0; bottom: 3dp; font-size: 12dp; color: #cfe3f2; }
+.slot.empty { background-color: #0b111966; }
+.rarity-common { border-color: #5b6878; }
+.rarity-rare { border-color: #4d8dff; }
+.rarity-epic { border-color: #b26bff; }
+.rarity-legendary { border-color: #ffb454; }
+
+/* ---- tooltips and toasts ---- */
+.tooltip { background-color: #0e1622f2; border: 1dp #5fd4ff66; border-radius: 8dp; padding: 10dp 14dp; font-size: 17dp; }
+.toast {
+  background-color: #0e1622e6; border-left: 4dp #5fd4ff; border-radius: 6dp; padding: 10dp 16dp; margin-top: 8dp;
+  animation: 0.25s cubic-out 1 toast-in;
+}
+@keyframes toast-in { from { opacity: 0; transform: translateX(40dp); } to { opacity: 1; transform: translateX(0); } }
+
+/* ---- opening animation for menus (add class="fade-in" to a panel) ---- */
+.fade-in { animation: 0.18s cubic-out 1 fade-in; }
+@keyframes fade-in { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: scale(1); } }

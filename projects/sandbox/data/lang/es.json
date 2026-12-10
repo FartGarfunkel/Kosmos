@@ -1,0 +1,61 @@
+{
+  "_name": "Español",
+  "hud": {
+    "health": "Salud",
+    "stamina": "Aguante",
+    "hint": "Esc / Start: menú    I / Y: inventario    T: hablar"
+  },
+  "inv": {
+    "title": "Inventario",
+    "empty": "Hueco vacío",
+    "count": "Cantidad: {0}",
+    "use": "Usar",
+    "drop": "Soltar",
+    "hint": "Elige un hueco"
+  },
+  "dlg": {
+    "keeper": "Farero",
+    "hello": "Buenas tardes, viajero. Estos días la niebla llega pronto. ¿Buscas algo en concreto?",
+    "ask_way": "¿Por dónde se va a la costa?",
+    "ask_light": "¿Por qué está apagada la lámpara?",
+    "bye": "Nada. Adiós.",
+    "way": "Sigue los acantilados hacia el oeste hasta oír el oleaje. No tiene pérdida.",
+    "light": "La mecha se consumió y el barco de suministros llega tarde. Quizá puedas preguntar en el terminal de la estación."
+  },
+  "term": {
+    "title": "Terminal de la estación",
+    "status": "Estado",
+    "online": "Todos los sistemas en orden",
+    "clicks": "Pings enviados",
+    "ping": "Enviar ping",
+    "lights": "Cambiar la baliza",
+    "talk": "Llamar al farero",
+    "beacon_on": "Baliza: encendida",
+    "beacon_off": "Baliza: apagada"
+  },
+  "sign": {
+    "welcome": "Bienvenido al Sandbox",
+    "sub": "Apunta al terminal y haz clic (o pulsa E / X)"
+  },
+  "item": {
+    "lantern": "Farol",
+    "lantern_d": "Arde durante horas con poco aceite.",
+    "rope": "Cuerda",
+    "rope_d": "Veinte metros de fibra trenzada.",
+    "ore": "Mineral de cobre",
+    "ore_d": "Mineral en bruto. Fúndelo en lingotes.",
+    "compass": "Brújula",
+    "compass_d": "Siempre señala al norte. Casi siempre.",
+    "crystal": "Cristal luminoso",
+    "crystal_d": "Zumba suavemente en la oscuridad.",
+    "map": "Mapa de la costa",
+    "map_d": "Dibujado a mano, con algunos huecos en blanco.",
+    "key": "Llave de latón",
+    "key_d": "Abre algo cerca del faro.",
+    "seeds": "Semillas",
+    "seeds_d": "Una bolsa de semillas variadas."
+  },
+  "set": {
+    "name": "Nombre del jugador"
+  }
+}

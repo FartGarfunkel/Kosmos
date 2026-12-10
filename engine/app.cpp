@@ -9,6 +9,7 @@
 #include "savegame.h"
 #include "script.h"
 #include "twod.h"
+#include "ui.h"
 #include "world.h"
 
 #include <SDL.h>
@@ -35,6 +36,8 @@ struct Engine::Impl {
   std::vector<std::pair<int, HudFn>> huds;
   std::vector<std::pair<int, std::function<void(double)>>> updates;
   std::vector<std::pair<int, std::function<void()>>> shutdowns;
+  std::vector<std::pair<int, std::function<void()>>> inputHooks;
+  std::vector<std::pair<int, std::function<void(ViewTarget&, const Camera&, LocalPlayer*)>>> viewHooks;
   std::unordered_map<u32, Character*> chars;
   json playSnapshot;
   Mode playReturn = Mode::Editor;
@@ -143,6 +146,7 @@ bool Engine::init(int argc, char** argv) {
   registerNavComponents();
   registerScripting();            // script.h: Luau scripts ("lua:<path>" behaviours), lua/script.* commands, Scripts panel
   registerTwoD();                 // twod.h: sprites, tilemaps, 2D camera/lights/physics (Box2D), platformer, 2D editor
+  registerUi();                   // ui.h: game UI (RmlUi documents: HUD, menus, world-space panels), UIDocument, ui.*, UI panel
   registerWorldBuilding();        // world.h: Scatter, Spline, RoadGenerator, floating origin, terrain.heightmap
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
@@ -170,7 +174,9 @@ bool Engine::init(int argc, char** argv) {
   }
   editorInit();
   loadGameModule();
-  if (!argFlag(argc, argv, "--no-live")) liveStart(atoi(argValue(argc, argv, "--live-port", server ? "7870" : "7878").c_str()));
+  release = argFlag(argc, argv, "--release");
+  if (release) autoRestart = false;
+  if (!release && !argFlag(argc, argv, "--no-live")) liveStart(atoi(argValue(argc, argv, "--live-port", server ? "7870" : "7878").c_str()));
 
   spawnPlanet = (u32)atoi(argValue(argc, argv, "--focus", "0").c_str());
   if (server) return true;
@@ -769,6 +775,8 @@ void Engine::reloadGameModule() {
   std::erase_if(impl->updates, [](auto& h) { return h.first == GAME_MODULE; });
   std::erase_if(impl->shutdowns, [](auto& h) { return h.first == GAME_MODULE; });
   saves::dropModuleHooks(GAME_MODULE);
+  std::erase_if(impl->inputHooks, [](auto& h) { return h.first == GAME_MODULE; });
+  std::erase_if(impl->viewHooks, [](auto& h) { return h.first == GAME_MODULE; });
   editorDropModulePanels(GAME_MODULE);
   impl->game.unload();
   impl->unload = nullptr;
@@ -788,6 +796,11 @@ void Engine::addUpdateHook(std::function<void(double)> fn) { impl->updates.push_
 void Engine::addShutdownHook(std::function<void()> fn) { impl->shutdowns.push_back({currentModule(), std::move(fn)}); }
 void Engine::runUpdateHooks(double dtFrame) {
   for (auto& [m, fn] : impl->updates) fn(dtFrame);
+}
+void Engine::addInputHook(std::function<void()> fn) { impl->inputHooks.push_back({currentModule(), std::move(fn)}); }
+void Engine::addViewHook(std::function<void(ViewTarget&, const Camera&, LocalPlayer*)> fn) { impl->viewHooks.push_back({currentModule(), std::move(fn)}); }
+void Engine::drawViewHooks(ViewTarget& v, const Camera& cam, LocalPlayer* p) {
+  for (auto& [m, fn] : impl->viewHooks) fn(v, cam, p);
 }
 void Engine::drawHud(LocalPlayer& p, ivec4 r) {
   for (auto& [m, fn] : impl->huds) fn(p, r);
@@ -878,6 +891,7 @@ void Engine::frameOnce() {
   ImGui::NewFrame();
   input.uiWantsKeyboard = ImGui::GetIO().WantCaptureKeyboard;
   input.uiWantsMouse = ImGui::GetIO().WantCaptureMouse;
+  for (auto& [m, fn] : impl->inputHooks) fn();   // the game UI takes its input first (ui.cpp)
 
   impl->watcher.poll();
   renderer().pollShaderChanges();
@@ -903,23 +917,29 @@ void Engine::frameOnce() {
   if (input.pressed(SDL_SCANCODE_F11)) window.setFullscreen(!window.fullscreen());
 
   ivec2 ws = window.size();
+  input.claimedPads = 0;   // pads of split-screen players 2+ (player 1 shares keyboard, mouse and its own pad)
+  for (auto& p : players)
+    if (p.pad >= 0 && p.pad < 32) input.claimedPads |= 1u << p.pad;
   if (mode == Mode::Editor) {
     editorFrame();
   } else {
-    if (input.pressed(SDL_SCANCODE_ESCAPE) || (!players.empty() && players[0].pad >= 0 && players[0].pad < (int)input.pads.size() && input.pads[players[0].pad].pressed(PAD_START))) {
+    // Start: on player 1's pad (or any claimed pad) the menu; on another, unclaimed pad a new split-screen player
+    bool menu = input.pressed(SDL_SCANCODE_ESCAPE);
+    for (int i = 0; i < (int)input.pads.size(); i++) {
+      if (!input.pads[i].pressed(PAD_START)) continue;
+      bool claimed = input.claimedPads >> i & 1;
+      if (claimed || input.sharedPad < 0 || input.sharedPad == i || players.size() >= 4 || impl->gameMenu) menu = true;
+      else {
+        LocalPlayer& lp = addLocalPlayer(i);
+        lp.entity = spawnPlayer(lp.index);
+        input.claimedPads |= 1u << i;
+        KLOG("player %d joined (pad %d)", lp.index + 1, i);
+      }
+    }
+    if (menu) {
       impl->gameMenu = !impl->gameMenu;
       paused = impl->gameMenu;
       input.setRelativeMouse(!impl->gameMenu);
-    }
-    // join: Start on an unused pad adds a split-screen player
-    for (int i = 0; i < (int)input.pads.size(); i++) {
-      bool used = false;
-      for (auto& p : players) used |= p.pad == i;
-      if (!used && input.pads[i].pressed(PAD_START) && players.size() < 4) {
-        LocalPlayer& lp = addLocalPlayer(i);
-        lp.entity = spawnPlayer(lp.index);
-        KLOG("player %d joined (pad %d)", lp.index + 1, i);
-      }
     }
     gameInput = !impl->gameMenu && !input.uiWantsKeyboard;
     scene.lodViewers.clear();
@@ -937,6 +957,7 @@ void Engine::frameOnce() {
     for (auto& p : players) {
       p.view.resize(ivec2(p.rect.z, p.rect.w));
       renderer().render(p.view, p.cam, fs, rs);
+      drawViewHooks(p.view, p.cam, &p);   // world-space and player UI (ui.cpp)
       renderer().blitToScreen(p.view, ws, p.rect);
     }
     drawGameUi();
@@ -1018,7 +1039,7 @@ void Engine::drawGameUi() {
     input.setRelativeMouse(true);
   }
   if (ImGui::Button("Save", ImVec2(-1, 40))) saveWorld();
-  if (ImGui::Button("Open in editor", ImVec2(-1, 40))) {
+  if (!release && ImGui::Button("Open in editor", ImVec2(-1, 40))) {
     impl->gameMenu = false;
     paused = false;
     mode = Mode::Editor;

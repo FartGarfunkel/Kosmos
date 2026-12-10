@@ -52,8 +52,9 @@ struct Controls {
 Controls readControls(Engine& en, LocalPlayer& lp) {
   Controls c;
   Input& in = en.input;
-  if (lp.pad < 0) {
-    if (!en.gameInput) return c;
+  if (en.paused) return c;
+  int padIdx = lp.pad >= 0 ? lp.pad : in.sharedPad;   // player 1: keyboard and mouse, plus their gamepad
+  if (lp.pad < 0 && en.gameInput) {
     c.move.y = (in.down(SDL_SCANCODE_W) ? 1.f : 0.f) - (in.down(SDL_SCANCODE_S) ? 1.f : 0.f);
     c.move.x = (in.down(SDL_SCANCODE_D) ? 1.f : 0.f) - (in.down(SDL_SCANCODE_A) ? 1.f : 0.f);
     c.look = in.mouseDelta * settings().value("mouseSensitivity", 0.12f) * 0.0174533f;
@@ -72,24 +73,24 @@ Controls readControls(Engine& en, LocalPlayer& lp) {
     c.matDelta = in.pressed(SDL_SCANCODE_RIGHTBRACKET) ? 1 : in.pressed(SDL_SCANCODE_LEFTBRACKET) ? -1 : 0;
     c.crate = in.pressed(SDL_SCANCODE_G);
     c.physical = in.pressed(SDL_SCANCODE_P);
-    return c;
   }
-  if (lp.pad >= (int)in.pads.size()) return c;
-  Gamepad& p = in.pads[lp.pad];
-  c.move = vec2(p.axis[PAD_LX], -p.axis[PAD_LY]);
-  c.look = vec2(p.axis[PAD_RX], p.axis[PAD_RY]) * (float)en.dt * 2.6f;
-  c.jump = p.pressed(PAD_A);
-  c.jet = p.btn[PAD_A];
-  c.sprint = p.btn[PAD_LS];
-  c.use = p.axis[PAD_RT] > 0.4f;
-  c.usePressed = c.use && p.axis[PAD_RT] - 0.0f > 0.4f && !p.prev[PAD_RB];
-  c.alt = p.axis[PAD_LT] > 0.4f;
-  c.altPressed = c.alt;
-  c.toolDelta = p.pressed(PAD_RB) ? 1 : p.pressed(PAD_LB) ? -1 : 0;
-  c.sizeDelta = p.pressed(PAD_UP) ? 1 : p.pressed(PAD_DOWN) ? -1 : 0;
-  c.matDelta = p.pressed(PAD_RIGHT) ? 1 : p.pressed(PAD_LEFT) ? -1 : 0;
-  c.crate = p.pressed(PAD_Y);
-  c.physical = p.pressed(PAD_X);
+  if (padIdx < 0 || padIdx >= (int)in.pads.size()) return c;
+  Gamepad& p = in.pads[padIdx];
+  auto orv = [](vec2 a, vec2 b) { return glm::length(b) > glm::length(a) ? b : a; };
+  c.move = orv(c.move, vec2(p.axis[PAD_LX], -p.axis[PAD_LY]));
+  c.look += vec2(p.axis[PAD_RX], p.axis[PAD_RY]) * (float)en.dt * 2.6f;
+  c.jump |= p.pressed(PAD_A);
+  c.jet |= p.btn[PAD_A];
+  c.sprint |= p.btn[PAD_LS];
+  c.use |= p.axis[PAD_RT] > 0.4f;
+  c.usePressed |= p.axis[PAD_RT] > 0.4f && p.axisPrev[PAD_RT] <= 0.4f;   // once per pull, not every frame
+  c.alt |= p.axis[PAD_LT] > 0.4f;
+  c.altPressed |= p.axis[PAD_LT] > 0.4f && p.axisPrev[PAD_LT] <= 0.4f;
+  if (int t = p.pressed(PAD_RB) ? 1 : p.pressed(PAD_LB) ? -1 : 0) c.toolDelta = t;
+  if (int s = p.pressed(PAD_UP) ? 1 : p.pressed(PAD_DOWN) ? -1 : 0) c.sizeDelta = s;
+  if (int m = p.pressed(PAD_RIGHT) ? 1 : p.pressed(PAD_LEFT) ? -1 : 0) c.matDelta = m;
+  c.crate |= p.pressed(PAD_Y);
+  c.physical |= p.pressed(PAD_X);
   return c;
 }
 
