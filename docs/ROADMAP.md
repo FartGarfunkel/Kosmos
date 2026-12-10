@@ -142,19 +142,21 @@ Collected from every agent's report. Tick when fixed AND verified. Groups match 
 - [ ] Late joiners and bandwidth with many creatures tested
 
 **B. Rendering, lighting, water, VFX, terrain** (`render*`, shaders, `vfx_*`, `water_*`)
-- [ ] Planet fly-over frame spikes (LOD selection traversal up to ~14 ms): select only when the camera moved enough, child pointers
+- [x] Planet fly-over frame spikes (LOD selection traversal up to ~14 ms): select only when the camera moved enough, child pointers
 - [ ] Grass/rock borders seen from orbit follow coarse triangles (per-pixel material on far chunks)
 - [ ] Point-light shadows (atlas); GPU culling (frustum + Hi-Z)
 - [ ] Local reflection probes; clouds in the sky light; sky light must not light caves (sky visibility/occlusion)
-- [ ] Motion vectors for particles and far planets
-- [ ] Planet globes: rings, cloud shell, air rim
+- [~] Motion vectors for particles and far planets
+- [x] Planet globes: rings, cloud shell, air rim
 - [ ] Dynamic resolution and the first-run GPU benchmark verified under real load
-- [ ] UI and colour filter correct at render scale < 1; `kctl shot` in editor Play returns the play view
-- [ ] Water: river volumes (swim/float in rivers), settings saved + a Water panel, planet-sea cascade blending, ring jump at 1.5 km, whitecap shape
-- [ ] Particles: fog/haze under clouds and below the sea surface, hidden behind clouds; GPU sub-emitters; off-screen collisions
-- [ ] Decals: a "receive decals" mask (not on characters); normal-mapped decals
-- [ ] Lightning bolt geometry with a position (audio thunder uses it)
+- [x] UI and colour filter correct at render scale < 1; `kctl shot` in editor Play returns the play view
+- [~] Water: river volumes (swim/float in rivers), settings saved + a Water panel, planet-sea cascade blending, ring jump at 1.5 km, whitecap shape
+- [~] Particles: fog/haze under clouds and below the sea surface, hidden behind clouds; GPU sub-emitters; off-screen collisions
+- [~] Decals: a "receive decals" mask (not on characters); normal-mapped decals
+- [x] Lightning bolt geometry with a position (audio thunder uses it)
 - [ ] glTexStorage2D with a zero size (GL error seen in Problems)
+- [ ] VFX shaders compile on first use and are not in the startup "N/N shaders compiled" count (a broken particle shader went unnoticed): compile them at startup or in a check
+- [ ] Decals are invisible on snow-covered ground (the snow pass draws after decals)
 
 **C. Editor, UI, options, scripting, 2D** (`editor_*`, `ui*`, `script*`, `twod*`, `project.cpp`, `projects/kosmos`)
 - [x] A Camera component (create menu item); imported models auto-scaled; Input panel hold/toggle/double-tap modes

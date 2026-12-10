@@ -14,8 +14,9 @@ constexpr int vfxMaxTransientDecals = 2048;
 struct DecalGpu {
   mat4 boxToRel, relToBox;
   vec4 color, params, uvRect, up;
+  vec4 normal;   // x normal map layer (-1: bump from the texture's alpha), y strength
 };
-static_assert(sizeof(DecalGpu) == 192);
+static_assert(sizeof(DecalGpu) == 208);
 
 struct TransientDecal {
   u32 frame = 0;
@@ -79,7 +80,8 @@ bool decalsAny() {
 
 // one decal box (world position, rotation, full size) -> GPU entry
 static bool makeGpu(DecalGpu& g, const FrameCtx& f, dvec3 posW, dquat rotW, vec3 size, const std::string& texture, int frame,
-                    int cols, int rows, vec4 color, DecalMode mode, float emissive, double angleFade) {
+                    int cols, int rows, vec4 color, DecalMode mode, float emissive, double angleFade, const std::string& normalMap = "",
+                    float bump = 0.0f) {
   int tc = 1, tr = 1;
   int layer = vfxTextureLayer(texture, &tc, &tr);
   if (layer < 0) return false;
@@ -101,6 +103,8 @@ static bool makeGpu(DecalGpu& g, const FrameCtx& f, dvec3 posW, dquat rotW, vec3
   g.params = vec4((float)layer, (float)std::cos(std::clamp(angleFade, 0.0, 3.1)), (float)(int)mode, emissive);
   g.uvRect = vec4((fr % cols) / (float)cols, (rows - 1 - fr / cols) / (float)rows, 1.0f / cols, 1.0f / rows);
   g.up = vec4(vec3(R[1]), 0);
+  int nl = normalMap.empty() ? -1 : vfxTextureLayer(normalMap);   // (-1 while it loads: the bump meanwhile)
+  g.normal = vec4((float)nl, mode == DecalMode::Lit ? std::max(bump, 0.0f) : 0.0f, 0, 0);
   return true;
 }
 
@@ -120,7 +124,8 @@ void decalsDraw(Renderer::Impl& I, FrameCtx& f, VfxView& v) {
     WorldXf xf = sc.world(e.get());
     DecalGpu g;
     vec4 col(dc->color, dc->opacity * fade);
-    if (makeGpu(g, f, xf.pos, xf.rot, dc->size * e->scale, dc->texture, dc->frame, dc->cols, dc->rows, col, dc->mode, dc->emissive, dc->angleFade))
+    if (makeGpu(g, f, xf.pos, xf.rot, dc->size * e->scale, dc->texture, dc->frame, dc->cols, dc->rows, col, dc->mode, dc->emissive, dc->angleFade,
+                dc->normalMap, dc->bump))
       list[(int)dc->mode].push_back(g);
   }
   for (auto& t : d.ring) {
@@ -166,6 +171,9 @@ void decalsDraw(Renderer::Impl& I, FrameCtx& f, VfxView& v) {
   glEnable(GL_DEPTH_TEST);
   glDepthFunc(GL_LEQUAL);   // back faces behind the scene's surface (reversed-Z): the box reaches it
   glDepthMask(GL_FALSE);
+  glEnable(GL_STENCIL_TEST);   // not on surfaces that take no decals (characters: the stencil's bit 0, render.cpp)
+  glStencilFunc(GL_EQUAL, 0, 1);
+  glStencilMask(0);
   glEnable(GL_CULL_FACE);
   glCullFace(GL_FRONT);
   glEnable(GL_BLEND);
@@ -180,6 +188,8 @@ void decalsDraw(Renderer::Impl& I, FrameCtx& f, VfxView& v) {
   glCullFace(GL_BACK);
   glDisable(GL_BLEND);
   glDepthMask(GL_TRUE);
+  glStencilMask(0xff);
+  glDisable(GL_STENCIL_TEST);
 }
 
 void decalsShutdown() {
@@ -199,6 +209,8 @@ void decalsRegister() {
               KFIELD(Decal, opacity, FieldType::Float, 0, 1),
               enumField(KFIELD(Decal, mode, FieldType::Enum), {"Lit", "Multiply", "Emissive"}),
               KFIELD(Decal, emissive, FieldType::Float, 0, 50, "glow (HDR)"),
+              KFIELD(Decal, normalMap, FieldType::String, 0, 0, "Lit: a normal map image (empty: relief from the texture's alpha)"),
+              KFIELD(Decal, bump, FieldType::Float, 0, 4, "Lit: how much the relief bends the light (0 flat)"),
               KFIELD(Decal, angleFade, FieldType::Angle, 0, 175, "surfaces turned further than this from the projection get none"),
               KFIELD(Decal, fadeIn, FieldType::Float, 0, 10, "seconds"),
               KFIELD(Decal, lifetime, FieldType::Float, 0, 600, "seconds (0 = forever)"),

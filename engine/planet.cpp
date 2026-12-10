@@ -376,6 +376,12 @@ struct PlanetTerrain::Chunk {
   bool fadeFresh = false;
   u8 fadeOct[8] = {}, fadeSet = 0;
   std::vector<std::pair<u64, u8>> fadeBelow;   // state 2: the nearest drawn finer nodes (key, octant), found once
+  // the octree's links (selection walks these instead of hashing keys): unlinked when either side is erased
+  Chunk* parent = nullptr;
+  Chunk* kid[8] = {};
+  u8 slot = 0;            // which child of its parent
+  u8 kidShell = 0;        // bit i: child i lies in the shell (kidShellKnown)
+  bool kidShellKnown = false;
 };
 
 struct PlanetTerrain::Shared {
@@ -425,7 +431,12 @@ void PlanetTerrain::setParams(const PlanetParams& p) {
     for (auto& [k, ch] : chunks_) freeChunk(*ch);
     chunks_.clear();
     drawSet_.clear();
+    shown_.clear();
+    fadingOut_.clear();
+    evict_.clear();
   }
+  selDirty_ = true;
+  for (auto& [k, ch] : chunks_) ch->kidShellKnown = false;   // (the shell's radii may have changed)
   c0_ = c0;
   rootLevel_ = root;
   if (edits_->cell != c0) {   // the edit index's cells are one LOD0 chunk
@@ -467,11 +478,12 @@ PlanetTerrain::Chunk* PlanetTerrain::touch(int level, ivec3 c) {
   Chunk* ch = it->second.get();
   if (ch->c != c && !ch->queued) {   // a node a whole key range away (tens of thousands of km): take the slot over
     freeChunk(*ch);
+    unlink(*ch);
     *ch = Chunk{};
     ch->key = k, ch->level = level, ch->c = c, ch->want = version_;
   }
   ch->lastUsed = frame_;
-  if (ch->maySurface < 0) ch->maySurface = (i8)field().surfaceClass(level, c);
+  classify(*ch);
   return ch;
 }
 
@@ -591,18 +603,64 @@ bool PlanetTerrain::ready(int level, ivec3 c) const {
   return it != chunks_.end() && it->second->ready;
 }
 
-void PlanetTerrain::drawSubtree(int level, ivec3 c) {
-  auto it = chunks_.find(key(level, c));
-  if (it != chunks_.end() && it->second->ready) {
-    it->second->lastUsed = frame_;
-    drawSet_.push_back(it->second->key);
+void PlanetTerrain::classify(Chunk& ch) {
+  if (ch.maySurface >= 0) return;
+  KPROFILE("classify");
+  ch.maySurface = (i8)field().surfaceClass(ch.level, ch.c);
+}
+void PlanetTerrain::unlink(Chunk& ch) {
+  if (ch.parent && ch.parent->kid[ch.slot] == &ch) ch.parent->kid[ch.slot] = nullptr;
+  ch.parent = nullptr;
+  for (Chunk*& k : ch.kid)
+    if (k) {
+      if (k->parent == &ch) k->parent = nullptr;
+      k = nullptr;
+    }
+}
+u8 PlanetTerrain::kidShell(Chunk& p) {
+  if (!p.kidShellKnown) {
+    p.kidShell = 0;
+    for (int i = 0; i < 8; i++)
+      if (p.level > 0 && shellHit(p.level - 1, p.c * 2 + ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1))) p.kidShell |= u8(1 << i);
+    p.kidShellKnown = true;
+  }
+  return p.kidShell;
+}
+PlanetTerrain::Chunk* PlanetTerrain::kidOf(Chunk& p, int i) {
+  if (Chunk* k = p.kid[i]) {
+    k->lastUsed = frame_;
+    classify(*k);
+    return k;
+  }
+  ivec3 cc = p.c * 2 + ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+  if (newBudget_ <= 0 && !chunks_.count(key(p.level - 1, cc))) return nullptr;   // (made in a later frame: no spike)
+  newBudget_--;
+  Chunk* k = touch(p.level - 1, cc);
+  if (k->c == cc) {
+    if (k->parent && k->parent != &p && k->parent->kid[k->slot] == k) k->parent->kid[k->slot] = nullptr;
+    k->parent = &p, k->slot = (u8)i, p.kid[i] = k;
+  }
+  return k;
+}
+PlanetTerrain::Chunk* PlanetTerrain::findKid(Chunk& p, int i) {
+  if (p.kid[i] || p.level == 0) return p.kid[i];
+  ivec3 cc = p.c * 2 + ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+  auto it = chunks_.find(key(p.level - 1, cc));
+  if (it == chunks_.end() || it->second->c != cc) return nullptr;
+  Chunk* k = it->second.get();
+  k->parent = &p, k->slot = (u8)i, p.kid[i] = k;
+  return k;
+}
+
+void PlanetTerrain::drawSubtree(Chunk* ch) {
+  if (ch->ready) {
+    ch->lastUsed = frame_;
+    drawSet_.push_back(ch->key);
     return;
   }
-  if (level == 0) return;
-  for (int i = 0; i < 8; i++) {
-    ivec3 cc = c * 2 + ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
-    if (chunks_.count(key(level - 1, cc))) drawSubtree(level - 1, cc);
-  }
+  if (ch->level == 0) return;
+  for (int i = 0; i < 8; i++)
+    if (Chunk* k = findKid(*ch, i)) drawSubtree(k);
 }
 
 static double boxDist(dvec3 p, dvec3 lo, dvec3 hi) { return glm::length(p - glm::clamp(p, lo, hi)); }
@@ -614,32 +672,38 @@ bool PlanetTerrain::wanted(const Chunk& ch, double dist) const {
   return params_.caves > 0 && params_.voxel * float(1 << ch.level) <= 1.5f && dist < 48.0;
 }
 
-void PlanetTerrain::select(int level, ivec3 c, dvec3 cam, std::vector<std::pair<double, Chunk*>>& want, int depth) {
-  if (!shellHit(level, c)) return;
+void PlanetTerrain::select(Chunk* self, dvec3 cam, std::vector<std::pair<double, Chunk*>>& want, int depth) {
+  int level = self->level;
   double S = c0_ * double(1 << level);
-  double dist = boxDist(cam, dvec3(c) * S, dvec3(c) * S + S);
+  dvec3 lo = dvec3(self->c) * S;
+  double dist = boxDist(cam, lo, lo + S);
   double cost = dist / S;
-  Chunk* self = touch(level, c);
   if (!wanted(*self, dist)) return;
   bool split = level > 0 && dist < params_.lodDistance * S;
   if (split) {
-    ivec3 kids[8];
+    Chunk* kids[8];
     int nk = 0;
     bool allReady = true;
+    u8 sh = kidShell(*self);
+    double Sk = S * 0.5;
     for (int i = 0; i < 8; i++) {
-      ivec3 cc = c * 2 + ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
-      if (!shellHit(level - 1, cc)) continue;
-      Chunk* k = touch(level - 1, cc);
-      double Sk = S * 0.5;
-      if (!wanted(*k, boxDist(cam, dvec3(cc) * Sk, dvec3(cc) * Sk + Sk))) continue;
-      kids[nk++] = cc;
+      if (!(sh >> i & 1)) continue;
+      Chunk* k = kidOf(*self, i);
+      if (!k) {   // not made yet (this frame's budget for new nodes is spent): this node stays as it is
+        allReady = false;
+        selDirty_ = true;
+        continue;
+      }
+      dvec3 klo = dvec3(k->c) * Sk;
+      if (!wanted(*k, boxDist(cam, klo, klo + Sk))) continue;
+      kids[nk++] = k;
       if (!k->ready) {
         allReady = false;
         if (!k->queued) want.push_back({cost, k});
       }
     }
     if (allReady) {
-      for (int i = 0; i < nk; i++) select(level - 1, kids[i], cam, want, depth + 1);
+      for (int i = 0; i < nk; i++) select(kids[i], cam, want, depth + 1);
       return;
     }
     if (self->ready) {   // keep the coarse node until every child can replace it
@@ -648,16 +712,14 @@ void PlanetTerrain::select(int level, ivec3 c, dvec3 cam, std::vector<std::pair<
       return;
     }
     if (!self->queued) want.push_back({cost - 0.5, self});
-    for (int i = 0; i < nk; i++) drawSubtree(level - 1, kids[i]);
+    for (int i = 0; i < nk; i++) drawSubtree(kids[i]);
     return;
   }
   if ((!self->ready || self->built < self->want) && !self->queued) want.push_back({cost, self});
   if (self->ready) drawSet_.push_back(self->key);
   else if (level > 0)   // merging: show the children we still have until this node is ready
-    for (int i = 0; i < 8; i++) {
-      ivec3 cc = c * 2 + ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
-      if (chunks_.count(key(level - 1, cc))) drawSubtree(level - 1, cc);
-    }
+    for (int i = 0; i < 8; i++)
+      if (Chunk* k = findKid(*self, i)) drawSubtree(k);
 }
 
 void PlanetTerrain::request(Chunk& ch, double cost) {
@@ -752,6 +814,7 @@ void PlanetTerrain::applyResults() {
       physics().wakeIn(o - 1.0, o + S + 1.0);
     }
     stats_.lastGenMs = stats_.lastGenMs * 0.95 + r.ms * 0.05;
+    selDirty_ = true;
     if (spent + (nowSeconds() - t0) * 1000 > budget) {   // (at least one result per terrain per frame)
       i++;
       break;
@@ -821,6 +884,21 @@ void PlanetTerrain::updateColliders(const std::vector<dvec3>& viewers, bool on) 
   bodyKeys_.erase(std::unique(bodyKeys_.begin(), bodyKeys_.end()), bodyKeys_.end());
 }
 
+// A walk is needed when a viewer moved (a fiftieth of the finest node), the tree changed (results arrived, nodes were
+// evicted, edits/params/baked ground bumped the version), baked ground is being asked for, or a second has passed
+// (it refreshes every walked node's lastUsed, which keeps them from eviction).
+bool PlanetTerrain::selectNeeded(const std::vector<dvec3>& viewers) {
+  bool need = selDirty_ || version_ != selVersion_ || frame_ >= selFrame_ + 60 || missingWanted_ > 0 || viewers.size() != selViewers_.size();
+  double thr = c0_ * 0.02;
+  for (size_t i = 0; !need && i < viewers.size(); i++) need = glm::distance2(viewers[i], selViewers_[i]) > thr * thr;
+  if (!need) return false;
+  selDirty_ = false;
+  selVersion_ = version_;
+  selFrame_ = frame_;
+  selViewers_ = viewers;
+  return true;
+}
+
 void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vector<dvec3>& physicsViewers, bool phys) {
   frame_++;
   missingWanted_ = missingCount_;
@@ -830,9 +908,13 @@ void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vect
     applyResults();
   }
   KPROFILE_BEGIN(profSel, "select");
-  drawSet_.clear();
   stats_.queued = 0;
   std::vector<std::pair<double, Chunk*>> want;
+  // nothing moved and nothing changed since the last walk: the same nodes are wanted and drawn (skip the walk)
+  std::vector<dvec3> allViewers = lodViewers;
+  allViewers.insert(allViewers.end(), streamViewers.begin(), streamViewers.end());
+  bool walk = selectNeeded(allViewers);
+  if (walk) drawSet_.clear();
   // detail follows the nearest viewer (split-screen: each player's camera)
   dvec3 cam = lodViewers.empty() ? dvec3(0, params_.shape == TerrainShape::Plane ? 200.0 : params_.radius * 4, 0) : lodViewers[0];
   if (lodViewers.size() > 1) {
@@ -856,21 +938,26 @@ void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vect
         for (int y = y0; y <= y1; y++) out.push_back(ivec3(x, y, z));
   };
   std::vector<ivec3> rs;
-  roots(cam, rs);
-  for (auto& r : rs) select(rootLevel_, r, cam, want, 0);
-  // extra viewers: make sure their nearby fine chunks exist too
-  for (size_t v = 0; v < lodViewers.size(); v++)
-    if (lodViewers[v] != cam) {
+  auto selectRoots = [&](dvec3 v, int budget) {
+    newBudget_ = budget;
+    roots(v, rs);
+    for (auto& r : rs)
+      if (shellHit(rootLevel_, r)) select(touch(rootLevel_, r), v, want, 0);
+  };
+  if (walk) {
+    selectRoots(cam, 3000);
+    // extra viewers: make sure their nearby fine chunks exist too
+    for (size_t v = 0; v < lodViewers.size(); v++)
+      if (lodViewers[v] != cam) {
+        std::vector<u64> keep = drawSet_;
+        selectRoots(lodViewers[v], 1000);
+        drawSet_ = keep;
+      }
+    for (dvec3 v : streamViewers) {   // stream anchors: their detail is requested (cost-sorted with the rest), never drawn
       std::vector<u64> keep = drawSet_;
-      roots(lodViewers[v], rs);
-      for (auto& r : rs) select(rootLevel_, r, lodViewers[v], want, 0);
+      selectRoots(v, 500);
       drawSet_ = keep;
     }
-  for (dvec3 v : streamViewers) {   // stream anchors: their detail is requested (cost-sorted with the rest), never drawn
-    std::vector<u64> keep = drawSet_;
-    roots(v, rs);
-    for (auto& r : rs) select(rootLevel_, r, v, want, 0);
-    drawSet_ = keep;
   }
   // look-ahead: where a fast viewer (a car, an aircraft) will be in ~2.5 s gets its detail requested now, so the ground
   // ahead is ready when it arrives (requested, not drawn; cost-sorted with the rest)
@@ -885,8 +972,7 @@ void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vect
     if (speed < 8 || frame_ % 3) continue;   // (it only requests: every third frame is plenty, and halves select's cost)
     dvec3 ahead = lodViewers[v] + lookVel_[v] * std::min(2.5, 600.0 / speed);
     std::vector<u64> keep = drawSet_;
-    roots(ahead, rs);
-    for (auto& r : rs) select(rootLevel_, r, ahead, want, 0);
+    selectRoots(ahead, 400);
     drawSet_ = keep;
   }
   lookPrev_ = lodViewers;
@@ -897,28 +983,47 @@ void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vect
   updateColliders(physicsViewers, phys);
   KPROFILE_END(profCol);
   KPROFILE_BEGIN(profReq, "requests + evict");
-  std::sort(want.begin(), want.end(), [](auto& a, auto& b) { return a.first < b.first; });
+  {
+    KPROFILE("want sort");
+    std::sort(want.begin(), want.end(), [](auto& a, auto& b) { return a.first < b.first; });
+  }
   int budget = std::max(0, jobs().threads() * 6 - shared_->inFlight.load());
   for (auto& [cost, ch] : want) {
-    if (budget <= 0) break;
     if (ch->queued) continue;
+    if (budget <= 0) {   // more wanted than the jobs take now: walk again next frame (the rest still waits)
+      selDirty_ = true;
+      break;
+    }
     request(*ch, cost);
     budget--;
   }
+  KPROFILE_END(profReq);
+  KPROFILE_BEGIN(profEv, "evict");
   // evict chunks nobody has looked at for a while
   // (scanned every 30 frames; at most 256 freed a frame, so a big jump never frees thousands in one frame)
-  if (frame_ % 30 == 0 && evict_.empty())
-    for (auto& [k, ch] : chunks_)
-      if (!ch->queued && ch->lastUsed + 240 < frame_ && ch->body == NO_BODY) evict_.push_back(k);
-  for (int e = 0; e < 256 && !evict_.empty(); e++) {
+  // (the scan goes round the table a slice of buckets a frame: no frame walks tens of thousands of nodes)
+  if (evict_.empty() && chunks_.bucket_count()) {
+    size_t nb = chunks_.bucket_count(), slice = std::max<size_t>(nb / 30, 256);
+    if (evictBucket_ >= nb) evictBucket_ = 0;
+    size_t end = std::min(nb, evictBucket_ + slice);
+    for (size_t b = evictBucket_; b < end; b++)
+      for (auto it = chunks_.begin(b); it != chunks_.end(b); ++it) {
+        const Chunk& ch = *it->second;
+        if (!ch.queued && ch.lastUsed + 240 < frame_ && ch.body == NO_BODY) evict_.push_back(it->first);
+      }
+    evictBucket_ = end;
+  }
+  for (int e = 0; e < 96 && !evict_.empty(); e++) {
     u64 k = evict_.back();
     evict_.pop_back();
     auto it = chunks_.find(k);
     if (it == chunks_.end() || it->second->queued || it->second->lastUsed + 240 >= frame_ || it->second->body != NO_BODY) continue;
     freeChunk(*it->second);
+    unlink(*it->second);
     chunks_.erase(it);
+    selDirty_ = true;
   }
-  KPROFILE_END(profReq);
+  KPROFILE_END(profEv);
   std::sort(drawSet_.begin(), drawSet_.end());
   drawSet_.erase(std::unique(drawSet_.begin(), drawSet_.end()), drawSet_.end());
   {
@@ -1042,9 +1147,11 @@ void PlanetTerrain::updateFades() {
     Chunk* ch = find(k);
     if (ch->fadeState != 3) continue;
     ivec3 c = ch->c;
+    Chunk* pp = ch->parent;   // (the links: no hashing while the chain is linked)
     for (int l = ch->level + 1, up = 0; l <= rootLevel_ && up < 4; l++, up++) {
       ivec3 pc = ivec3(glm::floor(dvec3(c) * 0.5));
-      Chunk* a = tracked(l, pc);
+      Chunk* a = pp && pp->c == pc && pp->level == l ? (pp->fadeState ? pp : nullptr) : tracked(l, pc);
+      pp = pp ? pp->parent : nullptr;
       if (a) {
         if (a->fadeState == 1) {
           if (a->fadeFresh) a->fadeP = 1.0f;

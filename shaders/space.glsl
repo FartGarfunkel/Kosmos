@@ -8,6 +8,7 @@
 //   STARS     the real stars round the system (Galaxy::starsNear): one point each where it really is, sized and lit by
 //             its apparent brightness (the star you see is the star you can fly to)
 //   GLOBE     a far planet as a painted globe impostor (below)
+//   RINGS     a planet's rings (the Rings component), after post.glsl
 #ifdef VERTEX
 #ifdef STARS
 layout(std430, binding = 26) readonly buffer StarBuf { vec4 starData[]; };   // per star: (dir, brightness), (colour, 0)
@@ -60,13 +61,32 @@ void main() {
 }
 #endif
 
+#if defined(GLOBE) || defined(RINGS)
+// the rings' bands (DokuQuest planet.glsl ringBand, the owner's own): many fine ones, a faint inner run, the bright broad
+// one, a dark gap, the outer run. ring: inner, outer edge (in planet radii), opacity, seed
+float ringBand(vec4 ring, float r) {
+  float t = (r - ring.x) / max(0.01, ring.y - ring.x);
+  if (t < 0.0 || t > 1.0) return 0.0;
+  float a = t < 0.22 ? 0.35 : t < 0.6 ? 0.95 : t < 0.67 ? 0.07 : 0.72;
+  float s = ring.w * 0.37;
+  float fine = 0.75 + 0.25 * sin(t * 211.0 + s) * sin(t * 57.0 + 1.3 + s * 2.0) + 0.12 * sin(t * 517.0 + s * 3.0);
+  a *= clamp(fine, 0.0, 1.2) * smoothstep(0.0, 0.03, t) * smoothstep(1.0, 0.96, t);
+  return a * ring.z;
+}
+float ignNoise(vec2 fc, int frame) { return fract(52.9829189 * fract(dot(fc, vec2(0.06711056, 0.00583715))) + float(frame & 15) * 0.618034); }
+#endif
+
 #ifdef GLOBE
 // a far planet as a painted globe (render_space.cpp): the ray against its sphere, its picture by longitude and latitude
 // in its own turning frame (painted from its terrain generator: the same seas, coasts, mountains and snow), lit by the
 // sun with a glint off its seas; it writes its true depth, so post.glsl's air and haze lie over it like over terrain.
-// Dithered by uAlpha while the real terrain takes over (TAA smooths the dither). Shading after DokuQuest planet.glsl.
+// Dithered by uAlpha while the real terrain takes over (TAA smooths the dither). Shading after DokuQuest planet.glsl
+// (globeShade, globeGround: the owner's own): a soft terminator where air carries the light round, its cloud shell
+// (painted once, drifting at the clouds' wind) with the clouds' shadows on the ground, the rings' shadow band across
+// it, and a thin bright rim of air (post.glsl's analytic atmosphere is sub-pixel on a globe a few dozen pixels across).
 in vec2 vUV;
-layout(binding = 0) uniform sampler2D uPaint;   // rgb ground, a = sea
+layout(binding = 0) uniform sampler2D uPaint;    // rgb ground, a = sea
+layout(binding = 1) uniform sampler2D uCloudTex; // r cloud density (0..1), a coverage-independent noise
 uniform mat3 uCamRot;
 uniform vec2 uTan;
 uniform float uNear;
@@ -77,6 +97,16 @@ uniform vec3 uSunRad;     // surface convention (a white wall facing the sun: 1)
 uniform vec3 uL;          // toward the sun
 uniform float uAlpha;
 uniform int uFrame;
+uniform float uCover;     // cloud coverage 0..1 (0: no shell)
+uniform float uCloudSpin; // radians the clouds have drifted round the axis
+uniform vec4 uRing;       // inner, outer (planet radii), opacity (0: none), seed
+uniform vec3 uRingCol;
+uniform vec4 uAir;        // rgb the air's colour, a thickness (0: no air)
+uniform int uVelOnly;     // 1: only the motion vectors (an analytic gas giant: post.glsl draws it)
+uniform int uMotion;      // 1: write motion vectors (location 1)
+uniform mat4 uPrevXf;     // this planet: camera-relative now -> last frame's camera-relative (render_taa.cpp)
+uniform mat4 uVPnoJ, uPrevVP;
+layout(location = 1) out vec4 outVelocity;
 void main() {
   vec2 ndc = vUV * 2.0 - 1.0;
   vec3 rdv = normalize(vec3(ndc * uTan, -1.0));
@@ -85,18 +115,104 @@ void main() {
   if (h < 0.0) discard;
   float t = -b - sqrt(h);
   if (t <= 0.0) discard;
-  float n2 = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + float(uFrame & 15) * 0.618034);
-  if (n2 > uAlpha) discard;
+  if (uVelOnly == 0 && ignNoise(gl_FragCoord.xy, uFrame) > uAlpha) discard;
+  vec4 cc = uVPnoJ * vec4(rd * t, 1.0), pc = uPrevVP * (uPrevXf * vec4(rd * t, 1.0));
+  outVelocity = uMotion != 0 ? vec4((pc.xy / max(pc.w, 1e-6) - cc.xy / max(cc.w, 1e-6)) * 0.5, 0.0, 0.0) : vec4(4096.0, 4096.0, 0.0, 0.0);
+  if (uVelOnly != 0) {
+    outColor = vec4(0.0);
+    gl_FragDepth = uNear / (t * -rdv.z);
+    return;
+  }
   vec3 n = normalize(rd * t - uC);
   vec3 lp = transpose(uRot) * n;
+  vec3 Ll = transpose(uRot) * uL;
   vec2 uv = vec2(fract(atan(lp.z, lp.x) / 6.2831853), 0.5 - asin(clamp(lp.y, -1.0, 1.0)) / 3.14159265);
   vec4 tex = texture(uPaint, uv);
   float ndl = dot(n, uL);
-  vec3 col = tex.rgb * (uSunRad * max(ndl, 0.0) + uSunRad * 0.004);
+  // clouds: the shell's density here, and the cloud a little toward the sun from here (its shadow)
+  float cl = 0.0, sh = 0.0;
+  if (uCover > 0.0) {
+    float thr = 1.0 - uCover;
+    vec2 cuv = vec2(fract(uv.x + uCloudSpin / 6.2831853), uv.y);
+    cl = smoothstep(thr, thr + 0.22, texture(uCloudTex, cuv).r);
+    vec3 ps = normalize(lp + Ll * 0.02);
+    vec2 suv = vec2(fract(atan(ps.z, ps.x) / 6.2831853 + uCloudSpin / 6.2831853), 0.5 - asin(clamp(ps.y, -1.0, 1.0)) / 3.14159265);
+    sh = smoothstep(thr, thr + 0.22, textureLod(uCloudTex, suv, 1.0).r);
+  }
+  // the rings between this point and the sun: a band of shadow across the lit side
+  float ringShade = 1.0;
+  if (uRing.z > 0.0 && abs(Ll.y) > 1e-3) {
+    float tr = -lp.y / Ll.y;
+    if (tr > 0.0) ringShade = 1.0 - 0.85 * ringBand(uRing, length((lp + Ll * tr).xz));
+  }
+  float soft = uAir.a > 0.0 ? 0.12 : 0.04;
+  float diff = smoothstep(-soft, soft, ndl) * (0.3 + 0.7 * max(ndl, 0.0)) * ringShade;
+  vec3 ground = tex.rgb * (uSunRad * diff * (1.0 - sh * 0.55) + uSunRad * 0.004);
   vec3 hv = normalize(uL - rd);
-  col += uSunRad * tex.a * pow(max(dot(n, hv), 0.0), 80.0) * 0.6 * smoothstep(0.0, 0.2, ndl);
+  ground += uSunRad * tex.a * pow(max(dot(n, hv), 0.0), 80.0) * 0.6 * smoothstep(0.0, 0.2, ndl) * (1.0 - cl);
+  float cdiff = smoothstep(-0.2, 0.35, ndl) * (0.45 + 0.55 * max(ndl, 0.0)) * ringShade;
+  vec3 col = mix(ground, vec3(0.96, 0.97, 1.0) * (uSunRad * cdiff + uSunRad * 0.003), cl);
+  // the air along the rim: thickest at grazing view angles, warm on the terminator, faint on the night side
+  if (uAir.a > 0.0) {
+    float mu = max(dot(n, -rd), 0.0);
+    float path = (1.0 - mu) * (1.0 - mu);
+    float lit = smoothstep(-0.35, 0.3, ndl);
+    float dusk = clamp(1.0 - abs(ndl + 0.05) * 3.2, 0.0, 1.0);
+    vec3 air = mix(uAir.rgb, uAir.rgb * vec3(1.0, 0.6, 0.35) * 1.6, dusk * 0.6);
+    col = col * (1.0 - path * 0.35 * uAir.a) + air * uSunRad * path * lit * (0.45 + 0.8 * uAir.a);
+  }
   outColor = vec4(col, 1.0);
   gl_FragDepth = uNear / (t * -rdv.z);   // reversed-Z, infinite far
+}
+#endif
+
+#ifdef RINGS
+// a planet's rings (the Rings component, render_space.cpp): the ray against the ring plane (the planet's equator),
+// banded by radius, lit by the sun on whichever face shows (thin ice and dust scatter forward too), with the planet's
+// shadow across them. Drawn after post.glsl into the HDR image: blended over what is behind, hidden by the planet
+// itself (analytic sphere: globes and gas giants have no depth there) and by anything nearer in the depth buffer.
+in vec2 vUV;
+layout(binding = 1) uniform sampler2D uDepth;
+uniform mat3 uCamRot;
+uniform vec2 uTan;
+uniform float uNear;
+uniform vec3 uC;          // planet centre, camera-relative
+uniform float uR;         // planet radius
+uniform vec3 uN;          // the ring plane's normal (the planet's axis, world)
+uniform vec3 uL;          // toward the sun
+uniform vec3 uSunRad;
+uniform vec4 uRing;       // inner, outer (planet radii), opacity, seed
+uniform vec3 uRingCol, uRingCol2;
+uniform int uFrame;
+void main() {
+  vec2 ndc = vUV * 2.0 - 1.0;
+  vec3 rdv = normalize(vec3(ndc * uTan, -1.0));
+  vec3 rd = uCamRot * rdv;
+  float dn = dot(rd, uN);
+  if (abs(dn) < 1e-6) discard;
+  float t = dot(uC, uN) / dn;
+  if (t <= 0.0) discard;
+  vec3 p = rd * t - uC;
+  float r = length(p) / uR;
+  float a = ringBand(uRing, r);
+  if (a < 0.003) discard;
+  // the planet in front of this point of the ring
+  float b = dot(-uC, rd), c = dot(uC, uC) - uR * uR, h = b * b - c;
+  if (h > 0.0 && -b - sqrt(h) > 0.0 && -b - sqrt(h) < t) discard;
+  // anything nearer in the scene (terrain, models, a globe's depth)
+  float dScene = texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r;
+  float dRing = uNear / (t * -rdv.z);
+  if (dScene > dRing) discard;
+  // the planet's shadow: the way to the sun from this point passes through it
+  vec3 q = p;
+  float bs = dot(q, uL), cs = dot(q, q) - uR * uR, hs = bs * bs - cs;
+  float lit = (hs > 0.0 && -bs - sqrt(hs) > 0.0) ? 0.04 : 1.0;
+  float side = abs(dot(uN, uL));
+  float tt = clamp((r - uRing.x) / max(uRing.y - uRing.x, 0.01), 0.0, 1.0);
+  vec3 albedo = mix(uRingCol2, uRingCol, smoothstep(0.15, 0.6, tt) * (0.85 + 0.15 * sin(tt * 93.0 + uRing.w)));
+  float fwd = pow(max(dot(rd, uL), 0.0), 6.0) * 0.8;   // the sun behind them: they glow
+  vec3 col = albedo * uSunRad * lit * (0.25 + 0.75 * side + fwd);
+  outColor = vec4(col * a, a);   // premultiplied over
 }
 #endif
 

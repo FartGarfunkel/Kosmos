@@ -360,6 +360,7 @@ void cloudsRender(Renderer::Impl& I, FrameCtx& f, VfxView& v) {
 }
 
 double cloudsGpuMs() { return vfxG().tClouds.ms; }
+vec4 cloudsHaze(const FrameCtx& f) { return weatherHaze(f); }   // (polish B: particles take the same haze, vfx_particles.cpp)
 
 void cloudsShutdown() {
   auto& c = C();
