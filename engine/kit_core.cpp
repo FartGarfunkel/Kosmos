@@ -147,7 +147,9 @@ std::vector<std::string> dataFiles(const std::string& dir) {
 i64 filesStamp(const std::vector<std::string>& files) {
   u64 h = files.size();
   for (auto& f : files) h = hashCombine(h, hashCombine(hashString(f), (u64)fileMTime(f)));
-  return (i64)h;
+  // never negative: callers keep -1 for "not loaded yet". A raw 64-bit hash was negative for about half of all install
+  // paths, and then quests/dialogue reloaded on every lookup, freeing the definitions a loop was reading (crash)
+  return (i64)(h >> 1);
 }
 std::string resolveData(const std::string& rel) {
   if (!paths::project().empty()) {
@@ -341,9 +343,9 @@ void applyPlayerTemplate(Scene& sc, Entity& e) {
   if (!pj.contains("kits") || !pj["kits"].contains("player") || !pj["kits"]["player"].is_object()) return;
   for (auto& [type, cj] : pj["kits"]["player"].items()) applyComponentJson(sc, e, type, cj, false);
 }
-static std::set<u32> g_kitted;   // players given their kit this play
+static std::set<u32> g_setUp;   // players given the template this play (cleared at stop: ids come back next play)
 static void setupPlayers(Scene& sc) {
-  auto& done = g_kitted;
+  auto& done = g_setUp;
   for (auto& lp : engine().players) {
     Entity* e = sc.get(lp.entity);
     if (!e || done.count(e->id)) continue;
@@ -606,6 +608,11 @@ void registerKits() {
   registerWater();
   registerPerception();
   registerBrains();
+  registerDialogue();
+  registerQuests();
+  registerDialogueEditor();
+  registerCombat();
+  registerWeapons();
   registerKitLua();
   registerKitNet();
   // kits + animation: a Ragdoll on the actor (or on its model) takes over at death, pushed the way the blow went;
@@ -662,7 +669,7 @@ void registerKits() {
     // (in a network session each machine simulates the entities it owns: kit_net.cpp)
     double step = E.paused || !sc.playing ? 0.0 : dt;
     if (sc.playing) setupPlayers(sc);
-    else g_kitted.clear();   // (polishC) a new play (quit to title, mods applied) restores the same ids: their kits again
+    else g_setUp.clear();
     stats::update(sc, step);
     healthFrame(sc, step);
     itemsFrame(sc, step);
@@ -671,6 +678,10 @@ void registerKits() {
     waterFrame(sc, step);
     perceptionFrame(sc, step);
     brainsFrame(sc, step);
+    dialogueFrame(sc, dt);
+    combatFrame(sc, step);
+    weaponsFrame(sc, step);
+    questFrame(sc, step);
     itemsUi(sc);
   });
   en.addHud([](LocalPlayer& p, ivec4 r) { drawFloats(p, r); });

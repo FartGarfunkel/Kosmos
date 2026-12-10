@@ -69,6 +69,7 @@
     "player_left": "Spieler {n} hat das Spiel verlassen",
     "password": "Passwort",
     "locked": "Passwort",
+    "achievements": "Erfolge",
     "mods": "Mods"
   },
   "opt": {
@@ -314,6 +315,30 @@
     "vehicle": "Fahrzeug",
     "system": "System",
     "menus": "Menüs"
+  },
+  "dlg": {
+    "continue": "Weiter",
+    "end": "Ende",
+    "skip": "Überspringen"
+  },
+  "quest": {
+    "title": "Aufgaben",
+    "active": "Aktiv",
+    "done": "Erledigt",
+    "journal": "Tagebuch",
+    "none": "Noch keine Aufgaben",
+    "track": "Verfolgen"
+  },
+  "store": {
+    "unlocked": "Erfolg freigeschaltet",
+    "progress": "Fortschritt: {cur} / {max}",
+    "hidden_name": "Versteckter Erfolg",
+    "hidden_desc": "Spiel weiter, um es herauszufinden.",
+    "summary": "{done} von {total} freigeschaltet ({pct} %)",
+    "none": "Dieses Spiel hat keine Erfolge.",
+    "locked": "Gesperrt",
+    "joining": "Verbinde mit {addr}...",
+    "invite_copied": "Adresse kopiert: {addr}. Schick sie einem Freund."
   },
   "mods": {
     "title": "Mods",

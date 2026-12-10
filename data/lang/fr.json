@@ -69,6 +69,7 @@
     "player_left": "Le joueur {n} a quitté la partie",
     "password": "Mot de passe",
     "locked": "mot de passe",
+    "achievements": "Succès",
     "mods": "Mods"
   },
   "opt": {
@@ -314,6 +315,30 @@
     "vehicle": "Véhicule",
     "system": "Système",
     "menus": "Menus"
+  },
+  "dlg": {
+    "continue": "Continuer",
+    "end": "Fin",
+    "skip": "Passer"
+  },
+  "quest": {
+    "title": "Quêtes",
+    "active": "En cours",
+    "done": "Terminées",
+    "journal": "Journal",
+    "none": "Aucune quête pour l’instant",
+    "track": "Suivre"
+  },
+  "store": {
+    "unlocked": "Succès débloqué",
+    "progress": "Progression : {cur} / {max}",
+    "hidden_name": "Succès caché",
+    "hidden_desc": "Continuez à jouer pour le découvrir.",
+    "summary": "{done} sur {total} débloqués ({pct} %)",
+    "none": "Ce jeu n'a pas de succès.",
+    "locked": "Verrouillé",
+    "joining": "Connexion à {addr}...",
+    "invite_copied": "Adresse copiée : {addr}. Envoyez-la à un ami."
   },
   "mods": {
     "title": "Mods",

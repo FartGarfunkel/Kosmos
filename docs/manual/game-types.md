@@ -20,7 +20,7 @@ Every template in **Project > New project** is a working start. Here is what to 
 ## Shooter (voxel arena)
 - **Spawn points** (Create > Gameplay) have a *team* number.
 - The **TerrainTool** in *Dig* mode breaks blocks; the arena template uses it as a block blaster.
-- Hosting: the **Network** panel (View > Online) or the console command `net.host`. Test with a second window
+- Hosting: the **Network** panel (View menu) or the console command `net.host`. Test with a second window
   (F6, Run in window) that joins `127.0.0.1`.
 - Weapons, health and teams come as ready-made gameplay kits. Until then they are small scripts: see
   [Scripting in Luau](scripting-luau.md).

@@ -189,6 +189,7 @@ void flushDestroy();
 void apiFrame();                                       // per frame: engine events (play, stop, sceneLoaded, playerSpawned)
 void registerLuauComponents();                         // (polishC) add-ons' Luau components (script_components.cpp)
 void syncLuauComponents();                             // (polishC) their types now (player mods applied)
+void registerStoreLib(lua_State* L);                   // (parity2) store.* achievements, stats, leaderboards (store_lua.cpp)
 void registerExtraLibs(lua_State* L);                  // (parity1) tween, cursor, http, scene.tagged (script_extras.cpp)
 
 }  // namespace kosmos::lua

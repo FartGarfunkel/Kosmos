@@ -1,0 +1,43 @@
+<rml>
+<head>
+  <title>Dialogue</title>
+  <link type="text/rcss" href="theme.rcss"/>
+  <style>
+    .bg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+    .bg img { width: 100%; height: 100%; }
+    #dlg { position: absolute; left: 50%; bottom: 40dp; width: 1040dp; max-width: 96%; margin-left: -520dp; padding: 22dp 28dp; }
+    .row { display: flex; flex-direction: row; }
+    .portrait { width: 128dp; height: 128dp; margin-right: 20dp; }
+    .portrait img { width: 128dp; height: 128dp; }
+    .body { flex: 1; }
+    .speaker { font-size: 24dp; font-weight: bold; color: #5fd4ff; margin-bottom: 8dp; }
+    .line { font-size: 22dp; line-height: 1.45em; min-height: 64dp; }
+    .choices { margin-top: 12dp; }
+    .choices button { display: block; text-align: left; min-width: 0; padding: 9dp 18dp; font-size: 20dp; margin-top: 4dp; }
+    .more { color: #8fb0c8; font-size: 16dp; }
+  </style>
+</head>
+<!-- The engine's dialogue box (a project's ui/dialogue.rml replaces it). Bound to "dialogue" (kit_dialogue.cpp):
+     speaker, text (typing), full, portrait, bg (a background image: visual novels), typing, choices [{text, action, a1}].
+     A choice runs emit(c.action, c.a1): "dlg_choose" (while the line still types it shows the rest first). Pad: up/down
+     and A; Esc / B leaves the dialogue. -->
+<body data-model="game" capture="true" onback="dlg_end">
+  <div class="bg" data-if="dialogue.bg != ''"><img data-attr-src="dialogue.bg"/></div>
+  <div id="dlg" class="panel fade-in">
+    <div class="row">
+      <div class="portrait" data-if="dialogue.portrait != ''"><img data-attr-src="dialogue.portrait"/></div>
+      <div class="body">
+        <div class="speaker" data-if="dialogue.speaker != ''">{{ dialogue.speaker | tr }}</div>
+        <div class="line" id="line">{{ dialogue.text }}</div>
+        <div class="choices" data-if="!dialogue.typing">
+          <button data-for="c, i : dialogue.choices" data-attr-id="'choice' + i"
+                  data-event-click="emit(c.action, c.a1, c.a2)">{{ c.text | tr }}</button>
+        </div>
+        <div class="choices" data-if="dialogue.typing">
+          <button id="skip" onclick="dlg_choose" class="more">[[dlg.skip]] ...</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</rml>

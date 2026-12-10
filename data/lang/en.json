@@ -69,6 +69,7 @@
     "player_left": "Player {n} left the game",
     "password": "Password",
     "locked": "password",
+    "achievements": "Achievements",
     "mods": "Mods"
   },
   "opt": {
@@ -322,6 +323,30 @@
     "vehicle": "Vehicle",
     "system": "System",
     "menus": "Menus"
+  },
+  "dlg": {
+    "continue": "Continue",
+    "end": "End",
+    "skip": "Skip"
+  },
+  "quest": {
+    "title": "Quests",
+    "active": "Active",
+    "done": "Finished",
+    "journal": "Journal",
+    "none": "No quests yet",
+    "track": "Track"
+  },
+  "store": {
+    "unlocked": "Achievement unlocked",
+    "progress": "Progress: {cur} / {max}",
+    "hidden_name": "Hidden achievement",
+    "hidden_desc": "Keep playing to find out.",
+    "summary": "{done} of {total} unlocked ({pct}%)",
+    "none": "This game has no achievements.",
+    "locked": "Locked",
+    "joining": "Joining {addr}...",
+    "invite_copied": "Address copied: {addr}. Send it to a friend."
   },
   "mods": {
     "title": "Mods",

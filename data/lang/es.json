@@ -69,6 +69,7 @@
     "player_left": "El jugador {n} ha abandonado la partida",
     "password": "Contraseña",
     "locked": "contraseña",
+    "achievements": "Logros",
     "mods": "Mods"
   },
   "opt": {
@@ -314,6 +315,30 @@
     "vehicle": "Vehículo",
     "system": "Sistema",
     "menus": "Menús"
+  },
+  "dlg": {
+    "continue": "Continuar",
+    "end": "Fin",
+    "skip": "Saltar"
+  },
+  "quest": {
+    "title": "Misiones",
+    "active": "Activas",
+    "done": "Terminadas",
+    "journal": "Diario",
+    "none": "Aún no hay misiones",
+    "track": "Seguir"
+  },
+  "store": {
+    "unlocked": "Logro desbloqueado",
+    "progress": "Progreso: {cur} / {max}",
+    "hidden_name": "Logro oculto",
+    "hidden_desc": "Sigue jugando para descubrirlo.",
+    "summary": "{done} de {total} desbloqueados ({pct} %)",
+    "none": "Este juego no tiene logros.",
+    "locked": "Bloqueado",
+    "joining": "Uniéndose a {addr}...",
+    "invite_copied": "Dirección copiada: {addr}. Envíala a un amigo."
   },
   "mods": {
     "title": "Mods",

@@ -1295,6 +1295,7 @@ void registerScripting() {
   registerApi(L);
   registerToolGlobals(L);   // editor.*, autoload() (script_tools.cpp)
   registerExtraLibs(L);   // (parity1) tween, cursor, http; scene.tagged (script_extras.cpp)
+  registerStoreLib(L);    // (parity2) store.* (store_lua.cpp)
   luaL_sandbox(L);   // every library and the globals read-only from here on
   lua_State* T = lua_newthread(L);   // the console's environment
   luaL_sandboxthread(T);
