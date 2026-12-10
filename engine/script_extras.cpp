@@ -175,7 +175,24 @@ int l_count(lua_State* L) {
 }
 }  // namespace
 
+// ---- scene.tagged ---------------------------------------------------------------------------------------------------
+static int s_tagged(lua_State* L) {   // scene.tagged(tag) -> entities with it, by id
+  auto ids = S().findTagged(luaL_checkstring(L, 1));
+  lua_createtable(L, (int)ids.size(), 0);
+  for (size_t i = 0; i < ids.size(); i++) {
+    pushEntity(L, ids[i]);
+    lua_rawseti(L, -2, (int)i + 1);
+  }
+  return 1;
+}
+
 void registerExtraLibs(lua_State* L) {
+  lua_getglobal(L, "scene");   // (registerApi made it; the sandbox locks it after this)
+  if (lua_istable(L, -1)) {
+    lua_pushcfunction(L, s_tagged, "tagged");
+    lua_setfield(L, -2, "tagged");
+  }
+  lua_pop(L, 1);
   static const luaL_Reg lib[] = {{"to", l_to},         {"from", l_from}, {"sequence", l_sequence}, {"cancel", l_cancel}, {"active", l_active},
                                  {"pause", l_pause},   {"ease", l_ease}, {"count", l_count},       {nullptr, nullptr}};
   luaL_register(L, "tween", lib);

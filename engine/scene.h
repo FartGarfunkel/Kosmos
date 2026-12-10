@@ -85,6 +85,12 @@ class Entity {
   dquat rot{1, 0, 0, 0};
   vec3 scale{1};
   bool enabled = true;
+  // (parity1) tags/groups ("enemy", "door", "pickup"): saved with scenes and prefabs, edited in the Inspector, found with
+  // Scene::findTagged, the Hierarchy filter "#enemy", Luau scene.tagged / e.tags / e:hasTag
+  std::vector<std::string> tags;
+  bool hasTag(std::string_view t) const { return std::find(tags.begin(), tags.end(), t) != tags.end(); }
+  bool addTag(const std::string& t);      // false if it had it (or t is empty)
+  bool removeTag(std::string_view t);     // false if it did not have it
   std::vector<std::unique_ptr<Component>> comps;
   Component* get(const std::string& type) const;
   template <class T> T* get() const {
@@ -200,6 +206,7 @@ struct RigidBody : Component {
   vec3 color{0.8f, 0.5f, 0.2f};
   PhysLayer layer = PhysLayer::Auto;   // collision layer (physics.h)
   bool isSensor = false;               // trigger volume: overlap events, no collision (hidden while playing)
+  std::string triggerTags;             // (parity1) sensor: only entities with one of these tags (space-separated) trigger it
   BodyId body = NO_BODY;
   void onRemove(Scene&) override;
   void onEdited(Scene& s, const Field&) override { onRemove(s); }   // playing: re-made with the new settings
@@ -323,6 +330,7 @@ class Scene {
   Entity* get(u32 id) const;
   Entity* findGuid(u64 guid) const;
   Entity* find(const std::string& name) const;
+  std::vector<u32> findTagged(std::string_view tag) const;   // (parity1) every entity with the tag, by id
   std::vector<u32> roots() const;
   void setParent(u32 id, u32 parent, bool keepWorld = true);
   WorldXf world(u32 id) const;

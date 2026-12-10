@@ -417,7 +417,8 @@ void registerBuiltinComponents() {
                 KFIELD(RigidBody, friction, FieldType::Float, 0, 2), KFIELD(RigidBody, restitution, FieldType::Float, 0, 1),
                 KFIELD(RigidBody, color, FieldType::Color),
                 enumField(KFIELD(RigidBody, layer, FieldType::Enum), {"Auto", "Static", "Dynamic", "Character", "Vehicle", "Trigger", "Debris"}),
-                KFIELD(RigidBody, isSensor, FieldType::Bool, 0, 0, "trigger volume: reports overlaps, nothing collides")};
+                KFIELD(RigidBody, isSensor, FieldType::Bool, 0, 0, "trigger volume: reports overlaps, nothing collides"),
+                KFIELD(RigidBody, triggerTags, FieldType::String, 0, 0, "sensor: only entities with one of these tags (space-separated) trigger it; empty: all")};
     registerComponentType(t);
   }
   {
@@ -521,6 +522,25 @@ Entity* Scene::find(const std::string& nm) const {
   for (auto& [id, e] : ents_)
     if (e->name == nm) return e.get();
   return nullptr;
+}
+// (parity1) tags
+bool Entity::addTag(const std::string& t) {
+  if (t.empty() || hasTag(t)) return false;
+  tags.push_back(t);
+  return true;
+}
+bool Entity::removeTag(std::string_view t) {
+  auto it = std::find(tags.begin(), tags.end(), t);
+  if (it == tags.end()) return false;
+  tags.erase(it);
+  return true;
+}
+std::vector<u32> Scene::findTagged(std::string_view tag) const {
+  std::vector<u32> r;
+  for (auto& [id, e] : ents_)
+    if (e->hasTag(tag)) r.push_back(id);
+  std::sort(r.begin(), r.end());
+  return r;
 }
 std::vector<u32> Scene::roots() const {
   std::vector<u32> r;
@@ -701,6 +721,7 @@ json entityToJson(const Entity& e) {
   j["rot"] = {e.rot.w, e.rot.x, e.rot.y, e.rot.z};
   j["scale"] = {e.scale.x, e.scale.y, e.scale.z};
   j["enabled"] = e.enabled;
+  if (!e.tags.empty()) j["tags"] = e.tags;   // (parity1)
   json cs = json::object();
   for (auto& c : e.comps) {
     json cj = json::object();
@@ -759,6 +780,10 @@ void Scene::loadEntity(const json& je, const json* versions) {
   if (je.contains("rot")) e->rot = dquat(je["rot"][0].get<double>(), je["rot"][1].get<double>(), je["rot"][2].get<double>(), je["rot"][3].get<double>());
   if (je.contains("scale")) e->scale = vec3(je["scale"][0].get<float>(), je["scale"][1].get<float>(), je["scale"][2].get<float>());
   e->enabled = je.value("enabled", true);
+  e->tags.clear();   // (parity1)
+  if (auto it = je.find("tags"); it != je.end() && it->is_array())
+    for (auto& t : *it)
+      if (t.is_string()) e->addTag(t.get<std::string>());
   const json& cs = je.contains("components") ? je["components"] : json::object();
   // drop components not in the file
   for (size_t i = 0; i < e->comps.size();) {

@@ -433,6 +433,7 @@ struct Perception : Component {
   float eyeHeight = 1.6f;           // metres above the feet
   std::string faction = "neutral";
   std::string hostileTo;            // extra hostile factions, space-separated ("player bandits")
+  std::string hostileTags;          // (parity1) entities with one of these tags (space-separated) are hostile too
   float tickRate = 5;               // updates per second (staggered)
   // runtime (not saved)
   struct Known {

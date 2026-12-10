@@ -179,7 +179,7 @@ void panelHierarchy() {
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint("##hfilter", "filter (fuzzy)", &g_hFilter);
+    ImGui::InputTextWithHint("##hfilter", "filter (fuzzy; #tag)", &g_hFilter);
     ImGui::Separator();
     g_orderPrev.swap(g_order);
     g_order.clear();
@@ -187,7 +187,13 @@ void panelHierarchy() {
     if (!g_hFilter.empty()) {   // a flat list of matches, best first
       std::vector<std::pair<int, u32>> hits;
       for (auto& [id, e] : sc.entities())
-        if (int s = fuzzyScore(g_hFilter, e->name); s >= 0) hits.push_back({-s, id});
+        if (g_hFilter[0] == '#') {   // (parity1) "#enemy": entities tagged enemy (a tag starting with it)
+          for (auto& t : e->tags)
+            if (t.rfind(g_hFilter.substr(1), 0) == 0) {
+              hits.push_back({0, id});
+              break;
+            }
+        } else if (int s = fuzzyScore(g_hFilter, e->name); s >= 0) hits.push_back({-s, id});
       std::sort(hits.begin(), hits.end());
       for (auto& [s, id] : hits) {
         Entity* e = sc.get(id);
@@ -410,6 +416,35 @@ void panelInspector() {
       if (ImGui::IsItemActivated()) editorPushUndo("rename");
       ImGui::SameLine();
       ImGui::TextDisabled("#%u", e->id);
+      // (parity1) tags: comma separated; Enter or leaving the box applies them (one undo step)
+      static std::string tagBuf;
+      static u32 tagFor = 0;
+      static bool tagEditing = false;
+      if (!tagEditing || tagFor != e->id) {
+        tagBuf.clear();
+        for (auto& t : e->tags) tagBuf += (tagBuf.empty() ? "" : ", ") + t;
+        tagFor = e->id;
+      }
+      ImGui::SetNextItemWidth(-1);
+      ImGui::InputTextWithHint("##tags", "tags: enemy, door (comma separated)", &tagBuf);
+      tagEditing = ImGui::IsItemActive();
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("Tags group entities: scene.findTagged(\"enemy\"), Luau scene.tagged(\"enemy\"), Hierarchy filter #enemy");
+      if (ImGui::IsItemActivated()) editorPushUndo("tags");
+      if (ImGui::IsItemDeactivatedAfterEdit()) {
+        e->tags.clear();
+        size_t a = 0;
+        while (a <= tagBuf.size()) {
+          size_t b = tagBuf.find_first_of(",;", a);
+          if (b == std::string::npos) b = tagBuf.size();
+          std::string t = tagBuf.substr(a, b - a);
+          t.erase(0, t.find_first_not_of(" \t"));
+          t.erase(t.find_last_not_of(" \t") + 1);
+          e->addTag(t);
+          a = b + 1;
+        }
+        markChanged();
+        sc.revision++;
+      }
     }
     ImGui::SetNextItemWidth(-1);
     ImGui::InputTextWithHint("##ifilter", "search settings (name, component, description)", &g_iFilter);

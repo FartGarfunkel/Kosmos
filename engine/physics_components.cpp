@@ -221,6 +221,15 @@ void deliver(Scene& s, u64 self, const ContactEvent& ev, bool swap) {
   Script* sc = e->get<Script>();
   const Behaviour* b = sc ? findBehaviour(sc->behaviour) : nullptr;
   if (!b || !b->contact) return;
+  // (parity1) a sensor with triggerTags only hears from entities carrying one of them
+  if (ev.kind == ContactKind::TriggerEnter || ev.kind == ContactKind::TriggerExit)
+    if (RigidBody* rb = e->get<RigidBody>(); rb && rb->isSensor && !rb->triggerTags.empty()) {
+      Entity* other = s.get((u32)(swap ? ev.userA : ev.userB));
+      bool any = false;
+      std::istringstream tags(rb->triggerTags);
+      for (std::string t; tags >> t && !any;) any = other && other->hasTag(t);
+      if (!any) return;
+    }
   ContactEvent me = ev;
   if (swap) {
     std::swap(me.bodyA, me.bodyB);
