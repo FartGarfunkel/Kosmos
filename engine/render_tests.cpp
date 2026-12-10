@@ -118,9 +118,22 @@ json pbrLodStats();   // render_pbr.cpp
 json occlusionStats();   // render_occlusion.cpp
 
 void renderTargetsRegisterCommands();   // render_rtt.cpp
+json lightShadowStats();                // render_pbr.cpp
 void registerRenderTests();
 void registerRenderTests() {
   renderTargetsRegisterCommands();
+  registerCommand("render.lightshadows", "render.lightshadows [cache on|off] [atlas <px>] [max <n>]: point/spot light shadow atlas (tiles drawn / kept)",
+                  [](auto& a) {
+                    auto& rs = engine().rs;
+                    for (size_t i = 1; i + 1 < a.size(); i += 2) {
+                      if (a[i] == "cache") rs.lightShadowCache = a[i + 1] == "on" || a[i + 1] == "1";
+                      else if (a[i] == "atlas") rs.lightShadowAtlas = std::stoi(a[i + 1]);
+                      else if (a[i] == "max") rs.lightShadowMax = std::stoi(a[i + 1]);
+                    }
+                    json j = lightShadowStats();
+                    j["cache"] = rs.lightShadowCache, j["atlas"] = rs.lightShadowAtlas, j["max"] = rs.lightShadowMax;
+                    return j;
+                  });
   // a model-heavy scene for measurements: n copies of a model on the ground in front of the camera (a grid with jitter,
   // random turns and sizes), each its own entity with a MeshRenderer
   registerCommand("render.bench.models",

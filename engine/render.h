@@ -145,6 +145,11 @@ struct RenderSettings {
   float shadowBias = 1.0f;       // scales the slope and normal-offset bias
   float shadowSoftness = 1.0f;   // PCF radius in texels
   int terrainShadowCascades = 4; // terrain chunks cast into the first N cascades (cost)
+  // point/spot lights with castShadows: tiles of one atlas (a point light six), sized by the light's size on screen and
+  // brightness; the most important lightShadowMax get one; tiles are kept while the light and what is near it stay
+  int lightShadowAtlas = 4096;   // pixels (0: no point/spot shadows)
+  int lightShadowMax = 16;
+  bool lightShadowCache = true;
   // post
   bool bloom = true;
   float bloomStrength = 0.05f;
@@ -195,7 +200,8 @@ struct RenderStats {
   size_t triangles = 0;
   double gpuMs = 0;
   int models = 0, modelsDrawn = 0, modelsCulled = 0, modelBatches = 0;   // instances / instanced draw calls
-  int lights = 0, lightsVisible = 0, shadowDraws = 0, spotShadows = 0;
+  int lights = 0, lightsVisible = 0, shadowDraws = 0, spotShadows = 0;   // spotShadows: point/spot lights with shadows
+  int shadowTiles = 0, shadowTilesDrawn = 0;                             // their atlas tiles, those redrawn this frame
   double shadowMs = 0, opaqueMs = 0, postMs = 0;                         // GPU time per stage
   double cpuMs = 0, cpuPrepMs = 0, cpuShadowMs = 0;                      // CPU time to submit the view
   float exposure = 1;                                                    // what eye adaptation chose

@@ -76,8 +76,23 @@ constexpr int CL_INDEX_CAP = CL_COUNT * 48;    // shared index list capacity
 constexpr float CL_NEAR = 0.1f, CL_FAR = 2000.0f;
 constexpr int MAX_DIR_LIGHTS = 4;
 constexpr int SHADOW_CASCADES = 4;
-constexpr int MAX_SPOT_SHADOWS = 8;            // spot lights with castShadows nearest the camera get a shadow map
-constexpr int SPOT_SHADOW_RES = 1024;
+// point/spot light shadows (render_pbr.cpp): tiles of one depth atlas, a spot light one, a point light six (cube faces);
+// tile sizes from the light's size on screen and brightness, within the atlas; kept while nothing in range changes
+constexpr int LS_MIN_TILE = 128;
+constexpr int LS_MAX_LIGHTS = 32;
+struct LightShadowTile {
+  mat4 VP;                         // camera-relative world -> this tile's clip space
+  ivec4 rect;                      // pixels in the atlas: x, y, size, size
+  vec3 axis{0}, u{0}, v{0};        // a cube face's direction and sides (caster culling); axis 0: a spot
+};
+struct LightShadowLight {
+  int light = 0;                   // index into the view's light list
+  u64 key = 0;                     // entity (cache key)
+  bool point = false, draw = true, dynamic = false;
+  int firstTile = 0, tiles = 1, size = 0;
+  vec4 sphere{0};                  // camera-relative position, range
+  u64 paramHash = 0;               // where it is, what it covers, its tiles
+};
 
 // std140 per-view data every lit shader reads (shaders/lighting.glsl: FrameData)
 struct FrameUbo {
@@ -92,7 +107,6 @@ struct FrameUbo {
   ivec4 misc;                      // x debug view, y shadow res, z light count, w 0
   vec4 screen;                     // w, h, 1/w, 1/h
   vec4 shadowParams;               // x PCF radius (texels), y 1/res, z fade start, w 0
-  mat4 spotVP[MAX_SPOT_SHADOWS];   // camera-relative world -> spot shadow clip space
   // motion vectors (render_taa.cpp): previous camera-relative world -> previous clip, and this frame's un-jittered one
   mat4 prevViewProj;
   mat4 viewProjNoJitter;
@@ -123,9 +137,8 @@ struct FrameCtx {
   vec4 cascadeCenter[SHADOW_CASCADES];   // camera-relative centre + radius (culling)
   vec3 lightX{1, 0, 0}, lightY{0, 1, 0}, lightZ{0, 0, 1};   // light-space basis (world)
   int dirLights = 0, pointLights = 0;
-  int spotShadows = 0;
-  mat4 spotVP[MAX_SPOT_SHADOWS];
-  vec4 spotSphere[MAX_SPOT_SHADOWS];     // camera-relative position, range (caster culling)
+  std::vector<LightShadowLight> lsLights;   // point/spot lights with shadows this view, and their atlas tiles
+  std::vector<LightShadowTile> lsTiles;
   // the frame the cascades are anchored in (planet / flat land under the camera) and each cascade's ideal box in it,
   // for the cascade cache (render_shadow_cache.cpp)
   dvec3 shadowO{0};
@@ -161,7 +174,9 @@ struct Renderer::Impl {
   size_t lightCap = 0, instCap = 0, jointCap = 0;
   GLuint shadowTex = 0, shadowFbo[SHADOW_CASCADES] = {};
   int shadowRes = 0;
-  GLuint spotShadowTex = 0, spotShadowFbo[MAX_SPOT_SHADOWS] = {};
+  GLuint lsAtlas = 0, lsFbo = 0, lsTileBuf = 0;   // point/spot light shadow atlas, its tiles (SSBO 9)
+  size_t lsTileCap = 0;
+  int lsAtlasSize = 0;
   GLuint whiteTex = 0, normalTex = 0;
   struct Batch;                    // render_pbr.cpp
   struct PbrState;
