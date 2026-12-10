@@ -1,0 +1,415 @@
+// anim_ik.cpp: inverse kinematics on the Animator's pose, after physics and before drawing.
+//  - two-bone IK (ported from Esoterica), used by foot IK, IKTarget components and animIKGoal();
+//  - FootIK: ground under each foot by raycast along the local up (physics colliders, else the terrain's own SDF),
+//    pelvis lowered so the lowest foot reaches, legs solved, feet turned to the slope, optional body tilt;
+//  - LookAt: a spine/neck/head chain shares the turn toward a target.
+// Everything works in model space; "up" comes from the planet under the entity (radial) or the flat frame's +Y.
+#include "anim_internal.h"
+
+#include <algorithm>
+
+namespace kosmos {
+
+dvec3 animUpAt(const Scene& sc, const Entity& e, const WorldXf& xf) {
+  u32 planet = sc.bodyOf(e.id);
+  if (planet && planet != e.id) {
+    dvec3 d = xf.pos - sc.world(planet).pos;
+    if (glm::length2(d) > 1e-6) return glm::normalize(d);
+  }
+  u32 frame = 0;
+  for (Entity* p = sc.get(e.parent); p; p = sc.get(p->parent)) frame = p->id;
+  return frame ? glm::normalize(sc.world(frame).rot * dvec3(0, 1, 0)) : dvec3(0, 1, 0);
+}
+
+bool animGroundRay(const Scene& sc, u32 frame, dvec3 oW, dvec3 dW, double maxDist, dvec3& hitW, dvec3& nW) {
+  WorldXf fx = sc.world(frame);
+  dvec3 o = fx.toLocal(oW), d = glm::inverse(fx.rot) * dW;
+  if (sc.playing && physics().ready() && frame == sc.activeFrame) {   // colliders: terrain near players, props, grids
+    RayHit h;
+    QueryFilter f;
+    f.layers = layerBit(PhysLayer::Static) | layerBit(PhysLayer::Dynamic) | layerBit(PhysLayer::Vehicle);
+    if (physics().raycast(o, vec3(d), maxDist, h, f)) {
+      hitW = fx.toWorld(h.pos);
+      nW = fx.rot * dvec3(h.normal);
+      return true;
+    }
+  }
+  Entity* fe = sc.get(frame);   // the terrain itself (the editor; places without colliders yet)
+  Terrain* t = fe ? fe->get<Terrain>() : nullptr;
+  if (t && t->rt) {
+    dvec3 h, n;
+    if (t->rt->raycast(o, d, maxDist, h, &n)) {
+      hitW = fx.toWorld(h);
+      nW = fx.rot * n;
+      return true;
+    }
+  }
+  return false;
+}
+
+static quat limitRot(quat q, float maxAngle) {
+  q = glm::normalize(q);
+  if (q.w < 0) q = -q;
+  float ang = 2 * std::acos(std::clamp(q.w, -1.0f, 1.0f));
+  if (ang <= maxAngle || ang < 1e-6f) return q;
+  vec3 ax = vec3(q.x, q.y, q.z) / std::sin(ang * 0.5f);
+  return glm::angleAxis(maxAngle, glm::normalize(ax));
+}
+static void setGlobalRot(const AnimSkeleton& sk, Pose& p, const std::vector<mat4>& g, int node, quat R) {
+  int par = sk.parent[node];
+  quat PR = par >= 0 ? rotOf(g[par]) : quat(1, 0, 0, 0);
+  p.r[node] = glm::normalize(glm::inverse(PR) * R);
+}
+static void regather(const AnimSkeleton& sk, const Pose& p, std::vector<mat4>& g, int node) {
+  int i = sk.pos[node];
+  animGlobals(sk, p, g, i, sk.end[i]);
+}
+
+// Ported from Esoterica Code/Engine/Animation/IK/TwoBoneIK.cpp (MIT, Copyright (c) 2022-2026 Bobby Anguelov and Kirill Bazhenov)
+// (TwoBoneSolver::Solve: bend the mid joint about its hinge to reach the distance, then swing the root onto the target;
+// collinear chains take the hinge from the reference pose.) Adapted to glm, column-vector quaternions and a pole.
+bool twoBoneIK(const AnimSkeleton& sk, Pose& p, std::vector<mat4>& g, int c, vec3 target, float w, const vec3* pole, const quat* endRot) {
+  if (c < 0 || w <= 0) return false;
+  int b = sk.parent[c];
+  if (b < 0) return false;
+  int a = sk.parent[b];
+  if (a < 0) return false;
+  vec3 p0 = vec3(g[a][3]), p1 = vec3(g[b][3]), p2 = vec3(g[c][3]);
+  quat R0 = rotOf(g[a]), R1 = rotOf(g[b]), R2 = rotOf(g[c]), R2orig = R2;
+  vec3 T = glm::mix(p2, target, w);   // effector blend
+  vec3 v1 = p1 - p0, v2 = p2 - p1, vHD = T - p0;
+  float l1 = glm::length(v1), l2 = glm::length(v2), lh = glm::length(vHD);
+  if (l1 < 1e-6f || l2 < 1e-6f || lh < 1e-6f) return false;
+  vec3 v1n = v1 / l1, v2n = v2 / l2;
+  float cosT = std::clamp(-glm::dot(v1n, v2n), -1.0f, 1.0f);
+  float theta = std::acos(cosT);
+  float cosTD = std::clamp((l1 * l1 + l2 * l2 - lh * lh) / (2 * l1 * l2), -1.0f, 1.0f);
+  float delta = std::acos(cosTD) - theta;
+  vec3 hingeMS;
+  if (std::abs(cosT + 1) < 1e-5f) {   // collinear: the reference pose's bend
+    vec3 v1r = vec3(sk.rest[b][3] - sk.rest[a][3]), v2r = vec3(sk.rest[c][3] - sk.rest[b][3]);
+    vec3 cr = glm::cross(v2r, v1r);
+    vec3 hingeLS = glm::length2(cr) > 1e-10f ? glm::normalize(glm::inverse(rotOf(sk.rest[b])) * cr) : vec3(1, 0, 0);
+    hingeMS = R1 * hingeLS;
+  } else {
+    hingeMS = glm::normalize(glm::cross(v2n, v1n));
+  }
+  quat qh = glm::angleAxis(delta, hingeMS);
+  R1 = qh * R1;
+  R2 = qh * R2;
+  p2 = p1 + qh * (p2 - p1);
+  quat q0 = fromToQ(p2 - p0, vHD);
+  R0 = q0 * R0, R1 = q0 * R1, R2 = q0 * R2;
+  p1 = p0 + q0 * (p1 - p0);
+  if (pole) {   // turn the chain about root->target so the mid joint points at the pole
+    vec3 ax = glm::normalize(vHD);
+    vec3 k = p1 - p0, pl = *pole - p0;
+    k -= ax * glm::dot(k, ax), pl -= ax * glm::dot(pl, ax);
+    if (glm::length2(k) > 1e-10f && glm::length2(pl) > 1e-10f) {
+      k = glm::normalize(k), pl = glm::normalize(pl);
+      float ang = std::atan2(glm::dot(glm::cross(k, pl), ax), glm::dot(k, pl));
+      quat qp = glm::angleAxis(ang * w, ax);
+      R0 = qp * R0, R1 = qp * R1, R2 = qp * R2;
+    }
+  }
+  if (endRot) R2 = glm::slerp(R2, *endRot, w);
+  else R2 = glm::slerp(R2, R2orig, w);   // the end keeps the orientation it had (feet stay as animated)
+  setGlobalRot(sk, p, g, a, R0);
+  p.r[b] = glm::normalize(glm::inverse(R0) * R1);
+  p.r[c] = glm::normalize(glm::inverse(R1) * R2);
+  regather(sk, p, g, a);
+  return true;
+}
+
+// ---- foot IK --------------------------------------------------------------------------------------------------------
+struct FootIKRt {
+  const Model* model = nullptr;
+  u64 version = 0;
+  struct Leg {
+    int c = -1;
+    float offset = 0;            // ground height under the foot relative to the model's ground plane (m, smoothed)
+    vec3 normal{0, 1, 0};        // model space, smoothed
+    vec3 anim{0};                // this frame's animated position (model)
+    quat animRot{1, 0, 0, 0};
+  };
+  std::vector<Leg> legs;
+  int pelvis = -1;
+  float w = 0;
+  vec3 ground{0, 1, 0};          // mean ground normal (model space), smoothed
+  bool init = false;
+};
+
+static bool footLike(const std::string& n) {
+  std::string l = lowerStr(n);
+  for (const char* k : {"foot", "ankle", "hand", "paw", "hoof"})
+    if (l.find(k) != std::string::npos) return true;
+  return false;
+}
+static std::vector<std::string> words(const std::string& s) {
+  std::vector<std::string> v;
+  std::string cur;
+  for (char ch : s) {
+    if (ch == ',' || ch == ';' || ch == ' ' || ch == '\t') {
+      if (!cur.empty()) v.push_back(cur), cur.clear();
+    } else cur += ch;
+  }
+  if (!cur.empty()) v.push_back(cur);
+  return v;
+}
+static void resolveFeet(FootIKRt& rt, const FootIK& fk, const AnimSkeleton& sk) {
+  rt.legs.clear();
+  rt.pelvis = -1;
+  rt.model = sk.model;
+  rt.version = sk.version;
+  rt.init = false;
+  const Model& m = *sk.model;
+  std::vector<int> ends;
+  for (auto& w : words(fk.legs)) {
+    int c = sk.find(w);
+    if (c >= 0 && sk.parent[c] >= 0 && sk.parent[sk.parent[c]] >= 0) ends.push_back(c);
+  }
+  if (fk.legs.empty()) {   // feet by name, near the ground in the rest pose, the topmost of each chain
+    float lo = 1e30f;
+    for (int i = 0; i < sk.n; i++)
+      if (sk.joint[i] >= 0) lo = std::min(lo, sk.rest[i][3].y);
+    for (int i : sk.order) {
+      if (sk.joint[i] < 0 || !footLike(m.nodes[i].name)) continue;
+      int par = sk.parent[i];
+      if (par >= 0 && footLike(m.nodes[par].name)) continue;
+      if (sk.rest[i][3].y - lo > 0.3f * sk.height) continue;
+      if (par < 0 || sk.parent[par] < 0) continue;
+      ends.push_back(i);
+    }
+  }
+  for (int c : ends) rt.legs.push_back({c});
+  if (rt.legs.empty()) return;
+  if (!fk.pelvis.empty()) rt.pelvis = sk.find(fk.pelvis);
+  if (rt.pelvis < 0) {   // the lowest common ancestor of the legs' upper bones
+    int a = sk.parent[sk.parent[rt.legs[0].c]];
+    int lca = sk.parent[a] >= 0 ? sk.parent[a] : a;
+    for (auto& L : rt.legs) {
+      int up = sk.parent[sk.parent[L.c]];
+      while (lca >= 0 && !(sk.isAncestor(lca, up) && lca != up)) lca = sk.parent[lca];
+    }
+    rt.pelvis = lca;
+  }
+}
+
+static dvec3 cameraPos() {
+  Engine& en = engine();
+  if (en.playing() && !en.players.empty()) return en.players[0].cam.pos;
+  return en.editorCam.pos;
+}
+
+static void footIK(AnimInstance& in, FootIK& fk, Entity& e, const WorldXf& xf, double dt) {
+  Scene& sc = engine().scene;
+  AnimSkeleton& sk = in.sk;
+  if (!fk.rt) fk.rt = std::make_shared<FootIKRt>();
+  FootIKRt& rt = *fk.rt;
+  if (rt.model != sk.model || rt.version != sk.version) resolveFeet(rt, fk, sk);
+  if (rt.legs.empty()) return;
+  Pose& p = in.final;
+  auto& g = in.globals;
+  vec3 s3 = e.scale;
+  float s = std::max((std::abs(s3.x) + std::abs(s3.y) + std::abs(s3.z)) / 3, 1e-6f);
+  dvec3 W = animUpAt(sc, e, xf);
+  vec3 upM = glm::normalize(vec3(glm::inverse(xf.rot) * W));
+  float k = rt.init ? 1 - std::exp(-fk.smoothing * (float)dt) : 1.0f;
+  float want = glm::distance(cameraPos(), xf.pos) > fk.lodDistance ? 0.0f : std::clamp(fk.weight, 0.0f, 1.0f);
+  rt.w = rt.init ? rt.w + (want - rt.w) * (1 - std::exp(-4.0f * (float)dt)) : want;
+  if (rt.w < 1e-3f) {
+    rt.init = false;
+    return;
+  }
+  u32 frame = 0;
+  for (Entity* q = sc.get(e.parent); q; q = sc.get(q->parent)) frame = q->id;
+  // 1. body tilt toward the ground under the feet (last frame's estimate)
+  if (fk.bodyTilt > 0 && rt.pelvis >= 0 && rt.init) {
+    quat q = glm::slerp(quat(1, 0, 0, 0), limitRot(fromToQ(upM, rt.ground), 0.6f), std::clamp(fk.bodyTilt, 0.0f, 1.0f) * rt.w);
+    setGlobalRot(sk, p, g, rt.pelvis, q * rotOf(g[rt.pelvis]));
+    regather(sk, p, g, rt.pelvis);
+  }
+  // 2. the ground under each foot
+  float lowest = 0;
+  vec3 nsum(0);
+  for (auto& L : rt.legs) {
+    vec3 pc = vec3(g[L.c][3]);
+    L.anim = pc;
+    L.animRot = rotOf(g[L.c]);
+    float h = glm::dot(pc, upM) * s;   // the foot's height over the model's ground plane (m)
+    dvec3 Pw = xf.pos + xf.rot * dvec3(pc * s3);
+    dvec3 base = Pw - W * (double)h;
+    dvec3 o = base + W * (double)fk.rayUp, hit, n;
+    double len = fk.rayUp + fk.rayDown;
+    float off = 0;
+    vec3 nm = upM;
+    bool got = animGroundRay(sc, frame, o, -W, len, hit, n);
+    if (got) {
+      off = std::clamp((float)glm::dot(hit - base, W), -fk.rayDown, fk.rayUp);
+      nm = glm::normalize(vec3(glm::inverse(xf.rot) * n));
+      if (glm::dot(nm, upM) < 0.2f) nm = upM;   // a wall: keep upright
+    }
+    L.offset += (off - L.offset) * k;
+    L.normal = glm::normalize(glm::mix(L.normal, nm, k));
+    lowest = std::min(lowest, L.offset);
+    nsum += L.normal;
+    if (fk.debug) {
+      in.dbg.push_back({o, o - W * len, vec4(0.6f, 0.6f, 0.6f, 1)});
+      if (got) in.dbg.push_back({hit, hit + n * 0.15, vec4(0.2f, 1, 0.3f, 1)});
+    }
+  }
+  if (glm::length2(nsum) > 1e-8f) rt.ground = glm::normalize(glm::mix(rt.ground, glm::normalize(nsum), k));
+  // 3. pelvis down so the lowest foot reaches
+  float drop = std::max(lowest, -fk.maxPelvisDrop) * rt.w;
+  if (rt.pelvis >= 0 && drop < 0) {
+    int pp = sk.parent[rt.pelvis];
+    mat3 PL = pp >= 0 ? mat3(g[pp]) : mat3(1);
+    p.t[rt.pelvis] += glm::inverse(PL) * (upM * (drop / s));
+    regather(sk, p, g, rt.pelvis);
+  }
+  // 4. legs onto their targets, feet turned to the slope
+  for (auto& L : rt.legs) {
+    vec3 target = L.anim + upM * (L.offset / s);
+    quat align = glm::slerp(quat(1, 0, 0, 0), limitRot(fromToQ(upM, L.normal), (float)fk.maxFootAngle), std::clamp(fk.footAlign, 0.0f, 1.0f));
+    quat er = align * L.animRot;
+    twoBoneIK(sk, p, g, L.c, target, rt.w, nullptr, &er);
+    if (fk.debug) {
+      dvec3 tw = xf.pos + xf.rot * dvec3(target * s3);
+      in.dbg.push_back({tw - W * 0.04, tw + W * 0.04, vec4(1, 0.3f, 0.2f, 1)});
+    }
+  }
+  rt.init = true;
+}
+
+// ---- look-at --------------------------------------------------------------------------------------------------------
+struct LookAtRt {
+  const Model* model = nullptr;
+  u64 version = 0;
+  std::vector<int> chain;        // root first, the head last
+  std::vector<float> share;
+  vec3 fwdLocal{0, 0, 1};        // the head's forward in its own frame
+  vec3 dir{0, 0, 1};             // smoothed look direction (model space)
+  float w = 0;
+  bool init = false;
+};
+static void resolveLook(LookAtRt& rt, const LookAt* la, const AnimSkeleton& sk) {
+  rt = LookAtRt{};
+  rt.model = sk.model;
+  rt.version = sk.version;
+  if (la && !la->bones.empty()) {
+    for (auto& w : words(la->bones)) {
+      int b = sk.find(w);
+      if (b >= 0) rt.chain.push_back(b);
+    }
+  } else {
+    int head = sk.find("head");
+    if (head < 0) head = sk.find("neck");
+    for (int i = 0, b = head; i < 3 && b >= 0 && sk.parent[b] >= 0; i++, b = sk.parent[b]) rt.chain.insert(rt.chain.begin(), b);
+  }
+  if (rt.chain.empty()) return;
+  float tot = 0;
+  for (size_t i = 0; i < rt.chain.size(); i++) rt.share.push_back(1.0f + (float)i), tot += 1.0f + (float)i;
+  for (auto& v : rt.share) v /= tot;
+  int head = rt.chain.back();
+  rt.fwdLocal = glm::normalize(glm::inverse(rotOf(sk.rest[head])) * vec3(0, 0, 1));   // models face +Z (glTF)
+}
+static bool lookTarget(const LookAt* la, dvec3& out) {
+  Scene& sc = engine().scene;
+  if (!la || la->target.empty()) return false;
+  if (la->target == "camera") {
+    out = cameraPos();
+    return true;
+  }
+  const std::string& t = la->target;
+  Entity* te = std::all_of(t.begin(), t.end(), [](char c) { return c >= '0' && c <= '9'; }) ? sc.get((u32)std::stoul(t)) : sc.find(t);
+  if (!te) return false;
+  WorldXf x = sc.world(te);
+  out = x.pos;
+  if (MeshRenderer* mr = te->get<MeshRenderer>(); mr && mr->ref && mr->ref->ready())
+    out = x.toWorld(dvec3((mr->ref->bmin + mr->ref->bmax) * 0.5f * te->scale));
+  return true;
+}
+static void lookAt(AnimInstance& in, LookAt* la, Entity& e, const WorldXf& xf, double dt) {
+  AnimSkeleton& sk = in.sk;
+  std::shared_ptr<LookAtRt>& rtp = la ? la->rt : in.apiLook;
+  if (!rtp) rtp = std::make_shared<LookAtRt>();
+  LookAtRt& rt = *rtp;
+  if (rt.model != sk.model || rt.version != sk.version) resolveLook(rt, la, sk);
+  if (rt.chain.empty()) return;
+  dvec3 tw;
+  float want = 0;
+  if (in.lookWeight > 0) tw = in.lookPoint, want = in.lookWeight;
+  else if (lookTarget(la, tw)) want = la ? la->weight : 1.0f;
+  vec3 s3 = e.scale;
+  Pose& p = in.final;
+  auto& g = in.globals;
+  int head = rt.chain.back();
+  vec3 eye = vec3(g[head][3]);
+  if (want > 0) {
+    vec3 tm = vec3(glm::inverse(xf.rot) * (tw - xf.pos)) / s3;
+    vec3 to = tm - eye;
+    if (glm::length2(to) > 1e-10f) {
+      to = glm::normalize(to);
+      float ang = std::acos(std::clamp(to.z, -1.0f, 1.0f));   // off the body's forward (+Z)
+      float lim = la ? (float)la->maxAngle : 1.3f;
+      float fade = 1 - glm::smoothstep(lim, lim + 0.35f, ang);
+      want *= fade;
+      float k = rt.init ? 1 - std::exp(-(la ? la->speed : 5.0f) * (float)dt) : 1.0f;
+      rt.dir = glm::normalize(glm::mix(rt.dir, to, k));
+    } else want = 0;
+  }
+  float kw = rt.init ? 1 - std::exp(-(la ? la->speed : 5.0f) * (float)dt) : 1.0f;
+  rt.w += (want - rt.w) * kw;
+  rt.init = true;
+  if (rt.w < 1e-3f) return;
+  float remaining = 1;
+  for (size_t i = 0; i < rt.chain.size(); i++) {
+    int b = rt.chain[i];
+    vec3 fwd = rotOf(g[head]) * rt.fwdLocal;
+    quat q = fromToQ(fwd, rt.dir);
+    float frac = remaining > 1e-5f ? rt.share[i] / remaining : 1.0f;
+    remaining -= rt.share[i];
+    setGlobalRot(sk, p, g, b, glm::slerp(quat(1, 0, 0, 0), q, std::clamp(frac, 0.0f, 1.0f) * rt.w) * rotOf(g[b]));
+    regather(sk, p, g, b);
+  }
+}
+
+// ---- everything after the pose: IK of every kind ---------------------------------------------------------------------
+void animApplyIK(AnimInstance& in, Animator&, const Model&, Entity& e, const WorldXf& xf, double dt) {
+  if (engine().server) return;   // visual only
+  if (FootIK* fk = e.get<FootIK>()) footIK(in, *fk, e, xf, dt);
+  LookAt* la = e.get<LookAt>();
+  if (la || in.lookWeight > 0) lookAt(in, la, e, xf, dt);
+  auto goal = [&](const IKGoal& gl) {
+    int c = in.sk.find(gl.bone);
+    if (c < 0) return;
+    vec3 s3 = e.scale;
+    dquat ri = glm::inverse(xf.rot);
+    vec3 t = vec3(ri * (gl.pos - xf.pos)) / s3;
+    vec3 pole = gl.hasPole ? vec3(ri * (gl.pole - xf.pos)) / s3 : vec3(0);
+    quat r = gl.hasRot ? quat(ri * gl.rot) : quat(1, 0, 0, 0);
+    twoBoneIK(in.sk, in.final, in.globals, c, t, gl.weight, gl.hasPole ? &pole : nullptr, gl.hasRot ? &r : nullptr);
+  };
+  for (auto& gl : in.goals) goal(gl);
+  for (auto& gl : in.frameGoals) goal(gl);
+}
+
+void animLate(AnimInstance& in, Animator& an, const Model& m, Entity& e, double dt) {
+  in.dbg.clear();
+  if (an.pose.t.size() != (size_t)in.sk.n) return;
+  Scene& sc = engine().scene;
+  WorldXf xf = sc.world(&e);
+  Pose& p = in.final;
+  p.t = an.pose.t, p.r = an.pose.r, p.s = an.pose.s;
+  if (!ragdollPose(in, an, m, e, xf, dt)) {
+    animGlobals(in.sk, p, in.globals);
+    animApplyIK(in, an, m, e, xf, dt);
+  }
+  an.nodes = in.globals;
+  animJoints(m, in.globals, an.joints);
+  an.model = &m;
+  an.modelVersion = m.version;
+  an.valid = true;
+}
+
+}  // namespace kosmos

@@ -27,6 +27,7 @@ void Animator::update(Scene&, double dt) {
     valid = false;
     return;
   }
+  if (!graph.empty()) return;   // a graph animator: evaluated once per frame by the animation system (anim_graph.cpp)
   if (m != model || m->version != modelVersion) {   // new model, or the file was reloaded: start clean
     model = m;
     modelVersion = m->version;
@@ -548,11 +549,14 @@ void registerGraphicsComponents() {
     registerComponentType(t);
   }
   {
-    ComponentType t{"Animator", "Rendering", "Plays the MeshRenderer model's animation clips; changing the clip cross-fades.", {},
+    ComponentType t{"Animator", "Rendering", "Plays the MeshRenderer model's animation clips; changing the clip cross-fades. With a graph, a state machine plays them.", {},
                     [] { return std::make_unique<Animator>(); }};
     t.fields = {KFIELD(Animator, clip, FieldType::String, 0, 0, "clip name or index (empty: the first)"),
                 KFIELD(Animator, speed, FieldType::Float, -4, 4), KFIELD(Animator, loop, FieldType::Bool),
-                KFIELD(Animator, playing, FieldType::Bool), KFIELD(Animator, crossfade, FieldType::Float, 0, 2, "seconds")};
+                KFIELD(Animator, playing, FieldType::Bool), KFIELD(Animator, crossfade, FieldType::Float, 0, 2, "seconds"),
+                KFIELD(Animator, graph, FieldType::String, 0, 0, "anim graph (.animgraph.json): a state machine with blend spaces, layers and events drives the pose (the Animation panel edits it)"),
+                enumField(KFIELD(Animator, rootMotion, FieldType::Enum, 0, 0, "graphs: Apply = the root bone's travel moves the entity; Velocity = given to controllers (animRootVelocity)"),
+                          {"Off", "Apply", "Velocity"})};
     registerComponentType(t);
   }
   registerCommands();

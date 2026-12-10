@@ -554,6 +554,34 @@ static void finishModel(Model& m, ModelBuild& b) {
     }
   }
   if (m.bmin.x > m.bmax.x) m.bmin = m.bmax = vec3(0);
+  // per joint: the bounds of the vertices it moves most, in its bind-pose frame
+  for (auto& s : m.skins) {
+    s.boundsMin.assign(s.joints.size(), vec3(1e30f));
+    s.boundsMax.assign(s.joints.size(), vec3(-1e30f));
+    s.boundsCount.assign(s.joints.size(), 0);
+  }
+  for (int ni : m.drawNodes) {
+    const ModelNode& n = m.nodes[ni];
+    if (n.skin < 0 || n.skin >= (int)m.skins.size()) continue;
+    Skin& sk = m.skins[n.skin];
+    for (auto& pr : m.meshes[n.mesh].prims) {
+      if (!pr.skinned) continue;
+      for (u32 k = pr.firstIndex; k < pr.firstIndex + pr.indexCount && k < b.indices.size(); k++) {
+        size_t vi = (size_t)(pr.baseVertex + (i64)b.indices[k]);
+        if (vi >= b.verts.size()) continue;
+        const ModelVertex& v = b.verts[vi];
+        int best = 0;
+        for (int q = 1; q < 4; q++)
+          if (v.weights[q] > v.weights[best]) best = q;
+        int j = v.joints[best];
+        if (j >= (int)sk.joints.size()) continue;
+        vec3 lp = vec3(sk.inverseBind[j] * vec4(v.pos, 1));
+        sk.boundsMin[j] = glm::min(sk.boundsMin[j], lp);
+        sk.boundsMax[j] = glm::max(sk.boundsMax[j], lp);
+        sk.boundsCount[j]++;
+      }
+    }
+  }
   if (m.skinned || !m.clips.empty()) {
     vec3 pad = (m.bmax - m.bmin) * 0.25f;
     m.bmin -= pad, m.bmax += pad;
