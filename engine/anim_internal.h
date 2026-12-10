@@ -28,6 +28,8 @@ std::string lowerStr(std::string s);
 // node globals from local TRS, for the subtree range [from, to) of skeleton order (to < 0: the end)
 void animGlobals(const AnimSkeleton& sk, const Pose& p, std::vector<mat4>& g, int from = 0, int to = -1);
 void animJoints(const Model& m, const std::vector<mat4>& g, std::vector<mat4>& joints);
+// anim_bones.cpp: the joints with the hidden subtrees (animHideBones) shrunk into their joint; false = none hidden
+bool animHiddenJoints(u32 entity, const AnimSkeleton& sk, const Model& m, const std::vector<mat4>& globals, std::vector<mat4>& joints);
 inline mat4 trs(vec3 t, quat r, vec3 s) {
   mat4 m = glm::mat4_cast(r);
   m[0] *= s.x, m[1] *= s.y, m[2] *= s.z;

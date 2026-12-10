@@ -638,7 +638,7 @@ void animLate(AnimInstance& in, Animator& an, const Model& m, Entity& e, double 
     animApplyIK(in, an, m, e, xf, dt);
   }
   an.nodes = in.globals;
-  animJoints(m, in.globals, an.joints);
+  if (!animHiddenJoints(e.id, in.sk, m, in.globals, an.joints)) animJoints(m, in.globals, an.joints);   // (severed limbs: anim_bones.cpp)
   an.model = &m;
   an.modelVersion = m.version;
   an.valid = true;

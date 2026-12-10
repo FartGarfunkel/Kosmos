@@ -1,12 +1,13 @@
 // kit_combat.cpp: melee, guard and stamina (kits.h §8). The moves' numbers are DokuQuest's (src/sim/attack_moves.cpp,
 // the owner's own game: lengths, live windows, recovery, lunge, damage and impact multipliers, targets per blow,
 // reach), and so are the guard's (src/sim/combat_rpg.cpp, balance.h: stamina 100 / regen 28 after 0.45 s, block keeps
-// 35% for 14, parry window 0.18 s for 18, dodge 30 for 0.4 s, posture 2 per damage). DokuQuest traced the blade along
-// its drawn poses; here the blow sweeps an arc in front of the attacker over the live window (slashes across, thrusts
-// straight out), at the attacker's pitch, so it works with any model. Runs where the kit state is decided (offline:
-// here; in a session: the server); a client's presses travel as "combat.act".
+// 35% for 14, parry window 0.18 s for 18, dodge 30 for 0.4 s, posture 2 per damage). The blade itself is swept in
+// kit_melee.cpp (the hand socket's real path while an attack animation plays, else the move's arc; shields, bones,
+// Jolt casts), as are tool actions and dismemberment. Runs where the kit state is decided (offline: here; in a
+// session: the server); a client's presses travel as "combat.act".
 #include <imgui.h>
 
+#include "anim.h"
 #include "audio.h"
 #include "kit_internal.h"
 #include "net.h"
@@ -124,84 +125,46 @@ bool spend(Combatant& c, float n) {
   c.sinceSpend = 0;
   return true;
 }
-// shortest distance between segments p1q1 and p2q2
-double segSeg(dvec3 p1, dvec3 q1, dvec3 p2, dvec3 q2) {
-  dvec3 d1 = q1 - p1, d2 = q2 - p2, r = p1 - p2;
-  double a = glm::dot(d1, d1), e = glm::dot(d2, d2), f = glm::dot(d2, r), s = 0, t = 0;
-  if (a < 1e-12 && e < 1e-12) return glm::length(r);
-  if (a < 1e-12) t = std::clamp(f / e, 0.0, 1.0);
-  else {
-    double c = glm::dot(d1, r);
-    if (e < 1e-12) s = std::clamp(-c / a, 0.0, 1.0);
-    else {
-      double b = glm::dot(d1, d2), den = a * e - b * b;
-      s = den > 1e-12 ? std::clamp((b * f - c * e) / den, 0.0, 1.0) : 0.0;
-      t = (b * s + f) / e;
-      if (t < 0) t = 0, s = std::clamp(-c / a, 0.0, 1.0);
-      else if (t > 1) t = 1, s = std::clamp((b - c) / a, 0.0, 1.0);
+// the move as the blade sweep sees it (kit_melee.cpp): the item's edge, cut and socket, else the moveset's
+MeleeSwing swingOf(Scene& sc, Entity& e, const Combatant& c, const Move& m, Moveset ms) {
+  MeleeSwing s;
+  s.name = m.name, s.hitFrom = m.hitFrom, s.hitTo = m.hitTo, s.impact = m.impact, s.pierce = m.pierce, s.arc = m.arc;
+  s.strikes = m.strikes, s.leftHand = m.leftHand;
+  s.damage = baseDamage(sc, e.id, c, ms) * m.dmg;
+  s.arcLen = (ms == Fist ? 0.62f : BLADE) * m.reach;
+  static const float tip[] = {0.1f, 0.95f, 0.38f, 0.75f, 0.6f, 1.35f, 1.9f, 0.75f};   // by Moveset
+  static const float cut[] = {0, 1, 0.7f, 1, 0.5f, 1, 0.4f, 0};
+  s.edgeA = vec3(0, ms == Fist ? 0.0f : 0.12f, 0), s.edgeB = vec3(0, tip[ms], 0);
+  s.edgeRadius = ms == Fist ? 0.06f : ms == Mace ? 0.06f : 0.03f;
+  s.cut = cut[ms];
+  if (ms == Fist) s.socket = m.leftHand ? "hand_l left_hand" : "hand_r right_hand hand";
+  const ItemDef* d = heldDef(sc, e.id);
+  s.weight = d && d->weight > 0 ? d->weight : (ms == Fist ? 0.5f : 1.5f);
+  if (d && d->data.contains("weapon") && d->data["weapon"].is_object()) {
+    const json& w = d->data["weapon"];
+    if (w.contains("edge") && w["edge"].is_array() && w["edge"].size() == 2) {
+      auto v = [](const json& j, vec3 def) { return j.is_array() && j.size() == 3 ? vec3(j[0].get<float>(), j[1].get<float>(), j[2].get<float>()) : def; };
+      s.edgeA = v(w["edge"][0], s.edgeA), s.edgeB = v(w["edge"][1], s.edgeB);
     }
+    s.edgeRadius = w.value("edgeRadius", s.edgeRadius);
+    s.cut = w.value("cut", s.cut);
+    s.socket = w.value("socket", s.socket);
   }
-  return glm::length((p1 + d1 * s) - (p2 + d2 * t));
+  return s;
 }
-// the blade at move time t (world): from the shoulder out, swept across the arc over the live window
-void bladeAt(Scene& sc, Entity& e, const Move& m, float t, Moveset ms, dvec3& a, dvec3& b) {
-  dvec3 fwd, up;
-  aim(sc, e, fwd, up);
-  dvec3 right = glm::normalize(glm::cross(fwd, up));
-  ActorShape s;
-  kit::actorShape(sc, e, s);
-  dvec3 shoulder = s.base + s.up * (double)(s.height * 0.78f) + right * (m.leftHand ? -0.25 : 0.25);
-  float k = m.hitTo > m.hitFrom ? std::clamp((t - m.hitFrom) / (m.hitTo - m.hitFrom), 0.0f, 1.0f) : 1.0f;
-  double ang = glm::radians((double)m.arc * (0.5 - k));
-  dvec3 dir = glm::normalize(fwd * std::cos(ang) + right * std::sin(ang));
-  double len = (ms == Fist ? 0.62 : BLADE) * m.reach * (m.arc == 0 ? 0.75 + 0.25 * k : 1.0);
-  a = shoulder + dir * 0.15;
-  b = shoulder + dir * len;
-}
-void stagger(Scene& sc, Entity& e, Combatant& c, float secs, const char* why) {
-  c.staggerT = std::max(c.staggerT, secs);
-  c.move = 0, c.blocking = false, c.posture = 0;
-  kit::send(sc, "staggered", e.id, 0, json{{"seconds", secs}, {"why", why}});
-}
-// the live window of the running move: whoever the blade passes through (up to `strikes` a move)
-void meleeHits(Scene& sc, Entity& e, Combatant& c, float t0, float t1) {
-  const Move& m = moveOf(c.move);
-  if (t1 < m.hitFrom || t0 > m.hitTo) return;
-  Moveset ms = movesetOf(heldDef(sc, e.id));
-  float dmg = baseDamage(sc, e.id, c, ms) * m.dmg;
-  for (float t = std::max(t0, m.hitFrom); (int)c.hitThisMove.size() < m.strikes; t += 1.0f / 120) {
-    float tt = std::min(t, std::min(t1, m.hitTo));
-    dvec3 a, b;
-    bladeAt(sc, e, m, tt, ms, a, b);
-    for (u32 id : frameLists(sc).actors) {
-      if (id == e.id || std::find(c.hitThisMove.begin(), c.hitThisMove.end(), id) != c.hitThisMove.end()) continue;
-      Entity* o = sc.get(id);
-      ActorShape s;
-      if (!o || !kit::actorShape(sc, *o, s)) continue;
-      if (Health* h = o->get<Health>(); h && h->dead) continue;
-      dvec3 ca = s.base + s.up * (double)s.radius, cb = s.base + s.up * (double)std::max(s.radius, s.height - s.radius);
-      if (segSeg(a, b, ca, cb) > s.radius + 0.08) continue;
-      c.hitThisMove.push_back(id);
-      DamageInfo d;
-      d.amount = dmg;
-      d.type = "physical";
-      d.source = e.id;
-      d.point = b;
-      d.hasPoint = true;
-      d.dir = vec3(glm::normalize(b - a));
-      d.knockback = 2.2f * m.impact;
-      d.pierce = m.pierce;
-      float dealt = kit::damage(sc, id, d);
-      kit::send(sc, "attackHit", e.id, id, json{{"move", m.name}, {"damage", dealt}, {"zone", d.zone}});
-      if ((int)c.hitThisMove.size() >= m.strikes) break;
-    }
-    if (tt >= std::min(t1, m.hitTo)) break;
-  }
+bool hasShield(Scene& sc, u32 id) {
+  Entity* e = sc.get(id);
+  Equipment* eq = e ? e->get<Equipment>() : nullptr;
+  if (!eq) return false;
+  auto it = eq->worn.find("offhand");
+  const ItemDef* d = it == eq->worn.end() || it->second.empty() ? nullptr : items::def(it->second.id);
+  return d && d->data.contains("shield");
 }
 void startMove(Scene& sc, Entity& e, Combatant& c) {
   Moveset ms = movesetOf(heldDef(sc, e.id));
   if (c.comboT > COMBO_WINDOW) c.combo = 0;
-  u8 id = moveFor(ms, c.combo, sprinting(sc, e.id), airborne(e.id));
+  std::string tool = meleeToolPick(sc, e, c);   // (an axe at a tree chops, at a wolf swings)
+  u8 id = !tool.empty() ? (u8)(MV_TOOL1 + (c.combo & 1)) : moveFor(ms, c.combo, sprinting(sc, e.id), airborne(e.id));
   const Move& m = moveOf(id);
   if (!spend(c, 6 + 6 * m.dmg)) {
     kit::send(sc, "tooTired", e.id, 0, json::object());
@@ -224,8 +187,13 @@ void startMove(Scene& sc, Entity& e, Combatant& c) {
       pushRemote(sc, e, v);
     }
   }
+  c.hitStop = 0;
   audio::playAt(ms == Fist ? "synth:thud" : "synth:bow", kit::actorCenter(sc, e), 0.7f);
-  kit::send(sc, "attackStart", e.id, 0, json{{"move", m.name}, {"combo", c.combo}, {"length", m.len}});
+  if (!animTrigger(e.id, "attack"))   // (a graph with an "attack" trigger swings; the blade then follows the hand)
+    for (u32 ch : e.children) animTrigger(ch, "attack");
+  json ev{{"move", m.name}, {"combo", c.combo}, {"length", m.len}};
+  if (!tool.empty()) ev["action"] = tool, ev["target"] = c.toolTarget;
+  kit::send(sc, "attackStart", e.id, 0, ev);
 }
 Combatant* comb(Scene& sc, u32 id) {
   Entity* e = sc.get(id);
@@ -298,6 +266,11 @@ void combatOp(Scene& sc, u32 id, const json& op) {   // kit_net.cpp: a client's 
     combat::dodge(sc, id, d.is_array() && d.size() == 3 ? dvec3(d[0].get<double>(), d[1].get<double>(), d[2].get<double>()) : dvec3(0));
   }
 }
+void combatStagger(Scene& sc, Entity& e, Combatant& c, float secs, const char* why) {
+  c.staggerT = std::max(c.staggerT, secs);
+  c.move = 0, c.blocking = false, c.posture = 0;
+  kit::send(sc, "staggered", e.id, 0, json{{"seconds", secs}, {"why", why}});
+}
 void combatFrame(Scene& sc, double dt) {
   // local players' presses (the kit reads the actions only for players with a Combatant)
   Engine& en = engine();
@@ -323,6 +296,7 @@ void combatFrame(Scene& sc, double dt) {
       if (gun && A.pressed("reload", en.input, pv.pad, kbm)) weapons::reload(sc, e->id);
       if (gun && A.pressed("fire_mode", en.input, pv.pad, kbm)) weapons::nextMode(sc, e->id);
     }
+  meleeFrame(sc, dt);
   if (dt <= 0) return;
   for (auto& [id, ep] : sc.entities()) {
     Combatant* c = ep->get<Combatant>();
@@ -338,9 +312,14 @@ void combatFrame(Scene& sc, double dt) {
     if (c->staggerT <= 0) c->posture = std::max(0.0f, c->posture - c->postureDecay * f);
     if (c->move) {
       const Move& m = moveOf(c->move);
-      float t0 = c->moveT;
-      c->moveT += f;
-      meleeHits(sc, e, *c, t0, c->moveT);
+      float t0 = c->moveT, fm = f;
+      if (c->hitStop > 0) c->hitStop = std::max(0.0f, c->hitStop - f), fm = f * 0.05f;   // hit stop: the blow's clock held
+      c->moveT += fm;
+      MeleeSwing sw = swingOf(sc, e, *c, m, movesetOf(heldDef(sc, e.id)));
+      if (c->tool >= 0) {
+        if (c->moveT >= m.hitFrom) meleeToolStrike(sc, e, *c, sw);
+      } else meleeSweep(sc, e, *c, sw, t0, c->moveT);
+      if (!c->move) continue;   // (stopped: parried, recoiled)
       if (c->queued && c->moveT >= m.recovery) startMove(sc, e, *c);
       else if (c->moveT >= m.len) c->move = 0, c->comboT = 0;
     }
@@ -355,8 +334,10 @@ void registerCombat() {
               KFIELD(Combatant, parryWindow, FieldType::Float, 0, 1, "seconds after raising the guard"), KFIELD(Combatant, dodgeTime, FieldType::Float, 0, 2),
               KFIELD(Combatant, fistDamage, FieldType::Float, 0, 1000), KFIELD(Combatant, hud, FieldType::Bool),
               KFIELD(Combatant, move, FieldType::Int, 0, 64, "the melee move running (read-only)"), KFIELD(Combatant, blocking, FieldType::Bool),
-              KFIELD(Combatant, staggerT, FieldType::Float, 0, 10, "seconds staggered left (read-only)")};
+              KFIELD(Combatant, staggerT, FieldType::Float, 0, 10, "seconds staggered left (read-only)"),
+              KFIELD(Combatant, swingPath, FieldType::Int, 0, 2, "the blade sweeps from: 0 auto (the hand socket while an attack animation plays), 1 the hand socket, 2 the move's arc")};
   registerComponentType(t);
+  registerMelee();
   json& b = actions().bindings();
   if (!b.contains("attack")) b["attack"] = json::array({"mouse:left", "axis:RT"});
   if (!b.contains("block")) b["block"] = json::array({"mouse:right", "axis:LT"});
@@ -374,7 +355,7 @@ void registerCombat() {
     }
     if (c->staggerT > 0) d.amount *= STAGGER_TAKE;   // (an opening)
     Entity* src = sc.get(d.source);
-    if (c->blocking && src && d.type != "explosion" && d.type != "fall") {
+    if (c->blocking && src && d.type != "explosion" && d.type != "fall" && !(d.traced && hasShield(sc, e.id))) {   // (a shield met the blade or shot already)
       dvec3 f, up, to = kit::actorCenter(sc, *src) - kit::actorCenter(sc, e);
       aim(sc, e, f, up);
       to -= up * glm::dot(to, up);
@@ -382,7 +363,7 @@ void registerCombat() {
       if (front) {
         if (c->blockT < c->parryWindow && spend(*c, c->parryCost)) {   // a parry: nothing taken, the attacker reels
           d.cancel = true;
-          if (Combatant* sa = src->get<Combatant>()) stagger(sc, *src, *sa, STAGGER_TIME * 1.2f, "parried");
+          if (Combatant* sa = src->get<Combatant>()) combatStagger(sc, *src, *sa, STAGGER_TIME * 1.2f, "parried");
           audio::playAt("synth:hook_clank", kit::actorCenter(sc, e), 0.9f);
           kit::send(sc, "parried", e.id, d.source, json{{"blow", d.amount}});
           return;
@@ -394,13 +375,13 @@ void registerCombat() {
           kit::send(sc, "blocked", e.id, d.source, json{{"blow", d.amount / std::max(0.01f, c->blockKeep)}, {"kept", d.amount}});
         } else {
           kit::send(sc, "guardBroken", e.id, d.source, json::object());
-          stagger(sc, e, *c, 0.8f, "guard broken");
+          combatStagger(sc, e, *c, 0.8f, "guard broken");
         }
       }
     }
     if (!d.cancel && d.amount > 0 && c->staggerT <= 0) {
       c->posture += d.amount * POSTURE_PER_DMG;
-      if (c->posture >= c->maxPosture) stagger(sc, e, *c, STAGGER_TIME, "posture");
+      if (c->posture >= c->maxPosture) combatStagger(sc, e, *c, STAGGER_TIME, "posture");
     }
   });
   engine().addHud([](LocalPlayer& p, ivec4 r) {   // stamina (and the gun's ammo: kit_weapons.cpp) under the crosshair
