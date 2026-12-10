@@ -183,7 +183,7 @@ Collected from every agent's report. Tick when fixed AND verified. Groups match 
 - [ ] Sharp-style slivers; AO on meshed cube grids; ray-march precision past 8k voxels; spot-shadow LOD
 - [ ] `.vox` materials (MATL) and layers; glTF voxelisation with vertex colours, texture transforms, data URIs
 - [ ] Navmesh builds static grids per chunk (big grids)
-- [ ] Combat kit: melee move timing, stamina, parry (DokuQuest attack_moves) and a weapons kit (hitscan/projectile guns, ammo, reload) for shooter templates
+- [x] Combat kit: melee move timing, stamina, parry (DokuQuest attack_moves) and a weapons kit (hitscan/projectile guns, ammo, reload) for shooter templates
 - [ ] Item icons rendered from models; floating text in RmlUi instead of ImGui
 - [ ] Props in a saved scene sink before terrain colliders exist at Play start
 - [ ] World store: evict baked chunks from memory; two-level chunk map; sector-based region files; clients bake; region bandwidth budget; grids encoded off the main thread; SQLite backend for servers; client chunk cache
@@ -244,13 +244,13 @@ WORK ORDER (owner): these go in, in rank order, before groups A-H's less importa
 - [ ] 10 Point-light shadows (M) · 11 Blend shapes (M) ✅ · 12 Compressed textures (M)
 - [ ] 13 Material editor with custom shaders per material (L) ✅ · 14 Reflection probes and HDRI skies (M)
 - [x] 15 Unit tests, a saved regression suite, CI (M)
-- [ ] 16 Dialogue with choices, and quests (L)
+- [x] 16 Dialogue with choices, and quests (L)
 - [x] 17 Navigation: jump/ladder links, agent sizes, moving obstacles, 2D nav and A* (M-L)
 - [x] 18 2D: polygon colliders, one-way platforms, 2D shadows (M)
 - [ ] 19 Text: translations, plurals, CJK fonts, IME, right-to-left (M)
 - [ ] 20 Depth of field and motion blur (M) · 21 Retargeting (M) ✅ · 22 Luau type checking and a script debugger (M) ✅
 - [ ] 23 Add-on system and editor tool scripts (M) ✅ · 24 Steam behind a store-neutral API (M) · 25 Video playback (M)
-- [~] 26 HTTP client (✅ HTTP; HTTPS/TLS ⬜), server authority ✅, admin tools ✅ (S+M) · 27 Combat and weapons kit (L) · 28 Animation on servers (M)
+- [~] 26 HTTP client (✅ HTTP; HTTPS/TLS ⬜), server authority ✅, admin tools ✅ (S+M) · 27 Combat and weapons kit (L) ✅ · 28 Animation on servers (M)
 - [~] 29 Custom cursors, sound variations, camera-shake options (S) · 30 Player mods (L) · 31 Manual and tutorials (M)
 - [ ] 32 Real-time global illumination (XL)
 - [ ] 33 Graphics backend: Windows on GL 4.5 first, keep shaders portable (SPIR-V check), then Diligent Engine (Apache-2.0) for Android, Apple (MoltenVK) and the web (XL)

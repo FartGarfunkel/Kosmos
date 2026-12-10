@@ -21,6 +21,15 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-11 (7): dialogue, quests, combat and weapons merged
+- MUST #16 and #27 merged (polishD).
+- Lead fix: a crash when a dialogue choice started a quest, found by running the agent's test on main.
+  - Cause: `filesStamp` returned a raw 64-bit hash as a signed number, negative for about half of all install paths.
+  - Effect: quests and dialogue read a negative stamp as "not loaded", reloaded on every lookup, and freed the
+    definitions a loop was reading. The agent's worktree path happened to hash positive.
+- After the fix: test_dialogue 22/22 on three of four runs (one run under heavy load had timing failures, with no crash),
+  test_combat 24/24, run_tests --quick passes.
+
 ## 2026-12-11 (6): Windows, prefabs, materials, 2D, debugger and add-ons merged
 - MUST items done:
   - #2 live prefabs, #13 custom material shaders, #18 2D polygons/one-way/shadows, #22 Luau debugger, #23 add-ons
