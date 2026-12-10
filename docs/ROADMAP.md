@@ -237,7 +237,7 @@ WORK ORDER (owner): these go in, in rank order, before groups A-H's less importa
 - [x] 3 Windows build, then multi-platform builds (L)
 - [x] 4 Tweens (S); keyframes on any property, curve editor, cutscene timeline (L)
 - [x] 5 Real release builds: packed, stripped, `--export`, Steam Deck check (M)
-- [ ] 6 FBX, OBJ, full glTF, per-asset import settings, stable asset IDs (M+M)
+- [x] 6 FBX, OBJ, full glTF, per-asset import settings, stable asset IDs (M+M)
 - [ ] 7 Model LODs, impostors, occlusion culling (M+M)
 - [ ] 8 Camera component and render-to-texture (M)
 - [x] 9 Entity tags/groups; autoload scripts (S)
@@ -249,7 +249,7 @@ WORK ORDER (owner): these go in, in rank order, before groups A-H's less importa
 - [x] 18 2D: polygon colliders, one-way platforms, 2D shadows (M)
 - [ ] 19 Text: translations, plurals, CJK fonts, IME, right-to-left (M)
 - [ ] 20 Depth of field and motion blur (M) · 21 Retargeting (M) ✅ · 22 Luau type checking and a script debugger (M) ✅
-- [ ] 23 Add-on system and editor tool scripts (M) ✅ · 24 Steam behind a store-neutral API (M) · 25 Video playback (M)
+- [ ] 23 Add-on system and editor tool scripts (M) ✅ · 24 Steam behind a store-neutral API (M) ✅ (Steam backend compiled, never run) · 25 Video playback (M) ✅ (MPEG-1)
 - [~] 26 HTTP client (✅ HTTP; HTTPS/TLS ⬜), server authority ✅, admin tools ✅ (S+M) · 27 Combat and weapons kit (L) ✅ · 28 Animation on servers (M)
 - [~] 29 Custom cursors, sound variations, camera-shake options (S) · 30 Player mods (L) · 31 Manual and tutorials (M)
 - [ ] 32 Real-time global illumination (XL)
@@ -264,3 +264,10 @@ Assignment plan (2026-12-10 night; each agent stabilises its written work first,
 - polishD: #16 dialogue and quests, #27 combat/weapons kit
 - flight2: #17 navigation (links, agent sizes, moving obstacles, 2D A*)
 - later: #18-19, #24-25, #30-33
+
+**J. Found while merging the MUST items (2026-12-11)**
+- [ ] Manual: the prefabs page still says prefabs are copies (they are live now); the RPG tutorial should use the dialogue/quest kit
+- [ ] A Create-menu entry for ships (`ship.spawn` only works in Play); a Luau `ui` library (docs use `run("ui.set ...")`)
+- [ ] Mods are checked between server and client but not downloaded from the server; the store has no "subscribed items" folder API yet (mods::addFolder is ready)
+- [ ] Draco-compressed glTF; Theora/stereo video; OBJ/FBX flat normals
+- [ ] #32 real-time GI (XL) is not assigned yet (after polishB's probes)

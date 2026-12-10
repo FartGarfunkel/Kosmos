@@ -21,6 +21,20 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-11 (8): store, manual, asset import, video and mods merged
+- MUST items done:
+  - #24 store API (local backend; Steam compiled only), #31 manual (24 pages);
+  - #6 FBX/OBJ/glTF import + asset IDs, #25 video;
+  - #30 player mods.
+- Lead fixes:
+  - duplicate Luau declarations;
+  - Steam libraries in exports;
+  - run_tests' quit check matched any command line naming the port (the engine itself exits in 0.3-0.4 s);
+  - options_test assumed button positions on the title, which gained Mods and Achievements.
+- After the merges: run_tests full passes with 0 failures.
+- Budget: the owner's weekly usage is nearly spent. From here only MUST items and bugs continue; finished agents stay
+  idle.
+
 ## 2026-12-11 (7): dialogue, quests, combat and weapons merged
 - MUST #16 and #27 merged (polishD).
 - Lead fix: a crash when a dialogue choice started a quest, found by running the agent's test on main.
