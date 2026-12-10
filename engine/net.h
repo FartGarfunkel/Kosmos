@@ -133,7 +133,7 @@ struct JoinOptions {
   std::string password;
   double timeout = 15;             // seconds to reach the host
   double quiet = 25, cap = 300;    // once it answers: give up after this long without a word / in all (big worlds)
-  double tcpAfter = 1.5;           // < 0: never
+  double tcpAfter = 0;             // TCP alongside UDP from the start, as DokuQuest (< 0: never)
   bool tcpOnly = false;            // tests: straight over TCP
   bool testUdpLost = false;        // tests: the UDP attempt goes nowhere (a network that drops UDP from outside)
 };

@@ -33,7 +33,10 @@ enum Msg : u8 {
   S_VEDIT = 40, S_TSYNC = 41, S_PLAYERS = 42, S_CHAT = 43, S_KICK = 44, S_CORRECT = 45, S_RPC = 46, S_TLOG = 47,
 };
 // disconnect reasons (ENet's disconnect data), logged on both sides (DokuQuest protocol.h Bye)
-enum Bye : u32 { BYE_NORMAL = 0, BYE_KICKED = 4000, BYE_CLOSED = 4001, BYE_REFUSED = 4002, BYE_TAKEN_OVER = 4003 };
+// disconnect codes. 0 is what ENet reports when a peer stops answering (a timeout: the line dropped), so a goodbye must
+// never be 0: that is how the server tells a dropped player (kept 60 s to come back) from one who left.
+enum Bye : u32 { BYE_TIMEOUT = 0, BYE_KICKED = 4000, BYE_CLOSED = 4001, BYE_REFUSED = 4002, BYE_TAKEN_OVER = 4003, BYE_NORMAL = 4004,
+                 BYE_FULL = 4005, BYE_VERSION = 0x00560000 /* + the server's protocol: a different version */ };
 const char* byeText(u32 code);
 constexpr size_t CLIENT_INFLATE_MAX = 1u << 20;   // what a client's compressed message may grow to (1 MB)
 struct Bucket {                         // a token bucket: `rate` a second, up to `burst` at once
@@ -470,11 +473,13 @@ struct PortMapper {
   struct Shared;
   std::shared_ptr<Shared> sh;
   void start(int port);                 // asks the router on its own thread
-  void stop();
+  void stop(bool waitForRouter = false);   // the forwards are taken back on the mapper's thread; wait only at exit
   std::vector<std::string> takeLog();
   ~PortMapper() { stop(); }
 };
 std::string localAddress();             // this machine on the home network ("" if none; not a VPN's address)
+bool hostResolves(const std::string& host);   // the name has any address (IPv4 or IPv6)
+void findPublicAddress();               // asks api.ipify.org on a worker (only when the player clicks), answer in the connection log
 bool enetUp();
 void enetDown();
 

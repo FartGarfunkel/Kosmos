@@ -54,6 +54,11 @@ static void connectionLog() {
 }
 
 static void firewallHelp(int port) {
+#ifdef _WIN32
+  ImGui::TextDisabled("Windows Firewall may keep friends out (or an antivirus's firewall).");
+  if (ImGui::SmallButton("Let Kosmos through Windows Firewall (Windows asks once)")) firewallOpen(port);
+  return;
+#endif
   if (!firewalldRunning()) return;
   ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "The firewall (firewalld) keeps other computers out until port %d is opened:", port);
   std::string cmd = firewallCommand(port);
@@ -93,6 +98,8 @@ void drawPanel() {
     ImGui::InputTextWithHint("##motd", "Message of the day", &ho.motd);
     if (ImGui::Button("Host this scene", ImVec2(-1, 0))) host(ho);
     firewallHelp(ho.port);
+    if (ImGui::SmallButton("Find my internet address")) findPublicAddress();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Asks api.ipify.org (an outside service) once, only when you click");
     if (std::string v = vpnAdvice(ho.port); !v.empty()) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "%s", v.c_str());
     ImGui::SeparatorText("Join");
     ImGui::SetNextItemWidth(-80);
@@ -107,7 +114,11 @@ void drawPanel() {
     ImGui::Checkbox("(test: UDP lost)", &jo.testUdpLost);
     ImGui::SeparatorText("On this network");
     auto games = lanGames();
-    if (games.empty()) ImGui::TextDisabled("(listening for games...)");
+    if (games.empty()) {
+      ImGui::TextDisabled("(listening for games...)");
+      if (firewalldRunning())
+        ImGui::TextDisabled("Nothing showing up? The firewall may block LAN discovery (UDP %d): the firewall button above opens it too.", NET_DISCOVERY_PORT);
+    }
     for (auto& g : games) {
       ImGui::PushID((g.address + std::to_string(g.port)).c_str());
       if (ImGui::SmallButton("Join")) {

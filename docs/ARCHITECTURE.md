@@ -293,6 +293,20 @@ Update this file when a design decision changes.
   - voxel edits checked for reach and rate;
   - a 1 MB inflate cap, chat and flood limits, numbered patches.
 - The world downloads in 32 KB pieces with progress; replicated entities arrive by scope, nearest first.
+- Checked line by line against the owner's known-good DokuQuest v1.0.0-alpha.42 (`docs/audit/D2_net_vs_alpha42.md`;
+  its portmap, TCP relay and LAN code are byte-identical to what was ported). Fixed after that review:
+  - Reconnect: a real drop (ENet code 0) now keeps the player 60 s; a goodbye is never 0 (`BYE_NORMAL` = 4004).
+  - Version and full-server refusals say why.
+  - An unknown host name fails at once.
+  - TCP races UDP from the start, as alpha.42 does, and the TCP attempt gets its own 15 s.
+  - "Unreliable" channels really are unreliable, and fragment at 1172 B.
+  - Stopping hosting never waits for the router (only exit does).
+  - Joins, leaves, drops and refusals go to the connection log; the connection log has a mutex.
+  - The joiner gets a VPN hint.
+  - The firewall commands also open the LAN discovery port.
+  - Windows firewall button, run on a worker.
+  - "Find my internet address" (api.ipify.org, only on click).
+  - A client's goodbye no longer drops its queued data.
 - Test runs set KOSMOS_NO_UPNP so they never touch the real router (one early test did forward a port on the
   owner's router; it was removed, and a later read-only check of the router showed no forwards left).
 

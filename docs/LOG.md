@@ -21,6 +21,25 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-09 (night, 7): netcode checked against the owner's DokuQuest alpha.42
+- The owner: their netcode is known to work in DokuQuest v1.0.0-alpha.42 / android-latest (before the space overhaul).
+  Fetched that tag (`~/.cache/kosmos-ref/dokuquest-a42`).
+  - Its connection code is byte-identical to the local copy we ported from; the join state machine differs only by a
+    traveller field.
+  - A line-by-line review of the Kosmos port against it found 3 bugs and several weaker spots
+    (`docs/audit/D2_net_vs_alpha42.md`), all fixed the same night (ARCHITECTURE §9o).
+- Tested after the fixes, with two instances:
+  - an unknown host name failed in 0.1 s with a clear message;
+  - TCP raced UDP from the start and UDP won;
+  - after `kill -9` of the client, the host noticed in ~14 s ("dropped ... kept 60 s"), and the rejoin took its
+    player back (same entity).
+- Still open from the review:
+  - ban/op lists (admin kit);
+  - an announce-on-LAN switch;
+  - NAT rebinding mid-session;
+  - forwards left by a crashed dedicated server;
+  - a game-facing join screen (the options agent is building the game shell).
+
 ## 2026-12-09 (night, 6): netcode v2 and VFX merged; router incident
 - Merged netcode v2 with the DokuQuest connection kit (§9o) and VFX (§9p). Tested after merging:
   - a client joined over UDP and stayed in the world (2 players, ping 9-17 ms, its player record restored);
