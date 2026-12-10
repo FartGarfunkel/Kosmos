@@ -54,6 +54,7 @@ owner keeps the editor open and sees every change an agent makes. Read `docs/REA
 | `engine/flight*.cpp`, `flight.h`, `data/flight/*.json` | flight: seamless frames (`frames::switchTo`, planet ↔ space ↔ star with velocity carried exactly), ships (handlings as data, assist/Newtonian, atmosphere and wind, gear, pulse drive, cockpit/chase cameras, HUD), walk-in interiors as separate physics worlds with gravity plates (`flight_realm.cpp`), jetpack, zero-G dampers, mag boots, network flight; `ship.*`, `frame.*`, `realm.*`, `suit.*` |
 | `engine/net_admin.cpp`, `net_bots.cpp` | admin kit (permission levels by identity, chat `/` commands, bans by identity/name/address, token-protected `net.rcon`); bot clients for load tests (`net.bots`) |
 | `engine/timeline.*`, `timeline_editor.cpp` | timelines/cutscenes: keys on any reflected property (bezier/linear/constant), clip, audio, event, camera-cut and activation tracks, Director component (bindings by slot, skippable via the `skip_cutscene` action in the "cutscene" set: games that switch action sets must include it), Timeline panel with record mode and curve editor; `timeline.*` and Luau `timeline` |
+| `engine/physics_shapes.cpp`, `tween.*`, `cursor.*`, `http.*`, `script_extras.cpp` | colliders from models (Mesh, Convex hulls, Cylinder; `continuous` for fast bodies), tweens (`tween::to`, Luau `tween.to/sequence`), custom cursors, HTTP client (`http::get/post`, Luau `http`; no TLS yet); entity tags live in scene.h (`scene.findTagged`, Hierarchy `#tag`) |
 | `engine/savegame.*` | save games: slots (`user()/saves/<project>/<slot>/`), thumbnails, autosave, quick save/load, hooks for game data, `save.*`, Saves panel |
 | `engine/vehicles.cpp` | built-in "Car" (drive any Vehicle: enter/exit, chase camera, HUD) and "Checkpoint" behaviours, `vehicle.*` |
 | `engine/nav.h`, `nav.cpp`, `navmesh.h`, `agents.cpp` | navigation: Recast/Detour tiled navmesh built at runtime round agents (flat worlds; tangent regions on planets), NavAgent crowds, path/ray queries, `nav.*`, Navigation panel |
@@ -170,6 +171,8 @@ build/bin/kosmos --game                 # the game alone (what "Run in window" /
   Defold, Spartan, Unreal...) is ideas only.
 - Never push, tag or release without the owner's OK. Commit locally with clear messages.
 - Owner's rules (from DokuQuest; confirm if unsure): full controller support everywhere; no hunger mechanic.
+- The jetpack/zero-G suit is opt-in per project: `data/flight/suit.json` "jetpack": {"wear": true} in the project
+  (a project's file only lists what it changes). The space template and projects/kosmos wear it.
 - Kits are server-owned on client players: client scripts can't give, heal or apply effects unless the game allows it
   (`kit::allowClientOps`). Network protocol is version 4.
 - Owner's rule (2026-12-10): work in order. The MUST items of docs/ROADMAP.md Known gaps group I go in, in rank

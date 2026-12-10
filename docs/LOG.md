@@ -21,6 +21,23 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-11 (5): quick wins and flight 2 merged
+- MUST items done: #1 colliders from models, tweens (part of #4), #9 tags, #17 navigation (jump/drop/ladder links,
+  agent sizes, doors that reroute, grid A*), and most of #29 (cursors, sound variations, camera options).
+- Section E fixes:
+  - falls from 3 m no longer hurt;
+  - auto-crawl, and ledge hang and climb;
+  - smooth remote players with footsteps;
+  - network driving: vehicle ownership goes back to the server when you get out;
+  - a client can pilot a ship;
+  - a deployable ramp, and landing waits for the ground's colliders (streaming holds).
+- Lead fix: the jetpack was on for every character in every project. Holding jump in the air flew, and coyote time
+  stretched to 0.32 s. It is now opt-in per project; the space template and the kosmos project turn it on.
+- After the merges, all passed:
+  - the three projects play with 0 problems; feel 13/13;
+  - ui_test, options_test (0 failures), test_kits_net (0 failures);
+  - the kosmos player has its jetpack and the sandbox player doesn't.
+
 ## 2026-12-11 (4): timelines and blend shapes merged
 - Merged MUST #4 (timeline / cutscene editor) and #11 (blend shapes).
 - Lead fixes:
