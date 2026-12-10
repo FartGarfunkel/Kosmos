@@ -504,6 +504,8 @@ Entity* Scene::findGuid(u64 g) const {
 
 Entity* Scene::create(const std::string& nm, u32 parent) {
   auto e = std::make_unique<Entity>();
+  while (ents_.count(nextId)) nextId++;   // (polishA) never an id in use (a client's player arrives with its network id
+                                          // before nextId has passed it: a new entity would have replaced the player)
   e->id = nextId++;
   e->name = nm;
   Entity* r = e.get();

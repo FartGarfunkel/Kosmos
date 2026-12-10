@@ -1,0 +1,60 @@
+<rml>
+<head>
+  <title>Character</title>
+  <link type="text/rcss" href="theme.rcss"/>
+  <style>
+    .side { position: absolute; left: 4%; top: 8%; width: 560dp; max-height: 84%; }
+    .row { display: flex; flex-direction: row; align-items: center; margin: 5dp 0; padding: 6dp 10dp; border-radius: 10dp; background-color: #111a26d9; }
+    .row .label { width: 150dp; font-size: 18dp; color: #cfe3f2; }
+    .row .value { flex: 1; text-align: center; font-size: 19dp; font-weight: bold; }
+    .row button { min-width: 44dp; margin: 0 4dp; }
+    .swatch { display: inline-block; width: 28dp; height: 28dp; border-radius: 6dp; border: 2dp #ffffffaa; margin-left: 8dp; }
+    .bar { flex: 1; height: 12dp; border-radius: 6dp; background-color: #2a3646; margin: 0 8dp; }
+    .fill { height: 12dp; border-radius: 6dp; background-color: #7fc2ff; }
+    .section { margin-top: 12dp; font-size: 15dp; color: #9fb0c2; }
+  </style>
+</head>
+<!-- The character customiser (engine default, polishA; a project's ui/customizer.rml replaces it). Bound to "customizer":
+     title, body, skin, slots [{id, label, value, color, hasColors}], shapes [{id, label, pct}]. Buttons send
+     emit('cc', what, slot, step): what = body | skin | part | color | shape | done (engine/character.cpp). The pad:
+     D-pad walks the buttons, A presses, B closes. -->
+<body data-model="game" capture="true" onback="close">
+  <div class="side panel fade-in">
+    <div class="title">{{ customizer.title }}</div>
+    <div class="row">
+      <span class="label">Body</span>
+      <button id="body_prev" data-event-click="emit('cc', 'body', -1)">&lt;</button>
+      <span class="value">{{ customizer.body }}</span>
+      <button id="body_next" data-event-click="emit('cc', 'body', 1)">&gt;</button>
+    </div>
+    <div class="row">
+      <span class="label">Skin</span>
+      <button data-event-click="emit('cc', 'skin', -1)">&lt;</button>
+      <span class="value">{{ customizer.skin }}</span>
+      <button data-event-click="emit('cc', 'skin', 1)">&gt;</button>
+    </div>
+    <div class="section">Parts</div>
+    <div class="row" data-for="s : customizer.slots">
+      <span class="label">{{ s.label }}</span>
+      <button data-attr-id="'prev_' + s.id" data-event-click="emit('cc', 'part', s.id, -1)">&lt;</button>
+      <span class="value">{{ s.value }}</span>
+      <button data-attr-id="'next_' + s.id" data-event-click="emit('cc', 'part', s.id, 1)">&gt;</button>
+      <button data-if="s.hasColors" data-attr-id="'color_' + s.id" data-event-click="emit('cc', 'color', s.id, 1)">Colour<span class="swatch" data-style-background-color="s.color"></span></button>
+    </div>
+    <div class="section" data-if="customizer.shapes.size &gt; 0">Shape</div>
+    <div class="row" data-for="h : customizer.shapes">
+      <span class="label">{{ h.label }}</span>
+      <button data-event-click="emit('cc', 'shape', h.id, -1)">-</button>
+      <div class="bar"><div class="fill" data-style-width="h.pct + '%'"></div></div>
+      <button data-event-click="emit('cc', 'shape', h.id, 1)">+</button>
+    </div>
+    <div class="row">
+      <button id="done" style="flex: 1;" data-event-click="emit('cc', 'done')">Done</button>
+    </div>
+    <div class="hints">
+      <span data-if="ui.gamepad"><span class="key">A</span>change<span class="key">B</span>[[ui.close]]</span>
+      <span data-if="!ui.gamepad"><span class="key">Esc</span>[[ui.close]]</span>
+    </div>
+  </div>
+</body>
+</rml>

@@ -52,10 +52,11 @@ static bool kindMatch(const std::string& file, const std::string& kind) {
   };
   if (kind == "model") return ends({".glb", ".gltf", ".vox", ".fbx", ".obj"});   // (polishA: + FBX, OBJ)
   if (kind == "texture") return ends({".png", ".jpg", ".jpeg", ".tga", ".hdr", ".ktx2"});
-  if (kind == "hdri") return ends({".hdr", ".exr"});   // (polishB: Look.hdri)
+  if (kind == "hdri") return ends({".hdr", ".exr", ".png", ".jpg", ".jpeg"});   // (polishB: Look.hdri; polishA: LDR panoramas, cubemap faces)
   if (kind == "atlas") return ends({".atlas.json"}) || (file.ends_with(".json") && file.find("/sprites/") != std::string::npos);
   if (kind == "audio") return ends({".ogg", ".wav", ".mp3", ".flac"});
   if (kind == "video") return ends({".mpg", ".mpeg"});   // (polishA: VideoPlayer)
+  if (kind == "character") return ends({".character.json"});   // (polishA: CharacterLook)
   if (kind == "script") return ends({".lua", ".luau"});
   if (kind == "prefab") return ends({".prefab.json"});
   if (kind == "ui") return ends({".rml"});

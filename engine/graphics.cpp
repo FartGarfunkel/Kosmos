@@ -10,6 +10,8 @@
 
 #include "app.h"
 #include "video.h"   // (polishA)
+#include "render_retro.h"   // (polishA)
+#include "character.h"   // (polishA)
 
 namespace kosmos {
 
@@ -150,10 +152,12 @@ void graphicsBuildFrame(const Scene& sc, FrameScene& fs) {
         if (Animator* an = e->get<Animator>(); an && an->valid && an->model == d.model && an->modelVersion == d.model->version) {
           d.nodes = an->nodes.data();
           d.joints = an->joints.empty() ? nullptr : an->joints.data();
+        } else if (const mat4 *pn = nullptr, *pj = nullptr; skinnedPartPose(sc, *e, *d.model, pn, pj)) {   // (polishA) a part on another's skeleton
+          d.nodes = pn, d.joints = pj;
         }
         if (d.model->ready() && d.model->morphCount > 0) {   // (polishA) blend shapes
           static std::vector<float> w;
-          blendShapeWeights(*e, *d.model, w);
+          if (!skinnedPartShapes(sc, *e, *d.model, w)) blendShapeWeights(*e, *d.model, w);   // (polishA: a part follows its body's shapes)
           if (!w.empty()) d.morphBase = (int)fs.morphWeights.size(), fs.morphWeights.insert(fs.morphWeights.end(), w.begin(), w.end());
         }
         if (VideoPlayer* vp = e->get<VideoPlayer>(); vp && vp->id)   // (polishA) an in-world screen (video.h)
@@ -633,6 +637,7 @@ static void panelRendering() {
 void registerGraphicsComponents() {
   registerAssetIds();   // (polishA) stable asset ids, import settings, the Import panel (asset_ids.cpp)
   registerVideo();      // (polishA) VideoPlayer, video.* (video.cpp)
+  registerRetro();      // (polishA) RetroLook, render.retro (render_retro.cpp)
   {
     ComponentType t{"MeshRenderer", "Rendering", "Draws a glTF model (.gltf/.glb). Copies of one model are drawn instanced.", {},
                     [] { return std::make_unique<MeshRenderer>(); }};

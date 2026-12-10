@@ -41,6 +41,9 @@ struct PbrMaterial {
   // (polishA) KHR_texture_transform (the base colour texture's, used for every map): uv' = R(rot) * (uv * scale) + offset
   vec2 uvOffset{0}, uvScale{1};
   float uvRotation = 0;
+  // (polishA) pixel art (import "filter": "nearest", preset "ps1"): textures sampled nearest up close, mipmaps far away
+  bool nearest = false;
+  std::string texHint;               // (polishA) the base-colour picture the file names when it was not found (pack import)
 };
 
 // one interleaved vertex for every model (48 bytes): packed normal/tangent keep big scenes small
@@ -200,7 +203,10 @@ u32 packModelTangent(vec4 t);                // ModelVertex::tangent (w = handed
 // Reimport applies it):
 //   {"guid": "9f3c...", "scale": 1, "up": "auto|Y|Z|X", "normals": "file|smooth", "tangents": "file|generate",
 //    "animations": [] (empty: all; else the clips kept), "lod": {...} (for LODs, read by the renderer),
-//    "collision": "none|box|convex|mesh" (a hint for colliders made from the model)}
+//    "collision": "auto|none|box|convex|mesh" (the collider import.pack gives its prefab),
+//    (polishA, pixel art) "preset": "standard|ps1", "filter": "linear|nearest", "compress": true|false,
+//    "materials": {"<material>": {"filter": ..., "base"/"normal"/"emissive": "<picture beside the model>", "color": [r,g,b] sRGB}},
+//    "material": "<.material.json>" (import.pack puts it on the prefab's MeshRenderer: import.restyle's grain)}
 // Models are loaded from glTF (.gltf/.glb), FBX (.fbx) and OBJ (+MTL); scenes keep a reference's path and its id, so a
 // model or texture that was renamed or moved is still found (assetRename keeps the open scene pointing at it too).
 json assetImportSettings(const std::string& path);              // the file's settings ({} if none)
@@ -219,6 +225,11 @@ struct AssetStats {
 class Assets {
  public:
   TextureRef texture(const std::string& path, bool srgb);
+  // (polishA) a model's picture (kind: TexKind) on a loading worker: block-compressed unless the model's import
+  // settings say "compress": false (pixel art)
+  TextureRef modelTexture(const std::string& path, bool srgb, u8 kind);
+  // (polishA) a picture inside a model file (its bytes; name: "<model>#<id>"): decoded and compressed like modelTexture
+  TextureRef embeddedTexture(const std::string& name, std::shared_ptr<std::vector<u8>> bytes, bool srgb, u8 kind);
   ModelRef model(const std::string& path);
   std::string resolve(const std::string& path) const;   // relative -> absolute (paths::root())
   void update();                     // main thread, every frame: hot-reload checks (spread over frames)
