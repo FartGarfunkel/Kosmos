@@ -576,6 +576,9 @@ void registerEnvironment() {
     return json{{"rows (south to north, west to east: [east, north] m/s)", rows}, {"min", lo}, {"max", hi},
                 {"usPerSample", (nowSeconds() - t0) * 1e6 / (n * n)}};
   });
+  registerCommand("env.gpucheck", "env.gpucheck [points] [spread m]: the wind shaders see (env_wind.glsl, read back) against env::windAt round the camera", [](auto& a) {
+    return windGpuCheck(a.size() > 1 ? std::clamp(std::stoi(a[1]), 1, 4096) : 256, a.size() > 2 ? std::stod(a[2]) : 80.0);
+  });
   registerCommand("env.stats", "env.stats: worlds, weather systems, wind maps and ground-cover maps the environment keeps", [](auto&) {
     auto s = snapshot();
     json ws = json::array();

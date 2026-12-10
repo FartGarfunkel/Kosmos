@@ -332,6 +332,66 @@ void windGpuShutdown() {
       if (b.tex) glDeleteTextures(1, &b.tex), b.tex = 0;
 }
 
+// env.gpucheck: the GPU's wind (env_wind.glsl) at points round the camera against env::windAt
+json windGpuCheck(int n, double spread) {
+  static Shader probe("env_probe");
+  if (engine().server) return json{{"error", "no GPU"}};
+  if (!probe.prog) {
+    std::string log;
+    if (!compileShader(probe, log)) return json{{"error", log}};
+  }
+  Engine& en = engine();
+  const Camera& cam = (en.mode == Mode::Game || en.playing()) && !en.players.empty() ? en.players[0].cam : en.editorCam;
+  auto s = snapshot();
+  const WorldSnap* w = worldOf(*s, cam.pos);
+  if (!w) return json{{"error", "no world here"}};
+  dvec3 camL = w->xf.toLocal(cam.pos), E, N, U;
+  basis(*w, camL, E, N, U);
+  Rng r(7);
+  std::vector<vec4> pts;
+  std::vector<dvec3> world;
+  for (int i = 0; i < n; i++) {
+    dvec3 l = camL + E * r.range(-spread, spread) + N * r.range(-spread, spread);
+    double gh = groundHeight(*w, l);
+    l += U * (gh + r.range(0.5, 12.0) - altitudeOf(*w, l));
+    dvec3 wp = w->xf.toWorld(l);
+    world.push_back(wp);
+    pts.push_back(vec4(vec3(wp - cam.pos), 0));
+  }
+  GLuint buf[2];
+  glCreateBuffers(2, buf);
+  glNamedBufferStorage(buf[0], pts.size() * sizeof(vec4), pts.data(), 0);
+  glNamedBufferStorage(buf[1], pts.size() * sizeof(vec4), nullptr, GL_MAP_READ_BIT);
+  glUseProgram(probe.prog);
+  env::bindWind(probe, cam);
+  probe.set("uCount", n);
+  glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, buf[0]);
+  glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, buf[1]);
+  glDispatchCompute((n + 63) / 64, 1, 1);
+  glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT | GL_CLIENT_MAPPED_BUFFER_BARRIER_BIT);
+  std::vector<vec4> out(n);
+  glGetNamedBufferSubData(buf[1], 0, n * sizeof(vec4), out.data());
+  glDeleteBuffers(2, buf);
+  // compare: speed, direction, and the gust part (wind - mean) that makes foliage and particles move together
+  double sumErr = 0, sumSpeed = 0, maxErr = 0, sumCos = 0, sumGustCos = 0;
+  int gustN = 0;
+  json sample = json::array();
+  for (int i = 0; i < n; i++) {
+    dvec3 cpu = env::windAt(world[i]), mean = env::windMeanAt(world[i]);
+    dvec3 gpu = dvec3(vec3(out[i]));
+    double e = glm::length(cpu - gpu);
+    sumErr += e, maxErr = std::max(maxErr, e), sumSpeed += glm::length(cpu);
+    if (glm::length(cpu) > 0.1 && glm::length(gpu) > 0.1) sumCos += glm::dot(glm::normalize(cpu), glm::normalize(gpu));
+    dvec3 gc = cpu - mean, gg = gpu - mean;
+    if (glm::length(gc) > 0.3 && glm::length(gg) > 0.3) sumGustCos += glm::dot(glm::normalize(gc), glm::normalize(gg)), gustN++;
+    if (i < 6)
+      sample.push_back({{"cpu", {std::round(cpu.x * 100) / 100, std::round(cpu.y * 100) / 100, std::round(cpu.z * 100) / 100}},
+                        {"gpu", {std::round(gpu.x * 100) / 100, std::round(gpu.y * 100) / 100, std::round(gpu.z * 100) / 100}}});
+  }
+  return json{{"points", n}, {"meanSpeed", sumSpeed / n}, {"meanError", sumErr / n}, {"maxError", maxErr}, {"meanCosine", sumCos / n},
+              {"gustCosine", gustN ? sumGustCos / gustN : 0}, {"gustPoints", gustN}, {"sample", sample}};
+}
+
 json windStats() {
   WState& st = WS();
   GState& g = GS();

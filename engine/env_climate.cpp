@@ -79,7 +79,7 @@ ClimateP resolveClimate(const Scene& sc, const Entity* we, const Terrain* t, boo
       } else if (pb) p.yearLength = b->orbit.period(pb->mu);
     } else {
       for (auto& [id, e] : sc.entities())
-        if (const DayCycle* d = e->get<DayCycle>()) { p.yearLength = d->dayLength * 8; break; }
+        if (const DayCycle* d = e->get<DayCycle>()) { p.yearLength = d->dayLength * 28; break; }   // four seasons of seven days
     }
     if (!(p.yearLength > 60)) p.yearLength = 4 * 3600;
   }
@@ -499,7 +499,7 @@ void drawWeatherPanel() {
   basis(*w, w->xf.toLocal(cam), E, N, U);
   dvec3 ml = glm::inverse(w->xf.rot) * o.windMean;
   double head = glm::degrees(std::atan2(glm::dot(ml, N), glm::dot(ml, E)));
-  ImGui::Text("wind %.1f m/s (gusting %.1f) toward %.0f deg   %.0f hPa   %s (%.2f)", glm::length(o.windMean), glm::length(o.wind), head, o.pressure,
+  ImGui::Text("wind %.1f m/s mean, %.1f now, toward %.0f deg   %.0f hPa   %s (%.2f)", glm::length(o.windMean), glm::length(o.wind), head, o.pressure,
               seasons[(int)o.season % 4], o.season);
   ImGui::Text("ground: snow %.1f cm   wet %.0f%%   grip x%.2f%s", o.snowDepth * 100, o.wetness * 100, env::gripAt(cam),
               o.lightning > 0.5f ? "   lightning nearby" : "");
@@ -623,7 +623,7 @@ void registerClimate() {
               KFIELD(Climate, temperature, FieldType::Float, -80, 80, "°C yearly mean at sea level (planets: at 35° latitude)"),
               KFIELD(Climate, latitude, FieldType::Float, -89, 89, "flat worlds: degrees north (seasons' strength, lows turn this way)"),
               KFIELD(Climate, seasonSwing, FieldType::Float, 0, 3, "x the seasons' strength"),
-              KFIELD(Climate, yearLength, FieldType::Double, 0, 1e7, "seconds (0: planets their orbit; flat worlds 8 days)"),
+              KFIELD(Climate, yearLength, FieldType::Double, 0, 1e7, "seconds (0: planets their orbit; flat worlds 28 DayCycle days)"),
               KFIELD(Climate, humidity, FieldType::Float, 0, 1, "0 desert (dust instead of rain) .. 1 wet"),
               KFIELD(Climate, windSpeed, FieldType::Float, 0, 30, "m/s prevailing at 10 m"),
               KFIELD(Climate, windHeading, FieldType::Angle, 0, 360, "flat worlds: where it blows toward (0 = +x east, 90 = +z north)"),

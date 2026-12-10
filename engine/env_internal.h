@@ -28,7 +28,7 @@ struct Climate : Component {
   float temperature = 14;        // °C yearly mean at sea level (planets: at 35° latitude)
   float latitude = 40;           // flat worlds: degrees north (south < 0): the season's strength, which way lows turn
   float seasonSwing = 1;         // x the seasons' strength
-  double yearLength = 0;         // seconds; 0 = planets: their orbit; flat worlds: 8 days of the DayCycle
+  double yearLength = 0;         // seconds; 0 = planets: their orbit; flat worlds: 28 days of the DayCycle (four seasons of seven)
   float humidity = 0.6f;         // 0 desert .. 1 wet (planets: oceans add to it)
   float windSpeed = 5;           // m/s prevailing at 10 m over open ground
   double windHeading = 0.8;      // flat worlds: the direction it blows toward (0 = +x east, 90 deg = +z north)
@@ -198,6 +198,7 @@ void windMapsUpdate(const Scene& sc, Snap& s, const std::vector<std::pair<u32, d
 vec2 shapeWind(const WindMap* m, const WindCell* c, vec2 w, float z, float strength, float* gustAdd);
 void windGpuShutdown();
 json windStats();
+json windGpuCheck(int n, double spread);   // env.gpucheck: the GPU's field against env::windAt
 
 // ground cover (env_accum.cpp)
 void accumUpdate(const Scene& sc, Snap& s, const std::vector<std::pair<u32, dvec3>>& viewers, double dt);
