@@ -25,6 +25,9 @@ ShapePtr makeBoxShape(vec3 halfExtents);
 ShapePtr makeSphereShape(float radius);
 ShapePtr makeCapsuleShape(float halfHeight, float radius);
 ShapePtr makeGridShape(const VoxelGrid& g, vec3* centerOfMass = nullptr);   // compound of the grid's greedy boxes
+ShapePtr makeBoxesShape(const std::vector<VoxelGrid::Box>& boxes, float voxel);   // boxes in voxel units. Thread-safe.
+// parts placed as they are (their own coordinates); one part is returned as is. Thread-safe.
+ShapePtr makeCompoundShape(const std::vector<ShapePtr>& parts, vec3* centerOfMass = nullptr);
 
 // ---- collision layers -----------------------------------------------------------------------------------------------
 // Every body is on one layer; a symmetric mask table says which layers collide (setLayersCollide). Defaults:

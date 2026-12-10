@@ -13,6 +13,7 @@
 #include "ui.h"
 #include "vfx.h"
 #include "world.h"
+#include "voxel_grid.h"
 
 #include <SDL.h>
 #include <glad/gl.h>
@@ -155,6 +156,7 @@ bool Engine::init(int argc, char** argv) {
   registerUi();                   // ui.h: game UI (RmlUi documents: HUD, menus, world-space panels), UIDocument, ui.*, UI panel
   registerWorldBuilding();        // world.h: Scatter, Spline, RoadGenerator, floating origin, terrain.heightmap
   registerAnimation();            // anim.h: anim graphs (state machines, blend spaces, events, root motion), IK, ragdolls, Animation panel
+  registerVoxelTools();   // voxel_grid.h: voxel.* commands, the Voxels panel, destruction and debris each frame
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));

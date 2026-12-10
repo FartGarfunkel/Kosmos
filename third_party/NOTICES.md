@@ -18,3 +18,4 @@ must ship this file.
 | `shaders/vfx_particle_common.glsl`, `engine/vfx_particles.cpp` (the dead list / ping-pong alive lists / counters feeding indirect dispatches scheme) | Wicked Engine `WickedEngine/shaders/emittedparticle_*` (kickoff, emit, simulate, finish) | MIT | (c) Turánszki János |
 | `shaders/vfx_weather.glsl` (snow turbulence: drops circle their path by sin/cos of time) | Torque3D `Engine/source/T3D/fx/precipitation.cpp` (turbulence) | MIT | (c) 2012 GarageGames, LLC |
 | `shaders/clouds_*.glsl`, `engine/vfx_clouds.cpp` (cloud density profile, noise recipe, lighting, composite) | DokuQuest `assets/shaders/clouds_vol.glsl`, `clouds_comp.glsl`, `src/render/clouds_volume.cpp` | owner's own | the owner |
+| `engine/voxel_dc.cpp` (QEF / Jacobi SVD solver) | BinaryMeshFitting, `BinaryMeshFitting/qef_simd.h` (itself Nick Gildea's public-domain qef_simd), rewritten as scalar C++ | MIT | Copyright (c) 2018 John ("Lin20") |

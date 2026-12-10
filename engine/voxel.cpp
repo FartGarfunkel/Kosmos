@@ -73,7 +73,7 @@ static inline float sampleTri(const VoxelSamples& s, vec3 p) {   // trilinear in
   return glm::mix(glm::mix(x00, x10, f.y), glm::mix(x01, x11, f.y), f.z);
 }
 
-void meshSurfaceNets(const VoxelSamples& s, float voxel, bool skirts, MeshData& out, vec3 skirtDown) {
+void meshSurfaceNets(const VoxelSamples& s, float voxel, bool skirts, MeshData& out, vec3 skirtDown, bool sharp) {
   out.clear();
   constexpr int NC = CHUNK + 1;   // cells -1 .. CHUNK-1
   thread_local std::vector<int> cellVert;
@@ -109,6 +109,8 @@ void meshSurfaceNets(const VoxelSamples& s, float voxel, bool skirts, MeshData& 
           g[i] = vec3(s.at(cx + 1, cy, cz) - s.at(cx - 1, cy, cz), s.at(cx, cy + 1, cz) - s.at(cx, cy - 1, cz),
                       s.at(cx, cy, cz + 1) - s.at(cx, cy, cz - 1));
         }
+        int rank = 1;
+        if (sharp) f = qefCellVertex(c, g, f, &rank);   // dual contouring: the vertex that best fits the crossings' planes
         vec3 gx0 = glm::mix(g[0], g[1], f.x), gx1 = glm::mix(g[2], g[3], f.x), gx2 = glm::mix(g[4], g[5], f.x), gx3 = glm::mix(g[6], g[7], f.x);
         vec3 grad = glm::mix(glm::mix(gx0, gx1, f.y), glm::mix(gx2, gx3, f.y), f.z);
         float gl = glm::length(grad);
@@ -128,7 +130,7 @@ void meshSurfaceNets(const VoxelSamples& s, float voxel, bool skirts, MeshData& 
         v.normal = packNormal(nrm);
         v.mat = mat;
         v.ao = (u8)(ao * 255);
-        v.flags = 0;
+        v.flags = sharp ? (rank >= 2 ? 6 : 2) : 0;   // 2 dual-contoured, 4 on a crease (edge or corner)
         v.pad = 0;
         cellVert[cidx(x, y, z)] = (int)out.verts.size();
         out.verts.push_back(v);
@@ -156,8 +158,22 @@ void meshSurfaceNets(const VoxelSamples& s, float voxel, bool skirts, MeshData& 
           int v11 = cellVert[cidx(p11.x, p11.y, p11.z)], v01 = cellVert[cidx(p01.x, p01.y, p01.z)];
           if (v00 < 0 || v10 < 0 || v11 < 0 || v01 < 0) continue;
           if (d0 >= 0) std::swap(v10, v01);   // surface faces -a: reverse the winding
-          // split along the shorter diagonal (fewer slivers)
-          if (glm::distance2(vpos(v00), vpos(v11)) <= glm::distance2(vpos(v10), vpos(v01))) {
+          // split along the shorter diagonal (fewer slivers); sharp: along the crease (the split whose triangles
+          // agree best with their corners' normals)
+          bool firstSplit = glm::distance2(vpos(v00), vpos(v11)) <= glm::distance2(vpos(v10), vpos(v01));
+          if (sharp) {
+            auto fit = [&](int i0, int i1, int i2) {
+              vec3 tn = glm::cross(vpos(i1) - vpos(i0), vpos(i2) - vpos(i0));
+              float l = glm::length(tn);
+              if (l < 1e-12f) return 0.0f;
+              tn /= l;
+              return glm::dot(tn, unpackNormal(out.verts[i0].normal)) + glm::dot(tn, unpackNormal(out.verts[i1].normal)) +
+                     glm::dot(tn, unpackNormal(out.verts[i2].normal));
+            };
+            float sa = fit(v00, v10, v11) + fit(v00, v11, v01), sb = fit(v00, v10, v01) + fit(v10, v11, v01);
+            if (std::abs(sa - sb) > 0.05f) firstSplit = sa > sb;
+          }
+          if (firstSplit) {
             out.indices.insert(out.indices.end(), {(u32)v00, (u32)v10, (u32)v11, (u32)v00, (u32)v11, (u32)v01});
           } else {
             out.indices.insert(out.indices.end(), {(u32)v00, (u32)v10, (u32)v01, (u32)v10, (u32)v11, (u32)v01});
@@ -165,10 +181,13 @@ void meshSurfaceNets(const VoxelSamples& s, float voxel, bool skirts, MeshData& 
         }
   }
   out.solidIndexCount = (u32)out.indices.size();
+  if (skirts) addSkirts(out, voxel, skirtDown);
+}
 
-  // 3. skirts: edges used by one triangle are the mesh's open border (the chunk's sides); hang a wall off them, into
-  //    the ground, drawn from both sides. Against a same-size neighbour it stays hidden inside the land.
-  if (skirts && !out.indices.empty()) {
+// skirts: edges used by one triangle are the mesh's open border (the chunk's sides); hang a wall off them, into the
+// ground, drawn from both sides. Against a same-size neighbour it stays hidden inside the land.
+void addSkirts(MeshData& out, float voxel, vec3 skirtDown) {
+  if (!out.indices.empty()) {
     std::unordered_map<u64, int> edgeUse;
     edgeUse.reserve(out.indices.size());
     auto ek = [](u32 a, u32 b) { return a < b ? (u64(a) << 32 | b) : (u64(b) << 32 | a); };
@@ -251,6 +270,11 @@ void meshBlocks(const VoxelSamples& s, float voxel, MeshData& out) {
   out.solidIndexCount = (u32)out.indices.size();
 }
 
+void meshSamples(const VoxelSamples& s, float voxel, MeshStyle style, bool skirts, MeshData& out, vec3 skirtDown) {
+  if (style == MeshStyle::Blocks) meshBlocks(s, voxel, out);
+  else meshSurfaceNets(s, voxel, skirts, out, skirtDown, style == MeshStyle::Sharp);
+}
+
 // ---- edits ----------------------------------------------------------------------------------------------------------
 static float brushSdf(const SdfEdit& e, vec3 p) {
   switch (e.shape) {
@@ -317,271 +341,6 @@ SdfEdit SdfEdit::fromJson(const json& j) {
   if (j.contains("n")) e.normal = vec3(j["n"][0].get<float>(), j["n"][1].get<float>(), j["n"][2].get<float>());
   e.author = j.value("a", 0u);
   return e;
-}
-
-// ---- building grids -------------------------------------------------------------------------------------------------
-static inline int fdiv(int a, int b) { return (a >= 0 ? a : a - b + 1) / b; }
-u64 VoxelGrid::key(ivec3 c) { return (u64(u32(c.x) & 0x1fffff) << 42) | (u64(u32(c.y) & 0x1fffff) << 21) | u64(u32(c.z) & 0x1fffff); }
-
-u8 VoxelGrid::get(ivec3 p) const {
-  ivec3 c(fdiv(p.x, GC), fdiv(p.y, GC), fdiv(p.z, GC));
-  auto it = chunks_.find(key(c));
-  if (it == chunks_.end()) return 0;
-  ivec3 l = p - c * GC;
-  return it->second->v[(l.z * GC + l.y) * GC + l.x];
-}
-void VoxelGrid::set(ivec3 p, u8 m) {
-  ivec3 c(fdiv(p.x, GC), fdiv(p.y, GC), fdiv(p.z, GC));
-  u64 k = key(c);
-  auto it = chunks_.find(k);
-  if (it == chunks_.end()) {
-    if (!m) return;
-    it = chunks_.emplace(k, std::make_unique<Chunk>()).first;
-  }
-  ivec3 l = p - c * GC;
-  u8& v = it->second->v[(l.z * GC + l.y) * GC + l.x];
-  if (v == m) return;
-  int delta = (m != 0) - (v != 0);
-  it->second->n += delta;
-  count_ += delta;
-  v = m;
-  dirty_ = true;
-  if (journal && journal->size() < 65536) journal->push_back({p, m});
-  if (it->second->n == 0) chunks_.erase(it);
-}
-void VoxelGrid::fillBox(ivec3 a, ivec3 b, u8 m) {
-  ivec3 lo = glm::min(a, b), hi = glm::max(a, b);
-  for (int z = lo.z; z <= hi.z; z++)
-    for (int y = lo.y; y <= hi.y; y++)
-      for (int x = lo.x; x <= hi.x; x++) set({x, y, z}, m);
-}
-void VoxelGrid::fillSphere(vec3 c, float r, u8 m) {
-  ivec3 lo = ivec3(glm::floor(c - r)), hi = ivec3(glm::ceil(c + r));
-  for (int z = lo.z; z <= hi.z; z++)
-    for (int y = lo.y; y <= hi.y; y++)
-      for (int x = lo.x; x <= hi.x; x++)
-        if (glm::distance(vec3(x, y, z) + 0.5f, c) <= r) set({x, y, z}, m);
-}
-void VoxelGrid::bounds(ivec3& mn, ivec3& mx) const {
-  mn = ivec3(INT32_MAX);
-  mx = ivec3(INT32_MIN);
-  for (auto& [k, ch] : chunks_) {
-    ivec3 c(int(k >> 42), int((k >> 21) & 0x1fffff), int(k & 0x1fffff));
-    for (int i = 0; i < 3; i++) if (c[i] & 0x100000) c[i] -= 0x200000;   // sign-extend 21 bits
-    mn = glm::min(mn, c * GC);
-    mx = glm::max(mx, c * GC + GC - 1);
-  }
-}
-
-static ivec3 chunkOfKey(u64 k) {
-  ivec3 c(int(k >> 42), int((k >> 21) & 0x1fffff), int(k & 0x1fffff));
-  for (int i = 0; i < 3; i++) if (c[i] & 0x100000) c[i] -= 0x200000;
-  return c;
-}
-
-void VoxelGrid::mesh(MeshData& out) const {
-  out.clear();
-  if (style == GridStyle::Smooth) {
-    // smooth: surface nets over voxel centres (solid -0.5, empty +0.5 voxel), 32^3 blocks at a time
-    ivec3 mn, mx;
-    bounds(mn, mx);
-    if (count_ == 0) return;
-    auto samples = std::make_unique<VoxelSamples>();
-    MeshData part;
-    for (int bz = fdiv(mn.z - 1, CHUNK); bz <= fdiv(mx.z + 1, CHUNK); bz++)
-      for (int by = fdiv(mn.y - 1, CHUNK); by <= fdiv(mx.y + 1, CHUNK); by++)
-        for (int bx = fdiv(mn.x - 1, CHUNK); bx <= fdiv(mx.x + 1, CHUNK); bx++) {
-          ivec3 o = ivec3(bx, by, bz) * CHUNK;
-          bool any = false;
-          for (int z = -SPAD; z < CHUNK + 2; z++)
-            for (int y = -SPAD; y < CHUNK + 2; y++)
-              for (int x = -SPAD; x < CHUNK + 2; x++) {
-                u8 m = get(o + ivec3(x, y, z));
-                int i = VoxelSamples::idx(x, y, z);
-                samples->d[i] = m ? -0.5f * voxel : 0.5f * voxel;
-                samples->m[i] = m;
-                any |= m != 0;
-              }
-          if (!any) continue;
-          meshSurfaceNets(*samples, voxel, false, part);
-          u32 base = (u32)out.verts.size();
-          vec3 off = (vec3(o) + 0.5f) * voxel;   // samples sit at voxel centres
-          for (auto v : part.verts) {
-            v.x += off.x; v.y += off.y; v.z += off.z;
-            out.verts.push_back(v);
-            out.bmin = glm::min(out.bmin, vec3(v.x, v.y, v.z));
-            out.bmax = glm::max(out.bmax, vec3(v.x, v.y, v.z));
-          }
-          for (u32 i : part.indices) out.indices.push_back(base + i);
-        }
-    out.solidIndexCount = (u32)out.indices.size();
-    return;
-  }
-  // cubes: per grid chunk, per face direction, per slice: greedy-merge visible faces of one material
-  u8 mask[GC * GC];
-  for (auto& [k, ch] : chunks_) {
-    ivec3 co = chunkOfKey(k) * GC;
-    for (int dir = 0; dir < 6; dir++) {
-      int a = dir >> 1, sgn = (dir & 1) ? -1 : 1;
-      int b = (a + 1) % 3, c = (a + 2) % 3;
-      ivec3 ea(0); ea[a] = sgn;
-      vec3 n(0); n[a] = (float)sgn;
-      u32 pn = packNormal(n);
-      for (int sl = 0; sl < GC; sl++) {
-        for (int j = 0; j < GC; j++)
-          for (int i = 0; i < GC; i++) {
-            ivec3 l(0); l[a] = sl; l[b] = i; l[c] = j;
-            u8 m = ch->v[(l.z * GC + l.y) * GC + l.x];
-            if (m) {
-              ivec3 nb = l + ea;
-              bool inside = nb[a] >= 0 && nb[a] < GC;
-              u8 o = inside ? ch->v[(nb.z * GC + nb.y) * GC + nb.x] : get(co + nb);
-              if (o) m = 0;
-            }
-            mask[j * GC + i] = m;
-          }
-        for (int j = 0; j < GC; j++)
-          for (int i = 0; i < GC;) {
-            u8 m = mask[j * GC + i];
-            if (!m) { i++; continue; }
-            int w = 1, h = 1;
-            while (i + w < GC && mask[j * GC + i + w] == m) w++;
-            for (; j + h < GC; h++) {
-              bool ok = true;
-              for (int t = 0; t < w && ok; t++) ok = mask[(j + h) * GC + i + t] == m;
-              if (!ok) break;
-            }
-            for (int jj = 0; jj < h; jj++) memset(&mask[(j + jj) * GC + i], 0, w);
-            // the quad: plane at slice (+1 on the positive side), spanning [i,i+w) x [j,j+h) on axes b,c
-            float pa = float(co[a] + sl + (sgn > 0 ? 1 : 0));
-            vec3 corner[4];
-            for (int q = 0; q < 4; q++) {
-              vec3 p;
-              p[a] = pa;
-              p[b] = float(co[b] + i + ((q == 1 || q == 2) ? w : 0));
-              p[c] = float(co[c] + j + ((q >= 2) ? h : 0));
-              corner[q] = p * voxel;
-            }
-            u32 base = (u32)out.verts.size();
-            for (auto& p : corner) {
-              out.verts.push_back({p.x, p.y, p.z, pn, m, 255, 0, 0});
-              out.bmin = glm::min(out.bmin, p);
-              out.bmax = glm::max(out.bmax, p);
-            }
-            // (b,c) with b x c = a: CCW seen from +a; flip for the negative side
-            if (sgn > 0) out.indices.insert(out.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
-            else out.indices.insert(out.indices.end(), {base, base + 2, base + 1, base, base + 3, base + 2});
-            i += w;
-          }
-      }
-    }
-  }
-  out.solidIndexCount = (u32)out.indices.size();
-}
-
-std::vector<VoxelGrid::Box> VoxelGrid::boxes() const {
-  std::vector<Box> r;
-  std::vector<u8> done(GC * GC * GC);
-  for (auto& [k, ch] : chunks_) {
-    ivec3 co = chunkOfKey(k) * GC;
-    std::fill(done.begin(), done.end(), 0);
-    auto at = [&](int x, int y, int z) { return (z * GC + y) * GC + x; };
-    for (int z = 0; z < GC; z++)
-      for (int y = 0; y < GC; y++)
-        for (int x = 0; x < GC; x++) {
-          int i = at(x, y, z);
-          u8 m = ch->v[i];
-          if (!m || done[i]) continue;
-          int x1 = x, y1 = y, z1 = z;
-          while (x1 + 1 < GC && ch->v[at(x1 + 1, y, z)] && !done[at(x1 + 1, y, z)]) x1++;
-          auto rowOk = [&](int yy, int zz) {
-            for (int xx = x; xx <= x1; xx++) if (!ch->v[at(xx, yy, zz)] || done[at(xx, yy, zz)]) return false;
-            return true;
-          };
-          while (y1 + 1 < GC && rowOk(y1 + 1, z)) y1++;
-          for (;;) {
-            if (z1 + 1 >= GC) break;
-            bool ok = true;
-            for (int yy = y; yy <= y1 && ok; yy++) ok = rowOk(yy, z1 + 1);
-            if (!ok) break;
-            z1++;
-          }
-          for (int zz = z; zz <= z1; zz++)
-            for (int yy = y; yy <= y1; yy++)
-              for (int xx = x; xx <= x1; xx++) done[at(xx, yy, zz)] = 1;
-          r.push_back({co + ivec3(x, y, z), co + ivec3(x1, y1, z1), m});
-        }
-  }
-  return r;
-}
-
-bool VoxelGrid::raycast(vec3 o, vec3 d, float maxDist, ivec3& hit, ivec3& before) const {
-  vec3 p = o / voxel;
-  ivec3 cell = ivec3(glm::floor(p));
-  ivec3 step = ivec3(glm::sign(d));
-  vec3 inv = vec3(std::abs(d.x) > 1e-9f ? 1.0f / std::abs(d.x) : 1e30f, std::abs(d.y) > 1e-9f ? 1.0f / std::abs(d.y) : 1e30f,
-                  std::abs(d.z) > 1e-9f ? 1.0f / std::abs(d.z) : 1e30f);
-  vec3 tMax;
-  for (int i = 0; i < 3; i++) tMax[i] = (step[i] > 0 ? (cell[i] + 1 - p[i]) : (p[i] - cell[i])) * inv[i];
-  float maxT = maxDist / voxel, t = 0;
-  ivec3 prev = cell;
-  while (t <= maxT) {
-    if (get(cell)) {
-      hit = cell;
-      before = prev;
-      return true;
-    }
-    prev = cell;
-    int ax = tMax.x < tMax.y ? (tMax.x < tMax.z ? 0 : 2) : (tMax.y < tMax.z ? 1 : 2);
-    t = tMax[ax];
-    tMax[ax] += inv[ax];
-    cell[ax] += step[ax];
-  }
-  return false;
-}
-
-json VoxelGrid::toJson() const {
-  json j;
-  j["voxel"] = voxel;
-  j["style"] = (int)style;
-  json cs = json::array();
-  for (auto& [k, ch] : chunks_) {
-    ivec3 c = chunkOfKey(k);
-    json rle = json::array();
-    int n = GC * GC * GC;
-    for (int i = 0; i < n;) {
-      int run = 1;
-      while (i + run < n && ch->v[i + run] == ch->v[i]) run++;
-      rle.push_back(ch->v[i]);
-      rle.push_back(run);
-      i += run;
-    }
-    cs.push_back({{"c", {c.x, c.y, c.z}}, {"rle", rle}});
-  }
-  j["chunks"] = cs;
-  return j;
-}
-void VoxelGrid::fromJson(const json& j) {
-  chunks_.clear();
-  count_ = 0;
-  voxel = j.value("voxel", 0.25f);
-  style = (GridStyle)j.value("style", 0);
-  if (j.contains("chunks"))
-    for (auto& e : j["chunks"]) {
-      ivec3 c(e["c"][0].get<int>(), e["c"][1].get<int>(), e["c"][2].get<int>());
-      auto ch = std::make_unique<Chunk>();
-      int i = 0;
-      auto& rle = e["rle"];
-      for (size_t r = 0; r + 1 < rle.size(); r += 2) {
-        u8 v = rle[r].get<int>();
-        int run = rle[r + 1].get<int>();
-        for (int t = 0; t < run && i < GC * GC * GC; t++) ch->v[i++] = v;
-      }
-      for (int t = 0; t < GC * GC * GC; t++) ch->n += ch->v[t] != 0;
-      count_ += ch->n;
-      if (ch->n) chunks_[key(c)] = std::move(ch);
-    }
-  dirty_ = true;
 }
 
 }  // namespace kosmos
