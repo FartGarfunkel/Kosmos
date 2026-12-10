@@ -434,9 +434,13 @@ class Physics {
   // what characters swim in: null = the sea (water). The kits' WaterVolume plugs its waterAt in here.
   std::function<bool(dvec3 framePos, WaterSample& out)> waterQuery;
   bool waterAt(dvec3 framePos, WaterSample& out) const;   // waterQuery, else the sea
+  // what lies on the ground scales tyre grip and foot traction at a frame-space point (snow, slush, ice, wet ground:
+  // environment.h env::gripAt plugs in here; 0.1..1). Null = 1. Called from Jolt's threads too.
+  std::function<float(dvec3 framePos)> groundGrip;
   // ladders characters climb (physics_components sets it from Ladder components)
   std::function<bool(dvec3 framePos, LadderSample& out)> ladderQuery;
   struct Impl;
+  Impl* impl() const { return impl_; }   // (physics_softbody.cpp: soft bodies and vehicle damage work on Jolt through it)
  private:
   Impl* impl_ = nullptr;
   double accum_ = 0;

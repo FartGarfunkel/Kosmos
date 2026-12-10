@@ -21,6 +21,31 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-10 (6): soft bodies and vehicle damage merged; agents paused for budget
+- Merged soft bodies and vehicle damage (§9ac).
+- Fixed: a segfault in `vehicleTelemetry` when the ground under a car was edited (a stale wheel contact triangle).
+- Polish A-D paused with WIP commits (owner's weekly usage at 82%). Lower-effort helpers (Opus 5.5 medium/high)
+  are now allowed, with the lead reviewing their work.
+
+## 2026-12-10 (5): the physical environment merged
+- Merged the environment (§9ab): the wind field, weather simulation, snow/ice/wet ground and grip, SpringBones, rivers,
+  waterfalls and a shallow-water fluid.
+- While merging, env and fluid code moved from `editList()` to the edit sequence (`edits->last`), because baking now
+  shortens the list.
+- Checked: the CPU and GPU wind agree on main exactly as on the branch (0.13 m/s mean error); ui_test passes.
+- Its gaps are group F of the Known gaps.
+
+## 2026-12-10 (4): rough edges are bugs
+- Owner: "things that are rough will have to be fixed". Every known gap from every report is now one checklist in
+  ROADMAP ("Known gaps"), grouped by file ownership:
+  - A: life, animation, AI;
+  - B: rendering, water, VFX;
+  - C: editor, UI, scripting, 2D;
+  - D: networking, kits authority, voxels, persistence;
+  - E: physics, vehicles, flight.
+- Four polish agents (A-D) started. The flight agent got E after its flight work. A rule in AGENTS.md now makes
+  gaps bugs for every agent.
+
 ## 2026-12-10 (3): audio v2 and persistence merged
 - Merged audio v2 (§9z) and persistence and streaming (§9aa).
 - Fixed while merging:

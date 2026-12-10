@@ -843,6 +843,12 @@ u32 lifeSpawnCreature(Scene& sc, u32 terrain, dvec3 local, u64 seed, int planI, 
       fk->weight = 0;
     }
   }
+  if (!s.springs.empty()) {   // tails, ears, antennae: SpringBones (anim.h), in the environment's wind
+    SpringBones* sb = sc.add<SpringBones>(e);
+    sb->chains = s.springs;
+    sb->stiffness = 3.0f, sb->stiffnessTip = 0.6f, sb->drag = 0.3f, sb->gravity = 0.3f, sb->wind = 0.8f;
+    sb->radius = std::max(0.01f, s.length * scale * 0.02f);
+  }
   if (s.temperament != Temperament::Predator && s.temperament != Temperament::Territorial) {   // gentle ones can be tamed
     Interactable* it = sc.add<Interactable>(e);
     it->prompt = "Tame";

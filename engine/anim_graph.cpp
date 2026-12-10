@@ -1222,7 +1222,7 @@ static void animFrame(double dt) {
     if (!e->enabled) continue;
     auto tg = targets.find(id);
     bool hasTargets = tg != targets.end() && !tg->second.empty();
-    bool post = e->get<FootIK>() || e->get<LookAt>() || e->get<Ragdoll>() || hasTargets || animHasPoseLayer(*e) ||
+    bool post = e->get<FootIK>() || e->get<LookAt>() || e->get<Ragdoll>() || e->get<SpringBones>() || hasTargets || animHasPoseLayer(*e) ||
                 (an->inst && (!an->inst->goals.empty() || an->inst->lookWeight > 0));
     if (an->graph.empty() && !post && !(an->inst && an->inst->bound)) continue;
     const Model* m = animModel(*e);
