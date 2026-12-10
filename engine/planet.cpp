@@ -423,7 +423,7 @@ void PlanetTerrain::setParams(const PlanetParams& p) {
   gen_ = std::make_shared<PlanetGen>(params_);
   double c0 = CHUNK * (double)params_.voxel;
   // sphere: the root holds the whole planet. plane: roots are 2 km+ tiles laid round the viewer, endlessly
-  double reach = params_.shape == TerrainShape::Plane ? std::max(2048.0, (double)(params_.maxHeight + params_.maxDepth))
+  double reach = params_.shape == TerrainShape::Plane ? std::max(2048.0, (double)params_.maxHeight + params_.shellDepth())
                                                       : params_.radius + params_.maxHeight + c0;
   int root = 0;
   while (c0 * double(1 << root) < reach && root < 18) root++;
@@ -454,14 +454,14 @@ bool PlanetTerrain::shellHit(int level, ivec3 c) const {
   dvec3 lo = dvec3(c) * S, hi = lo + S;
   if (params_.shape == TerrainShape::Plane) {
     double m = params_.voxel * double(1 << level) * 3;
-    return lo.y <= params_.maxHeight + m && hi.y >= -params_.maxDepth - m;
+    return lo.y <= params_.maxHeight + m && hi.y >= -params_.shellDepth() - m;
   }
   dvec3 cl = glm::clamp(dvec3(0), lo, hi);
   double dmin = glm::length(cl);
   dvec3 far = glm::max(glm::abs(lo), glm::abs(hi));
   double dmax = glm::length(far);
   double m = params_.voxel * double(1 << level) * 3;
-  return dmin <= params_.radius + params_.maxHeight + m && dmax >= params_.radius - params_.maxDepth - m;
+  return dmin <= params_.radius + params_.maxHeight + m && dmax >= params_.radius - params_.shellDepth() - m;
 }
 
 PlanetTerrain::Chunk* PlanetTerrain::touch(int level, ivec3 c) {
@@ -508,7 +508,11 @@ int TerrainField::surfaceClass(int level, ivec3 c) const {
     if (edits && edits->any(dvec3(c) * S - v, dvec3(c) * S + S + v)) return 1;
     return 0;
   }
-  if (rc + half < surf - margin) return 2;   // under the ground: only caves
+  if (rc + half < surf - margin) {   // under the ground: only caves, unless something was dug here
+    double v = p.voxel * double(1 << level) * (SPAD + 1);
+    if (edits && edits->any(dvec3(c) * S - v, dvec3(c) * S + S + v)) return 1;
+    return 2;
+  }
   return 1;
 }
 
@@ -517,9 +521,9 @@ bool TerrainField::inShell(int level, ivec3 c) const {
   double S = chunkSize(level);
   dvec3 lo = dvec3(c) * S, hi = lo + S;
   double m = p.voxel * double(1 << level) * 3;
-  if (p.shape == TerrainShape::Plane) return lo.y <= p.maxHeight + m && hi.y >= -p.maxDepth - m;
+  if (p.shape == TerrainShape::Plane) return lo.y <= p.maxHeight + m && hi.y >= -p.shellDepth() - m;
   double dmin = glm::length(glm::clamp(dvec3(0), lo, hi)), dmax = glm::length(glm::max(glm::abs(lo), glm::abs(hi)));
-  return dmin <= p.radius + p.maxHeight + m && dmax >= p.radius - p.maxDepth - m;
+  return dmin <= p.radius + p.maxHeight + m && dmax >= p.radius - p.shellDepth() - m;
 }
 
 bool TerrainField::meshChunk(int level, ivec3 c, MeshData& out) const {
@@ -932,7 +936,7 @@ void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vect
     }
     double S = c0_ * double(1 << rootLevel_);   // plane: tiles round the viewer (a ring of 4 tiles each way)
     int cx = (int)std::floor(v.x / S), cz = (int)std::floor(v.z / S);
-    int y0 = (int)std::floor((-params_.maxDepth) / S), y1 = (int)std::floor(params_.maxHeight / S);
+    int y0 = (int)std::floor((-params_.shellDepth()) / S), y1 = (int)std::floor(params_.maxHeight / S);
     for (int z = cz - 4; z <= cz + 4; z++)
       for (int x = cx - 4; x <= cx + 4; x++)
         for (int y = y0; y <= y1; y++) out.push_back(ivec3(x, y, z));
@@ -1281,7 +1285,7 @@ double PlanetTerrain::surfaceRadius(dvec3 dir) const {
   dir = glm::normalize(dir);
   double top = params_.radius + params_.maxHeight + 1, step = std::max(0.5, params_.voxel * 2.0);
   double r = top;
-  while (r > params_.radius - params_.maxDepth && density(dir * r) > 0) r -= std::max(step, (double)density(dir * r) * 0.7);
+  while (r > params_.radius - params_.shellDepth() && density(dir * r) > 0) r -= std::max(step, (double)density(dir * r) * 0.7);
   double a = r, b = r + step * 2;
   for (int i = 0; i < 24; i++) {
     double m = (a + b) * 0.5;
@@ -1293,7 +1297,7 @@ double PlanetTerrain::surfaceRadius(dvec3 dir) const {
 dvec3 PlanetTerrain::groundBelow(dvec3 p) const {
   if (params_.shape == TerrainShape::Sphere) return glm::normalize(p) * surfaceRadius(p);
   double top = params_.maxHeight + 1, step = std::max(0.5, params_.voxel * 2.0), y = top;
-  while (y > -params_.maxDepth && density(dvec3(p.x, y, p.z)) > 0) y -= std::max(step, (double)density(dvec3(p.x, y, p.z)) * 0.7);
+  while (y > -params_.shellDepth() && density(dvec3(p.x, y, p.z)) > 0) y -= std::max(step, (double)density(dvec3(p.x, y, p.z)) * 0.7);
   double a = y, b = y + step * 2;
   for (int i = 0; i < 24; i++) {
     double m = (a + b) * 0.5;

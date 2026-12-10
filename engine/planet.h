@@ -69,6 +69,9 @@ struct PlanetParams {
   float hmFade = 150;            // metres over which the image fades into the generator at its border
   json toJson() const;
   void fromJson(const json& j);
+  // (polishB) how far below the radius the octree shell must reach: maxDepth is measured from the local ground (caves,
+  // digging), and the ground itself can sit this much below the radius (low continents, valleys, the warp)
+  double shellDepth() const { return maxDepth + continentHeight + hillHeight + detailHeight + warp * 22.0 + 2.0; }
 };
 
 // A 16-bit height image (heightmap.cpp): PNG (16 or 8 bit, grey) or RAW/R16 (little-endian, square or with a width

@@ -234,9 +234,9 @@ static bool inShell(const PlanetParams& p, double c0, int level, ivec3 c) {
   double S = c0 * double(1 << level);
   dvec3 lo = dvec3(c) * S, hi = lo + S;
   double m = p.voxel * double(1 << level) * 3;
-  if (p.shape == TerrainShape::Plane) return lo.y <= p.maxHeight + m && hi.y >= -p.maxDepth - m;
+  if (p.shape == TerrainShape::Plane) return lo.y <= p.maxHeight + m && hi.y >= -p.shellDepth() - m;
   double dmin = glm::length(glm::clamp(dvec3(0), lo, hi)), dmax = glm::length(glm::max(glm::abs(lo), glm::abs(hi)));
-  return dmin <= p.radius + p.maxHeight + m && dmax >= p.radius - p.maxDepth - m;
+  return dmin <= p.radius + p.maxHeight + m && dmax >= p.radius - p.shellDepth() - m;
 }
 
 // the chunks at `level` whose padded sample box an edit's reach box meets (what fillChunk would apply it to)
