@@ -82,9 +82,43 @@ static std::vector<std::function<void(const Scene&, FrameScene&)>>& frameModelFn
   static std::vector<std::function<void(const Scene&, FrameScene&)>> v;
   return v;
 }
+// ---- blend shapes (polishA) -----------------------------------------------------------------------------------------------
+void BlendShapes::update(Scene&, double) {
+  MeshRenderer* mr = entity ? entity->get<MeshRenderer>() : nullptr;
+  const Model* m = mr && mr->ref && mr->ref->ready() ? mr->ref.get() : nullptr;
+  std::string n;
+  if (m)
+    for (int i = 0; i < m->morphCount; i++) n += (i ? ", " : "") + std::to_string(i) + " " + m->morphNames[i];
+  if (m && n != names) names = n;
+}
+void blendShapeWeights(const Entity& e, const Model& m, std::vector<float>& out) {
+  out.clear();
+  if (m.morphCount <= 0) return;
+  out = m.morphDefault;
+  if (Animator* an = e.get<Animator>(); an && an->valid && an->model == &m && an->pose.w.size() == (size_t)m.morphCount) out = an->pose.w;
+  if (BlendShapes* b = e.get<BlendShapes>()) {
+    for (int i = 0; i < m.morphCount && i < 16; i++) out[i] = b->replace ? b->w[i] : out[i] + b->w[i];
+    std::string word;   // "name=value" words
+    for (char c : b->set + " ") {
+      if (c != ' ' && c != ',' && c != ';') {
+        word += c;
+        continue;
+      }
+      size_t eq = word.find('=');
+      if (eq != std::string::npos)
+        if (int i = m.morphIndex(word.substr(0, eq)); i >= 0) out[i] = (float)std::atof(word.c_str() + eq + 1);
+      word.clear();
+    }
+  }
+  bool any = false;
+  for (float& x : out) x = std::clamp(x, -1.0f, 2.0f), any |= std::abs(x) > 1e-5f;
+  if (!any) out.clear();
+}
+
 void graphicsBuildFrame(const Scene& sc, FrameScene& fs) {
   fs.models.clear();
   fs.lights.clear();
+  fs.morphWeights.clear();
   for (auto& [id, e] : sc.entities()) {
     if (!e->enabled) continue;
     MeshRenderer* mr = e->get<MeshRenderer>();
@@ -107,6 +141,11 @@ void graphicsBuildFrame(const Scene& sc, FrameScene& fs) {
         if (Animator* an = e->get<Animator>(); an && an->valid && an->model == d.model && an->modelVersion == d.model->version) {
           d.nodes = an->nodes.data();
           d.joints = an->joints.empty() ? nullptr : an->joints.data();
+        }
+        if (d.model->ready() && d.model->morphCount > 0) {   // (polishA) blend shapes
+          static std::vector<float> w;
+          blendShapeWeights(*e, *d.model, w);
+          if (!w.empty()) d.morphBase = (int)fs.morphWeights.size(), fs.morphWeights.insert(fs.morphWeights.end(), w.begin(), w.end());
         }
         fs.models.push_back(d);
       }
@@ -340,6 +379,27 @@ static void registerCommands() {
     json r = json::array();
     for (auto& c : mr->ref->clips) r.push_back({{"name", c.name}, {"seconds", c.duration}});
     return r;
+  });
+  registerCommand("blendshapes", "blendshapes <entity> [name|index value]: the model's blend shapes and the weights it is drawn with (sets one: adds BlendShapes)",
+                  [](auto& a) {   // (polishA)
+    Scene& sc = engine().scene;
+    Entity* e = a.size() > 1 ? (std::all_of(a[1].begin(), a[1].end(), ::isdigit) ? sc.get((u32)std::stoul(a[1])) : sc.find(a[1])) : nullptr;
+    MeshRenderer* mr = e ? e->get<MeshRenderer>() : nullptr;
+    const Model* m = mr && mr->ref && mr->ref->ready() ? mr->ref.get() : nullptr;
+    if (!m) return json{{"error", "blendshapes <entity with a loaded model> [name value]"}};
+    if (a.size() > 3) {
+      int i = m->morphIndex(a[2]);
+      if (i < 0) return json{{"error", "no blend shape " + a[2]}};
+      BlendShapes* b = e->get<BlendShapes>();
+      if (!b) b = sc.add<BlendShapes>(e);
+      if (i < 16) b->w[i] = (float)std::atof(a[3].c_str());
+      else b->set += " " + m->morphNames[i] + "=" + a[3];
+    }
+    std::vector<float> w;
+    blendShapeWeights(*e, *m, w);
+    json r = json::array();
+    for (int i = 0; i < m->morphCount; i++) r.push_back(json{{"name", m->morphNames[i]}, {"weight", i < (int)w.size() ? w[i] : 0.0f}});
+    return json{{"entity", e->id}, {"shapes", r}};
   });
   registerCommand("anim.play", "anim.play <entity> <clip|index> [crossfade s] [speed]: play a clip (adds an Animator)", [](auto& a) {
     Entity* e = a.size() > 2 ? entityArg(a[1]) : nullptr;
@@ -593,6 +653,17 @@ void registerGraphicsComponents() {
                 KFIELD(Animator, graph, FieldType::String, 0, 0, "anim graph (.animgraph.json): a state machine with blend spaces, layers and events drives the pose (the Animation panel edits it)"),
                 enumField(KFIELD(Animator, rootMotion, FieldType::Enum, 0, 0, "graphs: Apply = the root bone's travel moves the entity; Velocity = given to controllers (animRootVelocity)"),
                           {"Off", "Apply", "Velocity"})};
+    registerComponentType(t);
+  }
+  {   // (polishA) blend shapes
+    ComponentType t{"BlendShapes", "Rendering", "Blend-shape (morph target) weights of the model: added to the animation's (or replacing them); keyable in timelines.", {},
+                    [] { return std::make_unique<BlendShapes>(); }};
+    static const char* wn[16] = {"w[0]", "w[1]", "w[2]", "w[3]", "w[4]", "w[5]", "w[6]", "w[7]", "w[8]", "w[9]", "w[10]", "w[11]", "w[12]", "w[13]", "w[14]", "w[15]"};
+    for (int i = 0; i < 16; i++)
+      t.fields.push_back(makeField(wn[i], FieldType::Float, [i](void* o) -> void* { return &static_cast<BlendShapes*>(o)->w[i]; }, 0, 1, "blend shape weight (names below)"));
+    t.fields.push_back(KFIELD(BlendShapes, replace, FieldType::Bool, 0, 0, "replace the animation's weights (else add to them)"));
+    t.fields.push_back(KFIELD(BlendShapes, set, FieldType::String, 0, 0, "more by name: smile=0.5 blink=1"));
+    t.fields.push_back(KFIELD(BlendShapes, names, FieldType::String, 0, 0, "read-only: the model's blend shapes"));
     registerComponentType(t);
   }
   registerCommands();

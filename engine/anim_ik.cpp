@@ -613,7 +613,7 @@ void animLate(AnimInstance& in, Animator& an, const Model& m, Entity& e, double 
   Scene& sc = engine().scene;
   WorldXf xf = sc.world(&e);
   Pose& p = in.final;
-  p.t = an.pose.t, p.r = an.pose.r, p.s = an.pose.s;
+  p.t = an.pose.t, p.r = an.pose.r, p.s = an.pose.s, p.w = an.pose.w;
   if (!ragdollPose(in, an, m, e, xf, dt)) {
     animGlobals(in.sk, p, in.globals);
     for (auto& l : poseLayers())

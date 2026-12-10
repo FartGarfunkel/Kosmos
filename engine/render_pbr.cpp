@@ -69,6 +69,8 @@ static GLuint makeTex1(u32 rgba) {
   return t;
 }
 
+static GLuint g_morphWBuf = 0;   // (polishA) blend-shape weights (see morphBind below)
+static size_t g_morphWCap = 0;
 void pbrInit(Renderer::Impl& I) {
   I.pbrState = new Renderer::Impl::PbrState();
   GLuint& v = I.modelVao;
@@ -100,6 +102,7 @@ void pbrInit(Renderer::Impl& I) {
 void pbrShutdown(Renderer::Impl& I) {
   GLuint bufs[] = {I.frameUbo, I.lightBuf, I.clusterBuf, I.indexBuf, I.counterBuf, I.instBuf, I.jointBuf, I.prevInstBuf, I.prevJointBuf};
   glDeleteBuffers(9, bufs);
+  if (g_morphWBuf) glDeleteBuffers(1, &g_morphWBuf), g_morphWBuf = 0, g_morphWCap = 0;   // (polishA)
   GLuint tex[] = {I.shadowTex, I.whiteTex, I.normalTex, I.spotShadowTex};
   glDeleteTextures(4, tex);
   glDeleteFramebuffers(SHADOW_CASCADES, I.shadowFbo);
@@ -110,6 +113,17 @@ void pbrShutdown(Renderer::Impl& I) {
 }
 
 // grow-only dynamic buffer; orphaned before each upload so the GPU never waits on the previous view
+// (polishA) blend shapes: this frame's weights (FrameScene::morphWeights), SSBO 31; a model's deltas are SSBO 30
+static void upload(GLuint& buf, size_t& cap, const void* data, size_t bytes);
+static void morphUniforms(Shader& P, const Model& m, const Primitive& pr) {   // per primitive: targets, deltas, vertices
+  bool on = pr.morphTargets > 0 && m.morphBuf;
+  P.set("uMorph", on ? ivec4(pr.morphTargets, pr.morphBase, (int)pr.morphVerts, pr.baseVertex) : ivec4(0));
+  P.set("uMorphOffset", on ? pr.morphOffset : 0);
+}
+static void morphBind(const Model& m) {
+  if (m.morphBuf) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 30, m.morphBuf);
+  if (g_morphWBuf) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 31, g_morphWBuf);
+}
 static void upload(GLuint& buf, size_t& cap, const void* data, size_t bytes) {
   if (bytes == 0) bytes = 16, data = nullptr;
   if (bytes > cap) {
@@ -334,6 +348,7 @@ static void buildBatches(Renderer::Impl::PbrState& S, std::vector<Renderer::Impl
         gi.tint = it.d->tint;
         gi.jointBase = skinned && it.jointBase != 0xffffffffu ? it.jointBase + (u32)m->skinOffset[n.skin] : 0xffffffffu;
         gi.flags = (it.d->entity && it.d->entity == selected) ? 1u : 0u;
+        if (it.d->morphBase >= 0 && m->morphCount > 0) gi.flags |= 8u | ((u32)it.d->morphBase << 8);   // (polishA) blend shapes
         gi.matOverride = gi.emissive = 0;
         if (it.d->metalRough.x >= 0) {   // MeshRenderer material override: replaces the factors (textures still apply)
           gi.flags |= 2u;
@@ -450,9 +465,11 @@ static void drawCasters(Renderer::Impl& I, FrameCtx& f, RenderStats& st, const m
     glVertexArrayVertexBuffer(I.modelVao, 0, m.vbo, 0, sizeof(ModelVertex));
     glVertexArrayElementBuffer(I.modelVao, m.ibo);
     P.set("uInstanceBase", (int)b.first);
+    morphBind(m);
     for (auto& pr : m.meshes[m.nodes[b.node].mesh].prims) {
       const PbrMaterial* mat = pr.material >= 0 && pr.material < (int)m.materials.size() ? &m.materials[pr.material] : nullptr;
       if (mat && mat->alpha == AlphaMode::Blend) continue;   // see-through things cast no shadow
+      morphUniforms(P, m, pr);
       bool mask = mat && mat->alpha == AlphaMode::Mask;
       P.set("uAlphaMode", mask ? 1 : 0);
       if (mask) {
@@ -494,6 +511,8 @@ void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   st.modelBatches = 0;
   upload(I.instBuf, I.instCap, S.inst.data(), S.inst.size() * sizeof(GpuInstance));
   upload(I.jointBuf, I.jointCap, S.joints.data(), S.joints.size() * sizeof(mat4));
+  if (!f.sc->morphWeights.empty() || g_morphWBuf)   // (polishA) blend-shape weights (never empty: a 4-byte buffer stays bound)
+    upload(g_morphWBuf, g_morphWCap, f.sc->morphWeights.empty() ? (const void*)"\0\0\0" : f.sc->morphWeights.data(), std::max<size_t>(4, f.sc->morphWeights.size() * sizeof(float)));
   // last frame's model matrices, relative to last frame's camera (motion vectors; render_taa.cpp)
   if (f.motion) {
     S.prevInst.resize(S.inst.size());
@@ -635,9 +654,11 @@ void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transpa
         glVertexArrayVertexBuffer(I.modelVao, 0, m.vbo, 0, sizeof(ModelVertex));
         glVertexArrayElementBuffer(I.modelVao, m.ibo);
         P.set("uInstanceBase", (int)b->first);
+        morphBind(m);
         bound = true;
         st.modelBatches++;
       }
+      morphUniforms(P, m, pr);
       auto tex = [&](int unit, const TextureRef& t, GLuint fallback) {
         bool ok = t && t->id;
         glBindTextureUnit(unit, ok ? t->id : fallback);

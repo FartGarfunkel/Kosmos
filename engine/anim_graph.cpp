@@ -868,7 +868,7 @@ static void sampleState(AnimInstance& in, const Model& m, const BoundState& st, 
     if (w[i] > 1e-4f && st.pts[i].clip >= 0) cnt++, single = (int)i;
   size_t n = rest.t.size();
   if (cnt <= 1) {
-    dst.t = rest.t, dst.r = rest.r, dst.s = rest.s;
+    dst.t = rest.t, dst.r = rest.r, dst.s = rest.s, dst.w = rest.w;
     if (single >= 0) {
       const AnimClip& c = m.clips[st.pts[single].clip];
       sampleClip(c, pointPhase(st, st.pts[single], sp.u) * c.duration, dst);
@@ -877,12 +877,14 @@ static void sampleState(AnimInstance& in, const Model& m, const BoundState& st, 
     dst.t.assign(n, vec3(0));
     dst.s.assign(n, vec3(0));
     dst.r.assign(n, quat(0, 0, 0, 0));
+    dst.w.assign(rest.w.size(), 0.0f);
     for (size_t i = 0; i < w.size(); i++) {
       if (w[i] <= 1e-4f || st.pts[i].clip < 0) continue;
       const AnimClip& c = m.clips[st.pts[i].clip];
-      scratch.t = rest.t, scratch.r = rest.r, scratch.s = rest.s;
+      scratch.t = rest.t, scratch.r = rest.r, scratch.s = rest.s, scratch.w = rest.w;
       sampleClip(c, pointPhase(st, st.pts[i], sp.u) * c.duration, scratch);
       float wi = w[i];
+      for (size_t k = 0; k < dst.w.size() && k < scratch.w.size(); k++) dst.w[k] += scratch.w[k] * wi;   // (blend shapes)
       for (size_t k = 0; k < n; k++) {
         dst.t[k] += scratch.t[k] * wi;
         dst.s[k] += scratch.s[k] * wi;
@@ -1122,15 +1124,16 @@ void animEvaluate(AnimInstance& in, Animator& an, const Model& m, Entity& e, dou
       Pose& src = L.frozen ? L.frozenPose : in.base;
       if (!L.frozen) sampleState(in, m, B.states[L.prev.state], L.prev, in.base, in.tmp, r, 1 - fw);
       blendPose(src, L.out, fw);   // src = mix(src, cur, fw)
-      std::swap(L.out.t, src.t), std::swap(L.out.r, src.r), std::swap(L.out.s, src.s);
+      std::swap(L.out.t, src.t), std::swap(L.out.r, src.r), std::swap(L.out.s, src.s), std::swap(L.out.w, src.w);
       if (L.frozen) L.frozenPose = in.base;   // (src was the frozen pose: restore something valid there)
     }
     L.hasOut = true;
     // combine into the output
     size_t n = out.t.size();
     if (l == 0 && B.blend == AnimLayerBlend::Override && B.mask.empty() && lw >= 1) {
-      out.t = L.out.t, out.r = L.out.r, out.s = L.out.s;
+      out.t = L.out.t, out.r = L.out.r, out.s = L.out.s, out.w = L.out.w;
     } else if (B.blend == AnimLayerBlend::Override) {
+      for (size_t k = 0; k < out.w.size() && k < L.out.w.size(); k++) out.w[k] += (L.out.w[k] - out.w[k]) * lw;   // (blend shapes: unmasked)
       for (size_t k = 0; k < n; k++) {
         float w = lw * (B.mask.empty() ? 1.0f : B.mask[k]);
         if (w <= 0) continue;
@@ -1149,6 +1152,7 @@ void animEvaluate(AnimInstance& in, Animator& an, const Model& m, Entity& e, dou
         out.s[k] *= glm::mix(vec3(1), L.out.s[k] / glm::max(in.acc.s[k], vec3(1e-6f)), w);
         out.r[k] = glm::normalize(out.r[k] * glm::slerp(quat(1, 0, 0, 0), glm::inverse(in.acc.r[k]) * L.out.r[k], w));
       }
+      for (size_t k = 0; k < out.w.size() && k < L.out.w.size() && k < in.acc.w.size(); k++) out.w[k] += (L.out.w[k] - in.acc.w[k]) * lw;   // (blend shapes)
     }
   }
   if (root && ra.w > 1e-6f) {   // take the root's horizontal travel and yaw out of the pose
