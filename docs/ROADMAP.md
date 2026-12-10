@@ -28,13 +28,13 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 | Destruction (blocks fall as bodies) | F S | ✅ grids (terrain islands ⬜, structural stress ⬜) |
 | Micro-voxels (2.5 cm) at scale: chunked grids, ray-marched bricks, sharp (dual contouring) meshing, .vox import | S F | ✅ (edit operations over the network ⬜) |
 | Navigation (navmesh, crowds) | R M S | ✅ flat worlds, 🔶 planets (long trips) |
-| AI behaviour trees / state machines / perception | R M S F | ⬜ |
+| AI behaviour trees / state machines / perception | R M S F | ✅ (spatial index for perception ⬜) |
 | Audio: 3D, buses, synth, procedural music | all | ✅ (occlusion ⬜) |
 | Networking: sessions, replication, edits, dedicated server | all online | ✅ |
 | Netcode for shooters: prediction, lag compensation, RPCs, scoping | F M | ✅ (vehicle prediction ⬜, IPv6 UDP ⬜) |
 | MMO stack: zone servers, database, login, chat, interest-managed spawns | M | ⬜ |
 | 2D: sprites, tilemaps, 2D physics, 2D lighting | 2 | ✅ (2D shadows ⬜, one-way platforms ⬜, networked tiles ⬜) |
-| RPG kit: stats/dice (SRD 5.2), inventory, dialogue, quests | R M | ⬜ |
+| RPG kit: stats/dice (SRD 5.2), inventory, dialogue, quests | R M | 🔶 stats, effects, dice, items, crafting, health ✅; dialogue/quests ⬜ |
 
 Status: `[x]` done · `[~]` started · `[ ]` to do. Keep items short; details go in ARCHITECTURE (design) or LOG (history).
 

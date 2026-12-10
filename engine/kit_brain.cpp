@@ -19,6 +19,7 @@
 #include <set>
 #include <sstream>
 
+#include "anim.h"
 #include "graphics.h"
 #include "kit_internal.h"
 #include "nav.h"
@@ -405,14 +406,29 @@ void builtins() {
     if (c.first) c.state()["until"] = g_clock + c.portNum("msec", 1000) / 1000.0;
     return g_clock >= c.state().value("until", 0.0) ? Status::Success : Status::Running;
   }, {"msec"});
-  ai::registerAction("PlayAnim", [](ai::NodeCtx& c) {
-    if (Animator* a = c.self.get<Animator>()) a->clip = c.port("clip", "");
-    else
-      for (u32 ch : c.self.children)   // (a model on a child entity)
-        if (Entity* ce = c.sc.get(ch))
-          if (Animator* a2 = ce->get<Animator>()) a2->clip = c.port("clip", "");
+  // the entity's Animator, or one on a child (a model under the actor)
+  auto animatorOf = [](ai::NodeCtx& c) -> std::pair<u32, Animator*> {
+    if (Animator* a = c.self.get<Animator>()) return {c.self.id, a};
+    for (u32 ch : c.self.children)
+      if (Entity* ce = c.sc.get(ch))
+        if (Animator* a2 = ce->get<Animator>()) return {ch, a2};
+    return {0, nullptr};
+  };
+  ai::registerAction("PlayAnim", [animatorOf](ai::NodeCtx& c) {   // a graph state when the Animator has a graph, else a clip
+    auto [id, a] = animatorOf(c);
+    if (!a) return Status::Failure;
+    std::string clip = c.port("clip", "");
+    if (!a->graph.empty()) return animPlay(id, clip, (float)c.portNum("fade", 0.2)) ? Status::Success : Status::Failure;
+    a->clip = clip;
     return Status::Success;
-  }, {"clip"});
+  }, {"clip", "fade"});
+  ai::registerAction("SetAnimParam", [animatorOf](ai::NodeCtx& c) {   // value: a number, true/false, or "trigger"
+    auto [id, a] = animatorOf(c);
+    if (!a) return Status::Failure;
+    std::string p = c.port("param", ""), v = c.port("value", "trigger");
+    bool ok = v == "trigger" ? animTrigger(id, p) : v == "true" || v == "false" ? animSetBool(id, p, v == "true") : animSetFloat(id, p, (float)std::atof(v.c_str()));
+    return ok ? Status::Success : Status::Failure;
+  }, {"param", "value"});
   ai::registerAction("Say", [](ai::NodeCtx& c) {
     std::string text = c.port("text", "...");
     double cd = c.portNum("cooldown", 0);

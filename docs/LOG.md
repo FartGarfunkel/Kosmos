@@ -21,6 +21,22 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-09 (night, 9): gameplay kits merged
+- Merged the kits (§9r) with no conflicts. The demo scene runs after the merge (guards patrol and attack).
+- Joins added by the lead:
+  - death → ragdoll and revive → blend back (tested on the fox);
+  - PlayAnim/SetAnimParam drive anim graphs;
+  - the navmesh ignores bodies not standing in the world (props carried by guards made them jump about).
+- The kits agent fixed an engine crash at Play start in game mode (`play()` now resets the play world).
+- During the kits agent's testing, two early crashes showed "kosmos crashed" notifications on the owner's desktop.
+- Hooks the kits need in controllers/vehicles/physics went to the "feel" agent:
+  - swimming inside the predicted character step;
+  - Stats speed and jump;
+  - no input while dead; a landed event;
+  - "Drive" through an Interactable;
+  - `addImpulseAt`.
+- Open: client-owned players are authoritative over their own health and inventory; water has no surface rendering.
+
 ## 2026-12-09 (night, 8): voxels v2 merged
 - Merged voxels v2 (§9q) with no conflicts. Checked after the merge: `voxel.selftest` (round trips, 300/300 ray casts)
   and a 5 cm tower drawn with a shadow.

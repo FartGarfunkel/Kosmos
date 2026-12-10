@@ -8,6 +8,7 @@
 #include <cfloat>
 #include <set>
 
+#include "anim.h"
 #include "graphics.h"
 #include "kit_internal.h"
 #include "nav.h"
@@ -590,6 +591,21 @@ void registerKits() {
   registerBrains();
   registerKitLua();
   registerKitNet();
+  // kits + animation: a Ragdoll on the actor (or on its model) takes over at death, pushed the way the blow went;
+  // a revive blends back to the animation
+  auto ragdollOf = [](Scene& sc, Entity& e) -> u32 {
+    if (e.get<Ragdoll>()) return e.id;
+    for (u32 ch : e.children)
+      if (Entity* c = sc.get(ch); c && c->get<Ragdoll>()) return ch;
+    return 0;
+  };
+  kit::onDeath([ragdollOf](Scene& sc, Entity& e, const DamageInfo& d) {
+    if (u32 r = ragdollOf(sc, e)) animRagdoll(r, true, d.dir * std::max(2.0f, d.knockback));
+  });
+  kit::on("revived", [ragdollOf](Scene& sc, const kit::Event& ev) {
+    if (Entity* e = sc.get(ev.entity))
+      if (u32 r = ragdollOf(sc, *e); r && animRagdollActive(r)) animRagdoll(r, false);
+  });
   Engine& en = engine();
   en.addUpdateHook([](double dt) {
     Engine& E = engine();

@@ -347,6 +347,25 @@ Update this file when a design decision changes.
 - 20×20×5 m at 2.5 cm (25M voxels): 7.9 MB RAM, 75 KB on disk; an edit shows the next frame.
 - Grid physics bodies exist only for grids that are direct children of the active frame.
 
+## 9r. Gameplay kits (merged 2026-12-09)
+- Everything the kits do is an event (`kit::send`) delivered to C++ (`kit::on`, `onBehaviour`), to the entity's Luau
+  script as a method, and to Luau listeners.
+- Interaction: the best target per local player by look or proximity, a prompt document that shows the bound
+  key or pad button, press or hold.
+- Health: a damage pipeline (invulnerability → hooks → attacker → resistances → armour → hit zone → knockback)
+  from DokuQuest `combat.cpp`; `explode`, `hitscan`, floating numbers. Death with a Ragdoll present goes limp (the
+  anim kit join); a revive blends back.
+- Items from JSON (hot reload); Inventory/Equipment/pickups/containers; recipes, including shaped patterns and timed
+  crafts. Ported from DokuQuest itemstack/inventory/inv_ops/crafting; bound to the game UI.
+- Stats with sourced modifiers; status effects as data (no hunger); seeded dice (`4d6kh3`, `1d20adv`).
+- Water volumes: buoyancy and drag for bodies; characters float and dive (the controller hook comes with "feel").
+- AI: Perception (sight cone with line of sight, hearing, memory, factions) and Brains on BehaviorTree.CPP 4.11.1.
+  - Game-time Delay/Sleep (patched), a shared tick budget.
+  - Kosmos nodes (MoveTo through NavAgent, Attack, Flee, PlayAnim / SetAnimParam for anim graphs, Say...).
+  - Luau nodes.
+- Multiplayer: changes run on the entity's owner, and other machines ask through the `kits.op` RPC. A client is
+  still authoritative over its own player's health and inventory (to tighten later).
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular
