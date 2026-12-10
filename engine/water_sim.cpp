@@ -1,9 +1,10 @@
 // water_sim.cpp: the sea state and the waves on the CPU (water.h). Once per frame the sea state is set from the
-// settings and the weather's wind round the focus point (smoothed: a sea takes seconds to answer a gust), and the two
-// big cascades of the same spectrum the GPU uses (shaders/water_fft.glsl) are inverse-FFT'd here on a 64 x 64 grid. A
-// cascade's band holds no waves beyond index 32 (water_fft.glsl keeps the bands apart), so this grid holds exactly the
-// waves of those cascades: buoyancy, swimming and kit::waterAt follow what is drawn (the 7 m cascade's ripples, under
-// 1.2 m long, are left out). The spectrum maths and the hash are the shader's, line for line.
+// settings and the environment's mean wind round the focus point (smoothed: a sea takes seconds to answer a gust), and
+// the two big cascades of the same spectrum the GPU uses (shaders/water_fft.glsl) are inverse-FFT'd here on a 64 x 64
+// grid. A cascade's band holds no waves beyond index 16 of its tile (the bands are kept apart), so this grid holds
+// exactly the waves of those cascades with 4+ samples per wave (Catmull-Rom between them): buoyancy, swimming and
+// kit::waterAt follow what is drawn (the 15 m cascade's ripples, under 3.75 m long, are left out; `water.check`
+// compares the two). The spectrum maths and the hash are the shader's, line for line.
 #include <atomic>
 #include <complex>
 
@@ -20,7 +21,8 @@ namespace kosmos {
 namespace {
 
 constexpr int M = 64;              // CPU grid per cascade
-constexpr int CPU_CASCADES = 2;    // the 233 m and 41 m cascades
+constexpr int CPU_CASCADES = 2;    // the 233 m and 60 m cascades
+constexpr float BAND = 16.0f;      // a cascade's waves end at this index of its tile
 constexpr double PERIOD = 512.0;   // seconds: every wave's frequency is a whole number of turns per period
 constexpr float WG = 9.81f;
 constexpr float WPI = 3.14159265358979f;
@@ -176,18 +178,28 @@ void buildField(const WaveParams& P, WaveField& F) {
   }
 }
 
-// bilinear, wrapping; (u, v) in metres in the cascade's plane
+// Catmull-Rom, wrapping; (u, v) in metres in the cascade's plane
+vec4 catmullRom(float t) {
+  float t2 = t * t, t3 = t2 * t;
+  return vec4(-0.5f * t3 + t2 - 0.5f * t, 1.5f * t3 - 2.5f * t2 + 1.0f, -1.5f * t3 + 2.0f * t2 + 0.5f * t, 0.5f * t3 - 0.5f * t2);
+}
 vec4 sampleField(const WaveField& F, int c, double u, double v, float tile) {
-  double fu = u / tile * M, fv = v / tile * M;
+  // (the GPU's maps are sampled with texel i's centre at (i + 0.5) / n: the drawn sea is the field half a GPU texel
+  // back, so the CPU reads it there too)
+  int n = gSettings.fftSize <= 128 ? 128 : gSettings.fftSize >= 512 ? 512 : 256;   // (render_water.cpp runFft)
+  double shift = 0.5 * M / n;
+  double fu = u / tile * M - shift, fv = v / tile * M - shift;
   double iu = std::floor(fu), iv = std::floor(fv);
-  float tu = (float)(fu - iu), tv = (float)(fv - iv);
+  vec4 wu = catmullRom((float)(fu - iu)), wv = catmullRom((float)(fv - iv));
   int x0 = ((int)std::fmod(iu, (double)M) + M) % M, y0 = ((int)std::fmod(iv, (double)M) + M) % M;
-  int x1 = (x0 + 1) % M, y1 = (y0 + 1) % M;
   vec4 r(0);
-  for (int k = 0; k < 4; k++) {
-    const float* f = F.v[c][k];
-    float a = f[y0 * M + x0] * (1 - tu) + f[y0 * M + x1] * tu, b = f[y1 * M + x0] * (1 - tu) + f[y1 * M + x1] * tu;
-    r[k] = a * (1 - tv) + b * tv;
+  for (int j = 0; j < 4; j++) {
+    int y = (y0 + j - 1 + M) % M;
+    for (int i = 0; i < 4; i++) {
+      int x = (x0 + i - 1 + M) % M, o = y * M + x;
+      float w = wu[i] * wv[j];
+      for (int k = 0; k < 4; k++) r[k] += F.v[c][k][o] * w;
+    }
   }
   return r;
 }
@@ -280,9 +292,11 @@ void updateParams(Scene& sc, double dt) {
   P.spread = S.spread;
   P.chop = S.choppiness;
   P.scale = std::max(0.0f, S.waveScale);
+  // each cascade holds wave numbers up to index 16 of its tile (the next one takes over from there), so the CPU's 64-grid
+  // has at least 4 samples per wave of the cascades it runs
   for (int c = 0; c < WATER_CASCADES; c++) {
-    P.kmin[c] = c == 0 ? 0.0f : 32.0f * 2.0f * WPI / P.tile[c - 1];
-    P.kmax[c] = c == WATER_CASCADES - 1 ? 1e9f : 32.0f * 2.0f * WPI / P.tile[c];
+    P.kmin[c] = c == 0 ? 0.0f : BAND * 2.0f * WPI / P.tile[c - 1];
+    P.kmax[c] = c == WATER_CASCADES - 1 ? 1e9f : BAND * 2.0f * WPI / P.tile[c];
   }
   P.time = sc.time;
   P.omega0 = (float)(2.0 * PI / PERIOD);

@@ -1,7 +1,7 @@
 // render_water.cpp: water rendering (water.h, render_water.h; shaders/water_fft.glsl, water_common.glsl,
 // water_surface.glsl; post.glsl draws the analytic sea further out and underwater fog with the same material).
 //
-// Per frame (once per scene time): the three FFT cascades (233 m, 41 m, 7.3 m tiles) of the sea state water_sim.cpp
+// Per frame (once per scene time): the three FFT cascades (233 m, 60 m, 15 m tiles) of the sea state water_sim.cpp
 // sets from the wind; displacement and normal/foam arrays with mips, last frame's displacement kept for motion vectors.
 // Per view:
 //   - the near-field sea: nested square rings of 64 x 64 cells round the camera on a lattice fixed to the world (flat
@@ -717,10 +717,30 @@ json settingsJson() {
   return j;
 }
 
-// the editor camera `height` m over the still water under it, looking `pitch` deg below the horizon toward `yaw` deg
+// (tests) local players with no entity of their own (play mode without a player) see what the editor camera sees
+void syncIdlePlayers() {
+  Engine& en = engine();
+  for (auto& p : en.players)
+    if (!p.entity || !en.scene.get(p.entity)) p.cam.pos = en.editorCam.pos, p.cam.rot = en.editorCam.rot;
+}
+
+// the editor camera `height` m over the still water under it, looking `pitch` deg below the horizon toward `yaw` deg;
+// or `look x y z tx ty tz`: at a world point looking at another, upright on the world under it
 json waterCam(const std::vector<std::string>& a) {
   Scene& sc = engine().scene;
   Camera& c = engine().editorCam;
+  if (a.size() >= 8 && a[1] == "look") {
+    dvec3 p(std::stod(a[2]), std::stod(a[3]), std::stod(a[4])), t(std::stod(a[5]), std::stod(a[6]), std::stod(a[7]));
+    u32 fp = engine().focusPlanet();
+    Entity* fe = fp ? sc.get(fp) : nullptr;
+    Terrain* ft = fe ? fe->get<Terrain>() : nullptr;
+    dvec3 up(0, 1, 0);
+    if (fe && ft) up = ft->p.shape == TerrainShape::Plane ? sc.world(fe).rot * dvec3(0, 1, 0) : glm::normalize(p - sc.world(fe).pos);
+    c.pos = p;
+    c.rot = glm::quatLookAt(glm::normalize(t - p), up);
+    syncIdlePlayers();
+    return json{{"pos", {c.pos.x, c.pos.y, c.pos.z}}};
+  }
   double height = a.size() > 1 ? std::stod(a[1]) : 2.0, pitch = a.size() > 2 ? std::stod(a[2]) : 5.0, yaw = a.size() > 3 ? std::stod(a[3]) : 0.0;
   Entity* te = nullptr;
   u32 fp = engine().focusPlanet();
@@ -749,6 +769,7 @@ json waterCam(const std::vector<std::string>& a) {
   double y = glm::radians(yaw), p = glm::radians(pitch);
   dvec3 fwd = glm::normalize((north * std::cos(y) + east * std::sin(y)) * std::cos(p) - up * std::sin(p));
   c.rot = glm::quatLookAt(fwd, up);
+  syncIdlePlayers();
   return json{{"pos", {c.pos.x, c.pos.y, c.pos.z}}};
 }
 }  // namespace
@@ -767,7 +788,55 @@ void registerWaterCommands() {
     return json{{"error", "no such setting: " + a[1]}};
   });
   registerCommand("water.get", "the water's settings", [](auto&) { return settingsJson(); });
-  registerCommand("water.cam", "water.cam [height m] [pitch deg] [yaw deg]: the editor camera over the still sea under it (tests)", [](auto& a) { return waterCam(a); });
+  registerCommand("water.cam", "water.cam [height m] [pitch deg] [yaw deg] | look x y z tx ty tz: the editor camera over the still sea under it, or at a point looking at another (tests; also moves play-mode views that have no player)", [](auto& a) { return waterCam(a); });
+  // the CPU's waves (buoyancy, waterAt) against the GPU's: heights at points round the camera from a readback of the two
+  // big cascades' displacement maps (flat seas)
+  registerCommand("water.check", "water.check: compare the CPU wave heights (physics) with the GPU's (what is drawn) round the camera", [](auto&) {
+    WaterState* w = gW;
+    Scene& sc = engine().scene;
+    Entity* fe = sc.get(sc.activeFrame);
+    Terrain* t = fe ? fe->get<Terrain>() : nullptr;
+    if (!w || !w->disp || !t || t->p.shape != TerrainShape::Plane) return json{{"error", "needs the renderer and a flat world with a sea"}};
+    int n = w->size;
+    std::vector<vec4> px[2];
+    for (int c = 0; c < 2; c++) {
+      px[c].resize((size_t)n * n);
+      glGetTextureSubImage(w->disp, 0, 0, 0, c, n, n, 1, GL_RGBA, GL_FLOAT, (GLsizei)(px[c].size() * sizeof(vec4)), px[c].data());
+    }
+    const WaveParams& P = waveParams();
+    auto gpuDisp = [&](double x, double z) {   // GL's bilinear rule: texel i's centre at (i + 0.5) / n
+      vec3 d(0);
+      for (int c = 0; c < 2; c++) {
+        double fu = x / P.tile[c] * n - 0.5, fv = z / P.tile[c] * n - 0.5;
+        double iu = std::floor(fu), iv = std::floor(fv);
+        float a = (float)(fu - iu), b = (float)(fv - iv);
+        auto at = [&](double i, double j) {
+          int ii = (((int)std::fmod(i, (double)n)) + n) % n, jj = (((int)std::fmod(j, (double)n)) + n) % n;
+          return vec3(px[c][(size_t)jj * n + ii]);
+        };
+        d += glm::mix(glm::mix(at(iu, iv), at(iu + 1, iv), a), glm::mix(at(iu, iv + 1), at(iu + 1, iv + 1), a), b);
+      }
+      return d;
+    };
+    dvec3 camL = sc.world(fe).toLocal(engine().editorCam.pos);
+    double sumD = 0, sumH = 0, maxD = 0;
+    json pts = json::array();
+    for (int k = 0; k < 24; k++) {
+      double x = camL.x + std::cos(k * 2.4) * k * 7.0, z = camL.z + std::sin(k * 2.4) * k * 7.0;
+      double u0 = x, v0 = z;
+      for (int it = 0; it < 4; it++) {
+        vec3 d = gpuDisp(u0, v0);
+        u0 = x - d.x, v0 = z - d.z;
+      }
+      double hg = gpuDisp(u0, v0).y;
+      double hc = waterWaveHeight(dvec3(x, t->p.seaLevel, z));
+      sumD += (hg - hc) * (hg - hc);
+      sumH += hg * hg;
+      maxD = std::max(maxD, std::abs(hg - hc));
+      if (k < 6) pts.push_back({x, z, hg, hc});
+    }
+    return json{{"rmsHeight", std::sqrt(sumH / 24)}, {"rmsDiff", std::sqrt(sumD / 24)}, {"maxDiff", maxD}, {"samples x z gpu cpu", pts}};
+  });
   registerCommand("water.info", "the water renderer: GPU ms (FFT, surfaces), the near-field sea, what was drawn", [](auto&) {
     WaterState* w = gW;
     if (!w) return json{{"renderer", false}};

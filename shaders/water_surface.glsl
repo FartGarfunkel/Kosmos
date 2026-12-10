@@ -293,7 +293,7 @@ void main() {
     vec3 through = vec3(0.0);
     if (dot(t, t) > 0.0) {
       t = normalize(t);
-      through = waterSkyReflection(t, -up, 0.02) ;
+      through = waterSkyReflection(t, up, 0.02);
       float sw;
       vec3 above = waterSSR(P, t, uViewProjNoJitter, near, sw);
       through = mix(through, above, sw);

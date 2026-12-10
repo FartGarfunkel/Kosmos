@@ -1,5 +1,5 @@
 // water.h: water everywhere. The sea's waves are one wind-driven spectrum split into three FFT cascades by wavelength
-// (233 m, 41 m and 7.3 m tiles). The GPU builds all three every frame (shaders/water_fft.glsl, render_water.cpp) and
+// (233 m, 60 m and 15 m tiles). The GPU builds all three every frame (shaders/water_fft.glsl, render_water.cpp) and
 // draws: a camera-centred, displaced near-field mesh over planet oceans and flat-world seas that hands over to the
 // analytic sea sphere/plane of post.glsl further out; the tops of WaterVolume boxes (pools, lakes); spline rivers with
 // normal maps flowing along the river. Shading (shaders/water_common.glsl): sky light reflections + screen-space
@@ -41,7 +41,7 @@ WaterSettings& waterSettings();
 constexpr int WATER_CASCADES = 3;
 struct WaveParams {
   bool on = false;              // a sea or other water exists: simulate
-  float tile[WATER_CASCADES] = {233.0f, 41.0f, 7.3f};   // metres per cascade tile
+  float tile[WATER_CASCADES] = {233.0f, 60.0f, 15.0f};  // metres per cascade tile
   float kmin[WATER_CASCADES] = {}, kmax[WATER_CASCADES] = {};   // each cascade's band of wave numbers (rad/m)
   float chop = 0.9f;
   float alpha = 0, peakOmega = 1, windSpeed = 7, windAngle = 0, depth = 40, swell = 0.8f, detail = 1, spread = 0.25f;
