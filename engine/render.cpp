@@ -53,7 +53,8 @@ void ViewTarget::resize(ivec2 s) {
   glCreateTextures(GL_TEXTURE_2D, 1, &color);
   glTextureStorage2D(color, 1, GL_RGBA16F, s.x, s.y);
   glCreateTextures(GL_TEXTURE_2D, 1, &depth);
-  glTextureStorage2D(depth, 1, GL_DEPTH_COMPONENT32F, s.x, s.y);
+  // depth + an 8-bit stencil: bit 0 marks pixels whose surface takes no decals (characters; MeshRenderer.decals)
+  glTextureStorage2D(depth, 1, GL_DEPTH32F_STENCIL8, s.x, s.y);
   for (GLuint t : {color, depth}) {
     glTextureParameteri(t, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTextureParameteri(t, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -62,7 +63,7 @@ void ViewTarget::resize(ivec2 s) {
   }
   glCreateFramebuffers(1, &fbo);
   glNamedFramebufferTexture(fbo, GL_COLOR_ATTACHMENT0, color, 0);
-  glNamedFramebufferTexture(fbo, GL_DEPTH_ATTACHMENT, depth, 0);
+  glNamedFramebufferTexture(fbo, GL_DEPTH_STENCIL_ATTACHMENT, depth, 0);
   glCreateTextures(GL_TEXTURE_2D, 1, &outTex);
   glTextureStorage2D(outTex, 1, GL_RGBA8, s.x, s.y);
   glTextureParameteri(outTex, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -429,9 +430,9 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   stage(1);
   glBindFramebuffer(GL_FRAMEBUFFER, vt.fbo);
   glViewport(0, 0, vt.size.x, vt.size.y);
-  float clearC[4] = {0, 0, 0, 1}, clearD = 0.0f;
+  float clearC[4] = {0, 0, 0, 1};
   glClearNamedFramebufferfv(vt.fbo, GL_COLOR, 0, clearC);
-  glClearNamedFramebufferfv(vt.fbo, GL_DEPTH, 0, &clearD);
+  glClearNamedFramebufferfi(vt.fbo, GL_DEPTH_STENCIL, 0, 0.0f, 0);
   taaGeometryTargets(I, f);   // velocity + indirect-light targets (render_taa.cpp); their writes are masked per draw
   glEnable(GL_DEPTH_TEST);
   glDepthFunc(GL_GREATER);
@@ -468,9 +469,16 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
     }
   };
 
+  // the decal mask (stencil bit 0): every opaque surface writes 0 where it is drawn, models that take no decals 1
+  // (pbrDrawModels), so a decal never paints a character standing in its box (vfx_decals.cpp)
+  glEnable(GL_STENCIL_TEST);
+  glStencilFunc(GL_ALWAYS, 0, 1);
+  glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+  glStencilMask(1);
   // terrain: the arena, multi-drawn (render_terrain.cpp); then grids and props with the VoxelVertex program
-  lightingMrt(false, true);   // voxel.glsl writes its sky light for the AO pass (render_ao.cpp)
+  lightingMrt(f.motion, true);   // voxel.glsl writes its sky light for the AO pass (render_ao.cpp), terrain its motion
   terrainDrawMain(I, f, stats);
+  lightingMrt(false, true);
   glUseProgram(S.prog);
   glBindVertexArray(I.vao);
   S.set("uMode", 1);
@@ -500,6 +508,8 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   pbrDrawModels(I, f, stats, false);   // glTF models, opaque and alpha-tested
   lightingMrt(f.motion, true);         // (foliage writes its wind sway's motion)
   worldDraw(I, f, stats);              // foliage, rocks, roads, rivers (render_world.cpp)
+  glStencilMask(0xff);
+  glDisable(GL_STENCIL_TEST);          // (the decal mask is written)
   lightingMrt(false, false);           // (passes below write colour only)
   vfxAfterOpaque(I, f, stats);         // decals, wet ground / snow cover / cloud shadows, particle simulation
   aoRun(I, f, stats);                  // GTAO + contact shadows on the opaque image (render_ao.cpp)
@@ -554,6 +564,7 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   waterBindPost();             // the analytic sea's waves, underwater (render_water.cpp)
   glBindVertexArray(I.emptyVao);
   glDrawArrays(GL_TRIANGLES, 0, 3);
+  spaceDrawRings(I, f);                // planets' rings (render_space.cpp)
   vfxAfterPost(I, f, stats);           // clouds and weather haze, particles, rain and snow (into hdrTex)
   taaResolve(I, f, stats);             // temporal anti-aliasing of hdrTex (render_taa.cpp)
   postRun(I, f, stats);

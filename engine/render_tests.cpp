@@ -1,0 +1,144 @@
+// render_tests.cpp: measurement commands for the renderer's known gaps (polish pass B). They drive the editor camera and
+// report frame times, so a fix can be checked by numbers instead of by eye:
+//   terrain.fly <terrain> [speed m/s] [seconds] [altitude m]   fly over a planet (great circle) or a flat world (straight),
+//                                                              then `terrain.fly status`: frame ms (mean, p99, worst),
+//                                                              frames over 16.7 ms, the terrain's LOD selection ms
+#include <algorithm>
+
+#include "app.h"
+#include "planet.h"
+#include "render.h"
+#include "scene.h"
+
+namespace kosmos {
+
+namespace {
+json fail(const std::string& m) { return json{{"error", m}}; }
+
+Entity* entityArg(const std::string& s) {
+  Scene& sc = engine().scene;
+  if (!s.empty() && std::all_of(s.begin(), s.end(), ::isdigit)) return sc.get((u32)std::stoul(s));
+  return sc.find(s);
+}
+
+struct Fly {
+  bool on = false;
+  u32 entity = 0;
+  double speed = 300, seconds = 10, alt = 150, t = 0, last = 0;
+  dvec3 dir0{0, 1, 0}, axis{1, 0, 0};   // sphere: start direction and the great circle's axis (terrain-local)
+  dvec3 start{0}, heading{1, 0, 0};     // plane: start point and heading (terrain-local)
+  std::vector<double> frameMs, selectMs, terrainMs;
+  json result;
+};
+Fly& fly() {
+  static Fly f;
+  return f;
+}
+
+// the last finished frame's time in one profiler scope (summed over calls)
+double scopeMs(const char* name) {
+  int id = profiler::intern(name);
+  auto& h = profiler::history();
+  if (h.empty()) return 0;
+  double ms = 0;
+  for (auto& e : h.back().entries)
+    if (e.id == id) ms += e.ms;
+  return ms;
+}
+
+json summarize(std::vector<double> v) {
+  if (v.empty()) return json::object();
+  double sum = 0, worst = 0;
+  int over = 0, over33 = 0;
+  for (double x : v) sum += x, worst = std::max(worst, x), over += x > 16.7, over33 += x > 33.3;
+  std::sort(v.begin(), v.end());
+  auto pct = [&](double p) { return v[std::min(v.size() - 1, (size_t)(p * (double)v.size()))]; };
+  return json{{"frames", (int)v.size()}, {"meanMs", sum / (double)v.size()}, {"p50Ms", pct(0.5)}, {"p99Ms", pct(0.99)},
+              {"worstMs", worst}, {"over16_7", over}, {"over16_7Pct", 100.0 * over / (double)v.size()}, {"over33_3", over33}};
+}
+
+void flyStep(double) {
+  Fly& F = fly();
+  if (!F.on) return;
+  Engine& en = engine();
+  Entity* e = en.scene.get(F.entity);
+  Terrain* tr = e ? e->get<Terrain>() : nullptr;
+  if (!tr || !tr->rt) {
+    F.on = false;
+    F.result = fail("the terrain went away");
+    return;
+  }
+  double now = nowSeconds();
+  if (F.last > 0) {
+    F.frameMs.push_back((now - F.last) * 1000.0);
+    F.selectMs.push_back(scopeMs("select"));
+    F.terrainMs.push_back(scopeMs("terrain"));
+  }
+  F.last = now;
+  F.t += en.dt;
+  WorldXf xf = en.scene.world(e);
+  Camera& c = en.editorCam;
+  if (tr->p.shape == TerrainShape::Plane) {
+    dvec3 p = F.start + F.heading * (F.speed * F.t);
+    dvec3 g = tr->rt->groundBelow(p);
+    double y = std::max(g.y, (double)(tr->p.ocean ? tr->p.seaLevel : -1e9)) + F.alt;
+    c.pos = xf.toWorld(dvec3(p.x, y, p.z));
+    c.rot = glm::quatLookAt(glm::normalize(xf.rot * (F.heading - dvec3(0, 0.12, 0))), xf.rot * dvec3(0, 1, 0));
+  } else {
+    double R = tr->p.radius + F.alt;
+    double ang = F.speed * F.t / R;
+    dvec3 d = glm::normalize(glm::angleAxis(ang, F.axis) * F.dir0);
+    double r = std::max(tr->rt->surfaceRadius(d), tr->p.ocean ? tr->p.radius + tr->p.seaLevel : 0.0);
+    dvec3 fwd = glm::normalize(glm::cross(F.axis, d));
+    c.pos = xf.toWorld(d * (r + F.alt));
+    c.rot = glm::quatLookAt(glm::normalize(xf.rot * (fwd - d * 0.12)), xf.rot * d);
+  }
+  if (F.t >= F.seconds) {
+    F.on = false;
+    F.result = json{{"frame", summarize(F.frameMs)}, {"select", summarize(F.selectMs)}, {"terrainUpdate", summarize(F.terrainMs)},
+                    {"distanceM", F.speed * F.t}};
+    KLOG("terrain.fly: done, %d frames", (int)F.frameMs.size());
+  }
+}
+}  // namespace
+
+void registerRenderTests();
+void registerRenderTests() {
+  engine().addUpdateHook(flyStep);
+  registerCommand("terrain.fly",
+                  "terrain.fly <terrain> [speed m/s=300] [seconds=10] [altitude m=150] | status | stop: fly the editor camera over a "
+                  "terrain and measure frame times (worst, p99, frames over 16.7 ms) and the LOD selection",
+                  [](auto& a) {
+                    Fly& F = fly();
+                    if (a.size() > 1 && a[1] == "status")
+                      return F.on ? json{{"running", true}, {"t", F.t}, {"frames", (int)F.frameMs.size()}} : F.result;
+                    if (a.size() > 1 && a[1] == "stop") {
+                      F.on = false;
+                      return json("stopped");
+                    }
+                    Entity* e = a.size() > 1 ? entityArg(a[1]) : nullptr;
+                    Terrain* tr = e ? e->get<Terrain>() : nullptr;
+                    if (!tr) return fail("terrain.fly <terrain entity> [speed] [seconds] [altitude]");
+                    F = Fly{};
+                    F.entity = e->id;
+                    if (a.size() > 2) F.speed = std::stod(a[2]);
+                    if (a.size() > 3) F.seconds = std::stod(a[3]);
+                    if (a.size() > 4) F.alt = std::stod(a[4]);
+                    WorldXf xf = engine().scene.world(e);
+                    dvec3 camL = xf.toLocal(engine().editorCam.pos);
+                    if (tr->p.shape == TerrainShape::Plane) {
+                      F.start = dvec3(camL.x, 0, camL.z);
+                      dvec3 fw = glm::inverse(xf.rot) * engine().editorCam.forward();
+                      F.heading = glm::length(dvec3(fw.x, 0, fw.z)) > 0.1 ? glm::normalize(dvec3(fw.x, 0, fw.z)) : dvec3(1, 0, 0);
+                    } else {
+                      F.dir0 = glm::length(camL) > 1 ? glm::normalize(camL) : dvec3(0, 1, 0);
+                      dvec3 fw = glm::inverse(xf.rot) * engine().editorCam.forward();
+                      dvec3 ax = glm::cross(F.dir0, fw);
+                      F.axis = glm::length(ax) > 1e-3 ? glm::normalize(ax) : glm::normalize(glm::cross(F.dir0, dvec3(0.3, 0.1, 0.9)));
+                    }
+                    F.on = true;
+                    return json{{"started", true}, {"speed", F.speed}, {"seconds", F.seconds}, {"altitude", F.alt}};
+                  });
+}
+
+}  // namespace kosmos

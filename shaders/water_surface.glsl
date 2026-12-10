@@ -218,16 +218,16 @@ void main() {
   } else if (wSea.x < 1.5) {
     vec3 g = waterGradFlat(fi.q.xy, strength);
     N = normalize(up - wTanU.xyz * g.x - wTanV.xyz * g.y);
-    foam = g.z * wAbsorb.w;
+    foam = waterWhitecap(g.z * wAbsorb.w, waterFoldFlat(fi.q.xy) * min(wAbsorb.w, 1.5), fi.q.xy, wWind.xy, uTime);
   } else {
     mat3 R = waterPlanetRot();
     vec3 n = normalize(fi.lp);
     vec4 ns = waterNormalSphere(fi.lp, n, strength);
     N = R * ns.xyz;
-    foam = ns.w * wAbsorb.w;
+    foam = waterWhitecapSphere(ns.w * wAbsorb.w, fi.lp, n, wWind.xy, uTime);
     rq = waterProj(fi.lp, int(dot(waterTriWeights(n), vec3(0, 1, 2)) + 0.5));
   }
-  foam = waterFoamLace(foam, rq, uTime) * exp(-dist * 0.004);
+  foam *= exp(-dist * 0.004);
   rough = 0.045 + min(dist * 0.0002, 0.08);   // far: the waves under a pixel roughen the glint
 #endif
   // rain rings

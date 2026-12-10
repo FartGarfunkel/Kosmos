@@ -127,6 +127,7 @@ struct CloudShadowParams {      // for the surface pass: the cloud layer of the 
 bool cloudsSetShadowUniforms(Shader& s, const FrameCtx& f);   // false: no cloud layer here
 bool cloudsActive(const FrameCtx& f);                         // a cloud layer covers this view's world
 double cloudsGpuMs();
+vec4 cloudsHaze(const FrameCtx& f);                           // the weather's haze over this view: rgb lit colour, a density (1/m)
 
 // decals (vfx_decals.cpp)
 void decalsRegister();
@@ -143,6 +144,13 @@ void trailsUpdate();
 void trailsDraw(Renderer::Impl& I, FrameCtx& f, VfxView& v);
 bool trailsAny();
 void trailsShutdown();
+
+// lightning bolts (vfx_lightning.cpp): strikes follow the weather's flashes (vfxLastLightning)
+void lightningRegister();
+void lightningDraw(Renderer::Impl& I, FrameCtx& f, VfxView& v);   // after post: the bolt into hdrTex
+void lightningShutdown();
+bool lightningAny();
+int lightningStrikes();
 
 // editor + commands (vfx_editor.cpp)
 void vfxEditorRegister();

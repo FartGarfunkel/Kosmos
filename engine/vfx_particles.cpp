@@ -12,6 +12,7 @@
 #include "assets.h"
 #include "graphics.h"
 #include "render_lighting.h"
+#include "render_water.h"
 #include "vfx_internal.h"
 
 namespace kosmos {
@@ -67,15 +68,20 @@ static VfxCurve colorCurve(std::initializer_list<std::pair<float, vec3>> kv) {
 struct GpuSlot {
   mat4 toWorld, spawnXf, spawnPrev;
   vec4 shape, box, speed, emitVel, life, rot, grav, gravC, wind, noise, collide, colA, colB, flip;
+  vec4 sub;   // sub-emitter: x target slot + 1 (0 none), y particles per event, z trigger mask (1 death, 2 hit), w inherit
 };
-static_assert(sizeof(GpuSlot) == 416);
+static_assert(sizeof(GpuSlot) == 432);
 struct GpuCounters {
   i32 dead;
   u32 alive, aliveNew, emitted;
   u32 simArgs[4], drawArgs[4], viewArgs[4];
-  u32 collisions, pad[3];
+  u32 collisions, subRecords, subMade, pad0;
+  u32 subArgs[4];
 };
-static_assert(sizeof(GpuCounters) == 80);
+static_assert(sizeof(GpuCounters) == 96);
+constexpr u32 SUB_CAP = 65536;   // sub-emitter events per frame (32 bytes each)
+constexpr int HMAP_RES = 512;    // off-screen collisions: a top-down depth map round the camera
+constexpr double HMAP_HALF = 64, HMAP_ABOVE = 150, HMAP_RANGE = 500;
 
 struct SlotState {
   bool used = false;
@@ -96,7 +102,14 @@ struct SlotState {
 struct PState {
   bool gpu = false;
   GLuint particles = 0, alive[2] = {}, dead = 0, counters = 0, slotBuf = 0, spawn = 0, drawList = 0, buckets = 0, light = 0,
-         meshPts = 0, keys = 0, curves = 0, readBuf = 0;
+         meshPts = 0, keys = 0, curves = 0, readBuf = 0, subBuf = 0;
+  // off-screen collisions: the ground round the camera seen from above (depth), redrawn when the camera moved
+  GLuint hmap = 0, hmapFbo = 0;
+  bool hmapValid = false, anyCollide = false;
+  u32 hmapFrame = 0;
+  dvec3 hmapEyeL{0}, hmapUpL{0, 1, 0}, hmapRightL{1, 0, 0};   // in the frame
+  double hmapTime = -1;
+  std::unordered_map<const ViewTarget*, GLuint> velFbo;   // per view: the TAA velocity target + the view's depth
   size_t spawnCap = 0;
   int cur = 0;                 // which alive list holds the living
   void* readPtr = nullptr;
@@ -364,6 +377,24 @@ static const std::vector<Preset>& presets() {
           p.colorA = vec3(1, 0.45f, 0.1f), p.colorB = vec3(1, 0.7f, 0.3f), p.softness = 0;
           p.alphaCurve = scalarCurve({{0, 0}, {0.1f, 1}, {0.7f, 0.8f}, {1, 0}});
         }}},
+      {"firework", "shells that rise and burst into falling stars (a sub-emitter: every shell's death sets off its burst)", false,
+       {[](ParticleEmitter& p) {   // the shells
+          base(p);
+          p.rate = 0.8f, p.shape = EmitShape::Cone, p.radius = 0.1f, p.coneAngle = 0.12f, p.speedMin = 22, p.speedMax = 30;
+          p.lifeMin = 1.4f, p.lifeMax = 2.0f, p.sizeMin = 0.08f, p.sizeMax = 0.1f, p.gravityScale = 1, p.texture = "flare";
+          p.blend = ParticleBlend::Additive, p.intensity = 12, p.colorA = vec3(1, 0.8f, 0.5f), p.colorB = p.colorA, p.softness = 0;
+          p.subEmitter = "firework 1", p.subTrigger = SubTrigger::Death, p.subCount = 90, p.subInherit = 0.2f;
+          p.alphaCurve = scalarCurve({{0, 1}, {1, 1}});
+        },
+        [](ParticleEmitter& p) {   // the burst (made by the shells only)
+          base(p);
+          p.rate = 0, p.shape = EmitShape::Sphere, p.speedMin = 7, p.speedMax = 11, p.spread = 1, p.lifeMin = 1.2f, p.lifeMax = 2.2f;
+          p.sizeMin = 0.05f, p.sizeMax = 0.09f, p.gravityScale = 0.6f, p.drag = 0.9f, p.texture = "spark";
+          p.facing = ParticleFacing::Velocity, p.stretch = 0.04f, p.blend = ParticleBlend::Additive, p.intensity = 14;
+          p.colorA = vec3(1, 0.35f, 0.2f), p.colorB = vec3(0.35f, 0.6f, 1), p.softness = 0, p.maxParticles = 60000;
+          p.colorCurve = colorCurve({{0, vec3(1)}, {0.6f, vec3(1, 0.9f, 0.7f)}, {1, vec3(0.6f, 0.3f, 0.1f)}});
+          p.alphaCurve = scalarCurve({{0, 1}, {0.7f, 0.8f}, {1, 0}});
+        }}},
       {"steam", "white steam rising fast and thinning out", false,
        {[](ParticleEmitter& p) {
           base(p);
@@ -591,6 +622,20 @@ static void fillSlot(int slot, SlotState& st, const ParticleEmitter& pe, const S
   g.colB = vec4(pe.colorB, (float)std::max(layer, 0));
   g.flip = vec4((float)cols, (float)rows, pe.flipFps, st.local ? 1.f : 0.f);
   st.maxLife = std::max(pe.lifeMax, pe.lifeMin);
+  // the sub-emitter: a child entity of that name (else any entity), its slot
+  g.sub = vec4(0);
+  if (!pe.subEmitter.empty() && pe.subCount > 0) {
+    const Entity* t = nullptr;
+    for (u32 k : e.children)
+      if (const Entity* c = sc.get(k); c && c->name == pe.subEmitter) t = c;
+    if (!t) t = sc.find(pe.subEmitter);
+    const ParticleEmitter* tp = t && t != &e ? t->get<ParticleEmitter>() : nullptr;
+    if (tp && tp->slot >= 0) {
+      float mask = pe.subTrigger == SubTrigger::Death ? 1.f : pe.subTrigger == SubTrigger::Collision ? 2.f : 3.f;
+      g.sub = vec4((float)(tp->slot + 1), (float)std::min(pe.subCount, 256), mask, std::clamp(pe.subInherit, 0.0f, 2.0f));
+    }
+  }
+  if (pe.collide) P().anyCollide = true;
 }
 
 // ---- CPU per frame: emitters -> spawn records -------------------------------------------------------------------------
@@ -606,6 +651,7 @@ void particlesUpdate(double dt) {
   s.records.clear();
   s.total = 0;
   s.emitters = 0;
+  s.anyCollide = false;
   std::vector<u32> destroy;
   auto add = [&](int slot, u32 n, bool burst) {
     if (!n) return;
@@ -733,6 +779,7 @@ static bool ensureGpu() {
   buf(s.buckets, NBUCKETS * 4, GL_DYNAMIC_STORAGE_BIT);
   buf(s.light, (size_t)P_CAP * 16);
   buf(s.meshPts, (size_t)MESH_PTS_CAP * 32, GL_DYNAMIC_STORAGE_BIT);
+  buf(s.subBuf, (size_t)SUB_CAP * 32);
   GLbitfield rf = GL_MAP_READ_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
   buf(s.readBuf, sizeof(GpuCounters), rf | GL_CLIENT_STORAGE_BIT);
   s.readPtr = glMapNamedBufferRange(s.readBuf, 0, sizeof(GpuCounters), rf);
@@ -765,6 +812,80 @@ static void bakeCurves(int slot, const ParticleEmitter& pe) {
 void particlesClearAll() { P().clearRequested = true; }
 bool particlesAny() { return P().highSlot > 0 || P().total > 0; }
 
+// Off-screen collisions: the ground round the camera (terrain, scatter, props, grids) drawn from above into a depth
+// map, 128 m across, when particles collide and the camera has moved 8 m or half a second has passed. Particles off
+// screen (or hidden behind something nearer) bounce off it instead of the view's depth buffer.
+static bool hmapMatrices(const FrameCtx& f, mat4& VP, vec3& upW) {
+  auto& s = P();
+  const Scene& sc = engine().scene;
+  if (!s.hmapValid || (s.hmapFrame && !sc.get(s.hmapFrame))) return false;
+  WorldXf fx = sc.world(s.hmapFrame);
+  vec3 eye = vec3(fx.toWorld(s.hmapEyeL) - f.cam->pos);
+  upW = vec3(fx.rot * s.hmapUpL);
+  vec3 fwd = vec3(fx.rot * glm::cross(s.hmapRightL, s.hmapUpL));
+  mat4 V = glm::lookAt(eye, eye - upW, fwd);
+  mat4 Pm = glm::ortho(-(float)HMAP_HALF, (float)HMAP_HALF, -(float)HMAP_HALF, (float)HMAP_HALF, 0.0f, (float)HMAP_RANGE);
+  VP = Pm * V;
+  return true;
+}
+static void heightMap(Renderer::Impl& I, FrameCtx& f) {
+  auto& s = P();
+  if (!s.anyCollide) return;
+  const Scene& sc = engine().scene;
+  u32 frame = sc.planetAt(f.cam->pos);
+  WorldXf fx = sc.world(frame);
+  dvec3 camL = fx.toLocal(f.cam->pos);
+  dvec3 upL = glm::inverse(fx.rot) * vfxUpAt(sc, f.cam->pos, frame);
+  double now = nowSeconds();
+  bool stale = !s.hmapValid || s.hmapFrame != frame || glm::distance(camL, s.hmapEyeL - s.hmapUpL * HMAP_ABOVE) > 8.0 ||
+               now - s.hmapTime > 0.5 || glm::dot(upL, s.hmapUpL) < 0.9995;
+  if (!stale) return;
+  if (!s.hmap) {
+    glCreateTextures(GL_TEXTURE_2D, 1, &s.hmap);
+    glTextureStorage2D(s.hmap, 1, GL_DEPTH_COMPONENT32F, HMAP_RES, HMAP_RES);
+    glTextureParameteri(s.hmap, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTextureParameteri(s.hmap, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTextureParameteri(s.hmap, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(s.hmap, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glCreateFramebuffers(1, &s.hmapFbo);
+    glNamedFramebufferTexture(s.hmapFbo, GL_DEPTH_ATTACHMENT, s.hmap, 0);
+    glNamedFramebufferDrawBuffer(s.hmapFbo, GL_NONE);
+  }
+  dvec3 ref = std::abs(upL.x) < 0.9 ? dvec3(1, 0, 0) : dvec3(0, 0, 1);
+  s.hmapRightL = glm::normalize(ref - upL * glm::dot(ref, upL));
+  s.hmapUpL = upL;
+  s.hmapEyeL = camL + upL * HMAP_ABOVE;
+  s.hmapFrame = frame;
+  s.hmapTime = now;
+  s.hmapValid = true;
+  mat4 VP;
+  vec3 upW;
+  hmapMatrices(f, VP, upW);
+  vec3 eyeW = vec3(fx.toWorld(s.hmapEyeL) - f.cam->pos);
+  vec3 rW = vec3(fx.rot * s.hmapRightL), fW = glm::cross(rW, upW);
+  auto keep = [&](vec3 c, float r) {
+    vec3 d = c - eyeW;
+    float down = -glm::dot(d, upW);
+    return std::abs(glm::dot(d, rW)) < HMAP_HALF + r && std::abs(glm::dot(d, fW)) < HMAP_HALF + r && down > -r && down < HMAP_RANGE + r;
+  };
+  glBindFramebuffer(GL_FRAMEBUFFER, s.hmapFbo);
+  glViewport(0, 0, HMAP_RES, HMAP_RES);
+  float one = 1.0f;
+  glClearNamedFramebufferfv(s.hmapFbo, GL_DEPTH, 0, &one);
+  glEnable(GL_DEPTH_TEST);
+  glDepthFunc(GL_LESS);
+  glDepthMask(GL_TRUE);
+  glDisable(GL_CULL_FACE);
+  glDisable(GL_BLEND);
+  RenderStats dummy;
+  if (I.voxelShadow.prog) {
+    glUseProgram(I.voxelShadow.prog);
+    drawTerrainShadows(I, f, VP, dummy, keep);
+    worldShadows(I, f, VP, keep);
+    voxelDrawGridShadows(I, f, dummy, VP, keep);
+  }
+}
+
 void particlesSimulate(Renderer::Impl& I, FrameCtx& f, VfxView& v) {
   auto& s = P();
   auto& g = vfxG();
@@ -778,7 +899,11 @@ void particlesSimulate(Renderer::Impl& I, FrameCtx& f, VfxView& v) {
   Shader* kick = vfxShader("vfx_particles_sim", "KICK");
   Shader* sim = vfxShader("vfx_particles_sim", "SIM");
   Shader* fin = vfxShader("vfx_particles_sim", "FINISH");
+  Shader* subKick = vfxShader("vfx_particles_sim", "SUBKICK");
+  Shader* subEmit = vfxShader("vfx_particles_sim", "SUBEMIT");
   if (!emit->prog || !kick->prog || !sim->prog || !fin->prog) return;
+  heightMap(I, f);
+  vfxRestoreSceneState(f);
   // slots: transforms relative to this camera; curves baked where they changed
   s.refOrigin = f.cam->pos;
   Scene& sc = engine().scene;
@@ -805,6 +930,7 @@ void particlesSimulate(Renderer::Impl& I, FrameCtx& f, VfxView& v) {
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 14, s.counters);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 15, s.slotBuf);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 20, s.meshPts);
+  glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 28, s.subBuf);
   float tm = (float)std::fmod(s.simTime, 1000.0);
   if (s.total > 0) {
     size_t bytes = s.records.size() * sizeof(glm::uvec4);
@@ -836,11 +962,33 @@ void particlesSimulate(Renderer::Impl& I, FrameCtx& f, VfxView& v) {
   sim->set("uTan", vec2(th * f.aspect, th));
   sim->set("uScreenPx", vec2(f.vt->size));
   sim->set("uNear", f.cam->nearZ);
+  mat4 hVP(1);
+  vec3 hUp(0, 1, 0);
+  bool hm = s.anyCollide && hmapMatrices(f, hVP, hUp);
+  sim->set("uHmapOn", hm ? 1 : 0);
+  sim->set("uHmapVP", hVP);
+  sim->set("uHmapUp", hUp);
+  sim->set("uHmapRange", (float)HMAP_RANGE);
+  glProgramUniform1ui(sim->prog, sim->loc("uSubCap"), SUB_CAP);
   glBindTextureUnit(0, g.curlTex);
   glBindTextureUnit(1, v.depthCopy);
+  glBindTextureUnit(2, hm ? s.hmap : v.depthCopy);
   glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, s.counters);
   glDispatchComputeIndirect(offsetof(GpuCounters, simArgs));
   glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+  // sub-emitters: the events SIM recorded become particles of their target slots (all on the GPU, no read-back)
+  if (subKick->prog && subEmit->prog) {
+    glUseProgram(subKick->prog);
+    glProgramUniform1ui(subKick->prog, subKick->loc("uSubCap"), SUB_CAP);
+    glDispatchCompute(1, 1, 1);
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_COMMAND_BARRIER_BIT);
+    glUseProgram(subEmit->prog);
+    subEmit->set("uDt", (float)s.dt);
+    glProgramUniform1ui(subEmit->prog, subEmit->loc("uSeed"), (u32)(engine().frame * 2246822519u + 7u));
+    glProgramUniform1ui(subEmit->prog, subEmit->loc("uSubCap"), SUB_CAP);
+    glDispatchComputeIndirect(offsetof(GpuCounters, subArgs));
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+  }
   glUseProgram(fin->prog);
   glDispatchCompute(1, 1, 1);
   glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_COMMAND_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
@@ -903,6 +1051,37 @@ void particlesDraw(Renderer::Impl& I, FrameCtx& f, VfxView& v) {
   glUseProgram(sca->prog);
   glDispatchComputeIndirect(offsetof(GpuCounters, viewArgs));
   glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_COMMAND_BARRIER_BIT);
+  // motion vectors first (TAA): where particles cover their pixels, their own motion into the velocity target
+  Shader* velS = vfxShader("vfx_particles", "VELOCITY");
+  GLuint velTex = lightingVelocityTex(f);
+  if (f.motion && velTex && velS->prog) {
+    GLuint& vf = s.velFbo[f.vt];
+    if (!vf) glCreateFramebuffers(1, &vf);
+    glNamedFramebufferTexture(vf, GL_COLOR_ATTACHMENT0, velTex, 0);
+    glNamedFramebufferTexture(vf, GL_DEPTH_ATTACHMENT, f.vt->depth, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, vf);
+    glViewport(0, 0, f.vt->size.x, f.vt->size.y);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_GREATER);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+    glUseProgram(velS->prog);
+    velS->set("uViewProj", f.VP);
+    velS->set("uCamOffset", camOff);
+    velS->set("uCamRight", vec3(f.cam->right()));
+    velS->set("uCamUp", vec3(f.cam->up()));
+    velS->set("uPlanetCenter", f.planetCenter);
+    velS->set("uNear", f.cam->nearZ);
+    velS->set("uCurveRows", (float)(MAX_SLOTS * 2));
+    velS->set("uDt", (float)s.dt);
+    glBindTextureUnit(0, g.texArray);
+    glBindTextureUnit(1, v.depthCopy);
+    glBindTextureUnit(2, s.curves);
+    glBindVertexArray(I.emptyVao);
+    glBindBuffer(GL_DRAW_INDIRECT_BUFFER, s.counters);
+    glDrawArraysIndirect(GL_TRIANGLES, (const void*)offsetof(GpuCounters, drawArgs));
+  }
   // the draw: depth-tested against the scene, no depth writes, premultiplied blending
   glBindFramebuffer(GL_FRAMEBUFFER, v.particleFbo);
   glViewport(0, 0, f.vt->size.x, f.vt->size.y);
@@ -922,9 +1101,19 @@ void particlesDraw(Renderer::Impl& I, FrameCtx& f, VfxView& v) {
   draw->set("uCurveRows", (float)(MAX_SLOTS * 2));
   draw->set("uInvScreen", 1.0f / vec2(f.vt->size));
   skySetEffectUniforms(*draw, f);   // aerial perspective: far smoke fades into the haze (render_sky.cpp)
+  // clouds in front of a particle hide it; the weather's haze and the sea lie over particles as over the scene
+  bool clouds = v.histValid && cloudsActive(f) && v.cloudHist[v.hist];
+  draw->set("uCloudsOn", clouds ? 1 : 0);
+  draw->set("uHaze", cloudsHaze(f));
+  draw->set("uHazeSky", 1100.0f);
+  draw->set("uWaterOn", waterParamsBound() ? 1 : 0);
   glBindTextureUnit(0, g.texArray);
   glBindTextureUnit(1, v.depthCopy);
   glBindTextureUnit(2, s.curves);
+  if (clouds) {
+    glBindTextureUnit(3, v.cloudHist[v.hist]);
+    glBindTextureUnit(4, v.cloudHistD[v.hist]);
+  }
   glBindVertexArray(I.emptyVao);
   glBindBuffer(GL_DRAW_INDIRECT_BUFFER, s.counters);
   glDrawArraysIndirect(GL_TRIANGLES, (const void*)offsetof(GpuCounters, drawArgs));
@@ -949,9 +1138,12 @@ void particlesShutdown() {
   if (s.gpu) {
     if (s.fence) glDeleteSync(s.fence);
     if (s.readPtr) glUnmapNamedBuffer(s.readBuf);
-    GLuint b[] = {s.particles, s.alive[0], s.alive[1], s.dead, s.counters, s.slotBuf, s.spawn, s.drawList, s.buckets, s.light, s.meshPts, s.keys, s.readBuf};
+    GLuint b[] = {s.particles, s.alive[0], s.alive[1], s.dead, s.counters, s.slotBuf, s.spawn, s.drawList, s.buckets, s.light, s.meshPts, s.keys, s.readBuf, s.subBuf};
     glDeleteBuffers((GLsizei)(sizeof b / sizeof b[0]), b);
     glDeleteTextures(1, &s.curves);
+    if (s.hmap) glDeleteTextures(1, &s.hmap);
+    if (s.hmapFbo) glDeleteFramebuffers(1, &s.hmapFbo);
+    for (auto& [vt, fb] : s.velFbo) glDeleteFramebuffers(1, &fb);
   }
   s = PState{};
 }
@@ -990,10 +1182,14 @@ void particlesRegister() {
       G(KFIELD(PE, turbulence, FieldType::Float, 0, 20, "curl-noise acceleration (m/s^2)"), "Motion"),
       G(KFIELD(PE, turbulenceScale, FieldType::Float, 0.05f, 20, "swirl size (m)"), "Motion"),
       G(enumField(KFIELD(PE, space, FieldType::Enum), {"World", "Local"}), "Motion"),
-      G(KFIELD(PE, collide, FieldType::Bool, 0, 0, "bounce off what the camera sees (depth buffer)"), "Collision"),
+      G(KFIELD(PE, collide, FieldType::Bool, 0, 0, "bounce off what the camera sees (depth buffer) and, off screen, the ground round the camera"), "Collision"),
       G(KFIELD(PE, bounce, FieldType::Float, 0, 1), "Collision"),
       G(KFIELD(PE, friction, FieldType::Float, 0, 1), "Collision"),
       G(KFIELD(PE, collideKill, FieldType::Float, 0, 1, "share of its life lost per hit (1 = dies)"), "Collision"),
+      G(KFIELD(PE, subEmitter, FieldType::String, 0, 0, "name of a child emitter whose particles each event makes (empty: none)"), "Sub-emitter"),
+      G(enumField(KFIELD(PE, subTrigger, FieldType::Enum), {"Death", "Collision", "Both"}), "Sub-emitter"),
+      G(KFIELD(PE, subCount, FieldType::Int, 1, 256, "particles per event"), "Sub-emitter"),
+      G(KFIELD(PE, subInherit, FieldType::Float, 0, 2, "share of the parent particle's velocity"), "Sub-emitter"),
       G(KFIELD(PE, lifeMin, FieldType::Float, 0.01f, 30), "Look"),
       G(KFIELD(PE, lifeMax, FieldType::Float, 0.01f, 30), "Look"),
       G(KFIELD(PE, sizeMin, FieldType::Float, 0.001f, 20), "Look"),

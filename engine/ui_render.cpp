@@ -379,7 +379,7 @@ void viewHook(ViewTarget& vt, const Camera& cam, LocalPlayer* p) {
 
 // ---- the colour-blind filter (Options > Accessibility), on each player's view after its UI ------------------------
 struct FilterGl {
-  u32 prog = 0, vao = 0, tmp = 0;
+  u32 prog = 0, vao = 0, tmp = 0, tmpFbo = 0;
   ivec2 tmpSize{0};
   i64 mtime = -1;
   int uTex = -1, uKind = -1, uAmt = -1;
@@ -420,9 +420,10 @@ static bool filterProgram() {
   return true;
 }
 
-void colourFilterHook(ViewTarget& vt, const Camera&, LocalPlayer* p) {
+// the filter over `size` pixels of framebuffer `fbo` at `origin` (a view's outFbo, or the window when the view was
+// drawn smaller than its rectangle and blitted up: then the UI is drawn on the window and the filter must follow it)
+static void colourFilterApply(u32 fbo, ivec2 origin, ivec2 size) {
   Engine& en = engine();
-  if (!p || !en.playing() || !vt.outTex || !vt.outFbo) return;
   if (g_filterFrame != en.frame) {   // the setting, once a frame
     g_filterFrame = en.frame;
     json k = options::get("access.colourFilter");
@@ -431,27 +432,31 @@ void colourFilterHook(ViewTarget& vt, const Camera&, LocalPlayer* p) {
     json a = options::get("access.filterStrength");
     g_filterAmt = a.is_number() ? a.get<float>() : 1.0f;
   }
-  if (!g_filterKind || g_filterAmt <= 0.01f || !filterProgram()) return;
-  if (!g_f.tmp || g_f.tmpSize != vt.size) {
+  if (!g_filterKind || g_filterAmt <= 0.01f || size.x <= 0 || size.y <= 0 || !filterProgram()) return;
+  if (!g_f.tmp || g_f.tmpSize != size) {
     if (g_f.tmp) glDeleteTextures(1, &g_f.tmp);
+    if (g_f.tmpFbo) glDeleteFramebuffers(1, &g_f.tmpFbo);
     glCreateTextures(GL_TEXTURE_2D, 1, &g_f.tmp);
-    glTextureStorage2D(g_f.tmp, 1, GL_RGBA8, vt.size.x, vt.size.y);
+    glTextureStorage2D(g_f.tmp, 1, GL_RGBA8, size.x, size.y);
     glTextureParameteri(g_f.tmp, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTextureParameteri(g_f.tmp, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    g_f.tmpSize = vt.size;
+    glCreateFramebuffers(1, &g_f.tmpFbo);
+    glNamedFramebufferTexture(g_f.tmpFbo, GL_COLOR_ATTACHMENT0, g_f.tmp, 0);
+    g_f.tmpSize = size;
   }
-  glCopyImageSubData(vt.outTex, GL_TEXTURE_2D, 0, 0, 0, 0, g_f.tmp, GL_TEXTURE_2D, 0, 0, 0, 0, vt.size.x, vt.size.y, 1);
   GLint prevFbo = 0, prevProg = 0, prevVao = 0, vp[4];
   GLboolean depth = glIsEnabled(GL_DEPTH_TEST), blend = glIsEnabled(GL_BLEND), scissor = glIsEnabled(GL_SCISSOR_TEST);
+  glDisable(GL_SCISSOR_TEST);
+  glBlitNamedFramebuffer(fbo, g_f.tmpFbo, origin.x, origin.y, origin.x + size.x, origin.y + size.y, 0, 0, size.x, size.y,
+                         GL_COLOR_BUFFER_BIT, GL_NEAREST);
   glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prevFbo);
   glGetIntegerv(GL_CURRENT_PROGRAM, &prevProg);
   glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prevVao);
   glGetIntegerv(GL_VIEWPORT, vp);
-  glBindFramebuffer(GL_FRAMEBUFFER, vt.outFbo);
-  glViewport(0, 0, vt.size.x, vt.size.y);
+  glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+  glViewport(origin.x, origin.y, size.x, size.y);
   glDisable(GL_DEPTH_TEST);
   glDisable(GL_BLEND);
-  glDisable(GL_SCISSOR_TEST);
   glUseProgram(g_f.prog);
   glBindVertexArray(g_f.vao);
   glBindTextureUnit(0, g_f.tmp);
@@ -468,27 +473,38 @@ void colourFilterHook(ViewTarget& vt, const Camera&, LocalPlayer* p) {
   if (scissor) glEnable(GL_SCISSOR_TEST);
 }
 
+void colourFilterHook(ViewTarget& vt, const Camera&, LocalPlayer* p) {
+  Engine& en = engine();
+  if (!p || !en.playing() || !vt.outTex || !vt.outFbo) return;
+  // a view drawn smaller than its window rectangle (Options resolution scale): its UI goes on the window after the blit
+  // (drawScaledUi), and the filter goes over both there
+  if (en.mode == Mode::Game && (p->rect.z != vt.size.x || p->rect.w != vt.size.y)) return;
+  colourFilterApply(vt.outFbo, ivec2(0), vt.size);
+}
+
 }  // namespace kosmos::uii
 
 namespace kosmos::ui {
 // game mode with a resolution scale below 1: the player's UI goes straight onto the window, crisp (app.cpp, after the
-// view is blitted); rect is where the view went (x, y from the bottom-left)
+// view is blitted); rect is where the view went (x, y from the bottom-left). The colour filter follows it there.
 void drawScaledUi(LocalPlayer& p, ivec4 rect) {
   using namespace uii;
   Engine& en = engine();
-  if (!S().ready || !en.playing() || (p.rect.z == p.view.size.x && p.rect.w == p.view.size.y)) return;
-  Surface* s = playerSurface(p.index, false);
-  if (!s || !s->ctx || !hasVisibleDoc(s)) return;
-  ivec2 size(rect.z, rect.w);
-  updateSurface(s, size, dpRatio(size));
-  GLint prev = 0;
-  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev);
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  s->gl->SetViewport(size.x, size.y, rect.x, rect.y);
-  s->gl->BeginFrame();
-  s->ctx->Render();
-  s->gl->EndFrame();
-  glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prev);
+  if (!en.playing() || (p.rect.z == p.view.size.x && p.rect.w == p.view.size.y)) return;
+  Surface* s = S().ready ? playerSurface(p.index, false) : nullptr;
+  if (s && s->ctx && hasVisibleDoc(s)) {
+    ivec2 size(rect.z, rect.w);
+    updateSurface(s, size, dpRatio(size));
+    GLint prev = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    s->gl->SetViewport(size.x, size.y, rect.x, rect.y);
+    s->gl->BeginFrame();
+    s->ctx->Render();
+    s->gl->EndFrame();
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prev);
+  }
+  if (en.mode == Mode::Game) colourFilterApply(0, ivec2(rect.x, rect.y), ivec2(rect.z, rect.w));   // (polish B: over the scaled view and its UI)
 }
 }  // namespace kosmos::ui
 
@@ -515,6 +531,7 @@ void releaseRenderResources() {
   if (g_f.prog) glDeleteProgram(g_f.prog);
   if (g_f.vao) glDeleteVertexArrays(1, &g_f.vao);
   if (g_f.tmp) glDeleteTextures(1, &g_f.tmp);
+  if (g_f.tmpFbo) glDeleteFramebuffers(1, &g_f.tmpFbo);
   g_f = FilterGl();
 }
 

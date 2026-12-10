@@ -1129,7 +1129,8 @@ void Engine::frameOnce() {
       tmp.destroy();
     } else {
       const ViewTarget* vt = &editorView;
-      if (mode == Mode::Game || (mode == Mode::Editor && playing() && s.view >= 0)) {
+      // (editor Play draws the play view into players[0].view, not editorView: a default shot is the play view too)
+      if (mode == Mode::Game || (mode == Mode::Editor && playing())) {
         int i = std::clamp(s.view < 0 ? 0 : s.view, 0, std::max(0, (int)players.size() - 1));
         if (!players.empty()) vt = &players[i].view;
       }

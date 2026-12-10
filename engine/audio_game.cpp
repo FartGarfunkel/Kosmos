@@ -357,13 +357,21 @@ void weather(double dt) {
   if (wt == WeatherType::Dust && inten > 0.1f) audio::bedAdd("dusty", inten * 0.6f);
   // thunder: a flash on screen, then the rumble after the distance's delay (343 m/s), from a direction
   const double flash = vfxLastLightning();
-  if (flash > G.lastFlash + 0.25 && flash > engine().time - 1.0) {
+  dvec3 strikePos;
+  double strikeT = -1;
+  // (polish B: the bolt has a place, vfx_lightning.cpp: the thunder comes from where it struck, after the sound's travel
+  // time; a flash whose bolt is not there yet waits a frame or two, then falls back to a random distance)
+  bool haveStrike = vfxLastLightningStrike(strikePos, &strikeT) && strikeT >= flash - 1e-6;
+  if (flash > G.lastFlash + 0.25 && flash > engine().time - 1.0 && (haveStrike || engine().time - flash > 0.1)) {
     G.lastFlash = flash;
     const float u = (float)G.rng.uniform();
-    const float d = 350 + u * u * 5500;   // mostly far
-    G.thunder.push_back({engine().time + d / 343.0, around(up, d, d, d * 0.15f, d * 0.4f), d});
-    KLOG("audio: lightning at %.2f s: thunder from %.0f m in %.2f s", flash, d, d / 343.0);
-  } else if (flash > G.lastFlash) G.lastFlash = flash;
+    const float d = haveStrike ? (float)glm::distance(strikePos, A->lpos) : 350 + u * u * 5500;   // (random: mostly far)
+    dvec3 pos = haveStrike ? strikePos + up * std::min(d * 0.25, 600.0) : around(up, d, d, d * 0.15f, d * 0.4f);   // (the rumble from up the bolt)
+    G.thunder.push_back({engine().time + d / 343.0, pos, d});
+    KLOG("audio: lightning at %.2f s: thunder from %.0f m in %.2f s%s", flash, d, d / 343.0, haveStrike ? " (the strike)" : "");
+  } else if (!(flash > G.lastFlash + 0.25 && flash > engine().time - 1.0) && flash > G.lastFlash) {
+    G.lastFlash = flash;   // (a flicker of the same flash, or an old one; a new one waiting for its bolt stays pending)
+  }
   for (size_t i = 0; i < G.thunder.size();) {
     if (engine().time >= G.thunder[i].at) {
       PlayParams p;

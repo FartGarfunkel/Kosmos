@@ -11,6 +11,8 @@
 //    the terrain chunks (render.cpp skips them), between 40 and 80 px the two cross-fade (dithered, TAA-smoothed),
 //    and while a planet's octree has nothing loaded yet the globe stands in for it at any size: no empty planets.
 // The old per-pixel hash stars in post.glsl stay as the faint uncountable ones.
+#include <FastNoiseLite.h>
+
 #include <algorithm>
 #include <atomic>
 #include <mutex>
@@ -19,8 +21,22 @@
 #include "planet.h"
 #include "render_lighting.h"
 #include "space.h"
+#include "vfx.h"
 
 namespace kosmos {
+
+// A planet's rings (polish B): banded annuli in its equatorial plane, seen from anywhere (from its surface they arc
+// across the sky), lit by the sun, shadowed by the planet, and casting their own shadow band across its globe.
+struct Rings : Component {
+  static constexpr const char* TYPE = "Rings";
+  const char* typeName() const override { return TYPE; }
+  float inner = 1.35f;           // inner edge, in planet radii
+  float outer = 2.3f;            // outer edge, in planet radii
+  float opacity = 0.85f;
+  vec3 color{0.84f, 0.77f, 0.66f};    // the bright outer bands
+  vec3 color2{0.52f, 0.48f, 0.44f};   // the dusty inner ones
+  int seed = 7;                  // the band pattern
+};
 
 namespace {
 
@@ -36,10 +52,11 @@ struct Backdrop {
 struct GlobePaint {
   static constexpr int W = 512, H = 256, BANDS = 8;
   std::vector<u8> px = std::vector<u8>((size_t)W * H * 4);
+  std::vector<u8> cloud = std::vector<u8>((size_t)W * H);   // the cloud shell's density (coverage applied when drawn)
   std::atomic<int> bandsDone{0};
 };
 struct Globe {
-  GLuint tex = 0;
+  GLuint tex = 0, cloudTex = 0;
   std::shared_ptr<GlobePaint> paint;
   u64 key = 0;
 };
@@ -49,7 +66,7 @@ struct GlobeDraw {
 };
 
 struct SpaceState {
-  Shader bake{"space", "BAKE"}, backdrop{"space", "BACKDROP"}, stars{"space", "STARS"}, globe{"space", "GLOBE"};
+  Shader bake{"space", "BAKE"}, backdrop{"space", "BACKDROP"}, stars{"space", "STARS"}, globe{"space", "GLOBE"}, rings{"space", "RINGS"};
   std::unordered_map<u64, Globe> globes;      // by planet entity
   std::vector<GlobeDraw> frameGlobes;         // this view's (filled during the terrain loop)
   u32 frame = 0;
@@ -67,7 +84,7 @@ struct SpaceState {
     u64 id = 0;
   };
   std::shared_ptr<Pending> pending = std::make_shared<Pending>();
-  PassTimer tBake{"nebula backdrop bake (a face)"}, tSky{"space sky (backdrop + stars + globes)"};
+  PassTimer tBake{"nebula backdrop bake (a face)"}, tSky{"space sky (backdrop + stars + globes)"}, tRings{"planet rings"};
 };
 SpaceState* gP = nullptr;
 
@@ -172,6 +189,11 @@ void startPaint(Globe& g, const PlanetDraw& pd) {
   for (int band = 0; band < GlobePaint::BANDS; band++)
     jobs().submit([paint, gen, pp, pal, water, band] {
       const int W = GlobePaint::W, H = GlobePaint::H, rows = H / GlobePaint::BANDS;
+      FastNoiseLite cn((int)(pp.seed % 1000003ULL) + 4242);
+      cn.SetNoiseType(FastNoiseLite::NoiseType_OpenSimplex2);
+      cn.SetFractalType(FastNoiseLite::FractalType_FBm);
+      cn.SetFractalOctaves(5);
+      cn.SetFrequency(1.0f);
       auto dirAt = [](double x, double y) {
         double lon = x / W * TAU, lat = PI * 0.5 - y / H * PI;
         return dvec3(std::cos(lat) * std::cos(lon), std::sin(lat), std::cos(lat) * std::sin(lon));
@@ -203,6 +225,15 @@ void startPaint(Globe& g, const PlanetDraw& pd) {
           o[1] = (u8)std::clamp(c.y * 255.0f, 0.0f, 255.0f);
           o[2] = (u8)std::clamp(c.z * 255.0f, 0.0f, 255.0f);
           o[3] = (u8)(sea * 255);
+          // the cloud shell: banded by latitude (calm belts, stormy middles), swirled fbm (polish B)
+          dvec3 d = dirAt(xc, yc);
+          double lat = std::asin(std::clamp(d.y, -1.0, 1.0));
+          dvec3 q = d * 3.0;
+          q += dvec3(cn.GetNoise(q.x * 1.7, q.y * 1.7, q.z * 1.7), cn.GetNoise(q.y * 1.7 + 5, q.z * 1.7, q.x * 1.7),
+                     cn.GetNoise(q.z * 1.7, q.x * 1.7 + 9, q.y * 1.7)) * 0.45;
+          float cv = 0.5f + 0.5f * cn.GetNoise(q.x, q.y * 1.6, q.z);   // (stretched along the latitudes: the winds)
+          cv = cv * (0.8f + 0.25f * (float)std::cos(lat * 6.0)) + 0.05f * (float)std::cos(lat * 2.0);
+          paint->cloud[(size_t)y * W + x] = (u8)std::clamp(cv * 255.0f, 0.0f, 255.0f);
         }
       paint->bandsDone++;
     });
@@ -247,7 +278,7 @@ void bakeFace(Renderer::Impl& I, int face) {
 
 void spaceInit(Renderer::Impl& I) {
   gP = new SpaceState();
-  for (Shader* s : {&gP->bake, &gP->backdrop, &gP->stars, &gP->globe}) I.extraShaders.push_back(s);
+  for (Shader* s : {&gP->bake, &gP->backdrop, &gP->stars, &gP->globe, &gP->rings}) I.extraShaders.push_back(s);
 }
 
 void spaceShutdown(Renderer::Impl& I) {
@@ -258,16 +289,43 @@ void spaceShutdown(Renderer::Impl& I) {
     glDeleteFramebuffers(6, P.fbo);
   }
   if (P.starBuf) glDeleteBuffers(1, &P.starBuf);
-  for (PassTimer* t : {&P.tBake, &P.tSky}) t->destroy();
-  for (auto& [e, g] : P.globes)
+  for (PassTimer* t : {&P.tBake, &P.tSky, &P.tRings}) t->destroy();
+  for (auto& [e, g] : P.globes) {
     if (g.tex) glDeleteTextures(1, &g.tex);
+    if (g.cloudTex) glDeleteTextures(1, &g.cloudTex);
+  }
   auto& ex = I.extraShaders;
-  for (Shader* s : {&P.bake, &P.backdrop, &P.stars, &P.globe}) {
+  for (Shader* s : {&P.bake, &P.backdrop, &P.stars, &P.globe, &P.rings}) {
     ex.erase(std::remove(ex.begin(), ex.end(), s), ex.end());
     if (s->prog) glDeleteProgram(s->prog);
   }
   delete gP;
   gP = nullptr;
+}
+
+// a planet's Rings (on its entity) and its cloud layer (a Clouds component on it or under it): coverage, drift
+static const Rings* ringsOf(u64 entity) {
+  Entity* e = engine().scene.get((u32)entity);
+  return e && e->enabled ? e->get<Rings>() : nullptr;
+}
+static bool cloudsOf(const PlanetDraw& pd, double time, float& cover, float& spin) {
+  Scene& sc = engine().scene;
+  for (auto& [id, e] : sc.entities()) {
+    const Clouds* c = e->enabled ? e->get<Clouds>() : nullptr;
+    if (!c) continue;
+    const Entity* a = e.get();
+    while (a && !a->get<Body>()) a = sc.get(a->parent);
+    if (!a || a->id != (u32)pd.entity) continue;
+    cover = std::clamp(c->coverage, 0.0f, 1.0f);
+    // the shell drifts round the axis at the clouds' wind (its east-west part), slowly from afar
+    spin = (float)std::fmod(time * c->windSpeed * std::cos(c->windHeading) / std::max(pd.radius + c->altitude, 1.0), TAU);
+    return true;
+  }
+  return false;
+}
+static vec4 ringParams(const Rings* r) {
+  if (!r) return vec4(0);
+  return vec4(std::max(r->inner, 1.0f), std::max(r->outer, r->inner + 0.01f), std::clamp(r->opacity, 0.0f, 1.0f), (float)(r->seed % 97));
 }
 
 // the terrain loop asks, per planet: draw its chunks, or (far, or nothing loaded yet) its globe instead?
@@ -287,7 +345,8 @@ bool spaceGlobeFor(FrameCtx& f, const PlanetDraw& pd, int chunks) {
   if (g.key != key || (!g.tex && !g.paint)) {
     g.key = key;
     if (g.tex) glDeleteTextures(1, &g.tex);
-    g.tex = 0;
+    if (g.cloudTex) glDeleteTextures(1, &g.cloudTex);
+    g.tex = g.cloudTex = 0;
     startPaint(g, pd);
   }
   if (!g.tex && g.paint && g.paint->bandsDone.load() == GlobePaint::BANDS) {
@@ -300,6 +359,14 @@ bool spaceGlobeFor(FrameCtx& f, const PlanetDraw& pd, int chunks) {
     glTextureParameteri(g.tex, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTextureParameteri(g.tex, GL_TEXTURE_WRAP_S, GL_REPEAT);
     glTextureParameteri(g.tex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glCreateTextures(GL_TEXTURE_2D, 1, &g.cloudTex);   // the cloud shell (polish B)
+    glTextureStorage2D(g.cloudTex, levels, GL_R8, GlobePaint::W, GlobePaint::H);
+    glTextureSubImage2D(g.cloudTex, 0, 0, 0, GlobePaint::W, GlobePaint::H, GL_RED, GL_UNSIGNED_BYTE, g.paint->cloud.data());
+    glGenerateTextureMipmap(g.cloudTex);
+    glTextureParameteri(g.cloudTex, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTextureParameteri(g.cloudTex, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTextureParameteri(g.cloudTex, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTextureParameteri(g.cloudTex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     g.paint.reset();
   }
   if (!g.tex) return false;   // (still painting: keep the terrain)
@@ -375,6 +442,11 @@ void spaceDrawSky(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     glEnable(GL_SCISSOR_TEST);
+    lightingMrt(f.motion, false);   // (globes write their own motion: they orbit and turn)
+    G.set("uVelOnly", 0);
+    G.set("uMotion", f.motion ? 1 : 0);
+    G.set("uVPnoJ", f.VPnoJitter);
+    G.set("uPrevVP", f.prevVP);
     for (auto& gd : P.frameGlobes) {
       const PlanetDraw& pd = *gd.pd;
       auto it = P.globes.find(pd.entity);
@@ -398,11 +470,62 @@ void spaceDrawSky(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
       G.set("uL", L);
       G.set("uSunRad", f.sunRadiance);
       G.set("uAlpha", gd.alpha);
+      float cover = 0, spin = 0;
+      if (!cloudsOf(pd, f.sc->time, cover, spin)) cover = 0;
+      G.set("uCover", it->second.cloudTex ? cover : 0.0f);
+      G.set("uCloudSpin", spin);
+      const Rings* rg = ringsOf(pd.entity);
+      G.set("uRing", ringParams(rg));
+      vec3 airCol = pd.atmosphere ? glm::normalize(pd.rayleigh + vec3(1e-3f)) * 0.9f : vec3(0);
+      G.set("uAir", vec4(airCol, pd.atmosphere ? std::clamp(pd.atmoDensity, 0.1f, 2.0f) : 0.0f));
+      if (f.motion) G.set("uPrevXf", taaBodyReproj(f, pd.entity * 4 + 1, pd.center, pd.rot));
       glBindTextureUnit(0, it->second.tex);
+      glBindTextureUnit(1, it->second.cloudTex ? it->second.cloudTex : it->second.tex);
       glDrawArrays(GL_TRIANGLES, 0, 3);
     }
     glDisable(GL_SCISSOR_TEST);
+    lightingMrt(false, false);
     P.frameGlobes.clear();
+  }
+  // analytic gas giants (post.glsl paints them): only their motion vectors, so TAA follows them as they orbit and turn
+  if (f.motion && P.globe.prog) {
+    bool any = false;
+    Shader& G = P.globe;
+    for (auto& pd : f.sc->planets) {
+      if (!pd.gasGiant || pd.terrain || pd.radius <= 0) continue;
+      vec3 c = vec3(pd.center - cam.pos);
+      vec4 cc = f.VP * vec4(c, 1.0f);
+      if (cc.w <= 0.0f) continue;
+      if (!any) {
+        any = true;
+        glUseProgram(G.prog);
+        G.set("uCamRot", camRot);
+        G.set("uTan", vec2(th * f.aspect, th));
+        G.set("uNear", cam.nearZ);
+        G.set("uVelOnly", 1);
+        G.set("uMotion", 1);
+        G.set("uVPnoJ", f.VPnoJitter);
+        G.set("uPrevVP", f.prevVP);
+        G.set("uAlpha", 1.0f);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_GREATER);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_BLEND);
+        glColorMaski(0, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        lightingMrt(true, false);
+        glBindTextureUnit(0, I.whiteTex);
+        glBindTextureUnit(1, I.whiteTex);
+      }
+      G.set("uC", c);
+      G.set("uR", (float)pd.radius);
+      G.set("uPrevXf", taaBodyReproj(f, pd.entity * 4 + 1, pd.center, pd.rot));
+      glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+    if (any) {
+      glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+      lightingMrt(false, false);
+      glDepthMask(GL_TRUE);
+    }
   }
   if (backdrop && P.cubeValid) {   // the backdrop where nothing was drawn
     glDisable(GL_DEPTH_TEST);
@@ -441,6 +564,66 @@ void spaceDrawSky(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   glEnable(GL_CULL_FACE);
   glDisable(GL_BLEND);
   P.tSky.end();
+}
+
+// every planet's rings, over the HDR image after post.glsl (render.cpp): the bound framebuffer is the view's hdrFbo
+void spaceDrawRings(Renderer::Impl& I, FrameCtx& f) {
+  if (!gP || !gP->rings.prog || f.rs->debugView) return;
+  auto& P = *gP;
+  const Camera& cam = *f.cam;
+  ViewTarget& vt = *f.vt;
+  bool any = false;
+  for (auto& pd : f.sc->planets) {
+    const Rings* rg = pd.flat ? nullptr : ringsOf(pd.entity);
+    if (!rg || rg->opacity <= 0.0f || pd.radius <= 0) continue;
+    if (!any) {
+      any = true;
+      P.tRings.begin();
+      Shader& R = P.rings;
+      glUseProgram(R.prog);
+      float th = std::tan(cam.fovY * 0.5f);
+      R.set("uCamRot", mat3(glm::mat3_cast(cam.rot)));
+      R.set("uTan", vec2(th * f.aspect, th));
+      R.set("uNear", cam.nearZ);
+      R.set("uFrame", (int)P.frame);
+      glViewport(0, 0, vt.size.x, vt.size.y);
+      glDisable(GL_DEPTH_TEST);
+      glDepthMask(GL_FALSE);
+      glDisable(GL_CULL_FACE);
+      glEnable(GL_BLEND);
+      glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+      glBindVertexArray(I.emptyVao);
+      glBindTextureUnit(1, vt.depth);
+    }
+    Shader& R = P.rings;
+    R.set("uC", vec3(pd.center - cam.pos));
+    R.set("uR", (float)pd.radius);
+    R.set("uN", vec3(glm::normalize(pd.rot * dvec3(0, 1, 0))));
+    R.set("uL", f.hasSun ? vec3(glm::normalize(f.sunStar.center - pd.center)) : vec3(0, 1, 0));
+    R.set("uSunRad", f.sunRadiance);
+    R.set("uRing", ringParams(rg));
+    R.set("uRingCol", rg->color);
+    R.set("uRingCol2", rg->color2);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+  }
+  if (!any) return;
+  glDisable(GL_BLEND);
+  glDepthMask(GL_TRUE);
+  P.tRings.end();
+}
+
+void spaceRegister() {
+  ComponentType t{"Rings", "Rendering",
+                  "Rings round a planet, in its equatorial plane: banded, lit by the sun, shadowed by the planet; they "
+                  "shadow its globe. Put it on the planet's entity (the one with the Body).",
+                  {}, [] { return std::make_unique<Rings>(); }};
+  t.fields = {KFIELD(Rings, inner, FieldType::Float, 1.0f, 6.0f, "inner edge, planet radii"),
+              KFIELD(Rings, outer, FieldType::Float, 1.0f, 8.0f, "outer edge, planet radii"),
+              KFIELD(Rings, opacity, FieldType::Float, 0.0f, 1.0f),
+              KFIELD(Rings, color, FieldType::Color, 0, 0, "the bright outer bands"),
+              KFIELD(Rings, color2, FieldType::Color, 0, 0, "the dusty inner bands"),
+              KFIELD(Rings, seed, FieldType::Int, 0, 1000, "the band pattern")};
+  registerComponentType(t);
 }
 
 }  // namespace kosmos

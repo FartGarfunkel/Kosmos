@@ -3,6 +3,9 @@
 //   KICK     indirect dispatch size for SIM
 //   SIM      age, gravity (planet pull or constant), drag toward the wind, curl-noise turbulence, depth-buffer
 //            collision; survivors go to the other alive list, the dead back to the dead list
+//   SUBKICK  dispatch size for SUBEMIT (sub-emitter events SIM recorded)
+//   SUBEMIT  each event (a particle died or hit something) makes particles of the sub-emitter's slot, pushed onto the
+//            alive list SIM wrote (GPU-only, as Godot's sub-emitters: no read-back)
 //   FINISH   the new alive count becomes current; dispatch size for the per-view passes
 //   KEYS     per view: frustum cull, distance bucket (4096 log buckets, far first), lighting of lit particles
 //   PREFIX   per view: bucket offsets (one workgroup), the draw's vertex count
@@ -27,6 +30,9 @@ layout(std430, binding = 18) buffer Buckets { uint buckets[]; };
 layout(std430, binding = 19) buffer PLightBuf { vec4 plight[]; };
 layout(std430, binding = 20) readonly buffer MeshPts { vec4 meshPts[]; };     // pairs: position, normal
 layout(std430, binding = 21) buffer KeyBuf { uint keys[]; };
+struct SubEvent { vec4 posSlot; vec4 velCount; };   // xyz position (relative to the simulating camera), w target slot; xyz velocity (world), w count
+layout(std430, binding = 28) buffer SubBuf { SubEvent subEvents[]; };
+uniform uint uSubCap;
 
 uniform float uDt;
 uniform float uTime;
@@ -41,11 +47,18 @@ uniform float uNear;
 uniform vec3 uCamOffset;    // this view's camera - the simulating camera
 layout(binding = 0) uniform sampler3D uCurl;
 layout(binding = 1) uniform sampler2D uDepth;   // scene depth (reversed-Z: near / distance)
+layout(binding = 2) uniform sampler2D uHmap;    // off-screen collisions: the ground round the camera from above (depth 0..1)
+uniform int uHmapOn;
+uniform mat4 uHmapVP;       // camera-relative world -> the height map's clip space (orthographic, looking down)
+uniform vec3 uHmapUp;
+uniform float uHmapRange;   // metres the map's depth range covers
 
 #if defined(PREFIX)
 layout(local_size_x = 1024) in;
-#elif defined(KICK) || defined(FINISH)
+#elif defined(KICK) || defined(FINISH) || defined(SUBKICK)
 layout(local_size_x = 1) in;
+#elif defined(SUBEMIT)
+layout(local_size_x = 64) in;
 #else
 layout(local_size_x = 256) in;
 #endif
@@ -127,6 +140,52 @@ void main() {
   simArgs[1] = 1u;
   simArgs[2] = 1u;
   aliveNew = 0u;
+  subRecords = 0u;
+}
+#endif
+
+#ifdef SUBKICK
+void main() {
+  uint n = min(subRecords, uSubCap);
+  subArgs[0] = (n + 63u) / 64u;
+  subArgs[1] = 1u;
+  subArgs[2] = 1u;
+}
+#endif
+
+#ifdef SUBEMIT
+// one event: its count of particles of the target slot, at the event's place, flung out in every direction (spread
+// by the target's own speed and spread), with a share of the parent's velocity
+void main() {
+  uint id = gl_GlobalInvocationID.x;
+  if (id >= min(subRecords, uSubCap)) return;
+  SubEvent ev = subEvents[id];
+  uint ts = floatBitsToUint(ev.posSlot.w);
+  Slot s = slots[ts];
+  mat3 R = mat3(s.toWorld);
+  vec3 posL = transpose(R) * (ev.posSlot.xyz - s.toWorld[3].xyz);
+  vec3 velL = transpose(R) * ev.velCount.xyz;
+  uint n = uint(ev.velCount.w);
+  uint seed = pcg(id * 7919u + uSeed);
+  for (uint k = 0u; k < n; k++) {
+    int d = atomicAdd(deadCount, -1);
+    if (d <= 0) { atomicAdd(deadCount, 1); return; }
+    uint pi = deadList[d - 1];
+    vec3 dir = randDir(seed);
+    vec3 vel = dir * mix(s.speed.x, s.speed.y, rnd(seed)) + velL;
+    float life = max(mix(s.life.x, s.life.y, rnd(seed)), 0.01);
+    float size = mix(s.emitVel.w, s.life.z, rnd(seed));
+    float rot = s.life.w > 0.5 ? rnd(seed) * 6.2831853 : 0.0;
+    float rs = s.rot.x * (0.5 + 0.5 * rnd(seed)) * (rnd(seed) < 0.5 ? -1.0 : 1.0);
+    Particle P;
+    P.posAge = vec4(posL + vel * uDt * rnd(seed), 0.0);
+    P.velLife = vec4(vel, life);
+    P.info = uvec4(ts, pcg(seed), floatBitsToUint(size), packHalf2x16(vec2(rot, rs)));
+    particles[pi] = P;
+    uint ai = atomicAdd(aliveNew, 1u);
+    aliveNext[ai] = pi;
+    atomicAdd(subMade, 1u);
+  }
 }
 #endif
 
@@ -138,6 +197,16 @@ float linDepth(ivec2 px) {
   return d > 0.0 ? uNear / d : 1e30;
 }
 
+// a sub-emitter event at slot-local pos with slot-local vel (the parent particle's slot s)
+void subEvent(Slot s, vec3 pos, vec3 vel, float trigger) {
+  if (s.sub.x < 0.5 || (int(s.sub.z) & int(trigger)) == 0) return;
+  uint k = atomicAdd(subRecords, 1u);
+  if (k >= uSubCap) return;
+  mat3 R = mat3(s.toWorld);
+  subEvents[k].posSlot = vec4((s.toWorld * vec4(pos, 1.0)).xyz, uintBitsToFloat(uint(s.sub.x) - 1u));
+  subEvents[k].velCount = vec4(R * vel * s.sub.w, s.sub.y);
+}
+
 void main() {
   uint id = gl_GlobalInvocationID.x;
   if (id >= aliveCount) return;
@@ -146,6 +215,7 @@ void main() {
   Slot s = slots[P.info.x];
   float age = P.posAge.w + uDt;
   if (age >= P.velLife.w) {
+    subEvent(s, P.posAge.xyz, P.velLife.xyz, 1.0);
     uint d = uint(atomicAdd(deadCount, 1));
     deadList[d] = pi;
     return;
@@ -170,11 +240,42 @@ void main() {
 
   // Ported from Wicked Engine WickedEngine/shaders/emittedparticle_simulateCS.hlsl (DEPTHCOLLISIONS)
   // (MIT, Copyright (c) Turanszki Janos): collide with what the camera sees, normal from three depth texels.
+  bool hit = false;
   if (s.noise.y > 0.5) {
     mat3 R = mat3(s.toWorld);
     vec3 wp = (s.toWorld * vec4(pos, 1.0)).xyz;   // relative to the simulating camera (this view)
     vec4 clip = uViewProj * vec4(wp, 1.0);
-    if (clip.w > 0.05) {
+    bool onScreen = clip.w > 0.05 && all(lessThan(abs(clip.xy / clip.w), vec2(0.999)));
+    // off screen: the ground round the camera seen from above (vfx_particles.cpp heightMap)
+    if (!onScreen && uHmapOn != 0) {
+      vec4 hc = uHmapVP * vec4(wp, 1.0);
+      vec2 huv = hc.xy * 0.5 + 0.5;
+      if (all(greaterThan(huv, vec2(0.002))) && all(lessThan(huv, vec2(0.998))) && hc.z > 0.0 && hc.z < 1.0) {
+        float gd = texture(uHmap, huv).r;
+        float below = (hc.z - gd) * uHmapRange;   // metres under the ground's top surface here
+        float size = uintBitsToFloat(P.info.z);
+        if (gd < 0.9999 && below > -size * 0.25 && below < 0.5 + length(vel) * uDt * 2.0) {
+          vec2 tx = vec2(1.0 / 512.0);
+          float gx = (texture(uHmap, huv + vec2(tx.x, 0.0)).r - texture(uHmap, huv - vec2(tx.x, 0.0)).r) * uHmapRange;
+          float gz = (texture(uHmap, huv + vec2(0.0, tx.y)).r - texture(uHmap, huv - vec2(0.0, tx.y)).r) * uHmapRange;
+          vec3 ax = normalize(transpose(mat3(uHmapVP))[0]), az = normalize(transpose(mat3(uHmapVP))[1]);
+          float texM = 2.0 / (length(vec3(uHmapVP[0][0], uHmapVP[1][0], uHmapVP[2][0])) * 512.0);   // metres per texel
+          vec3 n = normalize(uHmapUp + (ax * gx + az * gz) / max(2.0 * texM, 1e-4));
+          vec3 vw = R * vel;
+          float vn = dot(vw, n);
+          if (vn < 0.0) {
+            vec3 vt = vw - n * vn;
+            vw = vt * (1.0 - s.noise.w) - n * vn * s.noise.z;
+            vel = transpose(R) * vw;
+            age += P.velLife.w * s.collide.x;
+            atomicAdd(collisions, 1u);
+            hit = true;
+          }
+          if (below > 0.0) pos += transpose(R) * (uHmapUp * (below + size * 0.25));
+        }
+      }
+    }
+    if (onScreen) {
       vec2 ndc = clip.xy / clip.w;
       if (all(lessThan(abs(ndc), vec2(0.999)))) {
         vec2 uv = ndc * 0.5 + 0.5;
@@ -197,6 +298,7 @@ void main() {
             vel = transpose(R) * vw;
             age += P.velLife.w * s.collide.x;
             atomicAdd(collisions, 1u);
+            hit = true;
           }
           if (clip.w > surf) {   // pushed back out onto the surface
             vec3 out_ = p0 + n * (size * 0.25 + 0.01);
@@ -206,7 +308,9 @@ void main() {
       }
     }
   }
+  if (hit) subEvent(s, pos, vel, 2.0);
   if (age >= P.velLife.w) {
+    if (!hit) subEvent(s, pos, vel, 1.0);
     uint d = uint(atomicAdd(deadCount, 1));
     deadList[d] = pi;
     return;

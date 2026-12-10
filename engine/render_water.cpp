@@ -13,7 +13,10 @@
 //   - WaterVolume tops (pools, lakes), spline rivers (wrForEachWater) and heightfields (waterFieldSet).
 //   - all of it after the opaque scene: colour and depth are copied first (refraction, screen-space reflections) and
 //     the water writes depth and motion vectors, so post.glsl hazes it and TAA follows the waves.
+#include <imgui.h>
+
 #include <algorithm>
+#include <cstring>
 
 #include "app.h"
 #include "kits.h"
@@ -77,7 +80,9 @@ struct WaterState {
   GLuint ubo = 0;
   WaterUbo u{};
   std::unordered_map<const ViewTarget*, SceneCopy> copies;
-  std::unordered_map<u64, dvec3> anchors;   // planet entity -> tangent plane anchor (planet-local unit vector)
+  // planet entity -> the near field's tangent plane: anchor (planet-local unit vector) and its first axis (planet-local)
+  struct Anchor { dvec3 a{0}, u{0}; };
+  std::unordered_map<u64, Anchor> anchors;
   SeaView view;
   std::vector<FieldGpu> fields{1};
   PassTimer tFft{"water waves (FFT)"}, tDraw{"water surfaces"};
@@ -293,7 +298,7 @@ void ensureCopy(SceneCopy& c, ivec2 size) {
   glCreateTextures(GL_TEXTURE_2D, 1, &c.color);
   glTextureStorage2D(c.color, 1, GL_RGBA16F, size.x, size.y);
   glCreateTextures(GL_TEXTURE_2D, 1, &c.depth);
-  glTextureStorage2D(c.depth, 1, GL_DEPTH_COMPONENT32F, size.x, size.y);
+  glTextureStorage2D(c.depth, 1, GL_DEPTH32F_STENCIL8, size.x, size.y);   // (the format of the view depth it copies)
   for (GLuint t : {c.color, c.depth}) {
     glTextureParameteri(t, GL_TEXTURE_MIN_FILTER, t == c.color ? GL_LINEAR : GL_NEAREST);
     glTextureParameteri(t, GL_TEXTURE_MAG_FILTER, t == c.color ? GL_LINEAR : GL_NEAREST);
@@ -340,11 +345,41 @@ void pickSea(WaterState& w, FrameCtx& f) {
     double r = glm::length(rel);
     V.camH = r - V.Rs;
     dvec3 camL = glm::inverse(pd->rot) * (rel / std::max(r, 1e-9));
-    dvec3& aL = w.anchors[pd->entity];
-    // move the anchor when the camera has gone far from it (the lattice jumps once; the waves stay where they are)
-    if (glm::length(aL) < 0.5 || glm::dot(aL, camL) < std::cos(std::min(0.25, 1500.0 / std::max(V.Rs, 1.0)))) aL = camL;
-    dvec3 refL = std::abs(aL.y) < 0.9 ? dvec3(0, 1, 0) : dvec3(1, 0, 0);
-    dvec3 uL = glm::normalize(glm::cross(refL, aL)), vL = glm::cross(aL, uL);
+    // The lattice lies on a tangent plane at an anchor; vertices are its points pushed out onto the sphere. Far from the
+    // anchor the projection stretches the lattice, so the anchor follows the camera, but in small steps that land on a
+    // point of the coarsest ring's lattice, with the plane's axes carried along without a twist (parallel transport):
+    // near the camera the new lattice is the old one to within millimetres, and the rings never jump. (It used to move
+    // once the camera was 1.5 km away, re-laying every ring at once: a visible jump.)
+    WaterState::Anchor& A = w.anchors[pd->entity];
+    double hc = std::max(std::abs(V.camH), 6.0);
+    double s0c = std::clamp(std::exp2(std::round(std::log2(hc / 24.0))), 0.25, 32.0);
+    double targetC = std::max(S.nearDistance / 0.8, 64.0);
+    int levelsC = std::clamp((int)std::ceil(std::log2(targetC / (GRID_N * 0.5 * s0c))) + 1, 1, MAX_LEVELS);
+    double step = 2.0 * s0c * std::exp2(levelsC - 1);   // the coarsest ring's snapping step
+    if (glm::length(A.a) < 0.5 || glm::dot(A.a, camL) < 0.5) {   // first look (or a teleport): anchor under the camera
+      A.a = camL;
+      dvec3 refL = std::abs(camL.y) < 0.9 ? dvec3(0, 1, 0) : dvec3(1, 0, 0);
+      A.u = glm::normalize(glm::cross(refL, camL));
+    } else {
+      dvec3 a0 = A.a, u0 = A.u, v0 = glm::cross(a0, u0);
+      double k = glm::dot(camL, a0);
+      dvec3 T = camL / k - a0;   // the camera on the unit tangent plane
+      dvec2 c(glm::dot(T, u0) * V.Rs, glm::dot(T, v0) * V.Rs);
+      if (std::max(std::abs(c.x), std::abs(c.y)) > step) {
+        dvec2 snap = glm::round(c / step) * step;
+        dvec3 a1 = glm::normalize(a0 + (u0 * snap.x + v0 * snap.y) / V.Rs);
+        dvec3 ax = glm::cross(a0, a1), u1 = u0;   // the shortest turn from the old anchor to the new one (Rodrigues)
+        double sn = glm::length(ax), cs = glm::dot(a0, a1);
+        if (sn > 1e-12) {
+          ax /= sn;
+          u1 = u0 * cs + glm::cross(ax, u0) * sn + ax * glm::dot(ax, u0) * (1.0 - cs);
+        }
+        A.a = a1;
+        A.u = glm::normalize(u1 - a1 * glm::dot(u1, a1));
+      }
+    }
+    dvec3 aL = A.a;
+    dvec3 uL = A.u, vL = glm::cross(aL, uL);
     up = pd->rot * aL;
     U = pd->rot * uL;
     Vv = pd->rot * vL;
@@ -657,6 +692,7 @@ void waterDraw(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   w.tDraw.end();
 }
 
+bool waterParamsBound() { return gW && gW->ubo; }
 void waterBindPost() {
   if (!gW || !gW->ubo) return;
   WaterState& w = *gW;
@@ -788,17 +824,82 @@ json waterCam(const std::vector<std::string>& a) {
   syncIdlePlayers();
   return json{{"pos", {c.pos.x, c.pos.y, c.pos.z}}};
 }
+
+// the settings are the user's (like the terrain's rendering settings): saved in settings.json under "water", loaded at
+// start; the Water panel and water.set change them live
+void settingsLoad() {
+  const json& j = settings().value("water", json::object());
+  if (!j.is_object()) return;
+  for (auto& r : settingRefs()) {
+    auto it = j.find(r.name);
+    if (it == j.end()) continue;
+    if (r.f && it->is_number()) *r.f = it->get<float>();
+    if (r.b && it->is_boolean()) *r.b = it->get<bool>();
+    if (r.i && it->is_number_integer()) *r.i = it->get<int>();
+  }
+  WaterSettings& S = waterSettings();
+  S.fftSize = S.fftSize <= 128 ? 128 : S.fftSize >= 512 ? 512 : 256;
+}
+void settingsSave() {
+  settings()["water"] = settingsJson();
+  saveSettings();
+}
+
+struct SliderRange { const char* name; float lo, hi; const char* fmt; };
+const SliderRange kRanges[] = {{"windSpeed", 0, 30, "%.1f m/s"}, {"windHeading", -3.1416f, 3.1416f, "%.2f rad"}, {"weatherWind", 0, 1, "%.2f"},
+                               {"fetch", 1000, 300000, "%.0f m"}, {"swell", 0, 2, "%.2f"}, {"spread", 0, 1, "%.2f"},
+                               {"detail", 0, 1, "%.2f"}, {"choppiness", 0, 1.5f, "%.2f"}, {"depth", 2, 400, "%.0f m"},
+                               {"waveScale", 0, 3, "%.2f"}, {"foam", 0, 3, "%.2f"}, {"nearDistance", 100, 2000, "%.0f m"},
+                               {"clarity", 0.1f, 4, "%.2f"}};
+
+// the Water panel: every setting (saved when an edit ends), the sea state and the pass cost
+void panelWater() {
+  WaterSettings& S = waterSettings();
+  bool save = false;
+  ImGui::TextWrapped("Sea waves (FFT), pools, rivers and water surfaces. Saved for this user.");
+  for (auto& r : settingRefs()) {
+    ImGui::PushID(r.name);
+    if (r.b) {
+      if (ImGui::Checkbox(r.name, r.b)) save = true;
+    } else if (r.i) {   // fftSize
+      int sel = S.fftSize <= 128 ? 0 : S.fftSize >= 512 ? 2 : 1;
+      const char* items[] = {"128", "256", "512"};
+      if (ImGui::Combo(r.name, &sel, items, 3)) S.fftSize = 128 << sel, save = true;
+    } else if (r.f) {
+      float lo = 0, hi = 10;
+      const char* fmt = "%.2f";
+      for (auto& k : kRanges)
+        if (!strcmp(k.name, r.name)) lo = k.lo, hi = k.hi, fmt = k.fmt;
+      ImGui::SliderFloat(r.name, r.f, lo, hi, fmt);
+      save |= ImGui::IsItemDeactivatedAfterEdit();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", r.help);
+    ImGui::PopID();
+  }
+  if (ImGui::Button("Defaults")) {
+    S = WaterSettings{};
+    save = true;
+  }
+  const WaveParams& P = waveParams();
+  ImGui::Separator();
+  ImGui::Text("sea: %s, wind %.1f m/s, tiles %.0f / %.0f / %.0f m", P.on ? "on" : "none here", glm::length(P.wind), P.tile[0], P.tile[1], P.tile[2]);
+  if (gW) ImGui::Text("GPU: FFT %.3f ms, surfaces %.3f ms", gW->tFft.ms, gW->tDraw.ms);
+  if (save) settingsSave();
+}
 }  // namespace
 
 void registerWaterCommands();
 void registerWaterCommands() {
-  registerCommand("water.set", "water.set <setting> <value>: the water's settings (water.get lists them)", [](auto& a) {
+  settingsLoad();
+  editorAddPanel("Water", panelWater, "Rendering");
+  registerCommand("water.set", "water.set <setting> <value>: the water's settings (water.get lists them; saved)", [](auto& a) {
     if (a.size() < 3) return json{{"error", "water.set <setting> <value>"}};
     for (auto& r : settingRefs())
       if (a[1] == r.name) {
         if (r.f) *r.f = std::stof(a[2]);
         if (r.b) *r.b = a[2] == "1" || a[2] == "true" || a[2] == "on";
         if (r.i) *r.i = std::stoi(a[2]);
+        settingsSave();
         return settingsJson();
       }
     return json{{"error", "no such setting: " + a[1]}};
