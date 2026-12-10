@@ -81,6 +81,7 @@ struct ClientLimits {
   float maxDamage = 500;            // per request
   double reach = 300;               // m from the acting entity to its target (hitscan range)
   double slack = 2.5;               // m added to interaction/pickup ranges (the server sees the player a moment late)
+  bool clientDialogues = false;     // a client's script may start a dialogue with nobody (dialogues can give items)
 };
 ClientLimits& clientLimits();
 }  // namespace kit
@@ -515,6 +516,149 @@ void registerCondition(const std::string& name, std::function<bool(NodeCtx&)> ch
 void reloadTrees();                 // every brain rebuilds its tree (files hot-reload by themselves)
 double budgetMs();                  // the per-frame brain tick budget (ai.budget)
 }  // namespace ai
+
+// ---- 7. dialogue and quests (kit_dialogue.cpp, kit_quest.cpp, kit_dialogue_editor.cpp) -----------------------------
+// Dialogue graphs are JSON (data/dialogue/*.json + projects/<p>/data/dialogue/*.json, hot reload):
+//   {"id": "guard", "start": "hello",
+//    "speakers": {"guard": {"name": "Guard", "portrait": "images/guard.png", "say": false}},
+//    "nodes": {"hello": {"speaker": "guard", "text": "Halt!", "clip": "", "bg": "", "do": [..], "next": "x",
+//                        "choices": [{"text": "A friend.", "next": "friend", "if": {..}, "do": [..]}]}}}
+//   A node without choices shows "Continue" (or "End" with no next). Text may be a localisation key.
+//   Conditions ("if": an object, or a list of them, all must hold): {"item": id|#tag, "n": 1} {"noItem": id}
+//   {"flag": name} {"notFlag": name} {"flag": name, "is": value} {"stat": name, "min": v, "max": v}
+//   {"quest": id, "state": "none|active|done|failed"} {"quest": id, "stage": n} (at least) {"lua": name} (dialogue.condition)
+//   Actions ("do": a list): {"give": id, "n": 1} {"take": id, "n": 1} {"set": flag, "value": v} {"quest": id, "start": true}
+//   {"quest": id, "objective": oid, "n": 1} {"quest": id, "advance": true} {"quest": id, "complete": true}
+//   {"quest": id, "fail": true} {"heal": n} {"event": name, "args": {..}} (kit::send to the NPC: Luau methods and
+//   listeners) {"lua": name} (dialogue.action) {"goto": node} {"end": true}
+// The Dialogue component on an NPC adds an Interactable ("Talk"); interacting starts the dialogue for that player.
+// autoStart begins it for player 1 when play starts (a visual novel scene: dialogue + "bg" backgrounds that stay until
+// a node changes them, "none" clears; no code).
+// The box is ui/dialogue.rml (engine default in data/ui; a project's file wins), bound to "dialogue": speaker, text
+// (typewriter), portrait, bg, choices [{text, action: "dlg_choose", a1: index}]. A voice clip plays with audio::line
+// (captions); a speaker with "say": true is spoken by audio::say.
+// Network sessions: the server runs every dialogue and quest (flags, items and quests are its to change); a client's
+// choice is a request ("dlg.choose"), the box comes from the server ("dlg.show").
+struct Dialogue : Component {
+  static constexpr const char* TYPE = "Dialogue";
+  const char* typeName() const override { return TYPE; }
+  std::string asset;                // dialogue id (or file name without .json)
+  std::string start;                // node to begin at ("" = the asset's start)
+  std::string speaker;              // a name for speaker "self" / nodes without one ("" = the entity's name)
+  bool autoStart = false;           // begin for player 1 when play starts (visual novel scenes)
+  void onAdd(Scene& sc) override;   // (adds an Interactable "Talk" if there is none)
+};
+// Quests are JSON (data/quests/*.json + the project's):
+//   {"id": "errand", "title": "..", "desc": "..", "rewards": [actions],
+//    "stages": [{"text": "journal text", "objectives": [{"id": "wood", "type": "collect", "item": "wood", "n": 3, "text": ".."},
+//      {"type": "talk", "target": "Guard 1"}, {"type": "kill", "target": "Wolf", "n": 2}, {"type": "reach", "target":
+//      "Shed door", "radius": 4}, {"type": "use", "target": "Lever"}, {"id": "x", "type": "custom", "n": 1}],
+//      "do": [actions when the stage is done]}]}
+//   targets: an entity name (prefix), "#tag" (Perception faction) or "id:123". All of a stage's objectives done ->
+//   the next stage; after the last the quest is done and its rewards run. A player's quests, flags and journal are
+//   the QuestLog component (saved with the player, in save games and network player records). Events: questStarted,
+//   questStage, questObjective, questCompleted, questFailed (entity = the player, args.quest). The quest log is
+//   ui/quests.rml ("quests" action: J / pad Right); the tracked quest's targets get world markers on the HUD.
+struct QuestLog : Component {
+  static constexpr const char* TYPE = "QuestLog";
+  const char* typeName() const override { return TYPE; }
+  std::string tracked;              // the quest whose markers show ("" = the newest active one)
+  json data = json::object();       // {"flags": {}, "quests": {id: {state, stage, counts}}, "journal": [{quest, text, t}]}
+  u64 rev = 1;
+  void save(json& j) const override { j["data"] = data; }
+  void load(Scene&, const json& j) override {
+    data = j.contains("data") && j["data"].is_object() ? j["data"] : json::object();
+    rev++;
+  }
+  void onEdited(Scene&, const Field&) override { rev++; }
+};
+namespace dialogue {
+bool start(Scene& sc, u32 player, const std::string& asset, u32 npc = 0, const std::string& node = "");   // false: no such dialogue
+bool choose(Scene& sc, u32 player, int choice);   // the player picks a shown choice (0-based)
+void end(Scene& sc, u32 player);
+bool active(u32 player);
+json flag(Scene& sc, u32 player, const std::string& name);                 // null if unset
+void setFlag(Scene& sc, u32 player, const std::string& name, const json& v);
+bool check(Scene& sc, u32 player, const json& cond, u32 npc = 0);          // a condition as dialogues write them
+void run(Scene& sc, u32 player, const json& actions, u32 npc = 0);         // actions as dialogues write them
+using CheckFn = std::function<bool(Scene&, u32 player, u32 npc, const json& cond)>;
+using ActionFn = std::function<void(Scene&, u32 player, u32 npc, const json& action)>;
+void onCondition(const std::string& name, CheckFn fn);   // {"lua": name} / {"check": name}
+void onAction(const std::string& name, ActionFn fn);     // {"lua": name} / {"call": name}
+std::vector<std::string> assets();
+}  // namespace dialogue
+namespace quests {
+bool start(Scene& sc, u32 player, const std::string& id);
+bool progress(Scene& sc, u32 player, const std::string& id, const std::string& objective, int n = 1);   // custom objectives
+bool advance(Scene& sc, u32 player, const std::string& id);    // finish the current stage
+bool complete(Scene& sc, u32 player, const std::string& id);
+bool fail(Scene& sc, u32 player, const std::string& id);
+std::string state(Scene& sc, u32 player, const std::string& id);   // none, active, done, failed
+int stage(Scene& sc, u32 player, const std::string& id);           // -1 if not started
+const json* def(const std::string& id);
+std::vector<std::string> all();
+void openLog(int localPlayer);
+}  // namespace quests
+
+// ---- 8. combat and weapons (kit_combat.cpp: melee, guard, stamina; kit_weapons.cpp: guns) ----------------------------
+// A Combatant fights: melee moves, stamina, block/parry, dodge, posture (stagger). Players with one use the actions
+// attack (left mouse / RT), block (right mouse / LT), dodge (Left Alt / pad B), reload (R / pad Left) and fire_mode (X).
+// What the main hand holds decides the fight:
+//   - an item with "weapon": {"kind": "hitscan" | "projectile", "damage", "type", "rate" (shots/s), "mode": "semi" |
+//     "auto" | "burst", "burst": 3, "mag": 12, "ammo": item id, "reload": s, "spread": degrees, "spreadMove": extra
+//     degrees while moving, "recoil": degrees, "range": m, "pellets": n, "speed": m/s, "gravity": 0..1, "explode":
+//     {"radius", "damage", "dig"}, "knockback", "pierce", "sound", "modes": ["semi", "auto"]} is a gun;
+//   - an item with "moveset": "sword" | "dagger" | "axe" | "greatsword" | "spear" | "mace" | "tool" and an optional
+//     "weapon": {"damage": n} is a melee weapon; nothing in hand fights with fists.
+// Melee: DokuQuest's moves (attack_moves.cpp, the owner's own: per move its length, the window the blow is live in,
+// when the next press is taken, damage and impact multipliers, targets per blow, reach), chained into combos (a
+// sprinting press: the dash move; in the air: the air move); the blow sweeps an arc in front of the attacker.
+// Guard (DokuQuest combat_rpg.cpp numbers): stamina 100, regen 28/s after 0.45 s; a raised guard keeps 35% of a blow
+// from the front for 14 stamina; raised in the last 0.18 s it is a parry (nothing taken, the attacker staggered);
+// dodging costs 30 and gives 0.4 s untouchable; every blow taken fills posture (2 per damage): full = staggered (1 s,
+// takes 1.5x). Events: attackStart, attackHit, blocked, parried, guardBroken, staggered, dodged, shot, shotHit,
+// reloadStart, reloaded, dryFire (entity = the one acting).
+// Network sessions: everything is decided on the server (a client's presses are requests: "combat.act", "weapons.fire");
+// shots are traced there rewound to what the shooter saw (net::rewindRaycast). The shooter's own machine shows its
+// shot at once (sound, tracer, recoil) with the same spread; others get the tracer ("weapons.fx").
+struct Combatant : Component {
+  static constexpr const char* TYPE = "Combatant";
+  const char* typeName() const override { return TYPE; }
+  float stamina = 100, maxStamina = 100, staminaRegen = 28, staminaDelay = 0.45f;
+  float posture = 0, maxPosture = 100, postureDecay = 12;   // per second
+  float blockKeep = 0.35f, blockCost = 14, parryWindow = 0.18f, parryCost = 18, dodgeCost = 30, dodgeTime = 0.4f;
+  float fistDamage = 6;             // bare hands (a melee item's weapon.damage replaces it)
+  bool hud = true;                  // stamina and ammo on the player's HUD
+  // runtime (the server's; replicated for HUDs)
+  int move = 0;                     // the melee move running (0 none)
+  float moveT = 0, comboT = 9, dodgeT = 0, staggerT = 0, blockT = 0, sinceSpend = 9;
+  int combo = 0;
+  bool blocking = false, queued = false;
+  std::vector<u32> hitThisMove;
+};
+struct WeaponState {                // a gun's state for HUDs (weapons::state)
+  bool armed = false, reloading = false;
+  int mag = 0, magSize = 0, reserve = 0;
+  float reloadLeft = 0, reloadTime = 0;
+  std::string item, mode, ammo;
+};
+namespace combat {
+bool attack(Scene& sc, u32 entity);                    // a press: starts (or queues) the next melee move
+void block(Scene& sc, u32 entity, bool raised);
+bool dodge(Scene& sc, u32 entity, dvec3 worldDir);
+float stamina(Scene& sc, u32 entity);
+std::string moveName(int move);
+}  // namespace combat
+namespace weapons {
+const json* def(Scene& sc, u32 entity);                // the held gun's "weapon" data (null: none)
+// pull the trigger (down: held this frame, pressed: went down). origin/dir: the eye ray (world); 0 dir = the entity's view
+bool trigger(Scene& sc, u32 entity, bool down, bool pressed, dvec3 origin = dvec3(0), dvec3 dir = dvec3(0));
+bool reload(Scene& sc, u32 entity);
+void nextMode(Scene& sc, u32 entity);
+WeaponState state(Scene& sc, u32 entity);
+// one shot as the server traces it (no ammo or rate checks: game code, turrets, NPC brains). -> the entity hit
+u32 shoot(Scene& sc, u32 shooter, const json& weapon, dvec3 origin, dvec3 dir, u32 seq = 0);
+}  // namespace weapons
 
 void registerKits();   // Engine::init: every kit's components, commands, hooks, Luau libraries and the Gameplay panel
 

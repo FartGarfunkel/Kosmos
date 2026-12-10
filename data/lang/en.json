@@ -321,5 +321,18 @@
     "vehicle": "Vehicle",
     "system": "System",
     "menus": "Menus"
+  },
+  "dlg": {
+    "continue": "Continue",
+    "end": "End",
+    "skip": "Skip"
+  },
+  "quest": {
+    "title": "Quests",
+    "active": "Active",
+    "done": "Finished",
+    "journal": "Journal",
+    "none": "No quests yet",
+    "track": "Track"
   }
 }
