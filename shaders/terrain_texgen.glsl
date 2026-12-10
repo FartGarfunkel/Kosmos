@@ -77,26 +77,30 @@ vec3 pvoronoi(vec2 uv, float freq, float seed) {
 
 // height 0..1 of a layer at uv
 float layerHeight(int L, vec2 uv) {
-  if (L == 0) {   // grass: clumps of short blades
-    float clump = pfbm(uv, 6.0, 4, 0.5, 1.0) * 0.5 + 0.5;
-    float blades = pnoise(vec2(uv.x * 96.0, uv.y * 32.0), vec2(96.0, 32.0), 2.0) * 0.5 + 0.5;
-    float fine = pnoise(uv * 160.0, vec2(160.0), 3.0) * 0.5 + 0.5;
-    return clamp(clump * 0.45 + blades * blades * 0.35 + fine * 0.2, 0.0, 1.0);
+  if (L == 0) {   // grass: tufts (bright tops, dark gaps) in clumps, no direction to it
+    float clump = pfbm(uv, 5.0, 4, 0.5, 1.0) * 0.5 + 0.5;
+    vec3 t = pvoronoi(uv, 28.0, 2.0);
+    float tuft = smoothstep(0.75, 0.05, t.x) * (0.6 + 0.4 * t.z);
+    float fine = 1.0 - abs(pnoise(uv * 96.0, vec2(96.0), 3.0));
+    return clamp(clump * 0.35 + tuft * 0.4 + fine * fine * 0.25, 0.0, 1.0);
   }
-  if (L == 1) {   // soil: crumbly earth with pebbles
-    float b = pfbm(uv, 8.0, 5, 0.55, 4.0) * 0.5 + 0.5;
-    vec3 v = pvoronoi(uv, 20.0, 5.0);
-    float pebble = v.z > 0.55 ? smoothstep(0.42, 0.12, v.x) : 0.0;
-    return clamp(b * 0.7 + pebble * 0.45, 0.0, 1.0);
+  if (L == 1) {   // soil: crumbly earth, clods and a few small stones
+    vec2 w = uv + vec2(pfbm(uv, 4.0, 3, 0.5, 30.0), pfbm(uv, 4.0, 3, 0.5, 31.0)) * 0.03;
+    float b = pfbm(w, 6.0, 6, 0.55, 4.0) * 0.5 + 0.5;
+    float crumb = pnoise(uv * 64.0, vec2(64.0), 6.0) * 0.5 + 0.5;
+    vec3 v = pvoronoi(w, 14.0, 5.0);
+    float stone = v.z > 0.86 ? smoothstep(0.38, 0.18, v.x) : 0.0;
+    return clamp(b * 0.72 + crumb * 0.16 + stone * 0.3, 0.0, 1.0);
   }
   if (L == 2 || L == 7 || L == 5) {   // rock (deep rock: layered, darker; ore: rock under the veins)
     float seed = L == 7 ? 13.0 : 7.0;
-    float r = pridge(uv, 4.0, 6, seed);
-    vec3 v = pvoronoi(uv, 6.0, seed + 1.0);
-    float crack = smoothstep(0.0, 0.07, v.y - v.x);
+    vec2 w = uv + vec2(pfbm(uv, 3.0, 4, 0.5, seed + 3.0), pfbm(uv, 3.0, 4, 0.5, seed + 4.0)) * 0.06;
+    float r = pridge(w, 4.0, 6, seed);
+    vec3 v = pvoronoi(w, 5.0, seed + 1.0);
+    float crack = smoothstep(0.0, 0.05, v.y - v.x);
     float strata = L == 7 ? sin((uv.y + pfbm(uv, 2.0, 3, 0.5, seed + 2.0) * 0.08) * 6.2831853 * 9.0) * 0.5 + 0.5 : 0.5;
-    float h = r * 0.7 + v.z * 0.15 + strata * (L == 7 ? 0.2 : 0.0);
-    return clamp(h * mix(0.35, 1.0, crack), 0.0, 1.0);
+    float h = r * 0.75 + v.z * 0.1 + strata * (L == 7 ? 0.2 : 0.0) + pnoise(uv * 48.0, vec2(48.0), seed + 5.0) * 0.06;
+    return clamp(h * mix(0.75, 1.0, crack), 0.0, 1.0);   // cracks only a hint (no crazy paving)
   }
   if (L == 3) {   // sand: wind ripples over soft dunes
     float warp = pfbm(uv, 3.0, 3, 0.5, 9.0);
@@ -116,22 +120,24 @@ float layerHeight(int L, vec2 uv) {
 vec3 layerColor(int L, vec2 uv, float h, out float rough) {
   rough = 0.5;
   float n = pfbm(uv, 4.0, 3, 0.5, 20.0 + float(L)) * 0.5 + 0.5;
-  if (L == 0) {   // greener and yellower patches, tips lighter
-    vec3 a = vec3(0.44, 0.54, 0.40), b = vec3(0.58, 0.52, 0.36);
+  if (L == 0) {   // greener and drier patches; dark between the tufts, light at their tips
+    vec3 a = vec3(0.46, 0.53, 0.42), b = vec3(0.56, 0.51, 0.40);
     rough = 0.6;
-    return mix(a, b, smoothstep(0.3, 0.7, n)) * mix(0.7, 1.2, h);
+    return mix(a, b, smoothstep(0.3, 0.7, n)) * mix(0.55, 1.3, h);
   }
   if (L == 1) {
-    vec3 v = pvoronoi(uv, 20.0, 5.0);
-    bool pebble = v.z > 0.55 && v.x < 0.4;
-    rough = pebble ? 0.4 : 0.6;
-    vec3 c = mix(vec3(0.46, 0.5, 0.52), vec3(0.54, 0.49, 0.45), n) * mix(0.75, 1.15, h);
-    return pebble ? mix(c, vec3(0.58, 0.57, 0.55) * (0.8 + 0.4 * v.z), 0.7) : c;
+    vec2 w = uv + vec2(pfbm(uv, 4.0, 3, 0.5, 30.0), pfbm(uv, 4.0, 3, 0.5, 31.0)) * 0.03;
+    vec3 v = pvoronoi(w, 14.0, 5.0);
+    bool stone = v.z > 0.86 && v.x < 0.3;
+    rough = stone ? 0.45 : 0.62;
+    vec3 c = mix(vec3(0.48, 0.5, 0.51), vec3(0.53, 0.49, 0.46), n) * mix(0.7, 1.2, h);
+    return stone ? mix(c, vec3(0.52, 0.52, 0.5) * (0.85 + 0.3 * v.z), 0.5) : c;
   }
   if (L == 2 || L == 7) {
-    rough = mix(0.35, 0.6, h);
-    vec3 c = mix(vec3(0.47, 0.49, 0.5), vec3(0.54, 0.5, 0.46), n);
-    return c * mix(0.62, 1.2, h);
+    rough = mix(0.4, 0.6, h);
+    float n2 = pfbm(uv, 9.0, 3, 0.5, 40.0) * 0.5 + 0.5;
+    vec3 c = mix(vec3(0.47, 0.49, 0.5), vec3(0.54, 0.5, 0.46), n) * mix(0.92, 1.08, n2);
+    return c * mix(0.7, 1.18, h);
   }
   if (L == 5) {   // ore: bright veins and nuggets in dark rock (the shader colours by brightness)
     vec3 v = pvoronoi(uv, 10.0, 21.0);

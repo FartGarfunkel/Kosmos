@@ -280,8 +280,9 @@ void terrainSurface(vec4 w0, vec4 w1, uvec2 pal, vec3 lp, vec3 Nw, vec3 up, floa
   // macro variation: two slow noises tint the land so no two hillsides match
   float mv = uTerrainTex.y;
   if (mv > 0.0) {
-    float n1 = tnoise(lp * 0.021), n2 = tnoise(lp * 0.0067 + 17.0);
-    vec3 macro = mix(vec3(0.86, 0.9, 0.82), vec3(1.0), n1) * mix(vec3(1.08, 1.0, 0.9), vec3(0.92, 0.97, 1.04), n2);
+    float n1 = tnoise(lp * 0.021), n2 = tnoise(lp * 0.0067 + 17.0), n3 = tnoise(lp * 0.11 + 5.0);
+    vec3 macro = mix(vec3(0.74, 0.8, 0.7), vec3(1.06), n1) * mix(vec3(1.1, 1.0, 0.86), vec3(0.9, 0.97, 1.06), n2) *
+                 mix(0.88, 1.08, n3);
     albedo *= mix(vec3(1.0), macro, mv);
   }
   vec3 nl = nAcc / max(wsum, 1e-5);
