@@ -21,8 +21,9 @@ dvec3 animUpAt(const Scene& sc, const Entity& e, const WorldXf& xf) {
   return frame ? glm::normalize(sc.world(frame).rot * dvec3(0, 1, 0)) : dvec3(0, 1, 0);
 }
 
-bool animGroundRay(const Scene& sc, u32 frame, dvec3 oW, dvec3 dW, double maxDist, dvec3& hitW, dvec3& nW, bool usePhysics) {
+bool animGroundRay(const Scene& sc, u32 frame, dvec3 oW, dvec3 dW, double maxDist, dvec3& hitW, dvec3& nW, bool usePhysics, bool* fromPhysics) {
   WorldXf fx = sc.world(frame);
+  if (fromPhysics) *fromPhysics = false;
   dvec3 o = fx.toLocal(oW), d = glm::inverse(fx.rot) * dW;
   if (usePhysics && sc.playing && physics().ready() && frame == sc.activeFrame) {   // colliders: terrain near players, props, grids
     RayHit h;
@@ -31,6 +32,7 @@ bool animGroundRay(const Scene& sc, u32 frame, dvec3 oW, dvec3 dW, double maxDis
     if (physics().raycast(o, vec3(d), maxDist, h, f)) {
       hitW = fx.toWorld(h.pos);
       nW = fx.rot * dvec3(h.normal);
+      if (fromPhysics) *fromPhysics = true;
       return true;
     }
   }
@@ -132,11 +134,10 @@ struct FootIKRt {
     vec3 anim{0};                // this frame's animated position (model)
     quat animRot{1, 0, 0, 0};
     float h0 = 0;                // the animation's foot height over the model's ground plane (m), before any tilt
-    // the last ground hit (reused while the foot stays put: terrain rays are not free)
-    dvec3 rayBase{1e30};
-    float rayOff = 0, rayAge = 1e9f;
-    vec3 rayN{0, 1, 0};
-    bool rayHit = false;
+    // the last ground hit, reused as a plane near where it was found (terrain SDF rays cost ~15 us; physics rays less)
+    dvec3 rayBase{1e30}, rayPoint{0}, rayNormal{0, 1, 0};
+    float rayAge = 1e9f;
+    bool rayHit = false, rayPhys = false;
   };
   std::vector<Leg> legs;
   int pelvis = -1;
@@ -260,20 +261,21 @@ static void footIK(AnimInstance& in, FootIK& fk, Entity& e, const WorldXf& xf, d
     float off = 0;
     vec3 nm = upM;
     L.rayAge += (float)dt;
-    bool got;
-    if (glm::length2(base - L.rayBase) < 4e-4 && L.rayAge < 0.25f) {   // the foot has not moved (2 cm): same ground
-      got = L.rayHit;
-      off = L.rayOff;
-      nm = L.rayN;
-    } else {
-      got = animGroundRay(sc, frame, o, -W, len, hit, n);
-      if (got) {
-        off = std::clamp((float)glm::dot(hit - base, W), -fk.rayDown, fk.rayUp);
-        nm = glm::normalize(vec3(glm::inverse(xf.rot) * n));
-        if (glm::dot(nm, upM) < 0.2f) nm = upM;   // a wall: keep upright
-      }
-      L.rayBase = base, L.rayHit = got, L.rayOff = off, L.rayN = nm, L.rayAge = 0;
+    double reuse = L.rayPhys ? 0.05 : 0.25;   // metres the foot may move before a new ray
+    bool fresh = !(glm::length2(base - L.rayBase) < reuse * reuse && L.rayAge < (L.rayPhys ? 0.1f : 0.4f));
+    bool got = L.rayHit;
+    if (fresh) {
+      got = animGroundRay(sc, frame, o, -W, len, hit, n, true, &L.rayPhys);
+      if (got) L.rayPoint = hit, L.rayNormal = glm::normalize(n);
+      L.rayBase = base, L.rayHit = got, L.rayAge = 0;
       if (fk.debug && got) in.dbg.push_back({hit, hit + n * 0.15, vec4(0.2f, 1, 0.3f, 1)});
+    }
+    if (got) {   // the ground as the plane through the last hit: where the line base + t*up meets it
+      double dn = glm::dot(W, L.rayNormal);
+      double t = std::abs(dn) > 0.2 ? glm::dot(L.rayPoint - base, L.rayNormal) / dn : glm::dot(L.rayPoint - base, W);
+      off = std::clamp((float)t, -fk.rayDown, fk.rayUp);
+      nm = glm::normalize(vec3(glm::inverse(xf.rot) * L.rayNormal));
+      if (glm::dot(nm, upM) < 0.2f) nm = upM;   // a wall: keep upright
     }
     // how far the foot must move along up: onto the ground plus the height the animation gives it
     float need = got ? off + L.h0 - h : 0.0f;

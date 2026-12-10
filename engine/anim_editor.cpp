@@ -11,6 +11,7 @@
 namespace kosmos {
 
 static json fail(const std::string& m) { return json{{"error", m}}; }
+static bool g_panelFront = false;   // anim.panel: bring the Animation panel forward on its next draw
 static Entity* entityArg(const std::string& s) {
   Scene& sc = engine().scene;
   if (s == "selected") return sc.get(editorSelection());
@@ -248,6 +249,10 @@ static void registerAnimCommands() {
   registerCommand("anim.parallel", "anim.parallel [on|off]: evaluate characters on the job system (default on; off = main thread only, for comparing)", [](auto& a) {
     if (a.size() > 1) g_animParallel = a[1] != "off";
     return json(g_animParallel);
+  });
+  registerCommand("anim.panel", "anim.panel: bring the Animation panel to the front (select an entity with a model first)", [](auto&) {
+    g_panelFront = true;
+    return json{{"_deferFrames", 2}};
   });
   registerCommand("anim.stats", "animation cost: animated characters, graphs, IK, ragdolls, ms per frame, CPU microseconds per character", [](auto&) {
     AnimStats s = animStats();
@@ -783,6 +788,13 @@ static void timelineUi(AnimGraphDef& g, AnimInstance& in, const Model& m, int li
 
 static void panelAnimation() {
   Engine& en = engine();
+  if (g_panelFront) {
+    g_panelFront = false;
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetWindowPos(ImVec2(vp->Pos.x + 60, vp->Pos.y + 60));
+    ImGui::SetWindowSize(ImVec2(std::min(760.0f, vp->Size.x - 80), vp->Size.y - 100));
+    ImGui::SetWindowFocus();
+  }
   Scene& sc = en.scene;
   Entity* e = sc.get(editorSelection());
   AnimStats st = animStats();
