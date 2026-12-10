@@ -14,38 +14,6 @@
 
 namespace kosmos {
 
-// ---- components -----------------------------------------------------------------------------------------------------
-struct SpringRt;
-struct SpringBones : Component {
-  static constexpr const char* TYPE = "SpringBones";
-  const char* typeName() const override { return TYPE; }
-  std::string chains;          // "root [end]; root [end]": bones (by name) from a chain's root down to its end; empty =
-                               // found by name (tail, hair, ear, cape, cloak, skirt, braid, ponytail, antenna, chain)
-  float stiffness = 2.0f;      // 1/s: how fast a bone swings back to its animated direction (per its length)
-  float stiffnessTip = 0.5f;   // x stiffness at the chain's tip (softer ends)
-  float drag = 0.25f;          // 0..1: velocity lost each step (60 Hz)
-  float gravity = 0.4f;        // m/s pull down (sag)
-  float wind = 1.0f;           // share of the environment's wind felt
-  float radius = 0.02f;        // m: joints' collision radius
-  std::string colliders;       // "bone r; boneA boneB r; ...": spheres and capsules on bones (r in m)
-  bool ground = true;          // don't swing through the ground plane under the entity
-  float weight = 1;            // 0..1 blend with the animated pose
-  float lodDistance = 80;      // m from the camera beyond which it rests
-  bool debug = false;          // draw joints, tails and colliders
-  std::shared_ptr<SpringRt> rt;
-  void onEdited(Scene&, const Field&) override { rt.reset(); }
-};
-
-enum class SpringShape : u8 { Sphere, Capsule, Plane };
-struct SpringCollider : Component {   // on any entity: spring bones near it stay out (a pole, a wall, a table)
-  static constexpr const char* TYPE = "SpringCollider";
-  const char* typeName() const override { return TYPE; }
-  SpringShape shape = SpringShape::Sphere;
-  float radius = 0.3f;         // sphere / capsule radius
-  float height = 1.0f;         // capsule: full height along the entity's Y
-  bool inside = false;         // keep bones inside instead (Godot's "inside")
-};
-
 namespace {
 struct SJoint {
   int bone = -1, child = -1;   // child -1: an extended end (a virtual tail)
@@ -109,13 +77,16 @@ void resolve(SpringRt& rt, const SpringBones& sb, const AnimSkeleton& sk) {
   rt = SpringRt{};
   rt.model = sk.model;
   rt.version = sk.version;
-  std::vector<std::pair<int, int>> roots;   // (root, end)
+  std::vector<std::pair<int, int>> roots;   // (root, -1)
+  std::vector<std::vector<int>> lists;      // the bones each chain lists
   if (!sb.chains.empty()) {
     for (auto& part : splitSemi(sb.chains)) {
-      auto w = wordsOf(part);
-      if (w.empty()) continue;
-      int r = sk.find(w[0]), e = w.size() > 1 ? sk.find(w[1]) : -1;
-      if (r >= 0) roots.push_back({r, e});
+      std::vector<int> l;
+      for (auto& w : wordsOf(part))
+        if (int b = sk.find(w); b >= 0) l.push_back(b);
+      if (l.empty()) continue;
+      roots.push_back({l[0], -1});
+      lists.push_back(l);
     }
   } else {   // by name: the topmost bones that look like hair, tails...
     for (int b = 0; b < sk.n; b++) {
@@ -123,17 +94,24 @@ void resolve(SpringRt& rt, const SpringBones& sb, const AnimSkeleton& sk) {
       int p = sk.parent[b];
       if (p >= 0 && springLike(sk.model->nodes[p].name)) continue;
       roots.push_back({b, -1});
+      lists.push_back({b});
     }
   }
-  for (auto [r, e] : roots) {
+  for (size_t ri = 0; ri < roots.size(); ri++) {
     std::vector<int> bones;
-    if (e >= 0 && sk.isAncestor(r, e)) {
-      for (int b = e; b >= 0; b = sk.parent[b]) {
-        bones.insert(bones.begin(), b);
-        if (b == r) break;
+    const std::vector<int>& listed = lists[ri];
+    if (listed.size() >= 2) {   // "a b c": each one under the one before (gaps filled down the hierarchy)
+      bones.push_back(listed[0]);
+      for (size_t k = 1; k < listed.size(); k++) {
+        int a = listed[k - 1], b = listed[k];
+        if (!sk.isAncestor(a, b) || a == b) continue;
+        std::vector<int> mid;
+        for (int x = b; x >= 0 && x != a; x = sk.parent[x]) mid.insert(mid.begin(), x);
+        bones.insert(bones.end(), mid.begin(), mid.end());
       }
-    } else
-      for (int b = r; b >= 0 && bones.size() < 32; b = firstChild(sk, b)) bones.push_back(b);
+    } else if (sb.chains.empty())   // found by name: down the first children to a leaf
+      for (int b = roots[ri].first; b >= 0 && bones.size() < 32; b = firstChild(sk, b)) bones.push_back(b);
+    else bones.push_back(roots[ri].first);   // one bone: it swings on its own (an ear)
     if (bones.empty()) continue;
     SChain ch;
     for (size_t i = 0; i < bones.size(); i++) {
@@ -146,13 +124,15 @@ void resolve(SpringRt& rt, const SpringBones& sb, const AnimSkeleton& sk) {
         if (glm::length(axis) < 1e-6f) continue;
         j.fwd = glm::normalize(axis);
         j.len = glm::length(vec3(sk.rest[j.child][3]) - vec3(restB[3]));
-      } else if (i > 0) {   // the end: a virtual tail continuing the last segment (Godot's extend end bone)
-        const SJoint& pj = ch.j.empty() ? j : ch.j.back();
-        vec3 dirM = glm::normalize(vec3(restB[3]) - vec3(sk.rest[bones[i - 1]][3]));
-        j.fwd = glm::normalize(glm::inverse(mat3(restB)) * dirM);
-        j.len = pj.len * 0.7f;
+      } else {   // the end: a virtual tail continuing the bone's own direction (Godot's extend end bone)
+        int par = sk.parent[bones[i]];
+        if (par < 0) continue;
+        vec3 seg = vec3(restB[3]) - vec3(sk.rest[par][3]);
+        if (glm::length(seg) < 1e-6f) continue;
+        j.fwd = glm::normalize(glm::inverse(mat3(restB)) * glm::normalize(seg));
+        j.len = (i > 0 && !ch.j.empty() ? ch.j.back().len : glm::length(seg)) * 0.7f;
         j.child = -1;
-      } else continue;
+      }
       ch.j.push_back(j);
     }
     if (!ch.j.empty()) rt.chains.push_back(ch);

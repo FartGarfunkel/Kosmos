@@ -214,6 +214,40 @@ struct Ragdoll : Component {
   void onRemove(Scene&) override;
 };
 
+// Secondary motion (anim_spring.cpp, a port of Godot's SpringBoneSimulator3D): after the animation and IK, each chain's
+// bones lag behind the character's motion, swing back toward the animated pose, sag, blow in the environment's wind
+// (environment.h env::windAt) and stay out of colliders. Creatures (life.h) get one with their species' chains.
+struct SpringRt;
+struct SpringBones : Component {
+  static constexpr const char* TYPE = "SpringBones";
+  const char* typeName() const override { return TYPE; }
+  std::string chains;          // "a b c; d": bones (by name) of each chain, root first (a gap is filled down the
+                               // hierarchy, so "root end" works; one bone swings on its own); empty = found by name
+                               // (tail, hair, ear, cape, cloak, skirt, braid, ponytail, antenna, chain, tentacle, scarf)
+  float stiffness = 2.0f;      // 1/s: how fast a bone swings back to its animated direction (per its length)
+  float stiffnessTip = 0.5f;   // x stiffness at the chain's tip (softer ends)
+  float drag = 0.25f;          // 0..1: velocity lost each step (60 Hz)
+  float gravity = 0.4f;        // m/s pull down (sag)
+  float wind = 1.0f;           // share of the environment's wind felt
+  float radius = 0.02f;        // m: joints' collision radius
+  std::string colliders;       // "bone r; boneA boneB r; ...": spheres and capsules on bones (r in m)
+  bool ground = true;          // don't swing through the ground plane under the entity
+  float weight = 1;            // 0..1 blend with the animated pose
+  float lodDistance = 80;      // m from the camera beyond which it rests
+  bool debug = false;          // draw joints, tails and colliders
+  std::shared_ptr<SpringRt> rt;
+  void onEdited(Scene&, const Field&) override { rt.reset(); }
+};
+enum class SpringShape : u8 { Sphere, Capsule, Plane };
+struct SpringCollider : Component {   // on any entity: spring bones near it stay out (a pole, a wall, a table)
+  static constexpr const char* TYPE = "SpringCollider";
+  const char* typeName() const override { return TYPE; }
+  SpringShape shape = SpringShape::Sphere;
+  float radius = 0.3f;         // sphere / capsule radius
+  float height = 1.0f;         // capsule: full height along the entity's Y
+  bool inside = false;         // keep bones inside instead (Godot's "inside")
+};
+
 // ---- stats ----------------------------------------------------------------------------------------------------------
 struct AnimStats {
   int animators = 0, graphs = 0, footIK = 0, lookAt = 0, ikGoals = 0, ragdolls = 0;
