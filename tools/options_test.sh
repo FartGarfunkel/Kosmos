@@ -40,7 +40,10 @@ ok "title has focus" "$(focus)" "title.rml#newgame"
 $K shot "$SP/1_title.png" >/dev/null
 
 echo "2 options by keyboard"
-key Down; key Down; key Return 8
+# Down until Options has focus (the title's buttons vary: Mods in game builds, Achievements when the game has some)
+for i in 1 2 3 4 5 6 7 8; do key Down; [ "$(focus)" = "title.rml#options" ] && break; done
+ok "Down reaches Options" "$(focus)" "title.rml#options"
+key Return 8
 ok "options opens on its first row" "$(focus)" "options.rml#opt_language"
 key Down; key Right; key Right
 ok "Right twice: interface size" "$(opt gameUiScale)" "1.1"
