@@ -383,7 +383,7 @@ void registerLighting() {
               inGroup(KFIELD(Look, fogHeight, FieldType::Float, -500, 5000, "metres: where it is thickest (flat: over the ground's origin; planets: over the sea)"), "Height fog"),
               inGroup(KFIELD(Look, fogFalloff, FieldType::Float, 1, 2000, "metres: thinner by e every this much higher"), "Height fog"),
               KFIELD(Look, vignette, FieldType::Float, -1, 1, "< 0: the render settings'"),
-              inGroup(assetField(KFIELD(Look, hdri, FieldType::String, 0, 0, "an equirectangular .hdr or .exr: the sky's light (and background)"), "hdri"), "HDRI sky"),
+              inGroup(assetField(KFIELD(Look, hdri, FieldType::String, 0, 0, "an equirectangular .hdr .exr .png .jpg, or a cubemap (polishA: a folder of 6 faces, one face of a set, a cross): the sky's light (and background)"), "hdri"), "HDRI sky"),
               inGroup(KFIELD(Look, hdriIntensity, FieldType::Float, 0, 16), "HDRI sky"),
               inGroup(KFIELD(Look, hdriRotation, FieldType::Float, -180, 180, "degrees round up"), "HDRI sky"),
               inGroup(KFIELD(Look, hdriBackground, FieldType::Bool, 0, 0, "shown as the sky (off: it only lights the world)"), "HDRI sky")};

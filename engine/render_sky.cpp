@@ -24,6 +24,7 @@
 #include "render_water.h"
 
 namespace kosmos {
+bool skyCubemapToEquirect(const std::string& file, int& w, int& h, std::vector<float>& rgba, std::string& err);   // (polishA) sky_ldr.cpp
 
 // ---- pass timers ------------------------------------------------------------------------------------------------------
 std::vector<PassTimer*>& passTimers() {
@@ -143,7 +144,8 @@ void hdriRequest(const std::string& path) {
   jobs().submit([path, file] {
     auto img = std::make_shared<HdriImage>();
     img->path = path;
-    if (file.size() > 4 && file.compare(file.size() - 4, 4, ".exr") == 0) {
+    if (skyCubemapToEquirect(file, img->w, img->h, img->rgba, img->error)) {   // (polishA) LDR cubemaps (sky_ldr.cpp)
+    } else if (file.size() > 4 && file.compare(file.size() - 4, 4, ".exr") == 0) {
       float* px = nullptr;
       const char* err = nullptr;
       if (LoadEXR(&px, &img->w, &img->h, file.c_str(), &err) == TINYEXR_SUCCESS) {
