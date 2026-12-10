@@ -109,7 +109,8 @@ export type ContactEvent = {
 	other: Entity?, point: vec3, normal: vec3, speed: number, impulse: number,
 }
 export type RayHit = { entity: Entity?, point: vec3, normal: vec3, distance: number }
-export type QueryOptions = { ignore: (Entity | { Entity })?, layers: { string }?, sensors: boolean? }
+-- ignore: an entity or a list (each with its character capsule and its children); ignoreSelf: the calling script's entity
+export type QueryOptions = { ignore: (Entity | { Entity })?, ignoreSelf: boolean?, layers: { string }?, sensors: boolean? }
 -- a script's instance (`self` in its callbacks): function Door:start() ... end; annotate with (self: Script) in strict files
 export type Script = { entity: Entity, props: { [string]: any } }
 
@@ -251,12 +252,15 @@ declare health: {
 	explode: (pos: vec3, opts: { [string]: any }?) -> number,
 	hitscan: (origin: vec3, dir: vec3, max: number?, ignore: Entity?) -> HitInfo?,
 }
+-- an item definition (data/items/*.json): model = what it looks like (a glTF or prefab path, "" = a coloured box)
+export type ItemDef = { id: string, name: string, desc: string, stack: number, weight: number, tags: { string }, equip: string,
+	stats: { [string]: any }, use: any, color: string, rarity: string, data: { [string]: any }, model: string, icon: string, file: string }
 declare items: {
 	give: (e: Entity, id: string, n: number?) -> number,
 	take: (e: Entity, idOrTag: string, n: number?) -> number,
 	count: (e: Entity, idOrTag: string) -> number,
 	list: (e: Entity) -> { any },
-	def: (id: string) -> { [string]: any }?,
+	def: (id: string) -> ItemDef?,
 	use: (e: Entity, slot: number) -> boolean,
 	equip: (e: Entity, slot: number) -> boolean,
 	unequip: (e: Entity, slotName: string) -> boolean,
@@ -399,14 +403,24 @@ declare weapons: {
 }
 
 -- the game UI from scripts (vgraph_editor.cpp): data model values, documents, messages. player: 1-based, nil = everyone
+-- a UI event (ui.on): event = the DOM event or the action word; id = the element (or its nearest ancestor with an id)
+export type UiEvent = { doc: string, id: string, event: string, action: string, args: { string }, value: any, player: number? }
+-- the game UI from scripts (lua_ui.cpp). player: 1-based, nil = everyone. doc: "ui/hud.rml", its file name, or "*"
 declare ui: {
-	set: (path: string, value: any, player: number?) -> (),
-	get: (path: string, player: number?) -> any,
+	-- set(path, value, player?) or set(doc, key, value): the key for the players who have that document open
+	set: (path: string, value: any, player: any?) -> (),   -- (or set(doc, key, value))
+	get: (path: string, player: (number | string)?) -> any,   -- get(path, player?) or get(doc, key)
 	open: (document: string, player: number?) -> number,
-	close: (document: string, player: number?) -> (),
+	close: (document: string?, player: number?) -> (),
 	toggle: (document: string, player: number?) -> (),
+	isOpen: (document: string, player: number?) -> boolean,
 	notify: (text: string, seconds: number?, player: number?) -> (),
 	caption: (text: string, speaker: string?, seconds: number?, player: number?) -> (),
+	-- event: a DOM event (click, focus, blur, change, submit, keydown, mouseover...) or an action word
+	-- (onclick="buy sword" -> "buy"; "var:<root>" = a two-way binding changed). id "*": any element. -> handle
+	on: (doc: string, id: string, event: string, fn: (ev: UiEvent) -> ()) -> number,
+	off: (handle: number) -> (),
+	emit: (action: string, ...any) -> (),
 }
 -- visual scripts' generated Luau calls this as their wires run (the editor's live highlighting; nothing in a game)
 declare vgraph: {

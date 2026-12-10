@@ -197,6 +197,8 @@ struct Ghost {
   bool hasSent = false, hasAcked = false;
   double since = 0;                     // when it came into scope
   double outSince = -1;                 // when it left scope (despawned after a grace time)
+  double restAt = -1;                   // (polishC) when to say its (unchanged) place once more: a stop is said twice,
+                                        // so the client does not coast past it (a tween-moved Static body ended off)
 };
 struct SentSnap {                       // one snapshot packet: what it carried (fate known from the client's acks)
   u32 seq = 0;

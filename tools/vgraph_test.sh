@@ -101,10 +101,7 @@ KOSMOS_PORT=8006 $K interact.do $CD >/dev/null; sleep 3
 ok "the client used the door: it opened on the server" "$(python3 -c "print(round($(y $D) - $SY0, 1))")" "2.4"
 same() { python3 -c "print(abs($(KOSMOS_PORT=8006 $K ent.get $CD | jq_ "d['pos'][1]") - $(y $D)) < 0.05)"; }
 for i in $(seq 1 30); do [ "$(same)" == "True" ] && break; sleep 0.3; done   # (replication catches up: poll)
-# KNOWN (net, not visual scripting): a Static body moved by tween.to can end at a different height on clients (also
-# with a plain Luau tween, no graph): reported, not counted here
-if [ "$(same)" == "True" ]; then echo "  OK   and on the client (where the server has it)"
-else echo "  NOTE the client's door is at $(KOSMOS_PORT=8006 $K ent.get $CD | jq_ "round(d['pos'][1],2)"), the server's at $(y $D): the known tween replication issue"; fi
+ok "and on the client (where the server has it)" "$(same)" "True"
 CPK=$(KOSMOS_PORT=8006 $K ent.find 'Pickup (visual script)' | jq_ "d['entities'][0]['id'] if d['entities'] else 0")
 if [ "$CPK" != "0" ]; then
   C0=$(KOSMOS_PORT=8006 $K lua 'return items.count(scene.player(), "coin")')

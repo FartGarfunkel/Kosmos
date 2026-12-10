@@ -32,6 +32,12 @@ Everything you change happens at once: there is nothing to compile or reload.
 
 The plain worlds (flat world, star system, empty stage, 2D level) are at the bottom of the list.
 
+**Projects outside the engine folder.** A game can live anywhere: `kosmos --project /path/to/MyGame` opens it (a
+folder with a `project.json`). The editor remembers it: **Project** lists it with "(external)", and the next start
+opens it again. Its C++ code (`game/*.cpp`) builds like any project's (**F7**): the editor tells the build where the
+project is. To build external projects from the command line too, list their folders when configuring:
+`cmake -S . -B build -DKOSMOS_EXTRA_PROJECTS="/path/to/MyGame;/path/to/Other"`.
+
 ## Make your first game
 Step-by-step tutorials, one for each kind of starter, from an empty project to a game you can give away:
 - [A 3D walk-around](tutorial-walkaround.md): land, trees, things to push, a first script.

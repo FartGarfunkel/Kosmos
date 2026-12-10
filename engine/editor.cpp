@@ -418,15 +418,28 @@ static void menuBar() {
     for (auto& p : listProjects()) {
       json pj;
       loadJson(paths::root() + "/projects/" + p + "/project.json", pj);
-      bool cur = p == paths::projectName();
+      bool cur = p == paths::projectName() && !isExternalProject(paths::project());   // (polishC) (an external one of the same folder name)
       if (ImGui::MenuItem((pj.value("name", p) + "##" + p).c_str(), cur ? "open" : nullptr, cur, !cur)) en.openProject(p);
       if (ImGui::IsItemHovered() && pj.contains("description")) ImGui::SetTooltip("%s", pj["description"].get<std::string>().c_str());
+    }
+    // (polishC) external projects (outside projects/): listed here too, by their name, with the folder
+    for (auto& r : recent) {
+      std::string p = r.is_string() ? r.get<std::string>() : "";
+      if (!isAbsPath(p) || resolveProject(p).empty()) continue;
+      json pj;
+      loadJson(p + "/project.json", pj);
+      bool cur = p == projectKey(paths::project());
+      if (ImGui::MenuItem((pj.value("name", std::filesystem::path(p).filename().string()) + "  (external)##" + p).c_str(), cur ? "open" : nullptr, cur, !cur)) en.openProject(p);
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", p.c_str());
     }
     if (recent.size() > 1 && ImGui::BeginMenu("Recent projects")) {
       for (auto& r : recent) {
         std::string p = r.get<std::string>();
-        bool cur = p == paths::projectName();
-        if (ImGui::MenuItem(p.c_str(), cur ? "open" : nullptr, cur, !cur)) en.openProject(p);
+        bool cur = p == projectKey(paths::project());
+        json pj;
+        if (isAbsPath(p)) loadJson(p + "/project.json", pj);
+        std::string label = isAbsPath(p) ? pj.value("name", p) + "  (" + p + ")" : p;
+        if (ImGui::MenuItem((label + "##r" + p).c_str(), cur ? "open" : nullptr, cur, !cur)) en.openProject(p);
       }
       ImGui::EndMenu();
     }

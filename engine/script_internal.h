@@ -186,6 +186,8 @@ inline void setNum(lua_State* L, const char* k, double v) {
 
 void pushContact(lua_State* L, const ContactEvent& ev);
 void flushDestroy();
+void registerUiLib(lua_State* L);   // (polishC) the Luau ui library (lua_ui.cpp)
+void uiFrame();                     // (polishC) per frame: ui.on listeners on new documents, queued UI events to Luau
 void apiFrame();                                       // per frame: engine events (play, stop, sceneLoaded, playerSpawned)
 void registerLuauComponents();                         // (polishC) add-ons' Luau components (script_components.cpp)
 void syncLuauComponents();                             // (polishC) their types now (player mods applied)

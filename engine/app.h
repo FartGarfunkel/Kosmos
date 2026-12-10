@@ -151,6 +151,8 @@ bool engineBinariesReady();   // the engine library and program are fully linked
 // projects (project.cpp)
 std::vector<std::string> listProjects();
 std::string resolveProject(const std::string& nameOrDir);
+std::string projectKey(const std::string& dir);   // (polishC) how settings remember it: a name in projects/, else the path
+bool isExternalProject(const std::string& dir);   // (polishC) outside the engine's projects/ folder
 bool createProject(const std::string& name, const std::string& tmpl);   // tmpl: "flat", "space", "empty", "2d", or data/templates/<key>.json
 json projectTemplate(const std::string& key);                           // editor_create.cpp: data/templates/<key>.json (null: none)
 void applyProjectTemplate(const json& tmpl, Scene& sc, json& projectJson);   // its items, settings and checklist

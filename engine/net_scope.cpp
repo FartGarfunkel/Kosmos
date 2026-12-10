@@ -512,6 +512,7 @@ static void peerPass(Peer& p, Tick& T, double now) {
       if (!need && ge.xform) {
         const QState& c = T.state(i);
         need = !g.hasSent || g.sentSeq == 0 || !c.samePos(g.sent) || !c.sameRot(g.sent) || c.parent != g.sent.parent;
+        need |= g.restAt >= 0 && now >= g.restAt;   // (polishC) it stopped: its place once more
       }
     }
     if (!need) {
@@ -549,7 +550,12 @@ static void peerPass(Peer& p, Tick& T, double now) {
     }
     if (ge.xform && ge.n->owner != p.id) {
       const QState& s = T.state(c.i);
-      if (!g.hasSent || g.sentSeq == 0 || !s.samePos(g.sent) || !s.sameRot(g.sent) || s.parent != g.sent.parent) p.credit -= (double)out.add(c.id, g, s);
+      bool changed = !g.hasSent || g.sentSeq == 0 || !s.samePos(g.sent) || !s.sameRot(g.sent) || s.parent != g.sent.parent;
+      bool rest = !changed && g.restAt >= 0 && now >= g.restAt;   // (polishC) the stop, said twice
+      if (changed || rest) {
+        p.credit -= (double)out.add(c.id, g, s);
+        g.restAt = changed ? now + 0.1 : -1;
+      }
     }
     g.skips = 0;
     served++;

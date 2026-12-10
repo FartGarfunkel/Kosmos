@@ -464,9 +464,11 @@ void scenesInit() {
   E.tabs.clear();
   // recent projects: this one first
   json rp = settings().value("recentProjects", json::array());
-  json out = json::array({paths::projectName()});
+  std::string me = projectKey(paths::project());   // (polishC) external projects by their path
+  json out = json::array({me});
   for (auto& p : rp)
-    if (p.is_string() && p.get<std::string>() != paths::projectName() && out.size() < 8) out.push_back(p);
+    if (p.is_string() && p.get<std::string>() != me && p.get<std::string>() != paths::projectName() && !resolveProject(p.get<std::string>()).empty() && out.size() < 8)
+      out.push_back(p);
   settings()["recentProjects"] = out;
 
   SceneTab live;

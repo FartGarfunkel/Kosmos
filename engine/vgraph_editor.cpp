@@ -33,36 +33,6 @@ int l_trace(lua_State* L) {
   g_trace[(u64)g << 32 | w] = nowSeconds();
   return 0;
 }
-int optPlayer(lua_State* L, int i, int def) { return lua_isnoneornil(L, i) ? def : (int)luaL_checkinteger(L, i) - 1; }   // 1-based in Luau
-int u_set(lua_State* L) {
-  ui::setVar(luaL_checkstring(L, 1), lua::toJson(L, 2), optPlayer(L, 3, -1));
-  return 0;
-}
-int u_get(lua_State* L) {
-  lua::pushJson(L, ui::getVar(luaL_checkstring(L, 1), std::max(0, optPlayer(L, 2, 0))));
-  return 1;
-}
-int u_open(lua_State* L) {
-  lua_pushnumber(L, ui::open(luaL_checkstring(L, 1), optPlayer(L, 2, 0)));
-  return 1;
-}
-int u_close(lua_State* L) {
-  ui::close(luaL_checkstring(L, 1), optPlayer(L, 2, -1));
-  return 0;
-}
-int u_toggle(lua_State* L) {
-  ui::toggle(luaL_checkstring(L, 1), std::max(0, optPlayer(L, 2, 0)));
-  return 0;
-}
-int u_notify(lua_State* L) {
-  ui::notify(luaL_checkstring(L, 1), (float)luaL_optnumber(L, 2, 3), optPlayer(L, 3, -1));
-  return 0;
-}
-int u_caption(lua_State* L) {
-  ui::caption(luaL_checkstring(L, 1), luaL_optstring(L, 2, ""), (float)luaL_optnumber(L, 3, 4), optPlayer(L, 4, -1));
-  return 0;
-}
-
 // ---- the open graph --------------------------------------------------------------------------------------------------------
 struct Search {
   bool open = false, focus = false;
@@ -1155,10 +1125,6 @@ double lastTrace(u32 gid, int link) {
 void registerLua(lua_State* L) {
   static const luaL_Reg vg[] = {{"trace", l_trace}, {nullptr, nullptr}};
   luaL_register(L, "vgraph", vg);
-  lua_pop(L, 1);
-  static const luaL_Reg uiL[] = {{"set", u_set}, {"get", u_get}, {"open", u_open}, {"close", u_close}, {"toggle", u_toggle},
-                                 {"notify", u_notify}, {"caption", u_caption}, {nullptr, nullptr}};
-  luaL_register(L, "ui", uiL);
   lua_pop(L, 1);
 }
 

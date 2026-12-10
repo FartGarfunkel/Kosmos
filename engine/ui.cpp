@@ -583,8 +583,10 @@ static void applyTextScale(Doc* d) {
   if (std::abs(S().textScale - 1.0f) < 1e-3f) d->el->RemoveProperty("font-size");
   else d->el->SetProperty("font-size", strf("%.2fdp", 20.0f * S().textScale));
 }
+std::function<void(Doc*)> docLoadedHook;   // (polishC) Luau ui.on listeners (lua_ui.cpp)
 static void attachController(Doc* d) {
   if (!d || !d->el) return;
+  if (docLoadedHook) docLoadedHook(d);   // (polishC) before it shows and takes the focus
   applyTextScale(d);
   d->controller = d->el->GetAttribute<Rml::String>("controller", "");
   if (d->controller.empty()) return;
