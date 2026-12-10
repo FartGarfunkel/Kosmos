@@ -123,15 +123,18 @@ void registerType(CompSpec& s) {
   s.registered = true;
 }
 
-// read a component file: its name, help and fields (from props / propInfo, like a script's settings)
-void readSpec(CompSpec& s) {
-  s.mtime = fileMTime(paths::projectFile(s.path));
-  s.error.clear();
+// read a component file: its name, help and fields (from props / propInfo, like a script's settings). false: the
+// file changed but the scripts' own hot reload has not read it yet (its table is the old one): try again next time
+bool readSpec(CompSpec& s) {
+  i64 mt = fileMTime(paths::projectFile(s.path));
   std::string err;
   ScriptFile* f = loadFile(s.path, false, &err);
+  if (f && f->ref != LUA_NOREF && f->mtime != mt) return false;
+  s.mtime = mt;
+  s.error.clear();
   if (!f || f->ref == LUA_NOREF) {
     s.error = err.empty() ? "does not load" : err;
-    return;
+    return true;
   }
   lua_State* L = vm().L;
   int top = lua_gettop(L);
@@ -154,7 +157,7 @@ void readSpec(CompSpec& s) {
   }
   if (const ComponentType* ct = componentType(name); ct && !s.registered && !ct->category.starts_with("Add-on: ") && !ct->category.starts_with("Mod: ")) {
     s.error = "'" + name + "' is a component Kosmos has already: give the file another `component` name";
-    return;
+    return true;
   }
   if (!s.name.empty() && s.name != name) s.registered = false;   // renamed: the old type stays for scenes that use it
   s.name = name;
@@ -172,6 +175,7 @@ void readSpec(CompSpec& s) {
     else continue;   // (tables, entities: not fields)
     s.fields.push_back(fs);
   }
+  return true;
 }
 
 // every add-on's component files: types made or brought up to date; existing components carry their values over
@@ -203,7 +207,7 @@ void sync(Scene& sc) {
       s->enabled = a.enabled;
       if (!changed) continue;
       std::vector<FieldSpec> old = s->fields;
-      if (fresh || s->mtime != fileMTime(paths::projectFile(path))) readSpec(*s);
+      if ((fresh || s->mtime != fileMTime(paths::projectFile(path))) && !readSpec(*s)) continue;   // (the script reloads first)
       if (!s->error.empty()) {
         KWARN("%s: %s: %s", a.name.c_str(), path.c_str(), s->error.c_str());
         continue;
