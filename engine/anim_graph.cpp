@@ -1274,7 +1274,6 @@ static void animFrame(double dt) {
         e->rot = glm::normalize(e->rot * glm::angleAxis((double)in.rootYaw, dvec3(0, 1, 0)));
       }
     }
-    animDispatchEvents(in, *w.e);
   }
   // 3. IK, ragdoll poses, matrices (parallel)
   double t3 = nowSeconds();
@@ -1287,6 +1286,13 @@ static void animFrame(double dt) {
   double t4 = nowSeconds();
   for (auto& w : work)   // debug lines (collected by the workers)
     for (auto& sg : w.in->dbg) renderer().line(sg.a, sg.b, sg.c);
+  // 4. events out last: game code may create or destroy entities (nothing here is touched after this)
+  static std::vector<std::pair<u32, std::shared_ptr<AnimInstance>>> fired;
+  fired.clear();
+  for (auto& w : work)
+    if (w.graph && !w.in->events.empty()) fired.push_back({w.e->id, w.an->inst});
+  for (auto& [id, inst] : fired)
+    if (Entity* e = sc.get(id)) animDispatchEvents(*inst, *e);
   st.ragdolls = ragdollActiveCount();
   st.evalMs = (t2 - t1) * 1e3;
   st.lateMs = (t4 - t3) * 1e3;
