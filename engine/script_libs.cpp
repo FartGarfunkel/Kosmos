@@ -8,6 +8,7 @@
 #include "audio.h"
 #include "graphics.h"
 #include "physics_components.h"
+#include "mods.h"
 #include "script_internal.h"
 
 namespace kosmos::lua {
@@ -477,8 +478,10 @@ static int t_density(lua_State* L) {
 // ---- files (project-relative; writes stay inside the project and never touch its native code) ---------------------------
 static std::string safePath(lua_State* L, int idx, bool write) {
   std::string p = luaL_checkstring(L, idx);
+  std::string mod = mods::modOfCaller(L);   // (polishC) a player mod's code: its own folder and save data only
   if (p.empty() || p[0] == '/' || p[0] == '~' || p.find('\\') != std::string::npos || p.find("..") != std::string::npos || p.find(':') != std::string::npos)
-    luaL_error(L, "files: '%s' must be a relative path inside the project", p.c_str());
+    luaL_error(L, mod.empty() ? "files: '%s' must be a relative path inside the project" : "files: '%s' is outside the mod: a mod reads only its own folder and save/", p.c_str());
+  if (!mod.empty()) return mods::modFilePath(L, mod, p, write);
   if (write && (p.starts_with("game/") || p == "project.json")) luaL_error(L, "files: scripts cannot write '%s'", p.c_str());
   return paths::projectFile(p);
 }
@@ -547,6 +550,7 @@ static int l_run(lua_State* L) {   // run("physics.debug on") -> the command's J
   auto w = splitWords(line);
   if (w.empty()) luaL_error(L, "run: empty command");
   if (!commandAllowed(w[0])) luaL_error(L, "run: '%s' is not available to scripts", w[0].c_str());
+  if (!mods::modOfCaller(L).empty()) luaL_error(L, "run: mods cannot run engine commands (use the scripting API)");   // (polishC)
   json r = runCommand(line);
   pushJson(L, r);
   return 1;

@@ -68,7 +68,8 @@
     "pad_unknown": "{name} es nuevo para Kosmos: configúralo en Opciones > Controles > Configurar un mando",
     "player_left": "El jugador {n} ha abandonado la partida",
     "password": "Contraseña",
-    "locked": "contraseña"
+    "locked": "contraseña",
+    "mods": "Mods"
   },
   "opt": {
     "page": {
@@ -313,5 +314,18 @@
     "vehicle": "Vehículo",
     "system": "Sistema",
     "menus": "Menús"
+  },
+  "mods": {
+    "title": "Mods",
+    "none": "No hay mods instalados. Pon los mods (carpetas o archivos .kmod) en esta carpeta:",
+    "on": "Activado",
+    "off": "Desactivado",
+    "apply": "Aplicar",
+    "rescan": "Buscar de nuevo",
+    "apply_note": "Los cambios se aplican al pulsar Aplicar (el mundo vuelve a empezar).",
+    "tip": "Los mods cargados después ganan cuando dos cambian lo mismo.",
+    "applied": "Mods aplicados",
+    "stopped": "{name} se detuvo: sus scripts eran demasiado lentos",
+    "not_allowed": "Este juego no usa mods."
   }
 }

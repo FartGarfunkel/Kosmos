@@ -116,7 +116,13 @@ void setProject(const std::string& dir) {
   g_project = fs::weakly_canonical(dir, ec).string();
 }
 const std::string& project() { return g_project; }
-std::string projectFile(std::string_view rel) { return g_project + "/" + std::string(rel); }
+static std::function<std::string(std::string_view)> g_overlay;   // (polishC) player mods (mods.cpp)
+void setProjectOverlay(std::function<std::string(std::string_view rel)> fn) { g_overlay = std::move(fn); }
+std::string projectFile(std::string_view rel) {
+  if (g_overlay)
+    if (std::string o = g_overlay(rel); !o.empty()) return o;
+  return g_project + "/" + std::string(rel);
+}
 std::string projectName() { return fs::path(g_project).filename().string(); }
 }  // namespace paths
 

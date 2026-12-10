@@ -78,6 +78,11 @@ Assets::Impl* Assets::impl_access() {
 
 std::string Assets::resolve(const std::string& p) const {
   if (p.empty() || p[0] == '/' || (p.size() > 1 && p[1] == ':')) return p;
+  if (!paths::project().empty()) {   // (polishC) a project's file: through projectFile, which player mods may overlay
+    std::string pre = "projects/" + paths::projectName() + "/";
+    if (p.rfind(pre, 0) == 0) return paths::projectFile(p.substr(pre.size()));
+    if (p.rfind("mods/", 0) == 0) return paths::projectFile(p);
+  }
   return paths::root() + "/" + p;
 }
 

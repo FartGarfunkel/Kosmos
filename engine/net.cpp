@@ -37,6 +37,7 @@
 
 #include <algorithm>
 
+#include "mods.h"
 #include "net_internal.h"
 #include "savegame.h"
 
@@ -471,6 +472,7 @@ static void sayHello() {
   w.str(st.join.opts.password);
   w.str(identityKey());
   w.u8_((u8)std::clamp((int)engine().players.size(), 1, 4));   // our split-screen players (kept ones come back)
+  w.str(mods::netList().dump());   // (polishC) our player mods that change the game: the server checks them (mods.cpp)
   toServer(CH_EVENT, w);
   st.cstate = 1;
 }
@@ -641,7 +643,10 @@ static void onHello(Peer& p, Reader& r) {
   u64 schema = r.u64_();
   std::string version = r.str(), name = r.str(), password = r.str(), key = r.str();
   p.locals = std::clamp((int)r.u8_(), 1, 4);
+  std::string theirMods = r.ok && r.p < r.e ? r.str() : std::string("[]");   // (polishC; an older client sends none)
   if (!r.ok || proto != PROTO) return refuse(p, strf("A different network protocol (%d; this server speaks %d): update the game", proto, PROTO));
+  // (polishC) player mods first: a mod's components would also make the schema differ, with a vaguer reason
+  if (std::string why = mods::checkPeer(theirMods); !why.empty()) return refuse(p, why);
   if (schema != schemaHash()) return refuse(p, "A different build of the engine or game (component fields differ): " + version + " vs " KOSMOS_VERSION);
   HostOptions& o = st.hostOpts;
   if (!o.password.empty() && password != o.password) return refuse(p, password.empty() ? "This server needs a password." : "That password isn't right.");

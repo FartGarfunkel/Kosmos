@@ -68,7 +68,8 @@
     "pad_unknown": "{name} ist neu für Kosmos: richte ihn unter Optionen > Steuerung > Controller einrichten ein",
     "player_left": "Spieler {n} hat das Spiel verlassen",
     "password": "Passwort",
-    "locked": "Passwort"
+    "locked": "Passwort",
+    "mods": "Mods"
   },
   "opt": {
     "page": {
@@ -313,5 +314,18 @@
     "vehicle": "Fahrzeug",
     "system": "System",
     "menus": "Menüs"
+  },
+  "mods": {
+    "title": "Mods",
+    "none": "Keine Mods installiert. Lege Mods (Ordner oder .kmod-Dateien) in diesen Ordner:",
+    "on": "An",
+    "off": "Aus",
+    "apply": "Übernehmen",
+    "rescan": "Neu suchen",
+    "apply_note": "Änderungen gelten nach „Übernehmen“ (die Welt beginnt neu).",
+    "tip": "Spätere Mods gewinnen, wenn zwei dasselbe ändern.",
+    "applied": "Mods übernommen",
+    "stopped": "{name} wurde gestoppt: seine Skripte waren zu langsam",
+    "not_allowed": "Dieses Spiel nutzt keine Mods."
   }
 }

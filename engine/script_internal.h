@@ -111,7 +111,8 @@ lua_State* L();
 
 // instances without an entity (script_tools.cpp): ids above every entity id (network peers use k << 24, k < 64)
 constexpr u32 kToolIds = 0xFE000000u, kAutoloadIds = 0xFF000000u;
-inline bool entityless(u32 id) { return id >= kToolIds; }
+constexpr u32 kComponentIds = 0xF0000000u;   // (polishC) Luau components' instances (script_components.cpp): their own entity
+inline bool entityless(u32 id) { return id >= kComponentIds; }
 Instance* makeInstance(u32 id, const std::string& path, const json& props, bool start);   // self = {props}; start() if asked
 void instanceCallback(u32 id, Callback cb, int nargs);   // args on the stack (popped)
 void autoloadFrame(double dt);      // script_tools.cpp: autoloads while playing, active tools while editing
@@ -187,6 +188,7 @@ void pushContact(lua_State* L, const ContactEvent& ev);
 void flushDestroy();
 void apiFrame();                                       // per frame: engine events (play, stop, sceneLoaded, playerSpawned)
 void registerLuauComponents();                         // (polishC) add-ons' Luau components (script_components.cpp)
+void syncLuauComponents();                             // (polishC) their types now (player mods applied)
 void registerExtraLibs(lua_State* L);                  // (parity1) tween, cursor, http, scene.tagged (script_extras.cpp)
 
 }  // namespace kosmos::lua

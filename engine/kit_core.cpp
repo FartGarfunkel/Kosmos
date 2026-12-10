@@ -11,6 +11,7 @@
 #include "anim.h"
 #include "graphics.h"
 #include "kit_internal.h"
+#include "mods.h"
 #include "nav.h"
 #include "savegame.h"
 #include "ui.h"
@@ -140,6 +141,7 @@ std::vector<std::string> dataFiles(const std::string& dir) {
     std::sort(fs.begin(), fs.end());
     out.insert(out.end(), fs.begin(), fs.end());
   }
+  mods::extendDataFiles(dir, out);   // (polishC) player mods' data: merged into these, and their own files
   return out;
 }
 i64 filesStamp(const std::vector<std::string>& files) {
@@ -339,8 +341,9 @@ void applyPlayerTemplate(Scene& sc, Entity& e) {
   if (!pj.contains("kits") || !pj["kits"].contains("player") || !pj["kits"]["player"].is_object()) return;
   for (auto& [type, cj] : pj["kits"]["player"].items()) applyComponentJson(sc, e, type, cj, false);
 }
+static std::set<u32> g_kitted;   // players given their kit this play
 static void setupPlayers(Scene& sc) {
-  static std::set<u32> done;
+  auto& done = g_kitted;
   for (auto& lp : engine().players) {
     Entity* e = sc.get(lp.entity);
     if (!e || done.count(e->id)) continue;
@@ -659,6 +662,7 @@ void registerKits() {
     // (in a network session each machine simulates the entities it owns: kit_net.cpp)
     double step = E.paused || !sc.playing ? 0.0 : dt;
     if (sc.playing) setupPlayers(sc);
+    else g_kitted.clear();   // (polishC) a new play (quit to title, mods applied) restores the same ids: their kits again
     stats::update(sc, step);
     healthFrame(sc, step);
     itemsFrame(sc, step);
