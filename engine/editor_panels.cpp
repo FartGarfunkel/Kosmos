@@ -465,18 +465,7 @@ void panelTools() {
                         "Ctrl+P command palette, RMB+WASD fly");
     ImGui::Separator();
     if (E.tool == Tool::Terrain) {
-      const char* kinds[] = {"Dig", "Add", "Flatten", "Paint"};
-      ImGui::Combo("Brush", &E.brushKind, kinds, 4);
-      const char* shapes[] = {"Sphere", "Cube", "Cylinder"};
-      ImGui::Combo("Shape", &E.brushShape, shapes, 3);
-      ImGui::SliderFloat("Radius", &E.brushRadius, 0.25f, 40.0f, "%.2f m", ImGuiSliderFlags_Logarithmic);
-      ImGui::SliderFloat("Strength", &E.brushStrength, 0.05f, 1.0f);
-      if (ImGui::BeginCombo("Material", materials()[E.brushMaterial].name.c_str())) {
-        for (int i = 1; i < materials().count(); i++)
-          if (ImGui::Selectable(materials()[i].name.c_str(), E.brushMaterial == i)) E.brushMaterial = i;
-        ImGui::EndCombo();
-      }
-      ImGui::TextWrapped("Left mouse in the viewport: apply. Hold to keep digging. Flatten levels to where the stroke started.");
+      terrainBrushPanel();
     } else if (E.tool == Tool::Build) {
       ImGui::Combo("Voxel size", &E.gridVoxelIdx, kGridNames, 6);
       const char* styles[] = {"Cubes", "Smooth"};

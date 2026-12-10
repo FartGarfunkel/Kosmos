@@ -283,6 +283,11 @@ void importFrame();
 void importDialog();
 void importFiles(const std::vector<std::string>& files, bool placeThem);
 
+// editor_tools.cpp (the terrain brush: panel, hotkeys, gamepad)
+void terrainBrushPanel();
+void brushHotkeys();
+void padBrushFrame();
+
 // editor_input.cpp
 void registerInputPanel();                  // the Input panel (press-to-bind, clash warnings)
 void inputPanelFrame();                     // start of the frame: a listening slot takes the keys first

@@ -585,8 +585,8 @@ static void shortcuts() {
       if (in.pressed(SDL_SCANCODE_1 + i)) bookmarkStore(i);
     return;
   }
-  for (int i = 0; i < 9; i++)
-    if (in.pressed(SDL_SCANCODE_1 + i)) bookmarkRecall(i);
+  for (int i = 0; i < 9; i++)   // (with the terrain brush, 1..5 pick the brush instead)
+    if (in.pressed(SDL_SCANCODE_1 + i) && !(E.tool == Tool::Terrain && i < 5)) bookmarkRecall(i);
   static const SDL_Scancode toolKeys[] = {SDL_SCANCODE_Q, SDL_SCANCODE_W, SDL_SCANCODE_E, SDL_SCANCODE_R, SDL_SCANCODE_T, SDL_SCANCODE_B};
   for (int i = 0; i < kToolCount; i++)
     if (in.pressed(toolKeys[i])) E.tool = (Tool)i;
