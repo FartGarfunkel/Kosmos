@@ -232,10 +232,23 @@ struct DayCycle : Component {
   void update(Scene&, double dt) override;
 };
 // Marks an entity made from a prefab file (for "open prefab" / "update from prefab").
+// The root of a live prefab instance (prefab_live.cpp, prefabs.h): which file, which entity of the file each entity of
+// the instance is (parts: {"<entity id>": <prefab entity id>}), and what the instance changed (overrides: "<prefab
+// id>|<what>": name pos rot scale enabled parent Type.field +Type -Type -entity). Saved with the scene, kept by undo.
 struct PrefabLink : Component {
   static constexpr const char* TYPE = "PrefabLink";
   const char* typeName() const override { return TYPE; }
   std::string path;   // project-relative
+  json parts = json::object();
+  json overrides = json::array();
+  void save(json& j) const override {
+    if (!parts.empty()) j["parts"] = parts;
+    if (!overrides.empty()) j["overrides"] = overrides;
+  }
+  void load(Scene&, const json& j) override {
+    parts = j.contains("parts") && j["parts"].is_object() ? j["parts"] : json::object();
+    overrides = j.contains("overrides") && j["overrides"].is_array() ? j["overrides"] : json::array();
+  }
 };
 struct SpawnPoint : Component {
   static constexpr const char* TYPE = "SpawnPoint";
@@ -334,7 +347,8 @@ class Scene {
   void load(const json& j);          // updates in place where it can (fast undo / play-stop restore)
   // prefabs: an entity and everything under it, as JSON (projects/<p>/prefabs/*.prefab.json)
   json saveSubtree(u32 root) const;
-  u32 instantiate(const json& prefab, u32 parent, dvec3 pos);   // new ids; returns the new root
+  // new ids; returns the new root (remap: prefab id -> new id). Prefab links inside keep pointing at their entities.
+  u32 instantiate(const json& prefab, u32 parent, dvec3 pos, std::unordered_map<u32, u32>* remapOut = nullptr);
   void clear();
   const std::unordered_map<u32, std::unique_ptr<Entity>>& entities() const { return ents_; }
   u32 nextId = 1;

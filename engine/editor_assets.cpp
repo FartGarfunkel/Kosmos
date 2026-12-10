@@ -16,6 +16,7 @@
 #include <stb_image_write.h>
 
 #include "editor_internal.h"
+#include "prefabs.h"
 #include "graphics.h"
 #include "twod.h"
 
@@ -76,9 +77,7 @@ u32 spawnAsset(const std::string& path, dvec3 world, u32 hitEntity) {
   name = name.substr(0, name.find('.'));
   editorPushUndo("spawn asset");
   if (isPrefab(path)) {
-    json pf;
-    if (!loadJson(path, pf)) return 0;
-    u32 id = sc.instantiate(pf, frame, local);
+    u32 id = prefabs::instantiate(sc, path, frame, local);   // a live instance (prefab_live.cpp)
     if (Entity* e = sc.get(id)) {
       if (frame) {   // stand it upright on the ground it was dropped on
         if (Terrain* t = sc.get(frame)->get<Terrain>()) {
@@ -86,7 +85,6 @@ u32 spawnAsset(const std::string& path, dvec3 world, u32 hitEntity) {
           e->rot = glm::normalize(glm::rotation(e->rot * dvec3(0, 1, 0), up) * e->rot);
         }
       }
-      if (Component* c = sc.addComponent(e, "PrefabLink")) setFieldByName(c, "path", rel);
     }
     selectOnly(id);
     return id;
@@ -112,7 +110,13 @@ bool savePrefab(u32 id, const std::string& name) {
   json pf = sc.saveSubtree(id);
   std::string f = paths::projectFile("prefabs/" + name + ".prefab.json");
   bool ok = saveJson(f, pf);
-  if (ok) KLOG("prefab saved: %s", f.c_str());
+  if (ok) {
+    KLOG("prefab saved: %s", f.c_str());
+    if (!sc.playing) {   // the entities become its instance (an instance of another prefab: this is now its variant)
+      editorPushUndo("save as prefab");
+      prefabs::linkAsInstance(sc, id, f);
+    }
+  }
   return ok;
 }
 

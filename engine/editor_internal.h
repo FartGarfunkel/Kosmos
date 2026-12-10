@@ -37,6 +37,7 @@ struct UndoStep {
   json headBefore, headAfter; // scene-level settings when they changed (name, star, active frame)
   std::vector<u32> selection; // before the change
   u64 versionBefore = 0, versionAfter = 0;   // unsaved-changes tracking
+  json files = json::array();       // files the step wrote (a prefab apply): [{path, before, after}] (undo writes them back)
 };
 
 struct Bookmark {

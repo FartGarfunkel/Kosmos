@@ -854,7 +854,7 @@ json Scene::saveSubtree(u32 root) const {
   return json{{"format", "kosmos.prefab/2"}, {"componentVersions", componentVersions()}, {"root", root}, {"entities", es}};
 }
 
-u32 Scene::instantiate(const json& pf, u32 parent, dvec3 pos) {
+u32 Scene::instantiate(const json& pf, u32 parent, dvec3 pos, std::unordered_map<u32, u32>* remapOut) {
   if (!pf.contains("entities")) return 0;
   std::unordered_map<u32, u32> remap;   // prefab ids -> fresh ids
   for (auto& je : pf["entities"]) remap[je.value("id", 0u)] = nextId++;
@@ -865,6 +865,13 @@ u32 Scene::instantiate(const json& pf, u32 parent, dvec3 pos) {
     u32 oid = je.value("id", 0u);
     je["id"] = remap[oid];
     je["guid"] = std::to_string(newGuid());   // every instance is its own
+    if (je.contains("components") && je["components"].contains("PrefabLink"))   // (live prefabs: its parts are entity ids)
+      if (json& pl = je["components"]["PrefabLink"]; pl.contains("parts") && pl["parts"].is_object()) {
+        json np = json::object();
+        for (auto& [k, v] : pl["parts"].items())
+          if (u32 o = (u32)std::strtoul(k.c_str(), nullptr, 10); remap.count(o)) np[std::to_string(remap[o])] = v;
+        pl["parts"] = np;
+      }
     if (oid == oldRoot) {
       je["parent"] = get(parent) ? parent : 0;
       je["pos"] = {pos.x, pos.y, pos.z};
@@ -876,6 +883,7 @@ u32 Scene::instantiate(const json& pf, u32 parent, dvec3 pos) {
     if (Entity* e = get(id))
       if (Entity* p = get(e->parent)) p->children.push_back(id);
   revision++;
+  if (remapOut) *remapOut = remap;
   return remap[oldRoot];
 }
 
