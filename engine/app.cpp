@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <thread>
 #ifndef _WIN32
 #include <signal.h>
 #include <spawn.h>
@@ -186,6 +187,7 @@ bool Engine::init(int argc, char** argv) {
     }
   }
   editorInit();
+  Module::cleanStaleCopies();   // module copies from programs that crashed or were killed
   loadGameModule();
   release = argFlag(argc, argv, "--release");
   if (release) autoRestart = false;
@@ -207,6 +209,13 @@ bool Engine::init(int argc, char** argv) {
 }
 
 void Engine::shutdown() {
+  // a watchdog: shutting down must never hang (a test instance once stayed alive for hours after "quit"). A restart's
+  // execv and a normal exit both end the process (and this thread) long before it fires.
+  std::thread([] {
+    std::this_thread::sleep_for(std::chrono::seconds(15));
+    KERR("shutdown took over 15 s: exiting anyway");
+    std::_Exit(3);
+  }).detach();
   if (playing()) stop();
   for (auto& [m, fn] : impl->shutdowns) fn();
   liveStop();
@@ -777,6 +786,7 @@ void Engine::loadGameModule() {
     KWARN("game module %s not built yet: press F7 (Game > Build game code)", path.c_str());
     return;
   }
+  if (impl->game.failedBefore(path)) return;   // (the same file failed already: wait for a rebuild)
   if (!impl->game.load(path)) {
     gameModuleStatus = "not loaded: " + path;
     return;

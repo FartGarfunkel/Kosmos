@@ -223,12 +223,15 @@ class Module {
   void* symbol(const char* name) const;
   bool loaded() const { return handle_ != nullptr; }
   bool changedOnDisk() const;   // the original file is newer than what we loaded and is stable (not mid-write)
+  // a load of this file failed (e.g. built for a newer engine): don't try the same file again until it changes
+  bool failedBefore(const std::string& path) const { return failedMTime_ && failedMTime_ == fileMTime(path) && path == failedPath_; }
+  static void cleanStaleCopies();   // copies in user()/hot left by processes that are gone (crashes, kills)
   const std::string& path() const { return path_; }
   int generation() const { return gen_; }
  private:
   void* handle_ = nullptr;
-  std::string path_, loadedCopy_;
-  i64 mtime_ = 0;
+  std::string path_, loadedCopy_, failedPath_;
+  i64 mtime_ = 0, failedMTime_ = 0;
   int gen_ = 0;
 };
 
