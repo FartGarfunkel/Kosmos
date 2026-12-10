@@ -449,6 +449,11 @@ void tick(Scene& sc, double dt) {
       if (!frame) a->status = "not on a terrain: make it a child of a Terrain entity";
       continue;
     }
+    if (engine().simulates && !engine().simulates(*e)) {   // another machine walks it: the network moves this copy
+      leave(a);
+      a->status = "simulated by another machine";
+      continue;
+    }
     if (rt.frame != frame) leave(a);
     rt.frame = frame;
     if (rt.idx >= 0 && rt.hasWritten && glm::distance(e->pos, rt.written) > 0.01) leave(a);   // moved by someone else: jump there

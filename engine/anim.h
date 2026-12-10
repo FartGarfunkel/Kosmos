@@ -144,6 +144,17 @@ bool animLookAt(u32 entity, dvec3 worldPoint, float weight = 1);   // overrides 
 bool animRagdoll(u32 entity, bool on, vec3 impulse = vec3(0), float blendBack = -1);
 bool animRagdollActive(u32 entity);
 
+// ---- procedural pose layers ------------------------------------------------------------------------------------------
+// Code that adds motion clips can't (spring chains on tails and ears, a head that turns, a body leaning into turns):
+// for every animated entity with the component named `component`, `fn` edits the local pose (node TRS, after the graph
+// or clip) before IK, foot IK and ragdolls, so feet are still planted afterwards. It runs on worker threads when
+// there are many characters: touch only that entity's own data. `globals` are the pose's node matrices (model space);
+// a layer that changes the pose and needs them again calls animPoseGlobals. Layers are kept for the engine's life.
+struct AnimSkeleton;
+using AnimPoseLayerFn = void (*)(Entity& e, const Model& m, const AnimSkeleton& sk, Pose& pose, std::vector<mat4>& globals, double dt);
+void animAddPoseLayer(const char* component, AnimPoseLayerFn fn);
+void animPoseGlobals(const AnimSkeleton& sk, const Pose& pose, std::vector<mat4>& globals);   // recompute every node
+
 // ---- components -----------------------------------------------------------------------------------------------------
 struct FootIKRt;
 struct FootIK : Component {

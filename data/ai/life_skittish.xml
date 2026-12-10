@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<!-- Procedural creatures (engine/life.h): a skittish creature bolts from anything it fears (players, predators) as soon as
+     it sees or hears it close, and from whoever hurts it; otherwise roams, grazes and rests like a passive one. -->
+<root BTCPP_format="4" main_tree_to_execute="LifeSkittishTree">
+  <BehaviorTree ID="LifeSkittishTree">
+    <ReactiveFallback>
+      <ReactiveSequence>
+        <LifeTamed/>
+        <LifeFollowOwner/>
+      </ReactiveSequence>
+      <ReactiveSequence>
+        <Fallback>
+          <LifeHurt seconds="6"/>
+          <LifeThreat radius="14"/>
+        </Fallback>
+        <LifeFlee from="{threat}" distance="28"/>
+      </ReactiveSequence>
+      <ReactiveSequence>
+        <LifeShouldRest/>
+        <LifeRest/>
+      </ReactiveSequence>
+      <Sequence>
+        <LifeRoam radius="{roam}"/>
+        <LifeGraze seconds="4"/>
+      </Sequence>
+    </ReactiveFallback>
+  </BehaviorTree>
+</root>

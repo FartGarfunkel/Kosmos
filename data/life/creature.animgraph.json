@@ -1,0 +1,53 @@
+{
+  "_comment": "The anim graph every procedural creature uses (engine/life.h). Its clips are baked per species by engine/life_gait.cpp: Idle, Walk, Run (natural speed 1 m/s, played at pace = speed / scale so feet do not slide), Fly, Glide (flyers), Swim (swimmers, serpents), Eat, Attack, Hurt, Die. speed and turn fill themselves from motion; Creature (life_fauna.cpp) sets pace, gait (0 walk .. 1 run; flyers 0 flap .. 1 glide), flying, swimming, eating, dead and the attack / hurt triggers.",
+  "parameters": [
+    {"name": "speed", "type": "float", "value": 0, "source": "speed"},
+    {"name": "turn", "type": "float", "value": 0, "source": "turnRate"},
+    {"name": "pace", "type": "float", "value": 1},
+    {"name": "gait", "type": "float", "value": 0},
+    {"name": "flying", "type": "bool", "value": false},
+    {"name": "swimming", "type": "bool", "value": false},
+    {"name": "eating", "type": "bool", "value": false},
+    {"name": "dead", "type": "bool", "value": false},
+    {"name": "attack", "type": "trigger"},
+    {"name": "hurt", "type": "trigger"}
+  ],
+  "layers": [
+    {
+      "name": "Base",
+      "weight": 1,
+      "entry": "Idle",
+      "states": [
+        {"name": "Idle", "clip": "Idle", "pos": [40, 160]},
+        {"name": "Move", "blend1d": {"param": "gait", "points": [{"clip": "Walk", "x": 0}, {"clip": "Run", "x": 1}]}, "speedParam": "pace", "pos": [260, 160]},
+        {"name": "Fly", "blend1d": {"param": "gait", "points": [{"clip": "Fly", "x": 0}, {"clip": "Glide", "x": 1}]}, "pos": [260, 40]},
+        {"name": "Swim", "clip": "Swim", "speedParam": "pace", "pos": [40, 40]},
+        {"name": "Eat", "clip": "Eat", "pos": [40, 280]},
+        {"name": "Attack", "clip": "Attack", "loop": false, "pos": [480, 100]},
+        {"name": "Hurt", "clip": "Hurt", "loop": false, "pos": [480, 220]},
+        {"name": "Die", "clip": "Die", "loop": false, "pos": [480, 340]}
+      ],
+      "transitions": [
+        {"from": "*", "to": "Die", "duration": 0.15, "interruptible": false, "conditions": [{"param": "dead", "op": "true"}]},
+        {"from": "Die", "to": "Idle", "duration": 0.4, "conditions": [{"param": "dead", "op": "false"}]},
+        {"from": "*", "to": "Hurt", "duration": 0.08, "toSelf": true, "conditions": [{"param": "hurt", "op": "true"}, {"param": "dead", "op": "false"}]},
+        {"from": "*", "to": "Attack", "duration": 0.1, "conditions": [{"param": "attack", "op": "true"}, {"param": "dead", "op": "false"}]},
+        {"from": "Attack", "to": "Idle", "duration": 0.2, "exitTime": 0.95},
+        {"from": "Hurt", "to": "Idle", "duration": 0.2, "exitTime": 0.95},
+        {"from": "Idle", "to": "Swim", "duration": 0.3, "conditions": [{"param": "swimming", "op": "true"}]},
+        {"from": "Move", "to": "Swim", "duration": 0.3, "conditions": [{"param": "swimming", "op": "true"}]},
+        {"from": "Swim", "to": "Idle", "duration": 0.3, "conditions": [{"param": "swimming", "op": "false"}]},
+        {"from": "Idle", "to": "Fly", "duration": 0.35, "conditions": [{"param": "flying", "op": "true"}]},
+        {"from": "Move", "to": "Fly", "duration": 0.35, "conditions": [{"param": "flying", "op": "true"}]},
+        {"from": "Eat", "to": "Fly", "duration": 0.35, "conditions": [{"param": "flying", "op": "true"}]},
+        {"from": "Fly", "to": "Idle", "duration": 0.4, "conditions": [{"param": "flying", "op": "false"}]},
+        {"from": "Idle", "to": "Move", "duration": 0.25, "syncPhase": false, "conditions": [{"param": "speed", "op": ">", "value": 0.12}]},
+        {"from": "Move", "to": "Idle", "duration": 0.3, "conditions": [{"param": "speed", "op": "<", "value": 0.06}]},
+        {"from": "Idle", "to": "Eat", "duration": 0.4, "conditions": [{"param": "eating", "op": "true"}]},
+        {"from": "Eat", "to": "Idle", "duration": 0.35, "conditions": [{"param": "eating", "op": "false"}]},
+        {"from": "Eat", "to": "Move", "duration": 0.3, "conditions": [{"param": "speed", "op": ">", "value": 0.3}]}
+      ]
+    }
+  ],
+  "events": []
+}

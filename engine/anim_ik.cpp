@@ -429,6 +429,23 @@ void animApplyIK(AnimInstance& in, Animator&, const Model&, Entity& e, const Wor
   animApplySprings(in, e, xf, dt);   // hair, tails, capes: secondary motion on the final pose (anim_spring.cpp)
 }
 
+// procedural pose layers (anim.h): component name -> function
+struct PoseLayer {
+  const char* component;
+  AnimPoseLayerFn fn;
+};
+static std::vector<PoseLayer>& poseLayers() {
+  static std::vector<PoseLayer> v;
+  return v;
+}
+void animAddPoseLayer(const char* component, AnimPoseLayerFn fn) { poseLayers().push_back({component, fn}); }
+void animPoseGlobals(const AnimSkeleton& sk, const Pose& pose, std::vector<mat4>& globals) { animGlobals(sk, pose, globals); }
+bool animHasPoseLayer(const Entity& e) {
+  for (auto& l : poseLayers())
+    if (e.get(l.component)) return true;
+  return false;
+}
+
 void animLate(AnimInstance& in, Animator& an, const Model& m, Entity& e, double dt) {
   in.dbg.clear();
   if (an.pose.t.size() != (size_t)in.sk.n) return;
@@ -438,6 +455,11 @@ void animLate(AnimInstance& in, Animator& an, const Model& m, Entity& e, double 
   p.t = an.pose.t, p.r = an.pose.r, p.s = an.pose.s;
   if (!ragdollPose(in, an, m, e, xf, dt)) {
     animGlobals(in.sk, p, in.globals);
+    for (auto& l : poseLayers())
+      if (e.get(l.component)) {
+        l.fn(e, m, in.sk, p, in.globals, dt);
+        animGlobals(in.sk, p, in.globals);
+      }
     animApplyIK(in, an, m, e, xf, dt);
   }
   an.nodes = in.globals;

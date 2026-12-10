@@ -1,0 +1,41 @@
+<?xml version="1.0"?>
+<!-- Procedural creatures (engine/life.h): a territorial creature warns intruders inside its territory (rears, roars), then
+     charges and bites if they stay; it fights back when hurt and backs off when badly wounded. -->
+<root BTCPP_format="4" main_tree_to_execute="LifeTerritorialTree">
+  <BehaviorTree ID="LifeTerritorialTree">
+    <ReactiveFallback>
+      <ReactiveSequence>
+        <LifeTamed/>
+        <LifeFollowOwner/>
+      </ReactiveSequence>
+      <ReactiveSequence>
+        <HealthBelow fraction="0.25"/>
+        <LifeHurt seconds="30"/>
+        <LifeFlee from="{attacker}" distance="30"/>
+      </ReactiveSequence>
+      <ReactiveSequence>
+        <Fallback>
+          <LifeHurt seconds="8"/>
+          <LifeThreat radius="{territory}"/>
+        </Fallback>
+        <Fallback>
+          <Sequence>
+            <InRange target="{threat}" range="{reach}"/>
+            <SetAnimParam param="attack" value="trigger"/>
+            <Attack target="{threat}" damage="{damage}" range="{reach}" cooldown="1.4" knockback="4"/>
+          </Sequence>
+          <LifeWarn target="{threat}" seconds="3"/>
+          <LifeChase target="{threat}" range="{reach}"/>
+        </Fallback>
+      </ReactiveSequence>
+      <ReactiveSequence>
+        <LifeShouldRest/>
+        <LifeRest/>
+      </ReactiveSequence>
+      <Sequence>
+        <LifeRoam radius="{roam}"/>
+        <LifeGraze seconds="5"/>
+      </Sequence>
+    </ReactiveFallback>
+  </BehaviorTree>
+</root>

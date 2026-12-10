@@ -21,6 +21,12 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-10 (2): procedural life merged
+- Merged procedural flora and fauna (§9y). Checked after the merge:
+  - `life.populate all 12` grew alien trees, bushes, flowers and grass on the flat world;
+  - 19 creatures spawned and ran (herd, passive, predator, flyers, swimmers);
+  - 33/33 shaders, no GL errors.
+
 ## 2026-12-10: water merged; the horizon seam was the camera below the reference sphere
 - Merged water (§9x) with no conflicts. Checked: 33/33 shaders compiled; `water.check` CPU vs GPU waves 9 mm RMS;
   FFT 0.07 ms.
