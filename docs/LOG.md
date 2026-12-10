@@ -21,6 +21,16 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-09 (night, 6): netcode v2 and VFX merged; router incident
+- Merged netcode v2 with the DokuQuest connection kit (§9o) and VFX (§9p). Tested after merging:
+  - a client joined over UDP and stayed in the world (2 players, ping 9-17 ms, its player record restored);
+  - rain, clouds, grass and trees together.
+- **Router incident:** UPnP is on by default, and the netcode agent's early test really asked the owner's router to
+  forward port 27150 (TCP+UDP). The agent removed the forwards. A read-only query of the router (UPnP
+  GetGenericPortMappingEntry) later showed no forwards left. Test runs now set KOSMOS_NO_UPNP (tools/headless.sh),
+  and the running agents were told to use `noupnp`.
+- The auto-restart can race the linker ("invalid ELF header"/"file too short"): seen by several agents. To fix.
+
 ## 2026-12-09 (night, 5): world building, editor v2, animation v2 merged
 - Merged world building (§9l), the editor (§9n) and animation (§9m). Release exports carry their licences and
   `--release`.

@@ -266,6 +266,51 @@ Update this file when a design decision changes.
 - For agents: `batch` (one undo step, atomic or dry), `selection`, `ent.find`, `editor.state`, and `window.*` for real
   input events.
 
+## 9o. Netcode v2 and the connection kit (merged 2026-12-09)
+- Movement:
+  - a fixed command tick (60 Hz) with redundant commands;
+  - server-authoritative movement by default, with client prediction and replay (NetMover per behaviour; the built-in
+    Character has one).
+- Delivery:
+  - Torque-style scoping (distance with hysteresis, owner, always-relevant, ownerOnly);
+  - one per-client byte budget shared by spawns, patches and transforms, sent by priority (2000 entities: 16-256 KB/s
+    per client, server tick ~1.4 ms);
+  - lag compensation from ~1.2 s of history.
+- Calls: RPCs keyed by name (server-only by default), and entity events through `Behaviour::netEvent`.
+- DokuQuest connection kit:
+  - UPnP on by default: TCP+UDP forwards, IPv6 pinholes, renewal and removal, CGNAT advice;
+  - a TCP relay fallback that is raced against UDP;
+  - patient joins (15/25/300 s) and plain failure messages;
+  - hairpin, MTU 1200, port fallback, VPN advice;
+  - firewalld/netsh help;
+  - password, MOTD and max players.
+- Identity:
+  - a per-install key; player records by name, tied to it;
+  - a 60 s reconnect grace with session takeover.
+- Security:
+  - clients patch and destroy only what they own;
+  - whitelisted client spawns with caps;
+  - voxel edits checked for reach and rate;
+  - a 1 MB inflate cap, chat and flood limits, numbered patches.
+- The world downloads in 32 KB pieces with progress; replicated entities arrive by scope, nearest first.
+- Test runs set KOSMOS_NO_UPNP so they never touch the real router (one early test did forward a port on the
+  owner's router; it was removed, and a later read-only check of the router showed no forwards left).
+
+## 9p. VFX (merged 2026-12-09)
+- Particles: 1M GPU particles in compute; dead/alive lists and indirect dispatches (scheme from Wicked, MIT).
+  - Sorting: a per-view 4096-bucket distance sort, then one draw.
+  - Simulation: depth-buffer collisions, curl noise, planet or World gravity, planet-frame particles.
+  - Authoring: curves baked into a texture, 11 presets, 16 procedural textures.
+- Weather zones (rain, snow, storm, dust) round the camera:
+  - a roof map keeps rain out from under roofs;
+  - wet ground and snow cover are screen-space; lightning; shared wind (`vfxWindAt`).
+- Clouds (DokuQuest port):
+  - a spherical shell on planets, a layer on the flat world's virtual planet;
+  - half-resolution march with temporal reprojection in the planet frame;
+  - atmosphere haze applied by distance; cloud shadows.
+- Decals (entity or a 2048 ring for gameplay) and trails.
+- Costs: 1M particles 1.3 ms GPU; clouds 0.1-0.5 ms.
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular

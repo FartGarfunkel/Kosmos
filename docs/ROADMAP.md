@@ -21,7 +21,7 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 | Foliage/scatter (grass, trees, rocks), splines (roads, rivers, rails) | S D R M | ✅ (junctions/bridges ⬜, Bezier handles ⬜) |
 | Floating origin / huge distances (thousands of km) | D M S | ✅ flat worlds (3,058 km tested) |
 | Rendering: PBR, lights, cascaded + spot shadows, bloom, exposure, FXAA, instancing | all | ✅ (point shadows ⬜, TAA ⬜, GI ⬜) |
-| Particles/VFX, weather, volumetric clouds, decals | all | 🔄 |
+| Particles/VFX, weather, volumetric clouds, decals | all | ✅ (sub-emitters ⬜, fog on particles ⬜) |
 | Skeletal animation + crossfade | all | ✅ |
 | Animation state machines, blend spaces, IK, root motion, ragdolls | R M F S | ✅ (retargeting ⬜, powered ragdolls ⬜) |
 | Physics: bodies, characters, vehicles, joints, triggers, queries, buoyancy | all | ✅ |
@@ -31,7 +31,7 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 | AI behaviour trees / state machines / perception | R M S F | ⬜ |
 | Audio: 3D, buses, synth, procedural music | all | ✅ (occlusion ⬜) |
 | Networking: sessions, replication, edits, dedicated server | all online | ✅ |
-| Netcode for shooters: prediction, lag compensation, RPCs, scoping | F M | 🔄 |
+| Netcode for shooters: prediction, lag compensation, RPCs, scoping | F M | ✅ (vehicle prediction ⬜, IPv6 UDP ⬜) |
 | MMO stack: zone servers, database, login, chat, interest-managed spawns | M | ⬜ |
 | 2D: sprites, tilemaps, 2D physics, 2D lighting | 2 | ✅ (2D shadows ⬜, one-way platforms ⬜, networked tiles ⬜) |
 | RPG kit: stats/dice (SRD 5.2), inventory, dialogue, quests | R M | ⬜ |
