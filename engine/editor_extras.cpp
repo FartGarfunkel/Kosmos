@@ -156,6 +156,7 @@ static std::vector<u32> pasteClip(const json& clip, const char* undoName) {
 }
 
 std::string clipboardCopy(bool cut) {
+  syncSelection();
   if (E.selection.empty()) return "";
   json clip = makeClip();
   std::string text = clip.dump();
@@ -202,6 +203,7 @@ std::vector<u32> clipboardPaste(const std::string& given) {
 }
 
 std::vector<u32> duplicateSelection() {
+  syncSelection();
   if (E.selection.empty() || engine().playing()) return {};
   auto made = pasteClip(makeClip(), "duplicate");
   if (!made.empty()) toast(strf("Duplicated %d", (int)made.size()), 0);
@@ -209,6 +211,7 @@ std::vector<u32> duplicateSelection() {
 }
 
 int deleteSelection() {
+  syncSelection();
   if (E.selection.empty() || engine().playing()) return 0;
   auto roots = selectionRoots();
   editorPushUndo(roots.size() > 1 ? "delete entities" : "delete");

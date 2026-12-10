@@ -74,6 +74,7 @@ void syncSelection() {
   setActive();
 }
 std::vector<u32> selectionRoots() {
+  syncSelection();   // (a command may have set editorSelection() a moment ago)
   Scene& sc = engine().scene;
   std::vector<u32> r;
   for (u32 id : E.selection) {

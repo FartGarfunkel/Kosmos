@@ -200,7 +200,10 @@ static void frameIds(const std::vector<u32>& ids) {
   syncCamToFrame();
 }
 void focusOn(u32 id) { frameIds({id}); }
-void frameSelection() { frameIds(E.selection); }
+void frameSelection() {
+  syncSelection();
+  frameIds(E.selection);
+}
 
 // ---- camera bookmarks (per scene) -----------------------------------------------------------------------------------
 static std::string bookmarkKey() {

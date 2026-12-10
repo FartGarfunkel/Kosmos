@@ -8,6 +8,7 @@
   tools/kctl log [since-id]               log lines
   tools/kctl wait-ready [seconds]         wait until the engine answers and terrain jobs are done
   tools/kctl batch file.json|- [--atomic] [--dry]   commands as ONE undo step (a JSON array of command lines)
+  tools/kctl batch cmd ";" cmd ...         the same from the command line (atomic / dry as first words)
 
 Options: --port N (default $KOSMOS_PORT or 7878). Only talks to 127.0.0.1. Standard library only.
 """
@@ -44,7 +45,7 @@ def main():
         for l in json.loads(get("/log?since=" + since)):
             print(f"{l['id']:6d} {l['text']}")
         return 0
-    if args[0] == "batch" and len(args) > 1:
+    if args[0] == "batch" and len(args) > 1 and (args[1] == "-" or os.path.isfile(args[1])):   # else: the engine's batch command
         src = sys.stdin.read() if args[1] == "-" else open(args[1]).read()
         body = json.loads(src)
         if isinstance(body, list):
