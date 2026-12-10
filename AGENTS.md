@@ -114,5 +114,9 @@ build/bin/kosmos --game                 # the game alone (what "Run in window" /
   `docs/ROADMAP.md`. Big decisions go in `docs/ARCHITECTURE.md`.
 - New material agents add is original. Genre mechanics are fine; no copying another game's names, art, data or look.
   (DokuQuest's material is the owner's own and is free to use.)
+- Reusing open-source engine code is encouraged (docs/RESEARCH.md §28; reference copies in `~/.cache/kosmos-ref`,
+  fetched by `tools/fetch-refs.sh`): MIT/BSD/zlib/Apache only, keep the copyright line in a
+  `// Ported from ...` header and add a row to `third_party/NOTICES.md`. GPL/LGPL/custom-licence code (Luanti, Veloren,
+  Defold, Spartan, Unreal...) is ideas only.
 - Never push, tag or release without the owner's OK. Commit locally with clear messages.
 - Owner's rules (from DokuQuest; confirm if unsure): full controller support everywhere; no hunger mechanic.
