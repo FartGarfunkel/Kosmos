@@ -1,0 +1,7 @@
+{
+ "name": "Door that opens when used",
+ "category": "Visual scripts",
+ "order": 50,
+ "description": "A door: press E (pad X) at it and it slides open; again and it shuts. Lift: how high (Inspector). (A node graph: open it in View > Visual Script.)",
+ "command": "vgraph.create door"
+}

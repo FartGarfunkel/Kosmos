@@ -1,0 +1,264 @@
+{
+ "format": "kosmos.vgraph/1",
+ "template": {
+  "title": "Checkpoint",
+  "description": "Walk through it and you come back to life here (it moves the scene's Spawn point). Needs a SpawnPoint entity called Spawn.",
+  "entity": {
+   "name": "Checkpoint (visual script)",
+   "components": {
+    "RigidBody": {
+     "shape": "Box",
+     "size": [
+      1.5,
+      1.0,
+      1.5
+     ],
+     "color": [
+      0.3,
+      0.9,
+      0.4
+     ],
+     "motion": "Static",
+     "isSensor": true,
+     "density": 600.0,
+     "friction": 0.6,
+     "restitution": 0.2,
+     "layer": "Auto"
+    }
+   }
+  }
+ },
+ "vars": [
+  {
+   "name": "reached",
+   "type": "bool",
+   "default": false,
+   "scope": "entity"
+  }
+ ],
+ "nodes": [
+  {
+   "id": 2,
+   "type": "event.trigger",
+   "x": 0,
+   "y": 0,
+   "params": {
+    "kind": "TriggerEnter"
+   }
+  },
+  {
+   "id": 3,
+   "type": "flow.branch",
+   "x": 260,
+   "y": 0
+  },
+  {
+   "id": 4,
+   "type": "math.eq",
+   "x": 260,
+   "y": 140
+  },
+  {
+   "id": 5,
+   "type": "value.player",
+   "x": 0,
+   "y": 200
+  },
+  {
+   "id": 10,
+   "type": "flow.once",
+   "x": 500,
+   "y": 0
+  },
+  {
+   "id": 12,
+   "type": "value.find",
+   "x": 500,
+   "y": 180,
+   "values": {
+    "name": "Spawn"
+   }
+  },
+  {
+   "id": 13,
+   "type": "eget:position",
+   "x": 500,
+   "y": 260
+  },
+  {
+   "id": 14,
+   "type": "eset:position",
+   "x": 720,
+   "y": 0
+  },
+  {
+   "id": 18,
+   "type": "var.set",
+   "x": 960,
+   "y": 0,
+   "params": {
+    "name": "reached"
+   },
+   "values": {
+    "value": true
+   }
+  },
+  {
+   "id": 20,
+   "type": "act.notify",
+   "x": 1180,
+   "y": 0,
+   "values": {
+    "text": "Checkpoint!",
+    "seconds": 2
+   }
+  },
+  {
+   "id": 22,
+   "type": "act.sound",
+   "x": 1180,
+   "y": 120,
+   "values": {
+    "clip": "synth:pickup_chime"
+   }
+  }
+ ],
+ "links": [
+  {
+   "id": 6,
+   "from": [
+    2,
+    "then"
+   ],
+   "to": [
+    3,
+    "in"
+   ]
+  },
+  {
+   "id": 7,
+   "from": [
+    2,
+    "other"
+   ],
+   "to": [
+    4,
+    "a"
+   ]
+  },
+  {
+   "id": 8,
+   "from": [
+    5,
+    "value"
+   ],
+   "to": [
+    4,
+    "b"
+   ]
+  },
+  {
+   "id": 9,
+   "from": [
+    4,
+    "value"
+   ],
+   "to": [
+    3,
+    "condition"
+   ]
+  },
+  {
+   "id": 11,
+   "from": [
+    3,
+    "true"
+   ],
+   "to": [
+    10,
+    "in"
+   ]
+  },
+  {
+   "id": 15,
+   "from": [
+    10,
+    "then"
+   ],
+   "to": [
+    14,
+    "in"
+   ]
+  },
+  {
+   "id": 16,
+   "from": [
+    12,
+    "value"
+   ],
+   "to": [
+    14,
+    "entity"
+   ]
+  },
+  {
+   "id": 17,
+   "from": [
+    13,
+    "value"
+   ],
+   "to": [
+    14,
+    "value"
+   ]
+  },
+  {
+   "id": 19,
+   "from": [
+    14,
+    "then"
+   ],
+   "to": [
+    18,
+    "in"
+   ]
+  },
+  {
+   "id": 21,
+   "from": [
+    18,
+    "then"
+   ],
+   "to": [
+    20,
+    "in"
+   ]
+  },
+  {
+   "id": 23,
+   "from": [
+    20,
+    "then"
+   ],
+   "to": [
+    22,
+    "in"
+   ]
+  }
+ ],
+ "comments": [
+  {
+   "id": 1,
+   "x": -20,
+   "y": -60,
+   "w": 1500,
+   "h": 330,
+   "text": "When the player walks into it (the first time): the player comes back here after dying",
+   "color": [
+    0.25,
+    0.55,
+    0.3
+   ]
+  }
+ ]
+}

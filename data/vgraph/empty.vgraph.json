@@ -1,0 +1,43 @@
+{
+ "format": "kosmos.vgraph/1",
+ "template": {
+  "title": "Empty visual script",
+  "description": "A new graph with one event on a new entity: build from there.",
+  "entity": {
+   "name": "Visual script",
+   "components": {}
+  }
+ },
+ "vars": [],
+ "nodes": [
+  {
+   "id": 1,
+   "type": "event.start",
+   "x": 0,
+   "y": 0
+  },
+  {
+   "id": 2,
+   "type": "act.print",
+   "x": 260,
+   "y": 0,
+   "values": {
+    "text": "Hello from a visual script"
+   }
+  }
+ ],
+ "links": [
+  {
+   "id": 3,
+   "from": [
+    1,
+    "then"
+   ],
+   "to": [
+    2,
+    "in"
+   ]
+  }
+ ],
+ "comments": []
+}

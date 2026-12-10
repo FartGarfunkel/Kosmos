@@ -3,7 +3,7 @@
 cd ~/.cache/kosmos-worktrees/polishC
 export KOSMOS_PORT=8005; K=tools/kctl
 P=projects/sandbox/prefabs
-rm -f $P/Lamp.prefab.json $P/Street.prefab.json $P/RedLamp.prefab.json
+rm -f $P/Lamp.prefab.json* $P/Street.prefab.json* $P/RedLamp.prefab.json*   # (and their .import.json ids)
 U=~/.cache/kosmos-polishC/u; rm -rf $U
 tools/headless.sh $U --project sandbox --live-port 8005 &
 timeout 120 $K wait-ready >/dev/null
@@ -98,4 +98,4 @@ ok "old link adopted (parts)" "$($K prefab.info $($K ent.find Bulb | python3 -c 
 $K problems errors | python3 -c "import json,sys;j=json.load(sys.stdin);print('  problems:',j['errors'],[p['message'][:80] for p in j['problems']])"
 $K shot ~/.cache/kosmos-polishC/shots/prefab_editor.png --window >/dev/null
 echo "$fails failure(s)"
-rm -f $P/Lamp.prefab.json $P/Street.prefab.json $P/RedLamp.prefab.json; $K quit >/dev/null; exit $fails
+rm -f $P/Lamp.prefab.json* $P/Street.prefab.json* $P/RedLamp.prefab.json*; $K quit >/dev/null; exit $fails   # (the prefabs and their .import.json ids)

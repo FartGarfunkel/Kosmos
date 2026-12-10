@@ -18,6 +18,7 @@
 #include "physics_components.h"
 #include "addons.h"
 #include "mods.h"
+#include "vgraph.h"
 #include "script_internal.h"
 
 namespace kosmos {
@@ -1296,6 +1297,7 @@ void registerScripting() {
   registerToolGlobals(L);   // editor.*, autoload() (script_tools.cpp)
   registerExtraLibs(L);   // (parity1) tween, cursor, http; scene.tagged (script_extras.cpp)
   registerStoreLib(L);    // (parity2) store.* (store_lua.cpp)
+  vgraph::registerLua(L); // (polishC) vgraph.trace, the ui library (vgraph_editor.cpp)
   luaL_sandbox(L);   // every library and the globals read-only from here on
   lua_State* T = lua_newthread(L);   // the console's environment
   luaL_sandboxthread(T);
@@ -1326,6 +1328,7 @@ void registerScripting() {
   addons::registerAddons();    // (polishC) project add-ons: addon.* commands, the Add-ons panel (addons.cpp)
   registerLuauComponents();    // (polishC) their Luau components (script_components.cpp)
   mods::registerMods();        // (polishC) player mods: commands, the Mods page, the CPU watch (mods.cpp)
+  vgraph::registerVGraph();    // (polishC) visual scripting: the panel, vgraph.* commands, templates (vgraph_*.cpp)
 }
 
 }  // namespace kosmos

@@ -1,0 +1,7 @@
+{
+ "name": "Empty visual script",
+ "category": "Visual scripts",
+ "order": 55,
+ "description": "A new graph with one event on a new entity: build from there. (A node graph: open it in View > Visual Script.)",
+ "command": "vgraph.create empty"
+}

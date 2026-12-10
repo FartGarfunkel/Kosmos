@@ -1,0 +1,335 @@
+{
+ "format": "kosmos.vgraph/1",
+ "template": {
+  "title": "Score counter",
+  "description": "Adds up every 'scoreChanged' broadcast (enemies send 10 when they die), shows it (hud.score) and unlocks the achievement score50 at the goal.",
+  "entity": {
+   "name": "Score counter (visual script)",
+   "components": {}
+  }
+ },
+ "vars": [
+  {
+   "name": "score",
+   "type": "number",
+   "default": 0,
+   "scope": "entity"
+  },
+  {
+   "name": "goal",
+   "type": "number",
+   "default": 50,
+   "scope": "entity"
+  }
+ ],
+ "nodes": [
+  {
+   "id": 2,
+   "type": "event.start",
+   "x": 0,
+   "y": -20
+  },
+  {
+   "id": 3,
+   "type": "call:ui.set",
+   "x": 260,
+   "y": -20,
+   "values": {
+    "path": "hud.score"
+   }
+  },
+  {
+   "id": 4,
+   "type": "var.get",
+   "x": 0,
+   "y": 60,
+   "params": {
+    "name": "score"
+   }
+  },
+  {
+   "id": 7,
+   "type": "event.broadcast",
+   "x": 0,
+   "y": 140,
+   "params": {
+    "name": "scoreChanged"
+   }
+  },
+  {
+   "id": 8,
+   "type": "var.add",
+   "x": 260,
+   "y": 140,
+   "params": {
+    "name": "score"
+   }
+  },
+  {
+   "id": 11,
+   "type": "call:ui.set",
+   "x": 500,
+   "y": 140,
+   "values": {
+    "path": "hud.score"
+   }
+  },
+  {
+   "id": 14,
+   "type": "text.join",
+   "x": 500,
+   "y": 300,
+   "values": {
+    "a": "Score: "
+   }
+  },
+  {
+   "id": 16,
+   "type": "act.notify",
+   "x": 740,
+   "y": 140,
+   "values": {
+    "seconds": 2
+   }
+  },
+  {
+   "id": 19,
+   "type": "math.ge",
+   "x": 740,
+   "y": 300
+  },
+  {
+   "id": 20,
+   "type": "var.get",
+   "x": 500,
+   "y": 380,
+   "params": {
+    "name": "goal"
+   }
+  },
+  {
+   "id": 23,
+   "type": "flow.branch",
+   "x": 980,
+   "y": 140
+  },
+  {
+   "id": 26,
+   "type": "flow.once",
+   "x": 1200,
+   "y": 140
+  },
+  {
+   "id": 28,
+   "type": "call:store.unlock",
+   "x": 1200,
+   "y": 240,
+   "values": {
+    "id": "score50"
+   }
+  },
+  {
+   "id": 30,
+   "type": "act.notify",
+   "x": 1200,
+   "y": 340,
+   "values": {
+    "text": "Goal reached!",
+    "seconds": 3
+   }
+  }
+ ],
+ "links": [
+  {
+   "id": 5,
+   "from": [
+    2,
+    "then"
+   ],
+   "to": [
+    3,
+    "in"
+   ]
+  },
+  {
+   "id": 6,
+   "from": [
+    4,
+    "value"
+   ],
+   "to": [
+    3,
+    "value"
+   ]
+  },
+  {
+   "id": 9,
+   "from": [
+    7,
+    "then"
+   ],
+   "to": [
+    8,
+    "in"
+   ]
+  },
+  {
+   "id": 10,
+   "from": [
+    7,
+    "value"
+   ],
+   "to": [
+    8,
+    "amount"
+   ]
+  },
+  {
+   "id": 12,
+   "from": [
+    8,
+    "then"
+   ],
+   "to": [
+    11,
+    "in"
+   ]
+  },
+  {
+   "id": 13,
+   "from": [
+    8,
+    "value"
+   ],
+   "to": [
+    11,
+    "value"
+   ]
+  },
+  {
+   "id": 15,
+   "from": [
+    8,
+    "value"
+   ],
+   "to": [
+    14,
+    "b"
+   ]
+  },
+  {
+   "id": 17,
+   "from": [
+    11,
+    "then"
+   ],
+   "to": [
+    16,
+    "in"
+   ]
+  },
+  {
+   "id": 18,
+   "from": [
+    14,
+    "value"
+   ],
+   "to": [
+    16,
+    "text"
+   ]
+  },
+  {
+   "id": 21,
+   "from": [
+    8,
+    "value"
+   ],
+   "to": [
+    19,
+    "a"
+   ]
+  },
+  {
+   "id": 22,
+   "from": [
+    20,
+    "value"
+   ],
+   "to": [
+    19,
+    "b"
+   ]
+  },
+  {
+   "id": 24,
+   "from": [
+    16,
+    "then"
+   ],
+   "to": [
+    23,
+    "in"
+   ]
+  },
+  {
+   "id": 25,
+   "from": [
+    19,
+    "value"
+   ],
+   "to": [
+    23,
+    "condition"
+   ]
+  },
+  {
+   "id": 27,
+   "from": [
+    23,
+    "true"
+   ],
+   "to": [
+    26,
+    "in"
+   ]
+  },
+  {
+   "id": 29,
+   "from": [
+    26,
+    "then"
+   ],
+   "to": [
+    28,
+    "in"
+   ]
+  },
+  {
+   "id": 31,
+   "from": [
+    28,
+    "then"
+   ],
+   "to": [
+    30,
+    "in"
+   ]
+  }
+ ],
+ "comments": [
+  {
+   "id": 1,
+   "x": -20,
+   "y": -60,
+   "w": 1500,
+   "h": 460,
+   "text": "When anything broadcasts 'scoreChanged' (an enemy dying...): add it up, show it, unlock an achievement at the goal",
+   "color": [
+    0.3,
+    0.4,
+    0.65
+   ]
+  }
+ ]
+}
