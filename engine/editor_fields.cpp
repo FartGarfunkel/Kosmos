@@ -51,6 +51,7 @@ static bool kindMatch(const std::string& file, const std::string& kind) {
   };
   if (kind == "model") return ends({".glb", ".gltf", ".vox"});
   if (kind == "texture") return ends({".png", ".jpg", ".jpeg", ".tga", ".hdr", ".ktx2"});
+  if (kind == "hdri") return ends({".hdr", ".exr"});   // (polishB: Look.hdri)
   if (kind == "atlas") return ends({".atlas.json"}) || (file.ends_with(".json") && file.find("/sprites/") != std::string::npos);
   if (kind == "audio") return ends({".ogg", ".wav", ".mp3", ".flac"});
   if (kind == "script") return ends({".lua", ".luau"});

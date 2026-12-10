@@ -53,4 +53,5 @@ must ship this file.
 | `engine/flight_frames.cpp` (switching the reference body at a sphere with hysteresis) | idea from solar_system_demo `solar_system/solar_system.gd` (`_physics_process`, `set_reference_body`); no code copied | MIT | (c) Marc Gilleron |
 | `engine/assets_lod.cpp` (simplified model levels) | meshoptimizer `src/` (vendored in `third_party/meshoptimizer`, used as a library: `meshopt_simplify`) | MIT | (c) 2016-2026 Arseny Kapoulkine |
 | `engine/assets_texcomp.cpp` (block-compressed model textures) | bc7enc + rgbcx (vendored in `third_party/bc7enc`, used as a library) | MIT (chosen of MIT / Unlicense) | (c) 2020 Richard Geldreich, Jr. |
+| `engine/render_sky.cpp` (.exr HDRI skies) | tinyexr (vendored in `third_party/tinyexr`, used as a library; licence text in `third_party/tinyexr/LICENSE`) | BSD-3-Clause; contains OpenEXR code (BSD, Industrial Light & Magic) | (c) 2014-2021 Syoyo Fujita and contributors; (c) 2002 Industrial Light & Magic |
 | `engine/render_impostor.cpp`, `shaders/impostor.glsl` (octahedral impostors) | ideas after Wicked Engine impostors (`impostor*.hlsl`), own code | MIT (ideas) | Turanszki Janos |

@@ -80,7 +80,8 @@ void aoRun(Renderer::Impl& I, FrameCtx& f, RenderStats& st);          // after o
 void lookInit(Renderer::Impl& I);
 void lookShutdown(Renderer::Impl& I);
 void lookTonemapUniforms(Renderer::Impl& I, const FrameCtx& f, Shader& tonemap);   // tonemap.glsl extras
-bool lookFog(const FrameCtx& f, vec4& fog, vec3& up);       // height fog for post.glsl (the world's Look)
+bool lookFog(const FrameCtx& f, vec4& fog, vec3& up);
+bool lookHdri(const FrameCtx& f, std::string& path, float& intensity, float& rotation, bool& background);   // (polishB)       // height fog for post.glsl (the world's Look)
 
 // ---- render_occlusion.cpp: occlusion culling from the previous frames' depth (a farthest-depth tile map, read back) -----
 void occlusionInit(Renderer::Impl& I);

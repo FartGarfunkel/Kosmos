@@ -54,6 +54,16 @@ uniform vec4 uGround[MAXP];      // rgb ground albedo (the sky light's bounce), 
 uniform mat3 uPlanetRot[MAXP];
 uniform vec4 uFog;               // height fog (render_look.cpp): x density/m at its base, y 1/falloff, z camera height over the base, w on
 uniform vec3 uFogUp;
+// an HDRI sky (render_sky.cpp, the world's Look): 0 none, 1 the sky light only, 2 the background too
+uniform int uHdri;
+uniform mat3 uHdriRot;           // its frame (columns: x, up, z; camera-relative world axes)
+uniform vec2 uHdriParams;        // x intensity, y the mip the sky light's capture reads
+layout(binding = 16) uniform sampler2D uHdriTex;
+vec3 hdriAt(vec3 rd, float lod) {
+  vec3 d = transpose(uHdriRot) * rd;
+  vec2 uv = vec2(atan(d.x, -d.z) * (0.5 / 3.14159265) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / 3.14159265);
+  return textureLod(uHdriTex, uv, lod).rgb * uHdriParams.x;
+}
 
 vec2 raySphere(vec3 ro, vec3 rd, vec3 c, float r) {   // (near, far); near > far when missed
   vec3 oc = ro - c;
@@ -348,8 +358,13 @@ void main() {
 #endif
   float sceneT = depth > 0.0 ? (uNear / depth) / (-rdv.z) : 1e30;
   vec3 ro = vec3(0.0);
+#ifdef CAPTURE
+  bool hdriSky = uHdri >= 1;
+#else
+  bool hdriSky = uHdri == 2;
+#endif
 
-  if (depth <= 0.0) {   // nothing drawn here: space (the real stars and backdrop are already in uColor)
+  if (depth <= 0.0 && !hdriSky) {   // nothing drawn here: space (the real stars and backdrop are already in uColor)
     col += uStars != 0 ? starField(rd) : vec3(0.0);
 #ifndef CAPTURE   // (the sun lights surfaces directly: not part of the sky light)
     vec2 ts = raySphere(ro, rd, uSunPos, uSunRadius);
@@ -448,7 +463,7 @@ void main() {
 #else
     ocean(i, ro, rd, sceneT, col);
 #endif
-    if (uAtmos == 0 || uPlanetB[i].x <= 0.0) continue;
+    if (uAtmos == 0 || uPlanetB[i].x <= 0.0 || (hdriSky && sceneT >= 1e29)) continue;
     if (i == uLutPlanet && atmoActive()) {
 #ifdef CAPTURE
       atmosphereApply(rd, sceneT, vUV, false, col);
@@ -460,6 +475,13 @@ void main() {
       vec3 C = uPlanet[i].xyz - up * FLAT_R;
       atmosphere(i, C, FLAT_R, FLAT_R + uPlanetB[i].x, ro, rd, min(sceneT, 2.0e6), col);
     } else atmosphere(i, uPlanet[i].xyz, uPlanet[i].w, uPlanetB[i].x, ro, rd, sceneT, col);
+  }
+  if (hdriSky && sceneT >= 1e29) {   // the HDRI where nothing else is
+#ifdef CAPTURE
+    col = hdriAt(rd, uHdriParams.y);
+#else
+    col = hdriAt(rd, 0.0);
+#endif
   }
 #ifndef CAPTURE
   // height fog: thick in the valleys, thinning upward, coloured by the sky right behind what it hides (so far land

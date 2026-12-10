@@ -14,8 +14,12 @@
 // enough, then prefiltered for GGX reflections (ibl.glsl PREFILTER) and projected onto 9 spherical harmonics (ibl.glsl
 // SH) for diffuse light. Lit shaders read both through shaders/skylight.glsl. With the sky light off the CPU writes the
 // old hemisphere ambient into the same harmonics.
+#include <stb_image.h>
+#include <tinyexr.h>
+
 #include <algorithm>
 
+#include "assets.h"
 #include "render_lighting.h"
 #include "render_water.h"
 
@@ -91,6 +95,7 @@ struct SkyView {
   double lastTime = -1e9;
   u64 lastPlanet = ~0ull;
   bool lastLut = false;
+  u64 lastHdri = 0;
   // this frame
   bool lut = false;
   const PlanetDraw* pd = nullptr;
@@ -106,8 +111,82 @@ struct SkyState {
   PassTimer tLut{"sky LUTs (view + aerial)"}, tLutStatic{"sky LUTs (transmittance + multi)"}, tCapture{"sky light capture"},
       tFilter{"sky light filter"};
   int captures = 0;
+  // the HDRI sky (Look.hdri): loaded on a worker, uploaded with mips; key: what the sky light was captured with
+  std::string hdriPath;
+  GLuint hdriTex = 0;
+  ivec2 hdriSize{0};
+  bool hdriLoading = false;
+  u64 hdriKey = 0;
+  int hdriLoads = 0;
 };
 SkyState* gS = nullptr;
+
+// ---- HDRI skies -------------------------------------------------------------------------------------------------------
+// An equirectangular picture (.hdr through stb_image, .exr through tinyexr) round the world's "up": post.glsl shows it
+// where nothing else is (variant CAPTURE: the sky light is captured from it, so it lights everything)
+struct HdriImage {
+  std::string path, error;
+  int w = 0, h = 0;
+  std::vector<float> rgba;
+};
+void hdriRequest(const std::string& path) {
+  auto& S = *gS;
+  if (S.hdriPath == path) return;
+  S.hdriPath = path;
+  if (path.empty()) {
+    if (S.hdriTex) glDeleteTextures(1, &S.hdriTex);
+    S.hdriTex = 0;
+    return;
+  }
+  S.hdriLoading = true;
+  std::string file = assets().resolve(path);
+  jobs().submit([path, file] {
+    auto img = std::make_shared<HdriImage>();
+    img->path = path;
+    if (file.size() > 4 && file.compare(file.size() - 4, 4, ".exr") == 0) {
+      float* px = nullptr;
+      const char* err = nullptr;
+      if (LoadEXR(&px, &img->w, &img->h, file.c_str(), &err) == TINYEXR_SUCCESS) {
+        img->rgba.assign(px, px + (size_t)img->w * img->h * 4);
+        free(px);
+      } else {
+        img->error = err ? err : "cannot read";
+        if (err) FreeEXRErrorMessage(err);
+      }
+    } else {
+      int c = 0;
+      float* px = stbi_loadf(file.c_str(), &img->w, &img->h, &c, 4);
+      if (px) {
+        img->rgba.assign(px, px + (size_t)img->w * img->h * 4);
+        stbi_image_free(px);
+      } else img->error = stbi_failure_reason() ? stbi_failure_reason() : "cannot read";
+    }
+    jobs().runOnMain([img] {
+      if (!gS || gS->hdriPath != img->path) return;   // (another one asked for since)
+      auto& S = *gS;
+      S.hdriLoading = false;
+      if (!img->error.empty() || img->w <= 0) {
+        KERR("HDRI sky %s: %s", img->path.c_str(), img->error.c_str());
+        return;
+      }
+      if (S.hdriTex) glDeleteTextures(1, &S.hdriTex);
+      glCreateTextures(GL_TEXTURE_2D, 1, &S.hdriTex);
+      int levels = 1 + (int)std::floor(std::log2((float)std::max(img->w, img->h)));
+      glTextureStorage2D(S.hdriTex, levels, GL_RGBA16F, img->w, img->h);
+      glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+      for (auto& v : img->rgba) v = std::min(v, 60000.0f);   // (half floats)
+      glTextureSubImage2D(S.hdriTex, 0, 0, 0, img->w, img->h, GL_RGBA, GL_FLOAT, img->rgba.data());
+      glGenerateTextureMipmap(S.hdriTex);
+      glTextureParameteri(S.hdriTex, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+      glTextureParameteri(S.hdriTex, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+      glTextureParameteri(S.hdriTex, GL_TEXTURE_WRAP_S, GL_REPEAT);
+      glTextureParameteri(S.hdriTex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+      S.hdriSize = ivec2(img->w, img->h);
+      S.hdriLoads++;
+      KLOG("HDRI sky %s: %dx%d", img->path.c_str(), img->w, img->h);
+    });
+  }, 1);
+}
 
 GLuint makeTex2D(GLenum fmt, int w, int h) {
   GLuint t;
@@ -292,6 +371,7 @@ void skyShutdown(Renderer::Impl& I) {
   GLuint t[] = {S.black, S.zeroDepth};
   glDeleteTextures(2, t);
   for (PassTimer* p : {&S.tLut, &S.tLutStatic, &S.tCapture, &S.tFilter}) p->destroy();
+  if (S.hdriTex) glDeleteTextures(1, &S.hdriTex);
   auto& ex = I.extraShaders;
   for (Shader* s : {&S.lTrans, &S.lMulti, &S.lView, &S.lAerial, &S.capture, &S.prefilter, &S.sh}) {
     ex.erase(std::remove(ex.begin(), ex.end(), s), ex.end());
@@ -386,6 +466,30 @@ void skyPostUniforms(Renderer::Impl& I, const FrameCtx& f, Shader& Pp) {
   if (!lookFog(f, fog, fogUp)) fog = vec4(0);
   Pp.set("uFog", fog);
   Pp.set("uFogUp", fogUp);
+  // the HDRI sky: round the world's up at the camera, turned by its rotation
+  std::string hp;
+  float hInt = 1, hRot = 0;
+  bool hBg = true;
+  bool hdri = lookHdri(f, hp, hInt, hRot, hBg);
+  if (gS) hdriRequest(hdri ? hp : std::string());
+  int hMode = hdri && gS && gS->hdriTex ? (hBg ? 2 : 1) : 0;
+  Pp.set("uHdri", hMode);
+  if (hMode) {
+    vec3 up(0, 1, 0), ref(0, 0, 1);
+    if (f.near && f.near->flat) up = vec3(f.near->terrainRot * dvec3(0, 1, 0)), ref = vec3(f.near->terrainRot * dvec3(0, 0, 1));
+    else if (f.near) up = vec3(glm::normalize(cam.pos - f.near->center)), ref = vec3(f.near->rot * dvec3(0, 1, 0));
+    vec3 X = glm::cross(up, ref);
+    if (glm::length2(X) < 1e-6f) X = glm::cross(up, std::abs(up.x) < 0.9f ? vec3(1, 0, 0) : vec3(0, 0, 1));
+    X = glm::normalize(X);
+    vec3 Z = glm::cross(X, up);
+    float a = glm::radians(hRot);
+    vec3 Xr = X * std::cos(a) + Z * std::sin(a), Zr = glm::cross(Xr, up);
+    Pp.set("uHdriRot", mat3(Xr, up, Zr));
+    // (the sky light's capture reads the mip whose texels match its own)
+    float capLod = std::max(0.0f, std::log2((float)gS->hdriSize.x / (4.0f * std::max(16, rs.skyLightRes))));
+    Pp.set("uHdriParams", vec2(hInt, capLod));
+    glBindTextureUnit(16, gS->hdriTex);
+  }
   if (!pl.empty()) {
     GLsizei n = (GLsizei)pl.size();
     glProgramUniform4fv(Pp.prog, Pp.loc("uPlanet"), n, &A[0].x);
@@ -452,7 +556,14 @@ void skyPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     if (f.near) alt = f.near->flat ? std::abs(glm::dot(cam.pos - f.near->terrainPos, f.near->terrainRot * dvec3(0, 1, 0)))
                                    : std::max(0.0, glm::distance(cam.pos, f.near->center) - f.near->radius);
     double now = nowSeconds();
-    bool due = !v.iblValid || glm::dot(v.lastSun, f.sunDir) < std::cos(glm::radians(0.25f)) ||
+    u64 hk = 0;   // (the HDRI sky changed: recapture)
+    {
+      std::string hp;
+      float hi = 1, hr = 0;
+      bool hb = true;
+      if (lookHdri(f, hp, hi, hr, hb)) hk = hashCombine(std::hash<std::string>()(hp), (u64)(hi * 1000) ^ (u64)(i64)(hr * 100) << 20 ^ (u64)S.hdriLoads << 40);
+    }
+    bool due = v.lastHdri != hk || !v.iblValid || glm::dot(v.lastSun, f.sunDir) < std::cos(glm::radians(0.25f)) ||
                glm::distance(v.lastCam, cam.pos) > std::max(4.0, alt * 0.05) || v.lastPlanet != (f.near ? f.near->entity : 0) ||
                v.lastLut != v.lut || now - v.lastTime > 1.5;
     if (due && S.capture.prog) {
@@ -508,6 +619,7 @@ void skyPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
       v.lastTime = now;
       v.lastPlanet = f.near ? f.near->entity : 0;
       v.lastLut = v.lut;
+      v.lastHdri = hk;
       S.captures++;
     }
     su.params = vec4((float)(v.levels - 1), scale, 1, 0);
