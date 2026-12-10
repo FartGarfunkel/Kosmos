@@ -2,7 +2,9 @@
 //   "retarget:<target model>|<source model>[|map=src:dst,src:dst][|prefix=name]"
 // is the target model (mesh, skin, materials, its own clips) with every clip of the source model carried over onto its
 // skeleton. Bones pair up by name (exactly, else by a normalised name: case, separators, common rig prefixes like
-// "mixamorig:", "Armature_", "Bip01", "DEF-", "b_" and index suffixes like "_01" ignored), plus an explicit map. As a
+// "mixamorig:", "Armature_", "Bip01", "DEF-", "b_" and index suffixes like "_01" ignored), plus an explicit map,
+// (polishA) and by humanoid role for what is left: a Mixamo set (LeftUpLeg, LeftLeg, LeftArm, LeftForeArm, Spine1/2) on
+// a Blender rig (thigh.L, shin.L, upper_arm.L, forearm.L, spine/chest), Unity or Unreal names, and back (humanoidRole). As a
 // model path it works everywhere one does: MeshRenderer, Animator clips and graphs, prefabs, saves, the network.
 // A source clip with the same name as one of the target's replaces it (unless a prefix renames the source's clips).
 // Each paired bone keeps the source's turn away from its rest pose, expressed through both skeletons' parent rests, so
@@ -39,6 +41,79 @@ std::string normBone(const std::string& s0) {
   for (char c : l)
     if (std::isalnum((unsigned char)c)) out += c;
   return out;
+}
+
+// (polishA) humanoid roles: rigs name the same bones differently (Mixamo LeftUpLeg / LeftLeg / LeftArm / LeftForeArm,
+// Blender thigh.L / shin.L / upper_arm.L / forearm.L, Unity UpperLeg / LowerLeg, Unreal thigh_l / calf_l / upperarm_l,
+// 3ds Max Bip01 L Thigh / Calf / UpperArm / Forearm). Each bone gets a role ("upperleg.l", "spine#1"...): a side from
+// "left"/"right"/".l"/"_r"/"l_"... and a body part from the rest of its name. Spine chains of different lengths pair
+// first with first and last with last (the chest). Fingers are left to the names.
+std::string humanoidRole(const std::string& raw) {
+  std::string s = raw;
+  if (auto c = s.find_last_of(':'); c != std::string::npos) s = s.substr(c + 1);
+  std::string l = lowerStr(s);
+  for (const char* pre : {"def-", "def_", "org-", "mch-", "bip001 ", "bip01 ", "bip001_", "bip01_", "armature_", "armature."})
+    if (l.rfind(pre, 0) == 0) l = l.substr(strlen(pre));
+  // the side
+  char side = 0;
+  auto cut = [&](const std::string& tok, bool atStart, char sd) {
+    if (side) return;
+    if (atStart && l.rfind(tok, 0) == 0 && l.size() > tok.size()) side = sd, l = l.substr(tok.size());
+    else if (!atStart && l.size() > tok.size() && l.compare(l.size() - tok.size(), tok.size(), tok) == 0) side = sd, l = l.substr(0, l.size() - tok.size());
+  };
+  for (auto [tok, sd] : {std::pair<const char*, char>{"left", 'l'}, {"right", 'r'}}) {
+    size_t p = l.find(tok);
+    if (p != std::string::npos && !side) side = sd, l.erase(p, strlen(tok));
+  }
+  for (auto [tok, sd] : {std::pair<const char*, char>{".l", 'l'}, {"_l", 'l'}, {"-l", 'l'}, {" l", 'l'}, {".r", 'r'}, {"_r", 'r'}, {"-r", 'r'}, {" r", 'r'}}) cut(tok, false, sd);
+  for (auto [tok, sd] : {std::pair<const char*, char>{"l_", 'l'}, {"l.", 'l'}, {"l ", 'l'}, {"r_", 'r'}, {"r.", 'r'}, {"r ", 'r'}}) cut(tok, true, sd);
+  std::string w;
+  for (char c : l)
+    if (std::isalnum((unsigned char)c)) w += c;
+  for (const char* f : {"thumb", "index", "middle", "ring", "pinky", "little", "finger", "end", "top", "nub", "twist", "roll", "ik", "pole", "tip"})
+    if (w.find(f) != std::string::npos) return "";
+  auto is = [&](std::initializer_list<const char*> names) {
+    for (auto n : names)
+      if (w == n) return true;
+    return false;
+  };
+  std::string sd = side ? std::string(".") + side : "";
+  if (side) {
+    if (is({"upleg", "upperleg", "thigh", "leg1", "legupper", "thighbone"})) return "upperleg" + sd;
+    if (is({"leg", "lowerleg", "shin", "calf", "knee", "leg2", "loleg", "lowleg", "leglower"})) return "lowerleg" + sd;
+    if (is({"foot", "ankle"})) return "foot" + sd;
+    if (is({"toebase", "toe", "toes", "ball", "toe0"})) return "toes" + sd;
+    if (is({"shoulder", "clavicle", "collar", "collarbone"})) return "shoulder" + sd;
+    if (is({"arm", "upperarm", "uparm", "armupper", "arm1"})) return "upperarm" + sd;
+    if (is({"forearm", "lowerarm", "elbow", "loarm", "armlower", "arm2", "lowarm"})) return "lowerarm" + sd;
+    if (is({"hand", "wrist"})) return "hand" + sd;
+    return "";
+  }
+  if (is({"hips", "hip", "pelvis"})) return "hips";
+  if (is({"neck", "neck1", "neck01"})) return "neck";
+  if (is({"head", "head1"})) return "head";
+  if (w.rfind("spine", 0) == 0 || is({"chest", "upperchest", "torso", "abdomen"})) {
+    // a position in the chain: "spine" 0, "spine1"/"spine01"/"spine001"/"spine_02" n, chest late, upper chest last
+    if (w == "chest") return "spine#80";
+    if (w == "upperchest") return "spine#90";
+    std::string d = w.substr(std::min<size_t>(5, w.size()));
+    int n = d.empty() ? 0 : std::atoi(d.c_str());
+    return "spine#" + std::to_string(std::min(n, 79));
+  }
+  return "";
+}
+// role per node; spine chains renumbered first .. last (the last one: "chest")
+std::vector<std::string> humanoidRoles(const ModelData& m) {
+  std::vector<std::string> r(m.nodes.size());
+  std::vector<std::pair<int, int>> spine;   // (order, node)
+  for (size_t i = 0; i < m.nodes.size(); i++) {
+    r[i] = humanoidRole(m.nodes[i].name);
+    if (r[i].rfind("spine#", 0) == 0) spine.push_back({std::atoi(r[i].c_str() + 6), (int)i});
+  }
+  std::sort(spine.begin(), spine.end());
+  for (size_t k = 0; k < spine.size(); k++)
+    r[spine[k].second] = k + 1 == spine.size() && spine.size() > 1 ? "chest" : k == 0 ? "spine" : "spine.mid" + std::to_string(k);
+  return r;
 }
 
 struct Rests {
@@ -118,6 +193,20 @@ bool provideRetarget(const std::string& path, ModelData& out, std::string& err) 
     if (src[t] < 0) src[t] = findS(tn, false);
     if (src[t] < 0 && !normBone(tn).empty()) src[t] = findS(normBone(tn), true);
     paired += src[t] >= 0;
+  }
+  {   // (polishA) humanoid roles for what the names left unpaired (a Mixamo set on a Blender rig and the other way round)
+    std::vector<std::string> rt = humanoidRoles(T), rs = humanoidRoles(S);
+    std::vector<bool> used(S.nodes.size(), false);
+    for (int s : src)
+      if (s >= 0) used[s] = true;
+    for (size_t t = 0; t < T.nodes.size(); t++) {
+      if (src[t] >= 0 || rt[t].empty()) continue;
+      for (size_t s = 0; s < S.nodes.size(); s++)
+        if (!used[s] && rs[s] == rt[t]) {
+          src[t] = (int)s, used[s] = true, paired++;
+          break;
+        }
+    }
   }
   if (!paired) return err = "no bones of " + parts[1] + " match " + parts[0] + " by name (add |map=source:target,...)", false;
   Rests RS, RT;
