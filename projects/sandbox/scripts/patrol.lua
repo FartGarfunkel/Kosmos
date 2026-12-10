@@ -1,6 +1,8 @@
 -- Patrol: moves its entity through waypoints (offsets from where it started) and back again at a steady speed,
 -- pausing at each one. Give it a kinematic RigidBody and it carries and pushes things (a moving platform).
 -- Where it is on its round is in props, so a saved game resumes the patrol where it was.
+local util = require("util")
+
 local Patrol = {
   props = {
     points = { vec3(0, 0, 0), vec3(6, 0, 0), vec3(6, 0, 6) },
@@ -31,17 +33,12 @@ function Patrol:update(dt)
   end
   local nextIndex = math.clamp(p.leg + p.dir, 1, n)
   local target = p.home + p.points[nextIndex]
-  local pos = self.entity.position
-  local to = target - pos
-  local dist = to:length()
-  local step = p.speed * dt
-  if dist <= step then
-    self.entity.position = target
+  local pos, arrived = util.moveTowards(self.entity.position, target, p.speed * dt)
+  self.entity.position = pos
+  if arrived then
     p.leg = nextIndex
     if p.leg == n or p.leg == 1 then p.dir = -p.dir end
     self.waiting = p.pause
-  else
-    self.entity.position = pos + to * (step / dist)
   end
 end
 
