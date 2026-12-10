@@ -46,7 +46,8 @@ check "rocket: flies, bursts, hurts" "$(python3 -c "print($r0-$r1 >= 30)")" "Tru
 echo "--- melee (offline)"
 A weapon.give player sword >/dev/null; A kits.goto "Guard 1" 1.3 >/dev/null; sleep 0.4
 m0=$(hp A "Guard 1")
-A combat.attack >/dev/null; n1=$(A combat.status | j "d['move']"); st=$(A combat.status | j "d['stamina'] < 100"); sleep 0.3; A combat.attack >/dev/null; sleep 0.25; n2=$(A combat.status | j "d['move']")
+A combat.attack >/dev/null; n1=$(A combat.status | j "d['move']"); st=$(A combat.status | j "d['stamina'] < 100"); sleep 0.3; A combat.attack >/dev/null
+for i in 1 2 3 4 5 6 7 8; do sleep 0.08; n2=$(A combat.status | j "d['move']"); [ "$n2" = "sword_2" ] && break; done   # (hit stop holds a blow's clock a moment)
 A combat.attack >/dev/null; sleep 0.9
 m1=$(hp A "Guard 1")
 echo "     combo moves seen: $n1, $n2"
