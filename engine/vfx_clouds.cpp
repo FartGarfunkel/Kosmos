@@ -226,6 +226,7 @@ static vec4 weatherHaze(const FrameCtx& f) {
   vec3 light = f.skyColor * f.rs->ambient * 6.0f * (0.08f + 0.92f * glm::smoothstep(-0.25f, 0.2f, sunUp)) + f.sunRadiance * 0.12f * day;
   float tot = w.rain + w.storm + w.snow + w.dust + 1e-4f;
   vec3 tint = (vec3(0.72f, 0.76f, 0.82f) * (w.rain + w.storm) + vec3(0.92f, 0.94f, 0.97f) * w.snow + vec3(1.0f, 0.68f, 0.36f) * w.dust) / tot;
+  tint *= 1.0f - 0.45f * w.storm;   // storms are dark
   return vec4(light * tint * (1.0f + w.flash * 3.0f), dens);
 }
 
@@ -334,7 +335,7 @@ void cloudsRender(Renderer::Impl& I, FrameCtx& f, VfxView& v) {
   K->set("uTan", tanv);
   K->set("uNear", cam.nearZ);
   K->set("uHaze", hz);
-  K->set("uHazeSky", 2500.0f);
+  K->set("uHazeSky", 1100.0f);   // the sky counts as this far: heavy weather greys it, the clouds still show
   if (clouds) {
     glBindTextureUnit(0, v.cloudHist[v.hist]);
     glBindTextureUnit(1, v.cloudHistD[v.hist]);

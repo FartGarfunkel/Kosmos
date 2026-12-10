@@ -465,11 +465,21 @@ static const PState::MeshPts* meshPoints(const ModelRef& m) {
   for (int ni : m->drawNodes) {
     const ModelNode& n = m->nodes[ni];
     if (n.mesh < 0) continue;
+    // a skinned mesh is placed by its joints (rest pose), not its node (glTF)
+    bool skinned = n.skin >= 0 && n.skin < (int)m->skinOffset.size() && !m->restJoints.empty();
     for (auto& pr : m->meshes[n.mesh].prims)
       for (u32 i = 0; i + 2 < pr.indexCount; i += 3) {
         auto at = [&](u32 k) {
           u32 vi = idx[pr.firstIndex + i + k] + pr.baseVertex;
-          return vi < verts.size() ? vec3(n.global * vec4(verts[vi].pos, 1)) : vec3(0);
+          if (vi >= verts.size()) return vec3(0);
+          const ModelVertex& v = verts[vi];
+          if (!skinned) return vec3(n.global * vec4(v.pos, 1));
+          mat4 S(0);
+          for (int j = 0; j < 4; j++) {
+            size_t ji = (size_t)m->skinOffset[n.skin] + v.joints[j];
+            if (ji < m->restJoints.size()) S += m->restJoints[ji] * (v.weights[j] / 65535.0f);
+          }
+          return vec3(S * vec4(v.pos, 1));
         };
         Tri t{at(0), at(1), at(2)};
         double area = 0.5 * glm::length(glm::cross(t.b - t.a, t.c - t.a));
