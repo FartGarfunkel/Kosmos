@@ -1,0 +1,75 @@
+// render_lighting.h: the lighting/sky/anti-aliasing passes' hooks (render_sky.cpp, render_taa.cpp, render_ao.cpp,
+// render_look.cpp, render_space.cpp), shared with render.cpp, render_pbr.cpp, render_post.cpp and the VFX passes.
+// Not for use outside the renderer.
+//
+// Frame order inside Renderer::render (render.cpp):
+//   pbrPrepare, worldPrepare -> skyPrepare (LUT atmosphere, sky light capture, binds them) -> taaBeginView (jitter)
+//   -> shadows -> geometry (+ velocity/indirect MRTs) -> aoRun (GTAO + contact shadows, composite) -> post.glsl
+//   (+ spaceDrawSky before it) -> vfxAfterPost -> taaResolve -> postRun (bloom, exposure, tonemap/grade, sun rays,
+//   upscale) -> view passes.
+#pragma once
+#include "render_impl.h"
+
+namespace kosmos {
+
+// GPU time of one pass, from timestamp pairs read a few frames late (never stalls); shown by `render.passes`
+struct PassTimer {
+  const char* name = "";
+  GLuint q[4][2] = {};
+  bool pend[4] = {};
+  int i = 0;
+  bool active = false;
+  double ms = 0;        // smoothed
+  double lastMs = 0;    // the last reading
+  void begin();
+  void end();
+  void destroy();
+};
+std::vector<PassTimer*>& passTimers();   // every pass timer, for `render.passes` and the Rendering panel
+
+void lightingInit(Renderer::Impl& I);       // Renderer::init, before the shaders compile
+void lightingShutdown(Renderer::Impl& I);
+
+// ---- render_sky.cpp: LUT atmosphere + sky light (IBL) ----------------------------------------------------------------
+void skyInit(Renderer::Impl& I);
+void skyShutdown(Renderer::Impl& I);
+// per view, before the shadows: picks the atmosphere round the camera, builds its LUTs, captures and filters the sky
+// light when the sun or camera moved, binds uniform blocks 2 (SkyLight) and 3 (AtmoParams) and units 11-15
+void skyPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st);
+void skyBindLit();                                         // block 2 + unit 12 for lit shaders (pbrBindFrame)
+void skyPostUniforms(Renderer::Impl& I, const FrameCtx& f, Shader& post);   // planets, sun, the LUT planet (post.glsl)
+// effects drawn after post.glsl (particles, clouds, trails): "uApOn" 1 when the aerial perspective volume is valid for
+// this view (atmosphere.glsl aerialPerspective), else 0; textures stay bound from skyPrepare
+void skySetEffectUniforms(Shader& s, const FrameCtx& f);
+bool skyLutActive(const FrameCtx& f);
+vec3 skyIrradianceAt(vec3 n);                              // CPU copy of the SH (a frame late): HUDs, weather haze
+
+// ---- render_taa.cpp: jitter, velocity, TAA resolve, FSR1 upscale, dynamic resolution -------------------------------
+void taaInit(Renderer::Impl& I);
+void taaShutdown(Renderer::Impl& I);
+void taaBeginView(Renderer::Impl& I, FrameCtx& f);         // jittered projection (f.P, f.VP), previous matrices
+void taaGeometryTargets(Renderer::Impl& I, FrameCtx& f);   // after binding vt.fbo: MRT draw buffers, clears, masks
+void taaVelocityWrites(bool on);                           // around draws whose shaders write location 1 (velocity)
+void taaResolve(Renderer::Impl& I, FrameCtx& f, RenderStats& st);     // hdrTex <- TAA(hdrTex, history, velocity)
+void taaEndView(Renderer::Impl& I, FrameCtx& f);           // remember this frame's matrices
+bool taaActive(const FrameCtx& f);
+vec2 taaJitterNdc(const FrameCtx& f);
+mat4 taaPrevViewProj(const FrameCtx& f);                   // previous camera-relative view-projection (unjittered)
+
+// ---- render_ao.cpp: GTAO (+ bent normals) and contact shadows, applied to the opaque image -------------------------
+void aoInit(Renderer::Impl& I);
+void aoShutdown(Renderer::Impl& I);
+void aoRun(Renderer::Impl& I, FrameCtx& f, RenderStats& st);          // after opaque geometry, before post.glsl
+
+// ---- render_look.cpp: tonemapper, colour grading, sun rays, flare, vignette, quality presets, benchmark ------------
+void lookInit(Renderer::Impl& I);
+void lookShutdown(Renderer::Impl& I);
+void lookTonemapUniforms(Renderer::Impl& I, const FrameCtx& f, Shader& tonemap);   // tonemap.glsl extras
+void lookRegister();                                        // commands, the Look component (engine start)
+
+// ---- render_space.cpp: real stars (Galaxy), baked nebula backdrop, planet globe impostors ---------------------------
+void spaceInit(Renderer::Impl& I);
+void spaceShutdown(Renderer::Impl& I);
+void spaceDrawSky(Renderer::Impl& I, FrameCtx& f, RenderStats& st);   // into the scene before post.glsl (depth 0 only)
+
+}  // namespace kosmos

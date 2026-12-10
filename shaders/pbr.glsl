@@ -94,6 +94,7 @@ void main() {
 }
 #else
 layout(location = 0) out vec4 outColor;
+layout(location = 2) out vec4 outIndirect;   // lighting.glsl (render_ao.cpp)
 
 void main() {
   vec4 base = uBaseColor * fi.tint;
@@ -149,16 +150,14 @@ void main() {
   int cascade = -1;
   float sh = NoL > 0.0 && day > 0.0 ? sunShadow(fi.worldRel, Ng, NoL, cascade) : (NoL > 0.0 ? 1.0 : 0.0);
   vec3 col = brdf(N, V, L, albedo, f0, rough, metal) * sunCol * sh;
+  vec3 sunLight = col;
 
-  // sky ambient (hemisphere, matches the terrain) + a sky reflection for the specular part
-  float skyAmt = 0.08 + 0.92 * smoothstep(-0.25, 0.2, sunUp);
-  vec3 sky = uSkyColor * skyAmt * uAmbient * 6.0;
+  // the sky light (skylight.glsl): diffuse from its harmonics, reflections from its prefiltered cubemap
   float NoV = max(dot(N, V), 1e-4);
   vec3 R = reflect(-V, N);
-  float horizon = smoothstep(-0.25, 0.3, dot(R, up));
-  vec3 env = sky * mix(0.25, 1.3, mix(horizon, 0.6, rough * rough));
-  col += (dif * sky * (0.55 + 0.45 * dot(N, up)) + vec3(0.015) * dif) * ao;
-  col += env * envBRDF(f0, rough, NoV) * ao;
+  vec3 ambient = dif * skyIrradiance(N) * ao;
+  ambient += skySpecular(R, rough) * envBRDF(f0, rough, NoV) * specularAO(NoV, ao, rough) * specularHorizon(R, Ng);
+  col += ambient;
 
   int count;
   col += localLights(gl_FragCoord.xy, fi.worldRel, N, V, albedo, f0, rough, metal, count);
@@ -174,6 +173,7 @@ void main() {
   else if (dv == 9) col = cascadeColor(cascade) * (0.25 + 0.75 * sh) * (0.4 + 0.6 * max(NoL, 0.0));
   if ((fi.flags & 1u) != 0u) col = mix(col, vec3(1.0, 0.6, 0.1), 0.25);
   outColor = vec4(col, base.a);
+  outIndirect = indirectOut(dv == 0 && uFlags.z == 0 ? ambient : vec3(0.0), sunLight, col);
 }
 #endif
 #endif

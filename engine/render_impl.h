@@ -163,6 +163,9 @@ struct Renderer::Impl {
   std::vector<Shader*> shaders() {
     return {&voxel, &lines, &post, &pbr, &pbrShadow, &voxelShadow, &cluster, &bloom, &expHist, &expAvg, &tonemap, &fxaa};
   }
+  // programs owned by the lighting passes (render_lighting.h): compiled and hot-reloaded with the ones above, but a
+  // failure there never stops the renderer from starting (the pass falls back or switches itself off)
+  std::vector<Shader*> extraShaders;
 };
 
 bool compileShader(Shader& sh, std::string& log);

@@ -117,6 +117,7 @@ void main() {
 #else
 
 layout(location = 0) out vec4 outColor;
+layout(location = 2) out vec4 outIndirect;   // lighting.glsl (render_ao.cpp)
 uniform vec3 uPlanetCenter;   // camera-relative (for "up")
 uniform vec3 uSkyColor;
 uniform vec3 uSunColor;       // terrain convention (colour * intensity * 0.05)
@@ -223,24 +224,28 @@ void main() {
   float ndl = max(dot(N, L), 0.0);
   int cascade = -1;
   float sh = day > 0.0 ? sunShadow(fi.worldRel, N, max(ndl, 0.2), cascade) : 1.0;
-  float slope = dot(N, up);
-  vec3 sky = uSkyColor * (0.55 + 0.45 * slope) * (0.08 + 0.92 * smoothstep(-0.25, 0.2, sunUp));
   float ao = foliage ? mix(0.55, 1.0, clamp(fi.color.a, 0.0, 1.0)) : 1.0;   // grass: darker at the root
   vec3 V = normalize(-fi.worldRel);
-  vec3 col;
-  if (metal > 0.5 || m == M_WATER) {   // shiny: GGX for the sun, sky reflection
+  vec3 R = reflect(-V, N);
+  float NoV = max(dot(N, V), 1e-4);
+  vec3 col, sunLight, ambient;
+  if (metal > 0.5 || m == M_WATER) {   // shiny: GGX for the sun, the sky light's reflection
     vec3 f0 = m == M_WATER ? vec3(0.02) : albedo;
-    col = brdf(N, V, L, m == M_WATER ? albedo : albedo * 0.2, f0, rough, metal) * sunCol * sh;
-    float fres = 0.02 + 0.98 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
-    vec3 skyRefl = uSkyColor * (m == M_WATER ? 1.6 : 0.8) + vec3(0.004) * day;
-    col += mix(albedo * sky * uAmbient * 6.0, skyRefl, m == M_WATER ? fres : 0.4);
+    sunLight = brdf(N, V, L, m == M_WATER ? albedo : albedo * 0.2, f0, rough, metal) * sunCol * sh;
+    ambient = (m == M_WATER ? albedo : albedo * (1.0 - metal)) * skyIrradiance(N);
+    ambient += skySpecular(R, rough) * envBRDF(f0, rough, NoV) * specularHorizon(R, normalize(fi.normal));
+    col = sunLight + ambient;
   } else {
-    col = albedo * (sunCol * ndl * sh + sky * uAmbient * 6.0 + vec3(0.015)) * ao;
+    sunLight = albedo * sunCol * ndl * sh * ao;
     if (foliage)   // light through blades and leaves
-      col += albedo * sunCol * sh * max(dot(-normalize(fi.normal), L), 0.0) * 0.35 * vec3(0.9, 1.0, 0.6);
+      sunLight += albedo * sunCol * sh * max(dot(-normalize(fi.normal), L), 0.0) * 0.35 * vec3(0.9, 1.0, 0.6);
+    ambient = albedo * skyIrradiance(N) * ao;
+    if (!foliage) ambient += skySpecular(R, max(rough, 0.3)) * envBRDF(vec3(0.04), max(rough, 0.3), NoV) * specularHorizon(R, N) * ao;
+    col = sunLight + ambient;
   }
   int nLights;
   col += localLights(gl_FragCoord.xy, fi.worldRel, N, V, albedo, vec3(0.04), max(rough, 0.3), metal, nLights) * ao;
+  outIndirect = indirectOut(ambient, sunLight, col);
   int dv = uMisc.x;
   if (dv == 1) col = N * 0.5 + 0.5;
   else if (dv == 6) col = albedo;

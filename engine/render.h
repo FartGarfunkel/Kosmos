@@ -139,8 +139,37 @@ struct RenderSettings {
   float exposureKey = 0.28f;     // average scene brightness after exposure
   float exposureMinEV = -2.0f, exposureMaxEV = 2.0f;
   float adaptSpeed = 1.5f;       // 1/s
-  bool fxaa = true;
+  bool fxaa = true;              // FXAA when TAA is off (the Low preset's anti-aliasing)
+  // ---- lighting, sky, anti-aliasing and look (render_lighting.h; presets: applyQualityPreset) ----
+  int quality = 2;               // the preset these came from: 0 Low, 1 Medium, 2 High, 3 Ultra, -1 custom
+  bool skyLight = true;          // ambient light and reflections from the captured sky (IBL); off: flat hemisphere ambient
+  int skyLightRes = 128;         // sky capture cubemap size (64, 128, 256)
+  bool lutAtmosphere = true;     // Hillaire LUT atmosphere (multiple scattering, aerial perspective) for the planet you are on
+  bool taa = true;               // temporal anti-aliasing (jitter + history); replaces FXAA
+  float taaSharpness = 0.25f;    // sharpening after TAA / upscaling (RCAS), 0..1
+  float renderScale = 1.0f;      // 3D resolution relative to the view, 0.5..1 (upscaled with FSR1 EASU)
+  bool dynamicResolution = false;   // adjust renderScale to hold gpuBudgetMs
+  float gpuBudgetMs = 14.0f;     // dynamic resolution's target GPU time per view
+  bool ao = true;                // ground-truth ambient occlusion (GTAO, half resolution, bent normals)
+  float aoRadius = 1.2f;         // metres
+  float aoStrength = 1.0f;
+  int aoQuality = 1;             // 0 low (2 slices), 1 medium (3), 2 high (4)
+  bool contactShadows = true;    // short screen-space shadow rays toward the sun (grass, pebbles, feet)
+  int tonemapper = 1;            // 0 ACES (fit), 1 AgX
+  float agxContrast = 1.25f;
+  bool sunRays = true;           // screen-space light shafts from the sun (DokuQuest)
+  float sunRaysStrength = 0.35f;
+  bool lensFlare = false;        // ghosts and a star on the sun (DokuQuest)
+  float vignette = 0.15f;
+  bool grading = true;           // the world's Look (colour grading LUT) when it has one
+  bool heightFog = true;         // ground fog that fades into the sky colour behind it (Look component sets it)
+  bool galaxyStars = true;       // real stars of the galaxy round the system (point sprites by magnitude)
+  bool nebula = true;            // the system's baked nebula / galaxy backdrop
+  bool globes = true;            // distant planets drawn as painted globes, cross-fading to their terrain
 };
+// Low / Medium / High / Ultra: every quality field above (and shadows, bloom). Keeps the look fields (exposure, colour,
+// fog). render_look.cpp; `render.quality <0-3|auto>`, and a GPU benchmark picks one on first run.
+void applyQualityPreset(RenderSettings& rs, int level);
 
 struct RenderStats {
   int drawCalls = 0, chunksDrawn = 0, chunksCulled = 0;

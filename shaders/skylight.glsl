@@ -1,0 +1,46 @@
+// skylight.glsl: light from the sky for every lit surface (engine/render_sky.cpp). The sky round the camera (the
+// atmosphere, the sun-lit ground below the horizon, stars, other planets) is captured into a small cubemap when the sun
+// or the camera moves; it is prefiltered for GGX reflections (one roughness per mip) and projected onto 9 spherical
+// harmonics for diffuse light. With the sky light off, the engine writes the old hemisphere ambient into the same SH,
+// so shaders have one path.
+// Units: the cubemap holds radiance as drawn on screen, so a white card under an overcast sky matches the sky, and a
+// mirror shows the sky as it is; sky light is scaled by the Ambient setting (uSkyParams.y).
+// Bindings: uniform block 2 (SkyLight), texture unit 12 (uSkySpec). Ported pieces: see render_sky.cpp.
+#ifndef KOSMOS_SKYLIGHT
+#define KOSMOS_SKYLIGHT
+
+layout(std140, binding = 2) uniform SkyLight {
+  vec4 uSH[9];          // irradiance / PI (multiplies albedo), real SH9: 00, 1-1, 10, 11, 2-2, 2-1, 20, 21, 22
+  vec4 uSkyParams;      // x specular mip count - 1, y sky light scale, z 1 = specular cubemap valid, w night floor
+  vec4 uSkyFloor;       // rgb night floor (starlight), w 1 = screen-space AO is applied afterwards (render_ao.cpp)
+};
+layout(binding = 12) uniform samplerCube uSkySpec;
+
+vec3 shEval(vec3 n) {
+  vec3 r = uSH[0].rgb * 0.282095;
+  r += (uSH[1].rgb * n.y + uSH[2].rgb * n.z + uSH[3].rgb * n.x) * 0.488603;
+  r += (uSH[4].rgb * (n.x * n.y) + uSH[5].rgb * (n.y * n.z) + uSH[7].rgb * (n.x * n.z)) * 1.092548;
+  r += uSH[6].rgb * (0.315392 * (3.0 * n.z * n.z - 1.0));
+  r += uSH[8].rgb * (0.546274 * (n.x * n.x - n.y * n.y));
+  return max(r, vec3(0.0));
+}
+// diffuse sky light reaching a surface facing n (multiply by albedo)
+vec3 skyIrradiance(vec3 n) { return shEval(n) * uSkyParams.y + uSkyFloor.rgb; }
+// the sky's average light (round particles, fog)
+vec3 skyAverage() { return uSH[0].rgb * 0.282095 * uSkyParams.y + uSkyFloor.rgb; }
+// the sky reflected toward r by a surface of perceptual roughness rough (Filament's lod mapping: r * (2 - r))
+vec3 skySpecular(vec3 r, float rough) {
+  if (uSkyParams.z < 0.5) return shEval(r) * uSkyParams.y + uSkyFloor.rgb;
+  float lod = uSkyParams.x * rough * (2.0 - rough);
+  return textureLod(uSkySpec, r, lod).rgb * uSkyParams.y + uSkyFloor.rgb;
+}
+// reflections that would come from under the surface are hidden by it (Filament's horizon occlusion)
+float specularHorizon(vec3 r, vec3 ng) {
+  float h = min(1.0 + dot(r, ng), 1.0);
+  return h * h;
+}
+// Lagarde's specular occlusion from ambient occlusion
+float specularAO(float NoV, float ao, float rough) {
+  return clamp(pow(NoV + ao, exp2(-16.0 * rough - 1.0)) - 1.0 + ao, 0.0, 1.0);
+}
+#endif

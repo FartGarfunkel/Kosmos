@@ -11,6 +11,7 @@
 
 #include "assets.h"
 #include "render_impl.h"
+#include "render_lighting.h"
 
 namespace kosmos {
 
@@ -507,6 +508,7 @@ void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
 }
 
 void pbrBindFrame(Renderer::Impl& I) {
+  skyBindLit();   // sky light: SH + reflection cubemap (render_sky.cpp)
   glBindBufferBase(GL_UNIFORM_BUFFER, 1, I.frameUbo);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, I.lightBuf);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, I.clusterBuf);

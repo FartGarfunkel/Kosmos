@@ -4,6 +4,14 @@
 // BRDF is multiplied by PI), so a sunlit white wall is about 1.0 before exposure.
 #ifndef KOSMOS_LIGHTING
 #define KOSMOS_LIGHTING
+#include "skylight.glsl"   // the sky light: skyIrradiance(n), skySpecular(r, rough) (render_sky.cpp)
+
+// Extra outputs of opaque lit shaders drawn into the view (render_taa.cpp, render_ao.cpp); declare the ones you write:
+//   layout(location = 1) out vec4 outVelocity;   rg: uv motion to last frame (only shaders that know their motion)
+//   layout(location = 2) out vec4 outIndirect;   rgb: the sky light added to outColor, a: the sun's share of outColor
+// Pixels that never write them get the camera's motion (planet frame) and no ambient occlusion.
+float lumaOf(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+vec4 indirectOut(vec3 ambient, vec3 sunLight, vec3 total) { return vec4(ambient, clamp(lumaOf(sunLight) / max(lumaOf(total), 1e-5), 0.0, 1.0)); }
 
 layout(std140, binding = 1) uniform FrameData {
   mat4 uShadowVP[4];      // camera-relative world -> cascade clip space
