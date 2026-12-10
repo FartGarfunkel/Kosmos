@@ -58,6 +58,11 @@ struct ComponentType {
   std::function<std::unique_ptr<Component>()> make;
   bool addable = true;
   int module = 0;
+  // versions: a scene records each component type's version ("componentVersions", kosmos.scene/2; older files are
+  // version 1). Loading data written by an older version runs migrate(component JSON, from) first, before the fields
+  // are set. Bump version when a field's meaning or default changes (Terrain 2: genVersion, absent = 1).
+  int version = 1;
+  std::function<void(json& comp, int fromVersion)> migrate;
 };
 void registerComponentType(ComponentType t);
 const std::vector<ComponentType>& componentTypes();
@@ -67,7 +72,8 @@ void dropModuleComponentTypes(int module);
 // ---- entities -------------------------------------------------------------------------------------------------------
 class Entity {
  public:
-  u32 id = 0;
+  u32 id = 0;                        // this session's handle (network id ranges, undo); not stable across files
+  u64 guid = 0;                      // stable 64-bit id: saved, the same on every machine and in every save of a world
   std::string name;
   u32 parent = 0;
   std::vector<u32> children;
@@ -111,6 +117,10 @@ struct Terrain : Component {
   PlanetParams p;
   vec3 waterColor{0.02f, 0.13f, 0.21f};
   std::unique_ptr<PlanetTerrain> rt;
+  // a world store holding this terrain's baked chunks (worldstore.cpp): saves made for it write {"store": ...} instead
+  // of the chunks, and loads of such a reference ask it for them
+  static inline std::function<bool(const Terrain&, json&)> storeSave;
+  static inline std::function<std::shared_ptr<const BakedLayer>(Terrain&, const json&)> storeLoad;
   void onAdd(Scene&) override;
   void onEdited(Scene&, const Field&) override;
   void update(Scene&, double dt) override;
@@ -244,6 +254,20 @@ void setBehaviourResolver(std::function<const Behaviour*(const std::string&)> fn
 const std::vector<Behaviour>& behaviours();
 void dropModuleBehaviours(int module);
 
+// What a Scene::save() is for. File (the default): everything goes into the JSON. Memory: snapshots this process keeps
+// (undo, play/stop): big immutable data (baked terrain) is kept by reference. Store: a world store writes the scene and
+// keeps baked chunks in its own region files. Set it round a save with SaveScope.
+enum class SaveFor : u8 { File, Memory, Store };
+SaveFor saveFor();
+struct SaveScope {
+  SaveFor prev;
+  explicit SaveScope(SaveFor f);
+  ~SaveScope();
+  SaveScope(const SaveScope&) = delete;
+  SaveScope& operator=(const SaveScope&) = delete;
+};
+u64 newGuid();   // a random non-zero 64-bit entity id
+
 // ---- the scene ------------------------------------------------------------------------------------------------------
 class Scene {
  public:
@@ -262,6 +286,7 @@ class Scene {
   Entity* create(const std::string& name, u32 parent = 0);
   void destroy(u32 id);
   Entity* get(u32 id) const;
+  Entity* findGuid(u64 guid) const;
   Entity* find(const std::string& name) const;
   std::vector<u32> roots() const;
   void setParent(u32 id, u32 parent, bool keepWorld = true);
@@ -283,9 +308,14 @@ class Scene {
   void clear();
   const std::unordered_map<u32, std::unique_ptr<Entity>>& entities() const { return ents_; }
   u32 nextId = 1;
-  void loadEntity(const json& je);   // one entity, in place by id (Scene::load; network spawns fix up children lists)
+  // one entity, in place by id (Scene::load; network spawns fix up children lists). versions: the file's
+  // "componentVersions" (null: this engine's own, as for network spawns)
+  void loadEntity(const json& je, const json* versions = nullptr);
+  static json componentVersions();   // {"Type": version} of every registered component type
  private:
   std::unordered_map<u32, std::unique_ptr<Entity>> ents_;
+  std::unordered_map<u64, u32> guids_;
+  void setGuid(Entity& e, u64 guid);
 };
 
 json entityToJson(const Entity& e);

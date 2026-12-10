@@ -370,14 +370,6 @@ void placeTile(const LayerParams& L, const TerrainField& F, const TileGeom& g, T
         hi = glm::max(hi, glm::max(c + u * reachUp, c - u * reachDown));
       }
   }
-  std::vector<const SdfEdit*> edits;
-  for (auto& e : F.editList()) {
-    double rr = e.reach() + 0.5;
-    if (e.center.x + rr < lo.x || e.center.x - rr > hi.x || e.center.y + rr < lo.y || e.center.y - rr > hi.y || e.center.z + rr < lo.z ||
-        e.center.z - rr > hi.z)
-      continue;
-    edits.push_back(&e);
-  }
   bool shaped = false;
   for (auto& s : F.shapers()) shaped |= s->touches(lo, hi);
   FastNoiseLite noise;
@@ -419,9 +411,7 @@ void placeTile(const LayerParams& L, const TerrainField& F, const TileGeom& g, T
       if (!(L.matMask & (1ULL << (m & 63)))) continue;
     }
     if (shaped && F.shapedWeight(p) > 0.02f) continue;   // roads, rivers
-    bool edited = false;
-    for (const SdfEdit* ed : edits) edited |= glm::distance(p, ed->center) < ed->reach() + 0.3;
-    if (edited) continue;   // nothing grows where the ground was dug, built up or painted
+    if (F.editedAt(p, 0.3)) continue;   // nothing grows where the ground was dug, built up or painted (live or baked)
     float scale = glm::mix(L.scaleMin, L.scaleMax, rScale);
     dvec3 axis = glm::normalize(glm::mix(up, nrm, (double)std::clamp(L.align, 0.0f, 1.0f)));
     quat rot = glm::rotation(vec3(0, 1, 0), vec3(axis));
@@ -661,16 +651,11 @@ void Scatter::update(Scene& sc, double) {
   // edits and shapers since last frame: regenerate the tiles they touch
   if (F.gen != R.field.gen) R.field.gen = F.gen;
   if (F.edits != R.field.edits) {
-    const auto& A = R.field.edits ? R.field.editList() : F.editList();
-    const auto& B = F.editList();
-    size_t same = 0;
-    auto eq = [](const SdfEdit& a, const SdfEdit& b) {
-      return a.kind == b.kind && a.shape == b.shape && a.center == b.center && a.radius == b.radius && a.normal == b.normal && a.material == b.material;
-    };
-    if (R.field.edits)
-      while (same < A.size() && same < B.size() && eq(A[same], B[same])) same++;
-    for (size_t i = same; R.field.edits && i < A.size(); i++) scatterInvalidate(te->id, A[i].center - (double)A[i].reach(), A[i].center + (double)A[i].reach());
-    for (size_t i = same; i < B.size(); i++) scatterInvalidate(te->id, B[i].center - (double)B[i].reach(), B[i].center + (double)B[i].reach());
+    std::vector<std::pair<dvec3, dvec3>> boxes;
+    bool all = !R.field.edits;
+    if (R.field.edits) TerrainField::changedBoxes(R.field, F, boxes, all);
+    if (all) scatterInvalidate(te->id, dvec3(-1e300), dvec3(1e300));   // another log (a save): every tile again
+    for (auto& [lo, hi] : boxes) scatterInvalidate(te->id, lo, hi);
     if (R.field.edits) {   // shapers that came or went
       const auto& SA = R.field.shapers();
       const auto& SB = F.shapers();

@@ -24,7 +24,16 @@ enum class TerrainShape : u8 { Sphere, Plane };
 // crisp edges while the natural ground stays smooth.
 enum class TerrainStyle : u8 { Smooth, Blocks, Sharp };
 
+// Generator versions (DokuQuest's genVersion, docs/audit/B_world.md item 3): a terrain keeps the version it was made
+// with, so a later change to PlanetGen never moves the ground under an old world's edits. PlanetGen branches on
+// params().genVersion wherever its output changes; bump CURRENT and note what changed here. Scenes from before this
+// field read as 1. "Upgrade terrain" (terrain.upgrade) bakes every edit first, then takes the new version: only ground
+// never edited (never baked) comes out of the new generator.
+//   1: the generator of 2026-12 (continents, ridged mountains, hills, 3D warp, spaghetti caves, 4 ores)
+constexpr int CURRENT_GEN_VERSION = 1;
+
 struct PlanetParams {
+  int genVersion = CURRENT_GEN_VERSION;
   TerrainShape shape = TerrainShape::Sphere;
   TerrainStyle style = TerrainStyle::Smooth;
   u64 seed = 1;
@@ -89,7 +98,10 @@ struct TerrainShaper {
 };
 using ShaperPtr = std::shared_ptr<const TerrainShaper>;
 
-struct EditList;   // ordered edit log + the shapers (copy-on-write snapshots shared with worker jobs)
+struct EditList;     // ordered edit log + spatial index + shapers + baked chunks (terrain_edits.h: copy-on-write
+                     // snapshots shared with worker jobs)
+struct BakedLayer;   // per-chunk fields the old edits were baked into (terrain_edits.h)
+struct BakedChunk;
 
 class PlanetGen {
  public:
@@ -104,8 +116,9 @@ class PlanetGen {
   // full density at one point (base + detail + caves + edits): raycasts, spawning, tools
   float density(dvec3 p, const EditList* edits) const;
   u8 materialAt(dvec3 p, const EditList* edits) const;
-  // fill a chunk's samples. origin = position of sample (0,0,0). Returns false if the chunk is uniform (nothing to mesh)
-  bool fillChunk(VoxelSamples& s, dvec3 origin, float voxel, const EditList* edits) const;
+  // fill a chunk's samples. origin = position of sample (0,0,0). Returns false if the chunk is uniform (nothing to mesh;
+  // the samples are then only filled when `always`). A baked chunk (edits->baked) is read instead of generated.
+  bool fillChunk(VoxelSamples& s, dvec3 origin, float voxel, const EditList* edits, bool always = false) const;
  private:
   struct Noise;
   PlanetParams p_;
@@ -129,16 +142,27 @@ struct TerrainField {
   double chunkSize(int level) const { return CHUNK * (double)gen->params().voxel * double(1 << level); }
   int surfaceClass(int level, ivec3 c) const;   // cheap estimate: 0 all air, 1 may hold the surface, 2 under it (caves)
   bool meshChunk(int level, ivec3 c, MeshData& out) const;   // no skirts; false if the chunk has no surface
-  const std::vector<SdfEdit>& editList() const;              // compare two snapshots to find what changed
+  // edits (the log is indexed: these only look near the box)
+  void editsIn(dvec3 lo, dvec3 hi, std::vector<const SdfEdit*>& out) const;   // live edits whose reach meets the box
+  bool editedAt(dvec3 p, double margin = 0.3) const;         // within an edit's reach (+margin), live or baked
+  // boxes where edits changed the ground (live edits' reach boxes, baked level-0 chunks), for vertical extents
+  void editBoxes(dvec3 lo, dvec3 hi, std::vector<std::pair<dvec3, dvec3>>& out) const;
+  // where `now` differs from `before` (two snapshots of one terrain): boxes of the edits that differ. all = true when
+  // that is not known edit by edit (another log or baked layer was loaded): treat everything as changed
+  static void changedBoxes(const TerrainField& before, const TerrainField& now, std::vector<std::pair<dvec3, dvec3>>& out, bool& all);
   const std::vector<ShaperPtr>& shapers() const;
   float shapedWeight(dvec3 p) const;                         // 0..1: how much shapers (roads, rivers) own the ground here
+  bool inShell(int level, ivec3 c) const;                    // a node the octree can hold (between the deepest digging and the highest peak)
 };
 
 struct TerrainStats {
   int chunks = 0, drawn = 0, queued = 0, colliders = 0;
   size_t triangles = 0, gpuBytes = 0;
-  int edits = 0;
-  double lastGenMs = 0;
+  int edits = 0;            // live edits (not yet baked)
+  u64 editSeq = 0;          // edits ever made (the next edit's sequence number)
+  int bakedChunks = 0, bakes = 0;
+  size_t bakedBytes = 0;
+  double lastGenMs = 0, bakeMs = 0;
 };
 
 struct TerrainDraw {   // one chunk to draw: the renderer adds the planet's transform
@@ -166,14 +190,34 @@ class PlanetTerrain {
   double surfaceRadius(dvec3 dir) const;         // radius of the ground along a direction (searches the real field)
   dvec3 upAt(dvec3 p) const { return params_.shape == TerrainShape::Plane ? dvec3(0, 1, 0) : glm::normalize(p); }
   dvec3 groundBelow(dvec3 p) const;              // the ground point under (or over) p, along "up"
-  // edits
+  // edits. Every edit gets the next sequence number; the log holds [editBase(), editCount()), the ones before were
+  // baked into chunks (see bake). Edits are stored as 32-byte records (terrain_edits.h): edit() rounds e to them.
   void edit(const SdfEdit& e);
-  bool undoEdit();
-  int editCount() const;
-  std::vector<SdfEdit> editsFrom(int first) const;   // edits [first, count): what is new since (network sync)
-  json editsToJson() const;
-  void editsFromJson(const json& j);
+  bool undoEdit();                                   // the newest live edit (baked ones are final)
+  int editCount() const;                             // = the next edit's sequence number
+  u64 editBase() const;                              // the oldest live edit's sequence number
+  std::vector<SdfEdit> editsFrom(int first) const;   // live edits [max(first, editBase), count): new since (network sync)
+  json editsToJson() const;                          // the live edits as JSON objects (old format)
+  void editsFromJson(const json& j);                 // a JSON array of edits from sequence 0 (old scenes)
+  std::vector<u8> logBlob(u64 from = 0) const;       // live edits from `from` as one KED1 blob (32 bytes each)
+  // replace the log: edits[0] has sequence `first`; `baked` holds everything before it (null with first 0: nothing).
+  // Chunks the change touches rebuild; the rest stay.
+  void loadLog(const std::vector<SdfEdit>& edits, u64 first, std::shared_ptr<const BakedLayer> baked);
   void clearEdits();
+  // baking (terrain_bake.cpp): edits older than keepSeconds are baked, at every level of detail they reach, into
+  // quantised per-chunk fields, and leave the log, so it stays short however long a world is played. On in worlds with
+  // a store (worldstore.h); terrain.bake runs a pass anywhere.
+  struct BakePolicy {
+    bool enabled = false;
+    int minEdits = 128;           // a pass starts when this many edits are old enough
+    double keepSeconds = 8;       // newer edits stay live (undo, fast digging)
+  } bake;
+  void bakeNow(bool all);                            // start a pass now (all: the newest edits too); no-op while one runs
+  bool bakeWait(double timeoutSec);                  // block until the pass running now is in (tools, flushes, tests)
+  bool baking() const;
+  std::shared_ptr<const BakedLayer> baked() const;
+  // a pass finished: its chunks (every one written at sequence `seq`); a world store writes them to its region files
+  std::function<void(const std::vector<std::shared_ptr<const BakedChunk>>& chunks, u64 seq)> onBaked;
   // shapers (roads, rivers: see TerrainShaper), one per key; null removes. Chunks the old or new one touches rebuild.
   void setShaper(u64 key, ShaperPtr s);
   int shaperCount() const;
@@ -183,6 +227,13 @@ class PlanetTerrain {
  private:
   struct Chunk;
   struct Shared;
+  struct BakePass;
+  std::shared_ptr<BakePass> bakePass_;
+  std::vector<std::pair<u64, double>> editTimes_;   // (sequence, when) of live edits made here: bake age
+  void bakeUpdate();
+  void markBox(dvec3 lo, dvec3 hi);                 // chunks (every level) whose samples the box reaches rebuild
+  void markAll();
+  void publish(std::shared_ptr<const EditList> nl);  // the new log, and the chunks it changed
   PlanetParams params_;
   std::shared_ptr<const PlanetGen> gen_;
   std::shared_ptr<const EditList> edits_;
@@ -209,5 +260,7 @@ class PlanetTerrain {
   void updateColliders(const std::vector<dvec3>& viewers, bool physics);
   void freeChunk(Chunk& ch);
 };
+
+void registerTerrainPersistCommands();   // terrain_bake.cpp
 
 }  // namespace kosmos
