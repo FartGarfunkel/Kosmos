@@ -10,6 +10,7 @@
 #include <glm/gtc/packing.hpp>
 
 #include "assets.h"
+#include "materials.h"
 #include "render_impl.h"
 #include "render_terrain.h"
 #include "render_lighting.h"
@@ -31,6 +32,7 @@ static_assert(sizeof(GpuInstance) == 96);
 
 struct Renderer::Impl::Batch {
   const Model* model = nullptr;
+  u32 material = 0;           // a material asset's surface shader (materials.h), 0: the standard one
   int node = 0;
   u32 first = 0, count = 0;   // instance range in the instance buffer
   float dist = 0;             // nearest instance (transparent sorting)
@@ -314,15 +316,16 @@ static void buildBatches(Renderer::Impl::PbrState& S, std::vector<Renderer::Impl
   std::vector<const Renderer::Impl::PbrState::Item*> v;
   for (auto& it : S.items)
     if (keep(it)) v.push_back(&it);
-  std::stable_sort(v.begin(), v.end(), [](auto a, auto b) { return a->d->model < b->d->model; });
+  std::stable_sort(v.begin(), v.end(), [](auto a, auto b) { return a->d->model != b->d->model ? a->d->model < b->d->model : a->d->material < b->d->material; });
   for (size_t a = 0; a < v.size();) {
     size_t b = a;
     const Model* m = v[a]->d->model;
-    while (b < v.size() && v[b]->d->model == m) b++;
+    u32 mtl = v[a]->d->material;
+    while (b < v.size() && v[b]->d->model == m && v[b]->d->material == mtl) b++;
     for (int ni : m->drawNodes) {
       const ModelNode& n = m->nodes[ni];
       Renderer::Impl::Batch bt;
-      bt.model = m, bt.node = ni, bt.first = (u32)S.inst.size();
+      bt.model = m, bt.material = mtl, bt.node = ni, bt.first = (u32)S.inst.size();
       bt.dist = 1e30f;
       bool skinned = n.skin >= 0 && n.skin < (int)m->skinOffset.size();
       for (size_t k = a; k < b; k++) {
@@ -601,8 +604,9 @@ void pbrBindFrame(Renderer::Impl& I) {
 void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transparent) {
   auto& S = *I.pbrState;
   if (S.main.empty() || !I.pbr.prog) return;
-  Shader& P = I.pbr;
-  glUseProgram(P.prog);
+  matassets::poll();   // material assets: files changed on disk (render_material.cpp)
+  Shader* Pp = &I.pbr;
+  glUseProgram(Pp->prog);
   glBindVertexArray(I.modelVao);
   pbrBindFrame(I);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, I.instBuf);
@@ -611,10 +615,13 @@ void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transpa
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 24, I.prevInstBuf);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 25, I.prevJointBuf);
   }
-  P.set("uViewProj", f.VP);
-  P.set("uPlanetCenter", f.planetCenter);
-  P.set("uSkyColor", f.skyColor);
-  P.set("uAmbient", f.rs->ambient);
+  auto common = [&](Shader& P) {
+    P.set("uViewProj", f.VP);
+    P.set("uPlanetCenter", f.planetCenter);
+    P.set("uSkyColor", f.skyColor);
+    P.set("uAmbient", f.rs->ambient);
+  };
+  common(I.pbr);
   std::vector<const Renderer::Impl::Batch*> order;
   for (auto& b : S.main) order.push_back(&b);
   if (transparent) {
@@ -627,14 +634,29 @@ void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transpa
   for (auto* b : order) {
     const Model& m = *b->model;
     bool bound = false;
+    // a material asset: its own program (pbr.glsl + its surface function) and parameters; "blend" draws it see-through
+    Shader* custom = b->material ? matassets::program(b->material) : nullptr;
+    const matassets::Info* mi = b->material ? matassets::info(b->material) : nullptr;
+    bool forceBlend = mi && mi->blend;
     for (auto& pr : m.meshes[m.nodes[b->node].mesh].prims) {
       static const PbrMaterial defMat = [] { PbrMaterial d; d.metallic = 0; d.roughness = 0.6f; return d; }();
       const PbrMaterial& mat = pr.material >= 0 && pr.material < (int)m.materials.size() ? m.materials[pr.material] : defMat;
-      if ((mat.alpha == AlphaMode::Blend) != transparent) continue;
+      if ((mat.alpha == AlphaMode::Blend || forceBlend) != transparent) continue;
       if (!bound) {
+        Shader* want = custom ? custom : &I.pbr;
+        if (want != Pp) {
+          Pp = want;
+          glUseProgram(Pp->prog);
+          if (custom) {
+            common(*custom);
+            custom->set("uTime", (float)std::fmod(f.sc->time, 86400.0));
+            custom->set("uCamPos", vec3(f.cam->pos));
+          }
+        }
+        if (custom) matassets::bind(b->material, *custom, I.whiteTex);
         glVertexArrayVertexBuffer(I.modelVao, 0, m.vbo, 0, sizeof(ModelVertex));
         glVertexArrayElementBuffer(I.modelVao, m.ibo);
-        P.set("uInstanceBase", (int)b->first);
+        Pp->set("uInstanceBase", (int)b->first);
         bound = true;
         st.modelBatches++;
       }
@@ -645,11 +667,11 @@ void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transpa
       };
       ivec4 flags(tex(0, mat.baseTex, I.whiteTex), tex(1, mat.mrTex, I.whiteTex), tex(2, mat.normalTex, I.normalTex), tex(3, mat.occlusionTex, I.whiteTex));
       int emTex = tex(4, mat.emissiveTex, I.whiteTex);
-      P.set("uBaseColor", mat.baseColor);
-      P.set("uMaterial", vec4(mat.metallic, mat.roughness, mat.occlusionStrength, mat.normalScale));
-      P.set("uEmissive", vec4(emTex || glm::length2(mat.emissive) > 0 ? mat.emissive : vec3(0), mat.alphaCutoff));
-      P.set("uTexFlags", flags);
-      P.set("uFlags", ivec4(emTex, (int)mat.alpha, mat.unlit ? 1 : 0, mat.doubleSided ? 1 : 0));
+      Pp->set("uBaseColor", mat.baseColor);
+      Pp->set("uMaterial", vec4(mat.metallic, mat.roughness, mat.occlusionStrength, mat.normalScale));
+      Pp->set("uEmissive", vec4(emTex || glm::length2(mat.emissive) > 0 ? mat.emissive : vec3(0), mat.alphaCutoff));
+      Pp->set("uTexFlags", flags);
+      Pp->set("uFlags", ivec4(emTex, (int)mat.alpha, mat.unlit ? 1 : 0, mat.doubleSided ? 1 : 0));
       if (mat.doubleSided == culling) {
         culling = !mat.doubleSided;
         if (culling) glEnable(GL_CULL_FACE);

@@ -263,7 +263,8 @@ void editorInit() {
   registerProfilerCommands();
   registerCreateCommands();
   registerHelpCommands();
-  prefabs::registerPrefabs();   // live prefabs: prefab.* commands, instances follow their files (prefab_live.cpp)
+  prefabs::registerPrefabs();
+  registerMaterialCommands();   // material.* (editor_materials.cpp)   // live prefabs: prefab.* commands, instances follow their files (prefab_live.cpp)
   auto& args = engine().args;
   if (engine().server || std::find(args.begin(), args.end(), "--game") != args.end()) return;   // the game alone: no editor
   g_editorActive = true;

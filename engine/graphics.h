@@ -23,6 +23,7 @@ struct MeshRenderer : Component {
   float metallic = 0, roughness = 0.5f;
   vec3 emissive{1, 0.6f, 0.2f};    // glow colour, times emissiveStrength (0: the model's own emission only)
   float emissiveStrength = 0;
+  std::string material;        // a material asset (.material.json): its surface shader draws this model (materials.h)
   ModelRef ref;                // the loaded model (resolved from `model`)
   void resolve();
   void onAdd(Scene&) override { resolve(); }

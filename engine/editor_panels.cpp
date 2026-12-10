@@ -386,6 +386,7 @@ static void componentSection(Entity* e, Component* c, bool multi, Component*& re
     }
     if (!group.empty() && groupOpen) ImGui::TreePop();
     // live readouts
+    if (MeshRenderer* mr = dynamic_cast<MeshRenderer*>(c); mr && !multi) materialInspector(sc, e, mr);   // its material asset
     if (Body* b = dynamic_cast<Body*>(c)) {
       Entity* par = sc.get(e->parent);
       Body* pb = par ? par->get<Body>() : nullptr;

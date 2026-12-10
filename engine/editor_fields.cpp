@@ -32,6 +32,7 @@ static const std::pair<const char*, const char*> kHints[] = {
     {"Animator.graph", "asset:animgraph"},   {"AudioSource.clip", "asset:audio"},    {"Sprite.texture", "asset:texture,atlas"},
     {"Sprite.normalMap", "asset:texture"},   {"Terrain.heightmap", "asset:texture"}, {"Tilemap.tileset", "asset:tileset"},
     {"UIDocument.path", "asset:ui"},         {"PrefabLink.path", "asset:prefab"},    {"Joint.other", "entity"},
+    {"MeshRenderer.material", "asset:material"},
     {"Joint2D.other", "entity"},             {"Camera2D.target", "entity"},          {"NavAgent.targetEntity", "entity"},
     {"IKTarget.character", "entityname"},    {"IKTarget.pole", "entityname"},        {"LookAt.target", "entityname"}};
 std::string fieldHint(const char* comp, const Field& f) {
@@ -58,6 +59,7 @@ static bool kindMatch(const std::string& file, const std::string& kind) {
   if (kind == "ui") return ends({".rml"});
   if (kind == "animgraph") return ends({".animgraph.json"});
   if (kind == "tileset") return ends({".tileset.json"});
+  if (kind == "material") return ends({".material.json"});
   if (kind == "scene") return file.ends_with(".json") && file.find("/scenes/") != std::string::npos;
   return kind == "any" || kind.empty();
 }

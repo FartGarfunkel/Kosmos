@@ -17,6 +17,7 @@
 
 #include "crash.h"
 #include "editor_internal.h"
+#include "materials.h"
 
 namespace kosmos {
 
@@ -193,7 +194,7 @@ void harvest(const LogLine& l) {
 
 // the renderer's compile log: "shader <name> (STAGE):\n<driver lines>" (Mesa "0:LINE(COL): error: ..", NVIDIA "0(LINE) : error ..")
 void readShaderLog() {
-  const std::string& log = renderer().shaderLog();
+  const std::string log = renderer().shaderLog() + matassets::log();   // (+ material assets' surface shaders)
   if (log == g_lastShaderLog) return;
   g_lastShaderLog = log;
   dropSource("shader");

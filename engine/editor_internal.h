@@ -174,6 +174,9 @@ void editorSaveState();                     // panel flags, gizmo/snap options, 
 // editor_panels.cpp
 void panelHierarchy();
 void panelInspector();
+struct MeshRenderer;
+void materialInspector(Scene& sc, Entity* e, MeshRenderer* mr);   // editor_materials.cpp: a MeshRenderer's material asset
+void registerMaterialCommands();
 void panelTools();
 void panelUniverse();
 void panelConsole();
