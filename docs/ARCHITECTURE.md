@@ -525,6 +525,30 @@ Update this file when a design decision changes.
   creature calls, birdsong, babble.
 - `audio::say/line` show captions and duck music. 64 voices + effects ≈ 4-5% of one core.
 
+## 9aa. Persistence and streaming (merged 2026-12-10)
+- Edit log:
+  - each edit is a 32-byte quantised record (1/1024 m centres, f16 radius), bit-identical for saves and peers;
+  - copy-on-write segments of 256 and a 64-shard spatial index, so density/material/fill/raycasts see only nearby
+    edits (50k edits: aim ray 950 → 17 µs).
+- Baking: edits older than 8 s, once at least 128 are ready, are baked on jobs into per-chunk 8-bit SDF + material at
+  every LOD. A chunk applies only live edits newer than its bake.
+- Scene format `kosmos.scene/2`:
+  - entity GUIDs (64-bit, stable; old scenes get derived ones);
+  - per-component versions and migrations;
+  - Terrain `genVersion` (old worlds keep their generator; `terrain.upgrade` re-pins after baking every edit).
+- WorldStore, a folder:
+  - `world.json`, `scene.kscn`, `players/`, per-terrain region files of baked chunks + an append-only journal,
+    `grids/<guid>.kvx`, entity cells `cells/<frame>/c.X.Y.Z.kcel` for `Streamed` entities;
+  - writes on an IO thread (temp, fsync, rename); the main thread captures in ≤1.5 ms slices;
+  - regions load lazily; save slots are hard-link snapshots; dedicated servers use it (autosave, SIGTERM).
+- StreamingManager:
+  - sources: players, StreamAnchor, look-ahead;
+  - per-frame budgets: terrain upload (3 ms shared with terrain rendering), instantiation, capture;
+  - readiness holds instead of loading screens (spawn, load, join, teleport); additive scene loads.
+- Network join (protocol 3): the join scene lists baked chunk keys, clients request regions as needed, and edits go as
+  records.
+- 30-minute endurance: ≤0.94 ms CPU per frame for persistence; reload matched exactly.
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular

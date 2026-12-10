@@ -21,6 +21,20 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-10 (3): audio v2 and persistence merged
+- Merged audio v2 (§9z) and persistence and streaming (§9aa).
+- Fixed while merging:
+  - `Physics::buoyancy` woke a body inside its own write lock: a deadlock when something floated in a WaterVolume
+    (found by the audio agent);
+  - two upload budgets became one (streaming's, 3 ms);
+  - undo/tab snapshots keep baked terrain by reference;
+  - a joining client's player carrying kit components was refused by the netcode allow-list, so players never
+    appeared for each other in kit projects. Added `net::playerSpawnable` (kits register theirs).
+- Regression pass after the merge:
+  - ui_test and options_test (0 failures) pass; feel.test passes;
+  - a world-folder round trip across a restart matched (edits, density, GUID);
+  - a two-instance join: both players visible.
+
 ## 2026-12-10 (2): procedural life merged
 - Merged procedural flora and fauna (§9y). Checked after the merge:
   - `life.populate all 12` grew alien trees, bushes, flowers and grass on the flat world;
