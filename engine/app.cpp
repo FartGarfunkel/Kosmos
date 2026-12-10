@@ -119,7 +119,10 @@ bool Engine::init(int argc, char** argv) {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
-    impl->imguiIni = paths::userFile("imgui.ini");
+    // the editor layout is per project (layouts/<project>.ini; the first time, a copy of the old shared imgui.ini)
+    impl->imguiIni = paths::userFile("layouts/" + (paths::project().empty() ? std::string("default") : paths::projectName()) + ".ini");
+    if (std::string old; !fileExists(impl->imguiIni) && readFile(paths::userFile("imgui.ini"), old)) writeFile(impl->imguiIni, old);
+    else if (!fileExists(impl->imguiIni)) writeFile(impl->imguiIni, "");
     io.IniFilename = impl->imguiIni.c_str();
     loadFonts(*this);
     applyTheme();
@@ -351,6 +354,7 @@ int Engine::run(int argc, char** argv) {
     last = t;
     time += dt;
     frameOnce();
+    profiler::frameMark();
     frameMs = (nowSeconds() - t) * 1000.0;
     fps = fps * 0.95 + (dt > 0 ? 1.0 / dt : 0) * 0.05;
     frame++;
@@ -558,7 +562,9 @@ void Engine::updatePlay(double dtp) {
   double step = paused ? 0.0 : dtp;
   Entity* frameE = scene.get(scene.activeFrame);
   Body* fb = frameE ? frameE->get<Body>() : nullptr;
-  dvec3 g(0);
+  dvec3 g(0);   // where no planet pulls: the World component's gravity, else the project's default (Project Settings)
+  if (auto pg = project.find("gravity"); pg != project.end() && pg->is_array() && pg->size() == 3)
+    g = dvec3((*pg)[0].get<double>(), (*pg)[1].get<double>(), (*pg)[2].get<double>());
   for (auto& [id, e] : scene.entities())
     if (World* w = e->get<World>()) g = dvec3(w->gravity);
   physics().gravityAt = [fb, g](dvec3 p) { return fb ? fb->gravityAt(p) : g; };   // planets pull to their centre
@@ -585,6 +591,7 @@ void Engine::updatePlay(double dtp) {
     if (e->get<Script>()) ids.push_back(id);
   std::sort(ids.begin(), ids.end());
   for (u32 id : ids) {
+    KPROFILE("behaviours");
     Entity* e = scene.get(id);
     if (!e || !e->enabled || (simulates && !simulates(*e))) continue;
     Script* s = e->get<Script>();
@@ -596,7 +603,9 @@ void Engine::updatePlay(double dtp) {
     }
     if (b->update) b->update(scene, *e, *s, step);
   }
+  KPROFILE_BEGIN(profPhys, "physics step");
   if (step > 0) physics().step((float)step);
+  KPROFILE_END(profPhys);
   // bodies back to entities; physics viewers (terrain colliders follow them)
   scene.physicsViewers.clear();
   Terrain* frameT = frameE ? frameE->get<Terrain>() : nullptr;
@@ -625,6 +634,7 @@ void Engine::updatePlay(double dtp) {
     physics().transform(b, e->pos, e->rot);
     if (physics().isActive(b)) scene.physicsViewers.push_back({scene.activeFrame, e->pos});
   }
+  KPROFILE("physics after step");
   physicsAfterStep(scene, step);   // vehicles, joints, contact events, lateUpdate, water, debug draw
 }
 
@@ -830,10 +840,11 @@ bool Engine::pickRay(const Camera& cam, vec2 ndc, dvec3& origin, dvec3& dir) con
   return true;
 }
 
-bool Engine::raycastWorld(dvec3 o, dvec3 dir, double maxDist, dvec3& hit, dvec3& normal, u32& entity) const {
+bool Engine::raycastWorld(dvec3 o, dvec3 dir, double maxDist, dvec3& hit, dvec3& normal, u32& entity, const std::function<bool(u32)>& skip) const {
   double best = maxDist;
   bool any = false;
   for (auto& [id, e] : scene.entities()) {
+    if (skip && skip(id)) continue;
     WorldXf xf = scene.world(e.get());
     if (Terrain* t = e->get<Terrain>()) {
       double r = t->p.radius + t->p.maxHeight;
@@ -871,13 +882,17 @@ bool Engine::raycastWorld(dvec3 o, dvec3 dir, double maxDist, dvec3& hit, dvec3&
 
 // ---- the frame ------------------------------------------------------------------------------------------------------
 void Engine::frameOnce() {
+  KPROFILE_BEGIN(profInput, "input");
   input.beginFrame();
   SDL_Event ev;
   while (SDL_PollEvent(&ev)) {
     ImGui_ImplSDL2_ProcessEvent(&ev);
     input.handle(ev);
   }
-  if (input.quit) quit = true;
+  if (input.quit) {   // the window's close button: the editor asks about unsaved scenes first
+    input.quit = false;
+    if (mode != Mode::Editor || editorConfirmQuit()) quit = true;
+  }
   for (auto& in : impl->inject) {   // injected input holds for its frames, then lets go
     bool on = in.frames > 0;
     if (in.kind == 0) input.key[in.code] = on;
@@ -892,7 +907,9 @@ void Engine::frameOnce() {
   input.uiWantsKeyboard = ImGui::GetIO().WantCaptureKeyboard;
   input.uiWantsMouse = ImGui::GetIO().WantCaptureMouse;
   for (auto& [m, fn] : impl->inputHooks) fn();   // the game UI takes its input first (ui.cpp)
+  KPROFILE_END(profInput);
 
+  KPROFILE_BEGIN(profReload, "hot reload checks");
   impl->watcher.poll();
   renderer().pollShaderChanges();
   if (time - impl->lastModuleCheck > 0.5) {   // the game module was rebuilt: swap it in, live
@@ -912,8 +929,11 @@ void Engine::frameOnce() {
       }
     }
   }
+  KPROFILE_END(profReload);
   jobs().pumpMain();
+  KPROFILE_BEGIN(profLive, "live API");
   livePump();
+  KPROFILE_END(profLive);
   if (input.pressed(SDL_SCANCODE_F11)) window.setFullscreen(!window.fullscreen());
 
   ivec2 ws = window.size();
@@ -944,9 +964,16 @@ void Engine::frameOnce() {
     gameInput = !impl->gameMenu && !input.uiWantsKeyboard;
     scene.lodViewers.clear();
     for (auto& p : players) scene.lodViewers.push_back(p.cam.pos);
+    KPROFILE_BEGIN(profScene, "scene update");
     scene.update(paused ? 0 : dt);
+    KPROFILE_END(profScene);
+    KPROFILE_BEGIN(profPlay, "play");
     updatePlay(dt);
+    KPROFILE_END(profPlay);
+    KPROFILE_BEGIN(profHooks, "update hooks");
     runUpdateHooks(dt);   // after the world moved, before it is drawn (debug lines from hooks show this frame)
+    KPROFILE_END(profHooks);
+    KPROFILE("render");
     layoutPlayers(ws);
     FrameScene fs;
     scene.buildFrame(fs);
@@ -964,6 +991,7 @@ void Engine::frameOnce() {
   }
 
   // UI on top
+  KPROFILE_BEGIN(profUi, "UI draw");
   ImGui::Render();
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glViewport(0, 0, ws.x, ws.y);
@@ -972,6 +1000,7 @@ void Engine::frameOnce() {
     glClear(GL_COLOR_BUFFER_BIT);
   }
   ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+  KPROFILE_END(profUi);
 
   // screenshots asked for this frame
   for (auto& s : impl->shots) {
@@ -995,8 +1024,14 @@ void Engine::frameOnce() {
     lastScreenshot = s.path;
   }
   impl->shots.clear();
+  KPROFILE_BEGIN(profSwap, "present (vsync)");
   window.swap();
+  KPROFILE_END(profSwap);
   renderer().endFrame();
+  const RenderStats& rst = renderer().stats;   // GPU stage times (timer queries, a few frames old)
+  profiler::gpu("shadows + light culling", rst.shadowMs);
+  profiler::gpu("scene", rst.opaqueMs);
+  profiler::gpu("post", rst.postMs);
 
   if (smokeFrames > 0 && (int)frame == smokeFrames) {
     if (!smokeShot.empty()) requestScreenshot(smokeShot, -2);
@@ -1017,6 +1052,7 @@ void Engine::tick(double dtp) {
   scene.update(paused ? 0 : dtp);
   if (playing()) updatePlay(dtp);
   for (auto& [m, fn] : impl->updates) fn(dtp);
+  profiler::frameMark();   // the dedicated server's ticks are its frames (profile.* commands)
 }
 
 // ---- game UI (HUD + pause menu) -------------------------------------------------------------------------------------

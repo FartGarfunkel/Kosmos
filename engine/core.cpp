@@ -233,6 +233,7 @@ void Jobs::start(int n) {
           impl->q.pop();
         }
         try {
+          KPROFILE("job");   // every worker job (the Profiler panel's worker totals)
           fn();
         } catch (std::exception& e) {
           KERR("job threw: %s", e.what());
@@ -269,6 +270,7 @@ void Jobs::runOnMain(std::function<void()> fn) {
 }
 void Jobs::pumpMain(double budget) {
   if (!impl_) return;
+  KPROFILE("main-thread jobs");
   double t0 = nowSeconds();
   for (;;) {
     std::function<void()> fn;
