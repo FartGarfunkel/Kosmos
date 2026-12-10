@@ -37,6 +37,7 @@ struct Gamepad {
   SDL_GameController* gc = nullptr;
   std::string name;
   float axis[PAD_AXES] = {};       // sticks -1..1 with a radial dead zone; triggers 0..1
+  float axisPrev[PAD_AXES] = {};   // last frame's (so a stick or trigger binding is "pressed" once, not every frame)
   bool btn[PAD_BUTTONS] = {}, prev[PAD_BUTTONS] = {};
   bool pressed(int b) const { return btn[b] && !prev[b]; }
   vec2 stick(int which) const { return which ? vec2(axis[PAD_RX], axis[PAD_RY]) : vec2(axis[PAD_LX], axis[PAD_LY]); }
@@ -52,6 +53,11 @@ struct Input {
   bool uiWantsKeyboard = false, uiWantsMouse = false;   // set from ImGui each frame
   std::string text;                                     // text typed this frame
   std::vector<Gamepad> pads;
+  // Who reads which gamepad: player 1 (pad -1) has the keyboard, the mouse and its own pad (sharedPad: the first pad
+  // nobody else claimed that was touched); split-screen players 2+ claim theirs (claimedPads, set by the engine).
+  u32 claimedPads = 0;
+  int sharedPad = -1;
+  bool kbmGame = true;   // keyboard and mouse belong to the game this frame (not an editor panel or a text field)
 
   bool down(int scancode) const { return key[scancode]; }
   bool pressed(int scancode) const { return key[scancode] && !keyPrev[scancode]; }

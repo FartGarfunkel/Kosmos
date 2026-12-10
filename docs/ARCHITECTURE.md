@@ -165,9 +165,46 @@ Update this file when a design decision changes.
 - Dedicated server `--server`: no window or GL, fixed tick, stdin console. The path to MMO scale is in
   RESEARCH.md §22 and the net report in LOG.md.
 
+## 9f. Navigation (merged 2026-12-09)
+- Recast/Detour 1.6 (+DetourCrowd). Tiles are built on jobs from the terrain's LOD0 surface (meshed on demand and
+  cached, independent of what the renderer has loaded), static Grids and static/kinematic bodies.
+- Tiles exist only where needed: round agents, along their way to targets, and in pinned areas. Unused tiles are
+  dropped after 10 s; edits rebuild only the tiles they touch. Water deeper than wading depth is not walkable.
+- Frames: a flat world is one region re-anchored every few km; a planet uses 300 m tangent regions whose "up" is the
+  radial at their centre, and agents leaving a region are handed to one ahead of them.
+- NavAgent (Idle, MoveTo, Follow, Wander, Patrol) steered by the crowd; agents are kinematic children of the terrain.
+  C++ API in `nav.h` (navFindPath, navRaycast, navRandomPoint...), events Arrived/PatrolPoint/Unreachable.
+- Limits: long trips across a planet can fail (no paths across regions); one agent size per world; no jump/ladder
+  links; agents don't push or get pushed by physics bodies.
+
+## 9g. Save games (2026-12-09)
+- A save is the running game: `Scene::save()` of the play scene (terrain edit logs, grids, every component, script
+  props), plus runtime state the scene file doesn't hold: dynamic body and vehicle velocities, which entity each local
+  player drives, play time, and `saves::addHook` sections from game code and engine systems.
+- File: `save.ksav` = "KSAV", version, size, deflated msgpack. Written on a job: temp file, then rename, keeping the
+  previous file as `.bak` (the loader falls back to it). `meta.json` for fast listing; `thumb.png` is player 1's view
+  shrunk to 320 px.
+- Loading (`Engine::loadPlayState`) starts Play if needed, so Stop still returns to the edited scene. It resets the
+  physics world (`resetPlayWorld`, shared with Stop), replaces the scene, reassigns local players
+  (`assignPlayers`) and restores velocities once the bodies exist. Not while other players are connected.
+- project.json `"saves"`: `autosaveMinutes` (5), `autosaveSlots` (3, rotating `autosave-N`), `autosaveInEditor`,
+  `quickKeys` (actions `quick_save` F5 / `quick_load` F9).
+
+## 9h. Scripting (merged 2026-12-09)
+- Luau 0.749 (MIT, Common/Ast/Bytecode/Compiler/VM), built with double-precision vectors. Chosen over Lua 5.4 + sol2
+  for its sandbox, interrupt-based budgets, speed and types. Bindings are generic through reflection, so new
+  components are reachable from scripts with no new code.
+- Each script returns a table of callbacks (start, update, lateUpdate, contact, stop, reload, custom messages).
+  `self.props` lives in `Script::props`, so it is saved, survives hot reload and Stop/Play, and is replicated.
+- Safety:
+  - read-only globals, per-script environments, no io, a limited os;
+  - files only inside the project;
+  - a budget per call (2M steps or 250 ms; a runaway script is switched off until it is edited);
+  - a 1 GB memory cap.
+- Cost: about 0.4-0.7 µs per scripted entity per frame (1000 entities: 0.4-0.6 ms).
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular
   simulation near players for dug-out pools and rivers [9].
 - **Creatures and flora**: part-tree recombination + palettes (ideas from DokuQuest), procedural gait/IK [12].
-- **Navigation**: Recast/Detour tiled navmesh and NavAgent crowds (agent branch `nav`).

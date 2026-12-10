@@ -11,7 +11,9 @@
 #include "planet.h"
 #include "platform.h"
 #include "render.h"
+#include "savegame.h"
 #include "scene.h"
+#include "script.h"
 #include "space.h"
 #include "voxel.h"
 

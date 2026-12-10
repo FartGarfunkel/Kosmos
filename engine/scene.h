@@ -171,7 +171,12 @@ struct Script : Component {   // a game-module behaviour bound by name (survives
   std::string behaviour;
   json props = json::object();
   bool started = false;
-  void save(json& j) const override { j["props"] = props; }
+  // a scripting language (script.cpp) keeps live props while it runs and writes them back here before any save
+  static inline void (*syncProps)(const Script&) = nullptr;
+  void save(json& j) const override {
+    if (syncProps) syncProps(*this);
+    j["props"] = props;
+  }
   void load(Scene&, const json& j) override { if (j.contains("props")) props = j["props"]; }
 };
 // Scene-wide settings: gravity where no planet pulls (flat worlds, interiors, space stations), and the like.
@@ -215,6 +220,8 @@ struct Behaviour {
 };
 void registerBehaviour(Behaviour b);
 const Behaviour* findBehaviour(const std::string& name);
+// names no registered behaviour has (e.g. "lua:scripts/door.lua"): a scripting language supplies them (stable pointers)
+void setBehaviourResolver(std::function<const Behaviour*(const std::string&)> fn);
 const std::vector<Behaviour>& behaviours();
 void dropModuleBehaviours(int module);
 

@@ -39,10 +39,10 @@ static void characterUpdate(Scene& sc, Entity& e, Script& s, double dt) {
   bool jump = false, run = false, toggleView = false;
   Input& in = en.input;
   Actions& A = actions();   // data/input.json (rebind in the editor's Input panel)
-  if ((lp.pad >= 0 || en.gameInput) && dt > 0) {
+  if (dt > 0 && !en.paused) {   // keyboard/mouse only when they belong to the game (Actions checks), pads always
     move = vec2(A.axis("move_left", "move_right", in, lp.pad), A.axis("move_back", "move_forward", in, lp.pad));
-    if (lp.pad < 0) look = glm::clamp(in.mouseDelta, vec2(-150), vec2(150)) * settings().value("mouseSensitivity", 0.12f) * 0.0174533f;
-    else look = vec2(A.axis("look_left", "look_right", in, lp.pad), A.axis("look_up", "look_down", in, lp.pad)) * (float)dt * 2.6f;
+    look = vec2(A.axis("look_left", "look_right", in, lp.pad), A.axis("look_up", "look_down", in, lp.pad)) * (float)dt * 2.6f;
+    if (lp.pad < 0 && en.gameInput) look += glm::clamp(in.mouseDelta, vec2(-150), vec2(150)) * settings().value("mouseSensitivity", 0.12f) * 0.0174533f;
     jump = A.pressed("jump", in, lp.pad);
     run = A.down("run", in, lp.pad);
     toggleView = A.pressed("toggle_view", in, lp.pad);
