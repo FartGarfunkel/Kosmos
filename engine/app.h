@@ -152,7 +152,15 @@ json projectTemplate(const std::string& key);                           // edito
 void applyProjectTemplate(const json& tmpl, Scene& sc, json& projectJson);   // its items, settings and checklist
 void buildFlatWorld(Scene& sc, u64 seed);
 void buildEmptyWorld(Scene& sc);
-bool exportProject(const std::string& outDir, std::string& err);   // a standalone folder with play.sh
+bool exportProject(const std::string& outDir, std::string& err);   // a standalone folder with play.sh (export.cpp)
+struct ExportOptions {   // (platform) export.cpp
+  std::string out;              // folder (default dist/<project>[-windows])
+  std::string target = "host";  // "linux", "windows" (from Linux: the build-win/ cross build), "host"
+  bool pack = true;             // data, shaders, assets, project in one data.pak (unpacked on first start)
+  bool strip = true;            // strip the program and libraries
+  std::string binDir;           // the target's built binaries (default: this program's folder, or build-win/bin)
+};
+bool exportProject(const ExportOptions& o, std::string& err);
 // built-in behaviours (controllers.cpp): "Character" (walk/run/jump, first or third person, keyboard or pad)
 void registerBuiltinBehaviours();
 // the built-in Character's parts, for a game's own player that should move like it (walk, jetpack, zero-G, mag boots)

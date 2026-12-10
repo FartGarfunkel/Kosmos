@@ -53,11 +53,23 @@ void Engine::registerCommands() {
     if (a.size() < 2) return fail("project.new <name> [flat|space|empty|2d]");
     return json{{"created", createProject(a[1], a.size() > 2 ? a[2] : "flat")}};
   });
-  registerCommand("project.export", "project.export [folder]: a standalone build of the open project (default dist/<project>)", [](auto& a) {
-    std::string out = a.size() > 1 ? a[1] : paths::root() + "/dist/" + paths::projectName();
+  registerCommand("project.export", "project.export [folder] [linux|windows] [nopack] [nostrip]: a standalone build of the open project "
+                                    "(default dist/<project>[-windows]; windows from Linux needs the build-win/ cross build)", [](auto& a) {
+    ExportOptions o;   // (platform) export.cpp
+    for (size_t i = 1; i < a.size(); i++) {
+      if (a[i] == "linux" || a[i] == "windows" || a[i] == "host") o.target = a[i];
+      else if (a[i] == "nopack") o.pack = false;
+      else if (a[i] == "nostrip") o.strip = false;
+      else o.out = a[i];
+    }
     std::string err;
-    bool ok = exportProject(out, err);
-    return ok ? json{{"exported", out}, {"run", out + "/play.sh"}} : fail(err);
+    if (!exportProject(o, err)) return fail(err);
+    bool win = o.target == "windows";
+#ifdef _WIN32
+    win = o.target != "linux";
+#endif
+    std::string out = o.out.empty() ? paths::root() + "/dist/" + paths::projectName() + (win ? "-windows" : "") : o.out;
+    return json{{"exported", out}, {"run", out + (win ? "/play.bat" : "/play.sh")}, {"target", win ? "windows" : "linux"}, {"packed", o.pack}};
   });
   registerCommand("world.flat", "world.flat [seed]: replace the scene with an endless flat world", [](auto& a) {
     editorPushUndo("flat world");

@@ -1033,7 +1033,7 @@ bool start() {
   std::string want = "device";
   const char* env = getenv("KOSMOS_AUDIO");
   const char* vd = getenv("SDL_VIDEODRIVER");
-  if (vd && !strcmp(vd, "offscreen")) want = "null";
+  if ((vd && !strcmp(vd, "offscreen")) || getenv("KOSMOS_HEADLESS")) want = "null";   // (platform: KOSMOS_HEADLESS, Wine's hidden window)
   if (env && *env) want = env;
   auto& args = engine().args;
   for (size_t i = 0; i + 1 < args.size(); i++) if (args[i] == "--audio") want = args[i + 1];

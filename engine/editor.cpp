@@ -411,7 +411,11 @@ static void menuBar() {
     }
     ImGui::Separator();
     if (ImGui::MenuItem("New project...")) openNew = true;
-    if (ImGui::MenuItem("Export (standalone build)")) runCommand("project.export");
+    if (ImGui::BeginMenu("Export (standalone build)")) {   // (platform) export.cpp: dist/<project>[-windows]
+      if (ImGui::MenuItem("Linux")) runCommand("project.export linux");
+      if (ImGui::MenuItem("Windows")) runCommand("project.export windows");
+      ImGui::EndMenu();
+    }
     ImGui::EndMenu();
   }
   if (openNew) ImGui::OpenPopup("New project");

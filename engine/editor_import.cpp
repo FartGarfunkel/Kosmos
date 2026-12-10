@@ -21,6 +21,10 @@
 #include <mutex>
 
 #include "editor_internal.h"
+#ifdef _WIN32
+#include <windows.h>
+#include <commdlg.h>   // (platform) File > Import's Open dialog
+#endif
 
 namespace fs = std::filesystem;
 
@@ -285,7 +289,29 @@ void importDialog() {   // File > Import...: the system chooser on a thread
     p->done = true;
   }).detach();
 #else
-  toast("Import...: drag the files onto the window", 0);
+  // (platform) Windows: the system's Open dialog (comdlg32) on a thread; several files at once
+  if (g_pick && !g_pick->done) return;
+  auto p = std::make_shared<Pick>();
+  g_pick = p;
+  std::thread([p] {
+    std::wstring buf(65536, L'\0');
+    OPENFILENAMEW of{};
+    of.lStructSize = sizeof of;
+    of.lpstrFilter = L"Models, pictures, sounds, scripts\0*.glb;*.gltf;*.png;*.jpg;*.jpeg;*.tga;*.hdr;*.ogg;*.wav;*.mp3;*.flac;*.vox;*.lua;*.rml;*.json\0All files\0*.*\0";
+    of.lpstrFile = buf.data();
+    of.nMaxFile = (DWORD)buf.size();
+    of.lpstrTitle = L"Import into the project";
+    of.Flags = OFN_ALLOWMULTISELECT | OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+    if (GetOpenFileNameW(&of)) {   // one file: its path; several: the folder, then each name (NUL-separated)
+      std::vector<std::wstring> parts;
+      for (const wchar_t* q = buf.c_str(); *q; q += wcslen(q) + 1) parts.push_back(q);
+      auto u8 = [](const std::filesystem::path& w) { return w.string(); };
+      if (parts.size() == 1) p->files.push_back(u8(parts[0]));
+      else
+        for (size_t i = 1; i < parts.size(); i++) p->files.push_back(u8(std::filesystem::path(parts[0]) / parts[i]));
+    }
+    p->done = true;
+  }).detach();
 #endif
 }
 
