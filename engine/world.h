@@ -146,7 +146,7 @@ struct RoadGenerator : Component {
   u64 seed = 7;
   dvec3 start{0};                     // terrain-local start (y ignored)
   float heading = 0;                  // degrees: the direction it sets off in (0 = +x)
-  float keepHeading = 0.25f;          // 0 wanders anywhere .. 1 holds its heading (cross-country highway)
+  float keepHeading = 0.6f;           // 0 wanders anywhere .. 1 holds its heading (cross-country highway)
   float width = 7;
   int lanes = 2;
   float shoulder = 1.2f;

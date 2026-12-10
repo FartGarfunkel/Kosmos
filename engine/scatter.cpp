@@ -642,6 +642,8 @@ void Scatter::update(Scene& sc, double) {
   lp.scaleMin = scaleMin, lp.scaleMax = std::max(scaleMin, scaleMax), lp.align = alignToNormal, lp.sink = sink;
   lp.colorVariation = colorVariation, lp.randomYaw = randomYaw;
   lp.tint = color * (kind == ScatterKind::Grass ? P.grassColor * 1.6f : kind == ScatterKind::Rock ? P.rockColor * 1.1f : vec3(1));
+  if (kind == ScatterKind::Bush || kind == ScatterKind::Conifer || kind == ScatterKind::Broadleaf)   // foliage follows the planet's palette
+    lp.tint *= glm::mix(vec3(1), glm::clamp(P.grassColor / vec3(0.30f, 0.42f, 0.16f), vec3(0.3f), vec3(3.0f)), 0.7f);
   if (R.matKey != materials) R.matKey = materials, R.matMask = materialMask(materials);
   lp.matMask = R.matMask;
   if (key != R.paramsKey) {
@@ -1105,6 +1107,32 @@ void registerScatter() {
     if (a.size() > 4) w.gust = std::stof(a[4]);
     return json{{"strength", w.strength}, {"direction", glm::degrees(w.angle)}, {"speed", w.speed}, {"gust", w.gust}};
   });
+  registerCommand("scatter.near", "scatter.near <layer entity> [x y z] [count]: the nearest instances (terrain-local position, scale) to a point "
+                                  "(default: the first player, else the editor camera)",
+                  [](auto& a) {
+                    Engine& en = engine();
+                    Scene& sc = en.scene;
+                    Entity* e = a.size() > 1 ? (std::all_of(a[1].begin(), a[1].end(), ::isdigit) ? sc.get((u32)std::stoul(a[1])) : sc.find(a[1])) : nullptr;
+                    Scatter* s = e ? e->get<Scatter>() : nullptr;
+                    if (!s || !s->rt || !s->rt->terrain) return fail("scatter.near <layer entity> [x y z] [count]");
+                    ScatterRt& R = *s->rt;
+                    dvec3 p;
+                    if (a.size() > 4) p = dvec3(std::stod(a[2]), std::stod(a[3]), std::stod(a[4]));
+                    else if (Entity* pl = en.playing() && !en.players.empty() ? sc.get(en.players[0].entity) : nullptr) p = R.xf.toLocal(sc.world(pl).pos);
+                    else p = R.xf.toLocal(en.editorCam.pos);
+                    size_t count = a.size() > 5 ? std::stoul(a[5]) : a.size() == 3 ? std::stoul(a[2]) : 5;
+                    std::vector<std::pair<double, dvec4>> all;
+                    for (auto& [k, t] : R.tiles)
+                      for (auto& wi : t.inst) {
+                        dvec3 q = t.origin + dvec3(vec3(wi.posScale));
+                        all.push_back({glm::distance(q, p), dvec4(q, wi.posScale.w)});
+                      }
+                    std::sort(all.begin(), all.end(), [](auto& x, auto& y) { return x.first < y.first; });
+                    json out = json::array();
+                    for (size_t i = 0; i < std::min(count, all.size()); i++)
+                      out.push_back({{"pos", {all[i].second.x, all[i].second.y, all[i].second.z}}, {"scale", all[i].second.w}, {"dist", all[i].first}});
+                    return out;
+                  });
   registerCommand("scatter.regen", "scatter.regen: regenerate every scatter tile", [](auto&) {
     int n = 0;
     for (Scatter* s : layers())

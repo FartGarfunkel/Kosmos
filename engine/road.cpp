@@ -356,8 +356,11 @@ void RoadGenerator::update(Scene& sc, double) {
   double now = nowSeconds();
   R.viewerS = -1;
   double bestD = 1e300;
-  for (auto& vw : sc.lodViewers) {
-    dvec3 v = R.xf.toLocal(vw);
+  std::vector<dvec3> views;   // cameras, and players/vehicles (a dedicated server has no cameras but must shape the road)
+  for (auto& vw : sc.lodViewers) views.push_back(R.xf.toLocal(vw));
+  for (auto& [frame, local] : sc.physicsViewers)
+    if (frame == te->id) views.push_back(local);
+  for (dvec3 v : views) {
     dvec2 q(v.x, v.z);
     auto tryIdx = [&](size_t i) {
       if (i >= R.segs.size()) return;
