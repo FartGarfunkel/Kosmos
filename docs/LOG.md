@@ -21,6 +21,17 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-10 (7): flight merged; feature-parity audit
+- Merged flight (§9ad). Soft bodies and tyre grip now use their physics world's own floating origin.
+- Regression pass after the merge (all passed):
+  - feel.test; a car crash; the soft-body demo;
+  - editor Play/Stop twice in the sandbox; Play plus a shuttle in the kosmos project;
+  - no errors, no crash dirs.
+- Audit F: 289 capabilities checked against Godot, Unity, Unreal, Wicked and the other engines the owner listed:
+  - totals: 136 done, 37 partial, 116 missing; 68 MUST, 74 SHOULD, 11 SKIP;
+  - the MUST list is Known gaps group I;
+  - platform path: Windows on GL 4.5 first, then Diligent Engine as the single backend.
+
 ## 2026-12-10 (6): soft bodies and vehicle damage merged; agents paused for budget
 - Merged soft bodies and vehicle damage (§9ac).
 - Fixed: a segfault in `vehicleTelemetry` when the ground under a car was edited (a stale wheel contact triangle).

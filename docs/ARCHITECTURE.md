@@ -578,6 +578,20 @@ Update this file when a design decision changes.
   the kits' hold-to-interact; the item in hand picks the job; torn-off panels become loose bodies.
 - `"vehicleDamage": false` in project.json turns it off.
 
+## 9ad. Flight, ships and seamless frames (merged 2026-12-10)
+- Frames: a ship switches between a planet's rotating frame and inertial space frames (round the planet, round the
+  star) at the atmosphere and sphere-of-influence edges, with hysteresis. Nearby movers switch with it; velocity is
+  carried exactly (4e-15 m/s). `frames::switchTo`, `frames::onSwitch`.
+- Ships: DokuQuest's six handlings as data (`data/flight/ships.json`); reticle/stick/keys; assist (hold velocity,
+  level in air) or Newtonian; drag and lift from the atmosphere and `env::windAt`; gear as ground-probe springs; a
+  pulse drive (~20 km/s; Jolt's 500 m/s cap lifted for ships); downwash wind source; audio v2 thrusters.
+- Interiors: each walk-in ship (voxel grid hull) has its own physics world (`Physics::Impl::origin` per world) with
+  gravity plates; walking in and out is continuous. Code that converts Jolt positions must use its world's
+  `Impl::toD/toR`.
+- Personal flight: jetpack (tank, refill), zero-G thrust and dampers, mag boots on hulls.
+- Network: the pilot simulates the ship, others follow its replicated pose (client-authoritative); passengers stay
+  in step.
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular

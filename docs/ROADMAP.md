@@ -195,6 +195,7 @@ Collected from every agent's report. Tick when fixed AND verified. Groups match 
 - [ ] `kit::waterAt` scans every entity per character per step (spatial index)
 - [ ] Per-voxel physics surfaces on building grids; a skid sound
 - [ ] Camera rig settings (bob, shake, FOV kick, landing dip) on the options screen
+- [ ] Flight leftovers: a client piloting (coded, untested); players in other frames freeze on the host; a lone spacewalker crossing a frame boundary online; a deployable ramp/door (a ladder stands in); landing checks only the slope and doesn't use streaming holds; interiors only for voxel-grid hulls; ships server-checked like cars
 - [ ] Seamless travel between star systems: fly out of one system and into the next without `Scene::clear()` (system
       frames, sphere-of-influence hysteresis, velocity carried over; the neighbour system streams in, the old one out)
 
@@ -226,3 +227,28 @@ Collected from every agent's report. Tick when fixed AND verified. Groups match 
 - [ ] Crates slide off the rope bridge deck in `softbody.demo`
 - [ ] glTF car bodies tested with a real model; dents on a dedicated server for glTF bodies
 - [ ] Free soft bodies (jelly) synced over the network; sharper crumples in node-beam mode
+
+**I. Engine feature parity** (from docs/audit/F_engine_parity.md: 68 MUST rows in 33 work items, ranked; sizes S-XL)
+- [ ] 1 Colliders from models: mesh, convex, cylinder, continuous collision (M)
+- [ ] 2 Live prefabs: overrides, nesting, variants (L)
+- [ ] 3 Windows build, then multi-platform builds (L)
+- [ ] 4 Tweens (S); keyframes on any property, curve editor, cutscene timeline (L)
+- [ ] 5 Real release builds: packed, stripped, `--export`, Steam Deck check (M)
+- [ ] 6 FBX, OBJ, full glTF, per-asset import settings, stable asset IDs (M+M)
+- [ ] 7 Model LODs, impostors, occlusion culling (M+M)
+- [ ] 8 Camera component and render-to-texture (M)
+- [ ] 9 Entity tags/groups; autoload scripts (S)
+- [ ] 10 Point-light shadows (M) · 11 Blend shapes (M) · 12 Compressed textures (M)
+- [ ] 13 Material editor with custom shaders per material (L) · 14 Reflection probes and HDRI skies (M)
+- [ ] 15 Unit tests, a saved regression suite, CI (M)
+- [ ] 16 Dialogue with choices, and quests (L)
+- [ ] 17 Navigation: jump/ladder links, agent sizes, moving obstacles, 2D nav and A* (M-L)
+- [ ] 18 2D: polygon colliders, one-way platforms, 2D shadows (M)
+- [ ] 19 Text: translations, plurals, CJK fonts, IME, right-to-left (M)
+- [ ] 20 Depth of field and motion blur (M) · 21 Retargeting (M) · 22 Luau type checking and a script debugger (M)
+- [ ] 23 Add-on system and editor tool scripts (M) · 24 Steam behind a store-neutral API (M) · 25 Video playback (M)
+- [ ] 26 HTTP client, server authority, admin tools (S+M) · 27 Combat and weapons kit (L) · 28 Animation on servers (M)
+- [ ] 29 Custom cursors, sound variations, camera-shake options (S) · 30 Player mods (L) · 31 Manual and tutorials (M)
+- [ ] 32 Real-time global illumination (XL)
+- [ ] 33 Graphics backend: Windows on GL 4.5 first, keep shaders portable (SPIR-V check), then Diligent Engine (Apache-2.0) for Android, Apple (MoltenVK) and the web (XL)
+(Several overlap polish lists A-D: those agents tick them there.)
