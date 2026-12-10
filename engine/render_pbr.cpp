@@ -12,6 +12,7 @@
 #include "assets.h"
 #include "materials.h"
 #include "render_impl.h"
+#include "render_retro.h"   // (polishA)
 #include "render_terrain.h"
 #include "render_lighting.h"
 
@@ -984,7 +985,8 @@ void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transpa
   auto& S = *I.pbrState;
   if (S.main.empty() || !I.pbr.prog) return;
   matassets::poll();   // material assets: files changed on disk (render_material.cpp)
-  Shader* Pp = &I.pbr;
+  Shader* Pp = retroModelProgram(I, f);   // (polishA) &I.pbr, or its RETRO variant (affine textures; render_retro.cpp)
+  Shader* stdProg = Pp;
   glUseProgram(Pp->prog);
   glBindVertexArray(I.modelVao);
   pbrBindFrame(I);
@@ -999,8 +1001,9 @@ void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transpa
     P.set("uPlanetCenter", f.planetCenter);
     P.set("uSkyColor", f.skyColor);
     P.set("uAmbient", f.rs->ambient);
+    retroUniforms(P, f);   // (polishA) retro looks
   };
-  common(I.pbr);
+  common(*Pp);
   std::vector<const Renderer::Impl::Batch*> order;
   for (auto& b : S.main) order.push_back(&b);
   if (transparent) {
@@ -1022,7 +1025,7 @@ void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transpa
       const PbrMaterial& mat = pr.material >= 0 && pr.material < (int)m.materials.size() ? m.materials[pr.material] : defMat;
       if ((mat.alpha == AlphaMode::Blend || forceBlend) != transparent) continue;
       if (!bound) {
-        Shader* want = custom ? custom : &I.pbr;
+        Shader* want = custom ? custom : stdProg;
         if (want != Pp) {
           Pp = want;
           glUseProgram(Pp->prog);

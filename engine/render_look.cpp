@@ -13,6 +13,7 @@
 
 #include "app.h"
 #include "render_lighting.h"
+#include "render_retro.h"   // (polishA)
 
 namespace kosmos {
 
@@ -433,8 +434,10 @@ void lightingInit(Renderer::Impl& I) {
   impostorInit(I);
   probesInit(I);
   dofInit(I);
+  retroInit(I);   // (polishA) render_retro.cpp
 }
 void lightingShutdown(Renderer::Impl& I) {
+  retroShutdown(I);   // (polishA)
   dofShutdown(I);
   probesShutdown(I);
   impostorShutdown(I);

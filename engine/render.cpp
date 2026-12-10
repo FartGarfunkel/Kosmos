@@ -13,6 +13,7 @@
 #include "render_terrain.h"
 #include "render_lighting.h"
 #include "render_water.h"
+#include "render_retro.h"   // (polishA)
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb_image_write.h>
 
@@ -730,6 +731,7 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   dofMotionBlurRun(I, f, stats);       // motion blur + depth of field (render_dof.cpp)
   postRun(I, f, stats);
   if (&vt != &vtOut) taaUpscale(I, f, vtOut);   // FSR1 EASU + RCAS into the real view (render_taa.cpp)
+  retroPost(I, f, vtOut);   // (polishA) the retro look's low resolution, colour depth, fog (render_retro.cpp)
   for (auto& fn : viewPasses_) fn(ViewPass{&vtOut, &cam, &sc, &rs, VPview, aspect});   // 2D and other late passes
   taaEndView(I, f);
   stage(3);

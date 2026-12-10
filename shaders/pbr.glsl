@@ -5,6 +5,7 @@
 #include "common.glsl"
 #include "lighting.glsl"
 #include "lod_fade.glsl"
+#include "retro.glsl"   // (polishA) retro looks: vertex snapping, flat / toon shading (render_retro.cpp)
 
 struct Instance {
   mat4 model;     // camera-relative
@@ -59,7 +60,11 @@ out VS {
   vec3 worldRel;
   vec3 normal;
   vec4 tangent;
+#ifdef RETRO
+  noperspective vec2 uv;   // (polishA) affine texture mapping (render_retro.cpp)
+#else
   vec2 uv;
+#endif
   vec4 color;
   flat vec4 tint;
   flat uint flags;
@@ -122,6 +127,9 @@ void main() {
 #endif
   gl_Position = uViewProj * w;
 #ifndef SHADOW
+  gl_Position = retroSnap(gl_Position);   // (polishA) retro looks
+#endif
+#ifndef SHADOW
   vo.curClip = uViewProjNoJitter * w;
   vo.prevClip = uJitter.z > 0.5 ? uPrevViewProj * (prevModel[uInstanceBase + gl_InstanceID] * pp) : vo.curClip;
 #endif
@@ -133,7 +141,11 @@ in VS {
   vec3 worldRel;
   vec3 normal;
   vec4 tangent;
+#ifdef RETRO
+  noperspective vec2 uv;   // (polishA) affine texture mapping (render_retro.cpp)
+#else
   vec2 uv;
+#endif
   vec4 color;
   flat vec4 tint;
   flat uint flags;
@@ -227,6 +239,7 @@ void main() {
       N = normalize(mat3(T, B, Ng) * tn);
     }
   }
+  retroNormal(N, Ng, fi.worldRel);   // (polishA) flat shading
   bool unlit = uFlags.z != 0;
 #ifdef CUSTOM_SURFACE
   {
@@ -270,6 +283,7 @@ void main() {
   int count;
   col += localLights(gl_FragCoord.xy, fi.worldRel, N, V, albedo, f0, rough, metal, count);
   col += emissive;
+  col = retroToon(col, albedo, emissive);   // (polishA) toon shading
   if (unlit) col = albedo;   // unlit
 
   int dv = uMisc.x;

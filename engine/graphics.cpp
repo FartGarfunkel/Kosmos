@@ -10,6 +10,7 @@
 
 #include "app.h"
 #include "video.h"   // (polishA)
+#include "render_retro.h"   // (polishA)
 
 namespace kosmos {
 
@@ -633,6 +634,7 @@ static void panelRendering() {
 void registerGraphicsComponents() {
   registerAssetIds();   // (polishA) stable asset ids, import settings, the Import panel (asset_ids.cpp)
   registerVideo();      // (polishA) VideoPlayer, video.* (video.cpp)
+  registerRetro();      // (polishA) RetroLook, render.retro (render_retro.cpp)
   {
     ComponentType t{"MeshRenderer", "Rendering", "Draws a glTF model (.gltf/.glb). Copies of one model are drawn instanced.", {},
                     [] { return std::make_unique<MeshRenderer>(); }};
