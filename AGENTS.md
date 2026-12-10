@@ -36,7 +36,6 @@ owner keeps the editor open and sees every change an agent makes. Read `docs/REA
 | `engine/nav.h`, `nav.cpp`, `navmesh.h`, `agents.cpp` | navigation: Recast/Detour tiled navmesh built at runtime round agents (flat worlds; tangent regions on planets), NavAgent crowds, path/ray queries, `nav.*`, Navigation panel |
 | `engine/scene.*` | entities, components, reflection (`KFIELD`), save/load (in-place, used by undo and play/stop), built-in components |
 | `engine/app.*` | the `Engine`: main loop, editor/game modes, play/stop, run-in-window, session restart, game-module loading, engine commands |
-| `engine/editor.cpp` | the editor UI (dockable panels, gizmos, brushes, files + code editor, console) |
 | `engine/live.cpp` | the live API: HTTP on 127.0.0.1 (commands, screenshots, log) |
 | `engine/net*.{h,cpp}` | multiplayer (ENet): sessions, commands, Network panel and the protocol notes (`net.cpp`), replication (`net_repl.cpp`), interpolation/LAN/UPnP (`net_util.cpp`), dedicated server loop (`net_server.cpp`) |
 | `engine/kosmos.h` | the one header game code includes |
