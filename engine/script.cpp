@@ -1127,6 +1127,52 @@ static void registerCommands() {
     script::emit(a[1], args);
     return json("ok");
   });
+  registerCommand("script.bench", "script.bench [frames]: time the behaviour dispatch of every Script entity as play runs it "
+                                  "(update + lateUpdate, engine side included), min/median ms per frame", [](auto& a) {
+    Engine& en = engine();
+    Scene& sc = en.scene;
+    if (!en.playing()) return fail("play first");
+    int frames = a.size() > 1 ? std::max(1, std::stoi(a[1])) : 200;
+    std::vector<double> ms;
+    int scripted = 0, lua = 0;
+    double luaMs = 0;
+    for (int f = 0; f < frames; f++) {
+      VM& V = vm();
+      double before = V.msFrame;
+      auto t0 = std::chrono::steady_clock::now();
+      std::vector<u32> ids;   // what Engine::updatePlay and physicsAfterStep do for behaviours, minus physics
+      for (auto& [id, e] : sc.entities())
+        if (e->get<Script>()) ids.push_back(id);
+      std::sort(ids.begin(), ids.end());
+      for (u32 id : ids) {
+        Entity* e = sc.get(id);
+        if (!e || !e->enabled || (en.simulates && !en.simulates(*e))) continue;
+        Script* s = e->get<Script>();
+        const Behaviour* b = findBehaviour(s->behaviour);
+        if (!b) continue;
+        if (!s->started) {
+          s->started = true;
+          if (b->start) b->start(sc, *e, *s);
+        }
+        if (b->update) b->update(sc, *e, *s, 1.0 / 60);
+      }
+      for (u32 id : ids) {
+        Entity* e = sc.get(id);
+        Script* s = e && e->enabled ? e->get<Script>() : nullptr;
+        const Behaviour* b = s && s->started ? findBehaviour(s->behaviour) : nullptr;
+        if (b && b->lateUpdate) b->lateUpdate(sc, *e, *s, 1.0 / 60);
+      }
+      ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+      luaMs += V.msFrame - before;
+      scripted = (int)ids.size();
+    }
+    for (auto& [id, in] : vm().instances) lua += in.file != nullptr;
+    vm().msFrame = 0;
+    std::sort(ms.begin(), ms.end());
+    double med = ms[ms.size() / 2];
+    return json{{"frames", frames}, {"scriptEntities", scripted}, {"luaInstances", lua}, {"minMs", ms.front()}, {"medianMs", med},
+                {"luaMsPerFrame", luaMs / frames}, {"usPerEntity", scripted ? med * 1000 / scripted : 0.0}};
+  });
   registerCommand("script.budget", "script.budget [steps] [ms]: the per-call budget (loop iterations + calls; wall-clock cap)", [](auto& a) {
     VM& V = vm();
     if (a.size() > 1) V.budget = std::max<i64>(1000, std::stoll(a[1]));
