@@ -39,16 +39,13 @@ struct RagdollRt {
   u32 charOwner = 0;
   vec3 scale{1};
   bool warned = false;
+  float waited = 0;          // seconds spent waiting for ground colliders before starting
 };
 
 static int g_activeRagdolls = 0;
 int ragdollActiveCount() { return g_activeRagdolls; }
 
-static u32 frameOfEntity(const Scene& sc, const Entity& e) {
-  u32 f = 0;
-  for (Entity* p = sc.get(e.parent); p; p = sc.get(p->parent)) f = p->id;
-  return f;
-}
+static u32 frameOfEntity(const Scene& sc, const Entity& e) { return animFrameOf(sc, e); }
 static Character* characterOf(const Entity& e, u32& owner) {
   owner = e.id;
   if (Character* c = engine().character(e.id, false)) return c;
@@ -153,6 +150,18 @@ static bool activate(RagdollRt& rt, Ragdoll& rc, AnimInstance& in, Animator& an,
     if (!rt.warned) KWARN("ragdoll on %s: it is not in the physics frame (the player's planet)", e.name.c_str());
     rt.warned = true;
     return false;
+  }
+  {   // terrain colliders exist only near players and moving bodies: ask for them here and wait until they are in
+    WorldXf fx0 = sc.world(frame), xf0 = sc.world(&e);
+    dvec3 up = animUpAt(sc, e, xf0), hit, n;
+    bool phys = false;
+    bool ground = animGroundRay(sc, frame, xf0.pos + up * 1.0, -up, 4.0, hit, n, true, &phys);
+    if (ground && !phys && rt.waited < 2.0f) {
+      sc.physicsViewers.push_back({frame, fx0.toLocal(xf0.pos)});
+      rt.waited += std::max(engine().dt, 1e-3);
+      return false;
+    }
+    rt.waited = 0;
   }
   if (an.nodes.size() != (size_t)sk.n || !buildParts(rt, rc, sk, m)) {
     if (!rt.warned) KWARN("ragdoll on %s: the model has no skinned skeleton to build from", e.name.c_str());
@@ -359,6 +368,8 @@ void ragdollFrame(Scene& sc) {
     }
     if (rt.st == RagdollRt::St::Active) {
       active++;
+      if (rt.frame == sc.activeFrame && physics().ragdollPose(rt.id, rt.bp, rt.br) && !rt.bp.empty())
+        sc.physicsViewers.push_back({rt.frame, rt.bp[0]});   // terrain colliders round it while it is down
       if (rt.impulsePending) physics().ragdollImpulse(rt.id, -1, rt.impulse), rt.impulsePending = false;
       if (rc->followRoot) follow(rt, in, e);
     }

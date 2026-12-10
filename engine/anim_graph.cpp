@@ -903,8 +903,7 @@ static void motionSources(AnimInstance& in, Entity& e, double dt) {
   for (auto& p : in.def->params) any |= !p.source.empty();
   if (!any) return;
   Scene& sc = engine().scene;
-  u32 frame = 0;
-  for (Entity* p = sc.get(e.parent); p; p = sc.get(p->parent)) frame = p->id;
+  u32 frame = animFrameOf(sc, e);
   WorldXf fx = sc.world(frame), xf = sc.world(&e);
   dvec3 pos = fx.toLocal(xf.pos);
   dquat rot = glm::inverse(fx.rot) * xf.rot;
@@ -1262,8 +1261,7 @@ static void animFrame(double dt) {
     if (w.an->rootMotion != RootMotion::Off && dt > 0 && !animRagdollActive(w.e->id)) {
       dvec3 dl = in.rootDelta * dvec3(w.e->scale);   // entity-local metres
       Entity* e = w.e;
-      u32 frame = 0;
-      for (Entity* p = sc.get(e->parent); p; p = sc.get(p->parent)) frame = p->id;
+      u32 frame = animFrameOf(sc, *e);
       WorldXf fx = sc.world(frame), xf = sc.world(e);
       in.rootVel = vec3(glm::inverse(fx.rot) * (xf.rot * dl)) / (float)dt;
       in.rootTurn = in.rootYaw / (float)dt;

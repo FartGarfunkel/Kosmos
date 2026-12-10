@@ -10,14 +10,22 @@
 
 namespace kosmos {
 
+u32 animFrameOf(const Scene& sc, const Entity& e) {
+  u32 top = 0;
+  for (Entity* p = sc.get(e.parent); p; p = sc.get(p->parent)) {
+    if (p->get<Body>() || p->get<Terrain>()) return p->id;
+    top = p->id;
+  }
+  return top;
+}
+
 dvec3 animUpAt(const Scene& sc, const Entity& e, const WorldXf& xf) {
   u32 planet = sc.bodyOf(e.id);
   if (planet && planet != e.id) {
     dvec3 d = xf.pos - sc.world(planet).pos;
     if (glm::length2(d) > 1e-6) return glm::normalize(d);
   }
-  u32 frame = 0;
-  for (Entity* p = sc.get(e.parent); p; p = sc.get(p->parent)) frame = p->id;
+  u32 frame = animFrameOf(sc, e);
   return frame ? glm::normalize(sc.world(frame).rot * dvec3(0, 1, 0)) : dvec3(0, 1, 0);
 }
 
@@ -228,8 +236,7 @@ static void footIK(AnimInstance& in, FootIK& fk, Entity& e, const WorldXf& xf, d
     rt.init = false;
     return;
   }
-  u32 frame = 0;
-  for (Entity* q = sc.get(e.parent); q; q = sc.get(q->parent)) frame = q->id;
+  u32 frame = animFrameOf(sc, e);
   for (auto& L : rt.legs) L.h0 = glm::dot(vec3(g[L.c][3]), upM) * s;
   // 1. body tilt toward the ground under the feet (last frame's estimate)
   if (fk.bodyTilt > 0 && rt.pelvis >= 0 && rt.init) {

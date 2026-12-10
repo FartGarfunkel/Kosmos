@@ -174,6 +174,10 @@ void animLayerPose(AnimInstance& in, const Model& m, int layer, Pose& out);   //
 float animStateDuration(AnimInstance& in, const Model& m, int layer, int state);
 void animComputeWeights(const AnimInstance& in, const BoundState& st, std::vector<float>& w);
 
+// the frame an entity lives in: its nearest ancestor that is a planet or terrain (Body / Terrain), else its topmost
+// ancestor, else 0 (world). Physics, ground rays and motion are measured there.
+u32 animFrameOf(const Scene& sc, const Entity& e);
+
 // IK (anim_ik.cpp)
 dvec3 animUpAt(const Scene& sc, const Entity& e, const WorldXf& xf);    // gravity up (planet radial, else the frame's +Y)
 // two-bone IK on the chain grandparent(c) -> parent(c) -> c, toward `target` (model space); updates p and g

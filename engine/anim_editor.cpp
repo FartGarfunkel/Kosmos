@@ -211,8 +211,7 @@ static void registerAnimCommands() {
     Scene& sc = engine().scene;
     WorldXf xf = sc.world(e);
     dvec3 up = animUpAt(sc, *e, xf);
-    u32 frame = 0;
-    for (Entity* p = sc.get(e->parent); p; p = sc.get(p->parent)) frame = p->id;
+    u32 frame = animFrameOf(sc, *e);
     json r = json::object();
     r["entity"] = {{"world", {xf.pos.x, xf.pos.y, xf.pos.z}}};
     for (size_t i = 2; i < a.size(); i++) {
