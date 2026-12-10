@@ -36,9 +36,15 @@ std::vector<Hook>& hooks() {
   return h;
 }
 
-struct Thumb {   // a full-size screenshot waiting to be shrunk into thumb.png
-  std::string full, thumb;
-  double since = 0;
+// A thumbnail without a hitch: the GPU shrinks player 1's last frame to 320 px wide, the pixels come back through a
+// pixel buffer (no wait on the GPU), and the PNG is written on a job.
+struct Thumb {
+  std::string path;             // thumb.png
+  int stage = 0;                // 0 asked, 1 read back in flight
+  u32 tex = 0, pbo = 0;
+  GLsync fence = nullptr;
+  ivec2 size{0};
+  int frames = 0;
 };
 
 struct State {
@@ -136,30 +142,61 @@ bool readSave(const std::string& dir, json& j, std::string& err) {
   return false;
 }
 
-// shrink a screenshot to a 320 px wide thumbnail (box filter); runs on a job
-void makeThumb(const std::string& full, const std::string& thumb) {
-  int w = 0, h = 0, n = 0;
-  u8* px = stbi_load(full.c_str(), &w, &h, &n, 3);
-  if (!px) return;
-  int tw = std::min(320, w), th = std::max(1, (int)((i64)h * tw / std::max(1, w)));
-  std::vector<u8> out((size_t)tw * th * 3);
-  for (int y = 0; y < th; y++)
-    for (int x = 0; x < tw; x++) {
-      int x0 = x * w / tw, x1 = std::max(x0 + 1, (x + 1) * w / tw), y0 = y * h / th, y1 = std::max(y0 + 1, (y + 1) * h / th);
-      u32 sum[3] = {0, 0, 0}, cnt = 0;
-      for (int sy = y0; sy < y1; sy++)
-        for (int sx = x0; sx < x1; sx++, cnt++)
-          for (int c = 0; c < 3; c++) sum[c] += px[((size_t)sy * w + sx) * 3 + c];
-      for (int c = 0; c < 3; c++) out[((size_t)y * tw + x) * 3 + c] = (u8)(sum[c] / std::max(1u, cnt));
+void thumbStart(Thumb& t) {
+  Engine& en = engine();
+  const ViewTarget* vt = (en.playing() && !en.players.empty() && en.players[0].view.outTex) ? &en.players[0].view : &en.editorView;
+  if (!vt->outTex || vt->size.x <= 0 || vt->size.y <= 0) return void(t.stage = -1);
+  t.size = ivec2(std::min(320, vt->size.x), 0);
+  t.size.y = std::max(1, vt->size.y * t.size.x / vt->size.x);
+  glCreateTextures(GL_TEXTURE_2D, 1, &t.tex);
+  glTextureStorage2D(t.tex, 1, GL_RGBA8, t.size.x, t.size.y);
+  u32 fb[2];
+  glCreateFramebuffers(2, fb);
+  glNamedFramebufferTexture(fb[0], GL_COLOR_ATTACHMENT0, vt->outTex, 0);
+  glNamedFramebufferTexture(fb[1], GL_COLOR_ATTACHMENT0, t.tex, 0);
+  glBlitNamedFramebuffer(fb[0], fb[1], 0, 0, vt->size.x, vt->size.y, 0, 0, t.size.x, t.size.y, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+  glDeleteFramebuffers(2, fb);
+  size_t bytes = (size_t)t.size.x * t.size.y * 4;
+  glCreateBuffers(1, &t.pbo);
+  glNamedBufferStorage(t.pbo, (GLsizeiptr)bytes, nullptr, GL_MAP_READ_BIT);
+  glBindBuffer(GL_PIXEL_PACK_BUFFER, t.pbo);
+  glGetTextureImage(t.tex, 0, GL_RGBA, GL_UNSIGNED_BYTE, (GLsizei)bytes, nullptr);
+  glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+  t.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+  t.stage = 1;
+}
+
+// true when finished (written, or given up)
+bool thumbPoll(Thumb& t) {
+  if (t.stage == 0) thumbStart(t);
+  if (t.stage < 0) return true;
+  GLenum r = glClientWaitSync(t.fence, 0, 0);
+  if (r != GL_ALREADY_SIGNALED && r != GL_CONDITION_SATISFIED && ++t.frames < 120) return false;
+  bool ok = r == GL_ALREADY_SIGNALED || r == GL_CONDITION_SATISFIED;
+  std::vector<u8> px;
+  if (ok) {
+    size_t bytes = (size_t)t.size.x * t.size.y * 4;
+    if (const void* p = glMapNamedBufferRange(t.pbo, 0, (GLsizeiptr)bytes, GL_MAP_READ_BIT)) {
+      px.assign((const u8*)p, (const u8*)p + bytes);
+      glUnmapNamedBuffer(t.pbo);
     }
-  stbi_image_free(px);
-  std::string tmp = thumb + ".tmp.png";
-  if (stbi_write_png(tmp.c_str(), tw, th, 3, out.data(), tw * 3)) {
-    std::error_code ec;
-    fs::rename(tmp, thumb, ec);
   }
-  std::error_code ec;
-  fs::remove(full, ec);
+  glDeleteSync(t.fence);
+  glDeleteBuffers(1, &t.pbo);
+  glDeleteTextures(1, &t.tex);
+  if (!px.empty())
+    jobs().submit([px = std::move(px), sz = t.size, path = t.path]() mutable {
+      std::vector<u8> rgb((size_t)sz.x * sz.y * 3);   // GL rows go bottom-up; PNG top-down
+      for (int y = 0; y < sz.y; y++)
+        for (int x = 0; x < sz.x; x++)
+          for (int c = 0; c < 3; c++) rgb[((size_t)y * sz.x + x) * 3 + c] = px[((size_t)(sz.y - 1 - y) * sz.x + x) * 4 + c];
+      std::string tmp = path + ".tmp.png";
+      if (stbi_write_png(tmp.c_str(), sz.x, sz.y, 3, rgb.data(), sz.x * 3)) {
+        std::error_code ec;
+        fs::rename(tmp, path, ec);
+      }
+    });
+  return true;
 }
 
 SaveSlotInfo infoFrom(const std::string& slot, const json& m, const std::string& dir) {
@@ -204,6 +241,32 @@ std::string nextAutosaveSlot(int slots) {
   return best;
 }
 
+// the world file a dedicated server was started with (--world <name>), or ""
+std::string serverWorldFile() {
+  Engine& en = engine();
+  for (size_t i = 1; i + 1 < en.args.size(); i++)
+    if (en.args[i] == "--world") return paths::userFile("worlds/" + en.args[i + 1] + "/scene.json");
+  return "";
+}
+// written whole for now (docs/audit/B_world.md: a world store with region files replaces this); atomic with a .bak
+void writeServerWorld(const std::string& path) {
+  json j = engine().scene.save();
+  std::string tmp = path + ".tmp";
+  st().writing++;
+  jobs().submit([j = std::move(j), path, tmp] {
+    bool ok = saveJson(tmp, j);
+    std::error_code ec;
+    if (ok) {
+      if (fileExists(path)) fs::rename(path, path + ".bak", ec);
+      fs::rename(tmp, path, ec);
+      ok = !ec;
+    }
+    if (ok) KLOG("server: world saved to %s", path.c_str());
+    else KERR("server: could not save the world to %s", path.c_str());
+    st().writing--;
+  });
+}
+
 void update(double dt) {
   Engine& en = engine();
   State& S = st();
@@ -232,18 +295,22 @@ void update(double dt) {
     if (en.time > S.pendingUntil) S.pendingVel.clear();
   }
 
-  // thumbnails: the screenshot is written at the end of the frame it was asked for
-  for (size_t i = 0; i < S.thumbs.size();) {
-    Thumb t = S.thumbs[i];
-    if (fileExists(t.full)) {
-      jobs().submit([t] { makeThumb(t.full, t.thumb); });
-      S.thumbs.erase(S.thumbs.begin() + i);
-    } else if (en.time - t.since > 10) S.thumbs.erase(S.thumbs.begin() + i);
-    else i++;
-  }
+  // thumbnails (no stall: see Thumb)
+  if (!en.server)
+    std::erase_if(S.thumbs, [](Thumb& t) { return thumbPoll(t); });
 
   if (!playing) return;
   json cfg = savesCfg();
+  // a dedicated server started with --world keeps that world file up to date instead of using save slots
+  if (en.server) {
+    std::string w = serverWorldFile();
+    double every = cfg.value("serverSaveMinutes", 2.0);
+    if (!w.empty() && every > 0 && en.time - S.lastAutosave > every * 60.0) {
+      S.lastAutosave = en.time;
+      writeServerWorld(w);
+    }
+    return;
+  }
   // quick save / load (input actions quick_save, quick_load); not in the second play started with F5
   if (cfg.value("quickKeys", true) && en.gameInput && en.time - S.playStartedAt > 1.0) {
     if (actions().pressed("quick_save", en.input)) saves::save("quick", "Quick save");
@@ -439,12 +506,12 @@ bool saves::save(const std::string& slot, const std::string& titleIn) {
     if (h.write) data[h.key] = h.write();
   sv["data"] = data;
 
-  if (!en.server && !en.players.empty()) {   // a thumbnail from player 1's view, shrunk next frame
-    std::string full = dir + "/thumb_full.png";
+  if (!en.server) {   // a thumbnail of player 1's view (taken in the next update, see Thumb)
     std::error_code ec;
     fs::create_directories(dir, ec);
-    en.requestScreenshot(full, 0);
-    st().thumbs.push_back({full, dir + "/thumb.png", en.time});
+    Thumb t;
+    t.path = dir + "/thumb.png";
+    st().thumbs.push_back(t);
   }
   st().writing++;
   jobs().submit([sv = std::move(sv), meta, dir, slot] {
@@ -619,6 +686,18 @@ std::vector<std::string> saves::backups() {
 void registerSaveGames() {
   Engine& en = engine();
   en.addUpdateHook(update);
+  en.addShutdownHook([] {   // a dedicated server's world is saved when it stops (and waits for the write)
+    Engine& e = engine();
+    std::string w = serverWorldFile();
+    if (!e.server || w.empty()) return;
+    std::string tmp = w + ".tmp";
+    if (saveJson(tmp, e.scene.save())) {
+      std::error_code ec;
+      if (fileExists(w)) fs::rename(w, w + ".bak", ec);
+      fs::rename(tmp, w, ec);
+      KLOG("server: world saved to %s", w.c_str());
+    }
+  });
   if (!en.server) {
     en.addHud(hud);
     editorAddPanel("Saves", panel);
