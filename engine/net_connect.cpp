@@ -223,7 +223,7 @@ std::string internetAddress6() {
 
 // ---- the router: UPnP (DokuQuest portmap.cpp) ----------------------------------------------------------------------
 struct PortMapper::Shared {
-  std::atomic<bool> running{true};
+  std::atomic<bool> running{true}, done{false};
   std::mutex mu;
   std::vector<std::string> log;
 };
@@ -304,6 +304,10 @@ static std::string askGatewayDirect(const std::string& gw) {
   return out;
 }
 static void portMapRun(std::shared_ptr<PortMapper::Shared> S, int port) {
+  struct Done {
+    PortMapper::Shared* s;
+    ~Done() { s->done = true; }
+  } done{S.get()};
   auto say = [&](const std::string& l) {
     std::lock_guard lk(S->mu);
     S->log.push_back(l);
@@ -389,8 +393,10 @@ void PortMapper::start(int port) {
   sh = std::make_shared<Shared>();
   std::thread([S = sh, port] { portMapRun(S, port); }).detach();
 }
-void PortMapper::stop() {
-  if (sh) sh->running = false;   // (the thread notices, takes back what it added and ends)
+void PortMapper::stop() {   // the thread takes back what it added; we wait for it a moment (the program may be closing)
+  if (!sh) return;
+  sh->running = false;
+  for (double until = nowSeconds() + 3; !sh->done && nowSeconds() < until;) std::this_thread::sleep_for(std::chrono::milliseconds(20));
   sh.reset();
 }
 std::vector<std::string> PortMapper::takeLog() {

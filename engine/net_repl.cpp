@@ -698,8 +698,8 @@ static std::string spawnRefusal(Peer& p, const json& je, bool player) {
   if (player) {
     if (players >= 4) return "a machine has at most 4 players";
     for (auto& [k, v] : je["components"].items())
-      if (k != "Script" && k != "NetObject" && k != "PrefabLink") return "a player with a " + k;
-    return "";
+      if (std::find(g_spawnable.begin(), g_spawnable.end(), k) == g_spawnable.end()) return "a player with a " + k + " (net::clientSpawnable)";
+    return g_spawnFilter && !g_spawnFilter(p.id, je) ? "the game said no" : "";
   }
   if (!p.spawns.take(20, 60)) return "too many at once";
   if (p.spawned >= SPAWN_CAP) return strf("it has made %d entities already", SPAWN_CAP);
@@ -946,11 +946,11 @@ bool loadWorld(Reader& r) {   // S_SCENE pieces: [total][offset][terrain log byt
   for (size_t i = 0; i < en.players.size(); i++) {
     LocalPlayer& lp = en.players[i];
     if (i == 0 && st.resumeEntity) {   // the server kept our player: it comes back as a spawn, and we take it then
+      if (lp.entity && inRange(lp.entity, st.me) && sc().get(lp.entity)) sc().destroy(lp.entity);   // (play() made a new one)
       lp.entity = 0;
       continue;
     }
-    if (lp.entity && inRange(lp.entity, st.me) && sc().get(lp.entity)) continue;
-    lp.entity = en.spawnPlayer((int)i);
+    if (!(lp.entity && inRange(lp.entity, st.me) && sc().get(lp.entity))) lp.entity = en.spawnPlayer((int)i);   // (play() may have)
     Entity* e = sc().get(lp.entity);
     if (!e) continue;
     e->name = i ? strf("%s (%d)", st.name.c_str(), (int)i + 1) : st.name;
