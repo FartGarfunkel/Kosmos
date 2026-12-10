@@ -332,8 +332,8 @@ void rayUniforms(Shader& S, const GridGpu& G, const GridDraw& gd, const mat4& M,
   S.set("uViewport", viewport);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 10, G.pool);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 11, G.info);
-  glBindTextureUnit(12, G.brickMap);
-  glBindTextureUnit(13, G.regionMap);
+  glBindTextureUnit(18, G.brickMap);    // (12-15 belong to the sky light and the atmosphere LUTs)
+  glBindTextureUnit(19, G.regionMap);
 }
 // every chunk of a grid's mesh buffer that passes `keep` (grid-local bounds), in one call. Returns the chunk count.
 template <class Keep>

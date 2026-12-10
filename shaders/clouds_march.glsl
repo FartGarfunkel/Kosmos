@@ -9,6 +9,8 @@
 //      depth = (first cloud distance, light-weighted mean distance).
 #include "common.glsl"
 #include "clouds_common.glsl"
+#include "atmosphere.glsl"   // the LUT atmosphere round the camera (render_sky.cpp): haze and sunlight, when uApOn
+#include "skylight.glsl"     // the sky light's harmonics: ambient light on the clouds
 
 #ifdef COMPUTE
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -34,6 +36,7 @@ uniform int uAtmoOn;
 uniform vec3 uAtmoC;        // atmosphere: centre (camera-relative), radius, top radius, density
 uniform vec3 uAtmoR;        // x R, y Ra, z density
 uniform vec4 uRayleigh;     // rgb, mie
+uniform int uApOn;          // 1: the LUT atmosphere's aerial perspective and transmittance replace the analytic ones
 
 vec2 raySphere(vec3 ro, vec3 rd, vec3 c, float r) {
   vec3 oc = ro - c;
@@ -46,6 +49,7 @@ vec2 raySphere(vec3 ro, vec3 rd, vec3 c, float r) {
 }
 // the atmosphere as post.glsl models it (same constants): sunlight left at a point, and the haze over a stretch
 vec3 sunTransmit(vec3 p) {
+  if (uApOn != 0) return atmoTransmittanceTo(atmoCamera() + p / aRadii.z, uSunDir);
   if (uAtmoOn == 0) return vec3(1.0);
   float R = uAtmoR.x, Ra = uAtmoR.y, thick = Ra - R;
   float Hr = thick * 0.2, Hm = thick * 0.06;
@@ -164,6 +168,10 @@ void main() {
   float dayAmt = 0.08 + 0.92 * smoothstep(-0.25 - dip, 0.2, sunUp);
   vec3 ambTop = uAmb * dayAmt * 1.1 + sunCol * 0.06;
   vec3 ambBot = uAmb * dayAmt * 0.55 + sunCol * 0.03;
+  if (uSkyParams.z > 0.5) {   // the captured sky light: the sky above them, the lit ground below
+    ambTop = skyIrradiance(upE) * 1.1 + sunCol * 0.06;
+    ambBot = mix(skyIrradiance(-upE), skyIrradiance(upE), 0.4) * 0.9 + sunCol * 0.03;
+  }
   vec3 stormCol = vec3(0.30, 0.32, 0.36) * (uAmb * dayAmt * 0.8 + sunCol * 0.12);
   float c = dot(rd, uSunDir);
   float phase = mix(hg(c, 0.6), hg(c, -0.25), 0.35) * 6.0 + 0.35;
@@ -203,7 +211,14 @@ void main() {
   if (wSum <= 0.0) return;
   float tm = dSum / wSum;
   vec3 ins, tr;
-  haze(rd, tm, ins, tr);
+  if (uApOn != 0) {   // the LUT atmosphere: its aerial-perspective volume, ray marched past its range
+    float k = tm / aRadii.z / aGround.w;
+    if (k < 1.0) {
+      vec4 ap = aerialPerspective(uv, tm);
+      ins = ap.rgb;
+      tr = vec3(1.0 - ap.a);
+    } else ins = atmoMarch(rd, tm / aRadii.z, 12.0, tr);
+  } else haze(rd, tm, ins, tr);
   col = col * tr + ins * (1.0 - T);
   // past the march limit the layer fades out (flat worlds: far toward the horizon)
   float far = smoothstep(uCStorm.w * 0.7, uCStorm.w, tm - t0);

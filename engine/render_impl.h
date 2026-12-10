@@ -93,6 +93,11 @@ struct FrameUbo {
   vec4 screen;                     // w, h, 1/w, 1/h
   vec4 shadowParams;               // x PCF radius (texels), y 1/res, z fade start, w 0
   mat4 spotVP[MAX_SPOT_SHADOWS];   // camera-relative world -> spot shadow clip space
+  // motion vectors (render_taa.cpp): previous camera-relative world -> previous clip, and this frame's un-jittered one
+  mat4 prevViewProj;
+  mat4 viewProjNoJitter;
+  mat4 frameReproj;                // camera-relative now -> previous camera-relative, for things still on the ground's frame
+  vec4 jitter;                     // xy this frame's sub-pixel jitter (ndc), z 1 = motion vectors wanted, w seconds since
 };
 
 // per-view frame state passed between the stages
@@ -123,6 +128,14 @@ struct FrameCtx {
   vec4 spotSphere[MAX_SPOT_SHADOWS];     // camera-relative position, range (caster culling)
   std::vector<std::pair<const PlanetDraw*, TerrainDraw>> shadowChunks;   // terrain chunks, collected once per view
   bool chunksCollected = false;
+  // TAA (render_taa.cpp, set by taaBeginView): P and VP above carry the jitter; these do not
+  mat4 VPnoJitter{1}, prevVP{1};   // this frame's / the previous frame's camera-relative view-projection
+  dvec3 prevCamPos{0};             // the previous frame's camera (previous camera-relative positions)
+  vec2 jitter{0};                  // ndc
+  mat4 frameReproj{1};             // camera-relative now -> previous camera-relative through the ground's frame
+  float frameDt = 0;               // scene seconds since this view's previous frame (wind sway motion)
+  bool motion = false;             // motion vectors are written this frame
+  u64 frameNo = 0;                 // Renderer frames (endFrame), for per-entity previous transforms
 };
 
 struct Renderer::Impl {
@@ -163,6 +176,12 @@ struct Renderer::Impl {
   std::vector<Shader*> shaders() {
     return {&voxel, &lines, &post, &pbr, &pbrShadow, &voxelShadow, &cluster, &bloom, &expHist, &expAvg, &tonemap, &fxaa};
   }
+  // programs owned by the lighting passes (render_lighting.h): compiled and hot-reloaded with the ones above, but a
+  // failure there never stops the renderer from starting (the pass falls back or switches itself off)
+  std::vector<Shader*> extraShaders;
+  u64 frameNo = 1;                 // ++ in Renderer::endFrame
+  GLuint prevInstBuf = 0, prevJointBuf = 0;   // previous model / joint matrices, parallel to instBuf / jointBuf (velocity)
+  size_t prevInstCap = 0, prevJointCap = 0;
 };
 
 bool compileShader(Shader& sh, std::string& log);

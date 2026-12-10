@@ -4,6 +4,8 @@
 // band round it, while a bright sky still darkens the view a little. AVERAGE: one group averages the
 // bins between the 45th and 95th percentile (dark corners and the sun's disc both ignored), turns that into the
 // exposure that maps it to the key value, and eases toward it over time (in log space, like an eye).
+// Inside an atmosphere the sky counts fully (uSkyWeight: a bright sunset sky keeps the backlit land dark, as a camera
+// would), and adaptation is partial (uAdaptK < 1): dusk and night stay darker than noon.
 #include "common.glsl"
 
 #ifdef COMPUTE
@@ -20,6 +22,7 @@ layout(local_size_x = 16, local_size_y = 16) in;
 layout(binding = 0) uniform sampler2D uSrc;
 layout(binding = 1) uniform sampler2D uDepth;
 uniform ivec2 uSize;     // the source's size
+uniform float uSkyWeight;   // weight of pixels with no geometry (0.25 in space, 1 under a sky)
 shared uint sBins[64];
 void main() {
   uint li = gl_LocalInvocationIndex;
@@ -33,7 +36,7 @@ void main() {
     if (lum > exp2(MIN_LOG)) bin = 1u + uint(clamp((log2(lum) - MIN_LOG) / LOG_RANGE * 63.0, 0.0, 62.0));
     vec2 uv = (vec2(p) + 0.5) / vec2(uSize);
     float centre = 1.0 - smoothstep(0.15, 0.7, length((uv - 0.5) * vec2(float(uSize.x) / float(uSize.y), 1.0)));
-    float geo = texelFetch(uDepth, p, 0).r > 0.0 ? 1.0 : 0.25;
+    float geo = texelFetch(uDepth, p, 0).r > 0.0 ? 1.0 : uSkyWeight;
     atomicAdd(sBins[bin], uint(geo * mix(4.0, 16.0, centre) + 0.5));
   }
   barrier();
@@ -46,6 +49,7 @@ layout(local_size_x = 64) in;
 uniform float uKey;
 uniform float uMinExp, uMaxExp;
 uniform float uAdapt;    // 0..1 of the way to the target this frame
+uniform float uAdaptK;   // how much of the brightness difference to the key is made up (1: all of it)
 shared uint sCount[64];
 void main() {
   uint i = gl_LocalInvocationIndex;
@@ -69,7 +73,7 @@ void main() {
   }
   float avgLog = w > 0.0 ? sum / w : 0.0;
   avgLum = exp2(avgLog);
-  float target = clamp(uKey / avgLum, uMinExp, uMaxExp);
+  float target = clamp(pow(uKey / avgLum, uAdaptK), uMinExp, uMaxExp);
   exposure = exp2(mix(log2(cur), log2(target), clamp(uAdapt, 0.0, 1.0)));
 }
 #endif

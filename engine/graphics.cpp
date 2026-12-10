@@ -434,7 +434,17 @@ static void registerCommands() {
                   {"bloom", 'b', &rs.bloom}, {"bloomStrength", 'f', &rs.bloomStrength}, {"bloomRadius", 'f', &rs.bloomRadius},
                   {"autoExposure", 'b', &rs.autoExposure}, {"exposureKey", 'f', &rs.exposureKey}, {"exposureMinEV", 'f', &rs.exposureMinEV},
                   {"exposureMaxEV", 'f', &rs.exposureMaxEV}, {"adaptSpeed", 'f', &rs.adaptSpeed}, {"exposure", 'f', &rs.exposure},
-                  {"ambient", 'f', &rs.ambient}, {"fxaa", 'b', &rs.fxaa}};
+                  {"ambient", 'f', &rs.ambient}, {"fxaa", 'b', &rs.fxaa},
+                  // lighting, sky, anti-aliasing, look (render_lighting.h)
+                  {"quality", 'i', &rs.quality}, {"skyLight", 'b', &rs.skyLight}, {"skyLightRes", 'i', &rs.skyLightRes},
+                  {"lutAtmosphere", 'b', &rs.lutAtmosphere}, {"taa", 'b', &rs.taa}, {"taaSharpness", 'f', &rs.taaSharpness},
+                  {"renderScale", 'f', &rs.renderScale}, {"dynamicResolution", 'b', &rs.dynamicResolution},
+                  {"gpuBudgetMs", 'f', &rs.gpuBudgetMs}, {"ao", 'b', &rs.ao}, {"aoRadius", 'f', &rs.aoRadius},
+                  {"aoStrength", 'f', &rs.aoStrength}, {"aoQuality", 'i', &rs.aoQuality}, {"contactShadows", 'b', &rs.contactShadows},
+                  {"tonemapper", 'i', &rs.tonemapper}, {"agxContrast", 'f', &rs.agxContrast}, {"sunRays", 'b', &rs.sunRays},
+                  {"sunRaysStrength", 'f', &rs.sunRaysStrength}, {"lensFlare", 'b', &rs.lensFlare}, {"vignette", 'f', &rs.vignette},
+                  {"grading", 'b', &rs.grading}, {"heightFog", 'b', &rs.heightFog}, {"galaxyStars", 'b', &rs.galaxyStars},
+                  {"nebula", 'b', &rs.nebula}, {"globes", 'b', &rs.globes}};
     auto get = [](const Opt& o) -> json { return o.kind == 'b' ? json(*(bool*)o.p) : o.kind == 'i' ? json(*(int*)o.p) : json(*(float*)o.p); };
     if (a.size() < 3) {
       json r = json::object();

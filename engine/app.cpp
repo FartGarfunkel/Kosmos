@@ -152,6 +152,7 @@ bool Engine::init(int argc, char** argv) {
   registerPhysicsComponents();
   registerGraphicsComponents();   // MeshRenderer, Light, Animator, model./light./anim. commands, Rendering panel
   registerVfx();                  // vfx.h: particles, weather, clouds, decals; vfx.* commands; Particles + Weather panels
+  registerLighting();             // render.h: Look component (grade, fog), quality presets + first-run benchmark, Lighting panel
   registerNavComponents();
   registerScripting();            // script.h: Luau scripts ("lua:<path>" behaviours), lua/script.* commands, Scripts panel
   registerTwoD();                 // twod.h: sprites, tilemaps, 2D camera/lights/physics (Box2D), platformer, 2D editor

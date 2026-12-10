@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include "render_impl.h"
+#include "render_lighting.h"
 
 namespace kosmos {
 
@@ -132,6 +133,7 @@ void postRun(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     glBindTextureUnit(0, vt.hdrTex);
     glBindTextureUnit(1, vt.depth);
     glProgramUniform2i(H.prog, H.loc("uSize"), vt.size.x, vt.size.y);
+    H.set("uSkyWeight", skyCameraInAir(f) ? 1.0f : 0.25f);   // under a sky it counts fully (render_sky.cpp)
     glDispatchCompute((vt.size.x / 2 + 15) / 16, (vt.size.y / 2 + 15) / 16, 1);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
     Shader& A = I.expAvg;
@@ -140,6 +142,7 @@ void postRun(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     A.set("uMinExp", std::exp2(rs.exposureMinEV));
     A.set("uMaxExp", std::exp2(rs.exposureMaxEV));
     A.set("uAdapt", 1.0f - std::exp(-dt * rs.adaptSpeed));
+    A.set("uAdaptK", 0.85f);
     glDispatchCompute(1, 1, 1);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
   }
@@ -161,8 +164,9 @@ void postRun(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   }
 
   // tonemap (+ luma for FXAA)
-  bool fxaa = rs.fxaa && I.fxaa.prog;
-  glBindFramebuffer(GL_FRAMEBUFFER, fxaa ? vt.ldrFbo : vt.outFbo);
+  bool fxaa = rs.fxaa && I.fxaa.prog && !taaActive(f);   // (TAA replaces it)
+  bool sharpen = !fxaa && taaSharpens(f);                 // after TAA: RCAS (render_taa.cpp)
+  glBindFramebuffer(GL_FRAMEBUFFER, fxaa || sharpen ? vt.ldrFbo : vt.outFbo);
   glViewport(0, 0, vt.size.x, vt.size.y);
   Shader& T = I.tonemap;
   glUseProgram(T.prog);
@@ -174,6 +178,7 @@ void postRun(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   T.set("uBloomOn", bloom ? 1 : 0);
   T.set("uBloomStrength", rs.bloomStrength);
   T.set("uTime", (float)std::fmod(f.sc->time, 10000.0));
+  lookTonemapUniforms(I, f, T);   // tonemapper, grade, sun rays, flare, vignette (render_look.cpp)
   glDrawArrays(GL_TRIANGLES, 0, 3);
   if (fxaa) {
     glBindFramebuffer(GL_FRAMEBUFFER, vt.outFbo);
@@ -182,7 +187,7 @@ void postRun(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     glBindTextureUnit(0, vt.ldrTex);
     F.set("uTexel", 1.0f / vec2(vt.size));
     glDrawArrays(GL_TRIANGLES, 0, 3);
-  }
+  } else if (sharpen) taaSharpen(I, f);
 }
 
 }  // namespace kosmos
