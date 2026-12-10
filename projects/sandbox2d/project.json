@@ -1,0 +1,6 @@
+{
+  "description": "A 2D platformer level: sprites, tilemaps, 2D lights and physics.",
+  "name": "Sandbox2D",
+  "startScene": "scenes/main.json",
+  "template": "2d"
+}

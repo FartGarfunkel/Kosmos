@@ -21,6 +21,51 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-09 (night, 3): DokuQuest netcode, best-of audit
+- Owner: DokuQuest's netcode solved real connection problems and must be in the engine. Kosmos had only part of it:
+  UPnP for UDP, off by default. Missing:
+  - TCP and IPv6 router requests, and CGNAT advice;
+  - the TCP relay fallback;
+  - patient join timeouts with progress;
+  - firewall help;
+  - password, MOTD and max players;
+  - player records kept by name.
+  The netcode agent got all of it as its top priority.
+- Saves: DokuQuest uses a world folder saved continuously, with only modified chunks in region files and a record per
+  player. Kosmos has snapshot slots. Both belong in the engine; the audit (below) designs the persistence layer.
+  Ported DokuQuest's zip backups and imports, plus renaming (`save.backup`, `save.import`, `save.rename`, and buttons
+  in the Saves panel). Tested: back up, delete, import, then load.
+- Merged Luau scripting (ARCHITECTURE §9h). Its agent also fixed a real bug: a second Play never restarted any
+  behaviour, because `Script::started` stayed true. Tested the demo scene together with save/load and a second Play.
+- Open: on a fresh user folder, subsystem panels (Input, Navigation) open as floating windows over the viewport.
+- Five read-only auditors compare Kosmos, DokuQuest and the reference engines area by area: rendering, world and
+  persistence, simulation, networking, and editor and usability. Their reports become RESEARCH §29 and the next work
+  orders.
+
+## 2026-12-09 (night, 2): open-source reuse, save games
+- The owner asked for research on GitHub engine code (Godot is MIT). RESEARCH §28 maps reusable code by subsystem,
+  with licences checked from each repository's licence file. Reference copies of 14 repositories are in
+  `~/.cache/kosmos-ref` (`tools/fetch-refs.sh`), and ported code is recorded in `third_party/NOTICES.md`.
+  - Not permissive, so ideas only: Spartan (a revenue licence since 2026), Defold, Luanti (LGPL), Veloren (GPL).
+- Each running agent got the reference code for its area. An eighth agent started on netcode v2 (prediction, lag
+  compensation, RPCs, Torque-style scoping).
+- Save games (ARCHITECTURE §9g). Tested in Sandbox:
+  - A car deleted after saving came back exactly on load. The player stood where they were saved.
+  - Quick save on F5 worked. Autosaves rotated between their slots. Stop returned to the edited scene.
+  - A full save was 1.6 KB.
+- Bug found by the save test: Play (and loading a save) set the physics frame with `bodyOf()`, which finds nothing
+  on a flat world, so a scene that already held a player got no ground colliders and the player fell forever. It now
+  uses the planet or the terrain.
+- Open: the Character sinks about 2 cm/s while standing (seen at play start too).
+- The owner sent voxel links (Cubiquity, BinaryMeshFitting, VoxelHex/Shocovox, Lepton, Qubatron, VoxyEnginePlus,
+  Lin20's isosurface work). RESEARCH §28.3 covers them; a ninth agent started on voxels v2:
+  - chunked big grids;
+  - destruction;
+  - ray-marched micro-voxels;
+  - dual-contouring "Sharp" style;
+  - compact grid storage;
+  - .vox import/export.
+
 ## 2026-12-09 (evening): toward a full engine
 Owner: "a full-fledged game engine, versatile, no limits", for many games: the space sandbox, driving games (The Long
 Drive, Arctic Drive, Drive Beyond Horizons), BattleSpades, a D&D RPG, a RuneScape/WoW-style world. The work was split

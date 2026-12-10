@@ -13,6 +13,15 @@ namespace kosmos {
 
 // ---- camera ---------------------------------------------------------------------------------------------------------
 mat4 Camera::proj(float aspect) const {
+  if (ortho) {   // reversed-Z too: depth 1 at -orthoDepth (behind the eye), 0 at +orthoDepth
+    float h = std::max(orthoHeight, 1e-4f) * 0.5f, n = -orthoDepth, fz = orthoDepth;
+    mat4 p(1.0f);
+    p[0][0] = 1.0f / (h * aspect);
+    p[1][1] = 1.0f / h;
+    p[2][2] = 1.0f / (fz - n);
+    p[3][2] = fz / (fz - n);
+    return p;
+  }
   float f = 1.0f / std::tan(fovY * 0.5f);
   mat4 p(0.0f);
   p[0][0] = f / aspect;
@@ -577,6 +586,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   glDrawArrays(GL_TRIANGLES, 0, 3);
   vfxAfterPost(I, f, stats);           // clouds and weather haze, particles, rain and snow (into hdrTex)
   postRun(I, f, stats);
+  for (auto& fn : viewPasses_) fn(ViewPass{&vt, &cam, &sc, &rs, VP, aspect});   // 2D and other late passes
   stage(3);
   stats.cpuMs = (nowSeconds() - cpu0) * 1000;
   if (stamping) I.stampPending[sf] = true;

@@ -24,6 +24,9 @@
     "brake":        ["key:S", "axis:LT"],
     "steer_left":   ["key:A", "axis:LX-"],
     "steer_right":  ["key:D", "axis:LX+"],
-    "handbrake":    ["key:Space", "pad:B"]
+    "handbrake":    ["key:Space", "pad:B"],
+    "vehicle_toggle": ["key:F", "pad:Y"],
+    "quick_save":   ["key:F5"],
+    "quick_load":   ["key:F9"]
   }
 }
