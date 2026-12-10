@@ -21,6 +21,20 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-11 (12): real-time GI and the asset-pack workflow merged
+- MUST #32 real-time GI (polishB):
+  - voxel cascades plus software-traced probes; High costs +0.5-1.1 ms;
+  - caves go dark and colour bleeds (screenshots in ~/.cache/kosmos-polishB/gi_shots/).
+- Group K (polishA), built for the owner's itch.io packs (heyheythere PSX + Stylized low-poly):
+  - pack import, pixel-art filtering, LDR skies;
+  - PS1/flat/toon looks;
+  - `import.restyle`, so the low-poly kits match the PSX ones;
+  - modular characters with a customiser.
+  - Also a fix: `Scene::create` could reuse a live id (it deleted a joining player).
+- After the merges, all passed: run_tests full (0 failures), 97 portable shader variants, both projects with GI + every
+  retro look (0 GL errors).
+- All 33 MUST items are done except #33 (Vulkan/Android/web/Mac: after Saturday's reset, by the owner's choice).
+
 ## 2026-12-11 (11): the last MUST batch merged (text/HTTPS, rendering)
 - parity1b:
   - #19 text and language: plurals/select, CSV/PO, HarfBuzz + SheenBidi shaping in RmlUi, bundled Japanese/Arabic

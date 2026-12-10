@@ -252,7 +252,7 @@ WORK ORDER (owner): these go in, in rank order, before groups A-H's less importa
 - [x] 23 Add-on system and editor tool scripts (M) · 24 Steam behind a store-neutral API (M) (Steam backend compiled, never run) · 25 Video playback (M) (MPEG-1)
 - [x] 26 HTTP/HTTPS client, server authority, admin tools (S+M) (HTTPS on Windows untested) · 27 Combat and weapons kit (L) ✅ · 28 Animation on servers (M)
 - [~] 29 Custom cursors, sound variations, camera-shake options (S) · 30 Player mods (L) · 31 Manual and tutorials (M)
-- [ ] 32 Real-time global illumination (XL)
+- [x] 32 Real-time global illumination (XL)
 - [~] 33 Graphics backend (XL). Phase 0 ✅: Windows on GL 4.5, no geometry shaders, SPIR-V portability check in run_tests/CI. Next per docs/audit/G_backend_plan.md: 1 shader cleanup on GL (uniform blocks, explicit locations), 2 a thin RHI on GL, 3 passes onto the RHI, 4 Diligent Vulkan, 5 Android, 6 WebGPU, 7 D3D12
 (Several overlap polish lists A-D: those agents tick them there.)
 Assignment plan (2026-12-10 night; each agent stabilises its written work first, then takes MUSTs in rank order):
@@ -270,13 +270,20 @@ Assignment plan (2026-12-10 night; each agent stabilises its written work first,
 - [ ] A Create-menu entry for ships (`ship.spawn` only works in Play); a Luau `ui` library (docs use `run("ui.set ...")`)
 - [ ] Mods are checked between server and client but not downloaded from the server; the store has no "subscribed items" folder API yet (mods::addFolder is ready)
 - [ ] Draco-compressed glTF; Theora/stereo video; OBJ/FBX flat normals
-- [ ] #32 real-time GI (XL) is not assigned yet (after polishB's probes)
+- [x] #32 real-time GI (XL) done 2026-12-11
 
 **K. Asset packs and art style (owner, 2026-12-11: heyheythere's PSX bundle and Stylized low-poly kits; FBX/GLB/OBJ, 64-128 px textures)**
-- [ ] Import a whole pack folder in one step: a prefab per model (colliders, LODs, materials), folders kept, thumbnails, re-import keeps edits
-- [ ] Pixel-art textures: nearest filtering / no blur per material or per import (64-128 px PS1 textures)
-- [ ] LDR skyboxes: 6-face cubemaps and panoramas from PNG/JPG (the packs' skies), not only HDR/EXR
-- [ ] A retro PS1 look (per project or camera): vertex snapping, affine texture warp, colour depth + dithering, low internal resolution with crisp upscale, distance fog; and a flat/toon option for the stylized kits
-- [ ] Modular characters: clothing/hair/parts skinned to one skeleton, colour tint masks, blend-shape sliders, sockets for held items and tool heads; a character customiser kit (the parts themselves are game content)
-- [ ] Retargeting the packs' humanoid animation library onto our characters (uses #21) verified with a real pack
-- [ ] Restyle tool (`import.restyle <src> --match <ref>`): the Stylized low-poly kits made to match the PSX packs (palette from the PSX textures, dithering, PS1 grain by material class, 64-128 px, nearest filtering, optional decimation); originals untouched; side-by-side previews; then run over all 17 kits once downloaded and tune by eye
+- [x] Import a whole pack folder in one step: a prefab per model (colliders, LODs, materials), folders kept, thumbnails, re-import keeps edits
+- [x] Pixel-art textures: nearest filtering / no blur per material or per import (64-128 px PS1 textures)
+- [x] LDR skyboxes: 6-face cubemaps and panoramas from PNG/JPG (the packs' skies), not only HDR/EXR
+- [x] A retro PS1 look (per project or camera): vertex snapping, affine texture warp, colour depth + dithering, low internal resolution with crisp upscale, distance fog; and a flat/toon option for the stylized kits
+- [x] Modular characters: clothing/hair/parts skinned to one skeleton, colour tint masks, blend-shape sliders, sockets for held items and tool heads; a character customiser kit (the parts themselves are game content)
+- [~] Retargeting the packs' humanoid animation library onto our characters (uses #21) verified with a real pack
+- [~] Restyle tool (`import.restyle <src> --match <ref>`): the Stylized low-poly kits made to match the PSX packs (palette from the PSX textures, dithering, PS1 grain by material class, 64-128 px, nearest filtering, optional decimation); originals untouched; side-by-side previews; then run over all 17 kits once downloaded and tune by eye
+
+**L. Found with GI (2026-12-11)**
+- [ ] BUG: digging ~25 m down on a kosmos planet opened a huge natural cavern that did not mesh (no surface drawn)
+- [ ] BUG: with GI off (Low), the atmosphere's haze lights underground surfaces
+- [ ] BUG: motion blur's first dispatch costs 1-14 ms once (a hitch): warm it up
+- [ ] GI: voxelise ray-marched voxel grids and foliage/rocks (they receive bounce light but add none); ship interiors on their own grid; an optional screen-space detail layer
+- [ ] Restyle: skinned models keep their geometry (bake output is static glTF); verify with the real packs
