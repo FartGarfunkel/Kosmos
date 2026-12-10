@@ -723,6 +723,20 @@ void itemsFrame(Scene& sc, double dt) {
       else pickups.push_back(id);
     }
   for (u32 id : gone) sc.destroy(id);
+  // safety net: an item inside solid ground (it fell before the terrain's colliders were built round it, at play start)
+  // is put back on the surface, like the engine does for characters
+  Entity* fe = sc.get(sc.activeFrame);
+  Terrain* terr = fe ? fe->get<Terrain>() : nullptr;
+  if (terr && terr->rt)
+    for (u32 id : pickups) {
+      Entity* e = sc.get(id);
+      RigidBody* rb = e ? e->get<RigidBody>() : nullptr;
+      if (!rb || rb->body == NO_BODY || e->parent != sc.activeFrame || !ownsHere(sc, id)) continue;
+      if (terr->rt->density(e->pos) > -0.05f) continue;
+      dvec3 g = terr->rt->groundBelow(e->pos + terr->rt->upAt(e->pos) * 2.0);
+      physics().setTransform(rb->body, g + terr->rt->upAt(g) * (double)(rb->size.y + 0.05f), e->rot);
+      physics().setVelocity(rb->body, vec3(0));
+    }
   for (auto it = pendingVel().begin(); it != pendingVel().end();) {   // dropped items fly once their body exists
     Entity* e = sc.get(it->first);
     RigidBody* rb = e ? e->get<RigidBody>() : nullptr;
