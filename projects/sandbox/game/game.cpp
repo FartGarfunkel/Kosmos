@@ -17,12 +17,15 @@ void spinnerUpdate(Scene& sc, Entity& e, Script& s, double dt) {
 
 }  // namespace
 
+void registerUiDemo(Engine* en);   // ui_demo.cpp: game code driving the game UI
+
 KOSMOS_GAME_EXPORT int kosmos_game_api() { return KOSMOS_GAME_API; }
 
 KOSMOS_GAME_EXPORT void kosmos_game_load(Engine* en, bool reload) {
   // The player: the engine's built-in "Character" controller (walk, run, jump, first/third person, gamepad).
   // Replace it with your own behaviour named "Player" when the game needs more.
   registerBehaviour({"Spinner", "Turns its entity round its up axis.", nullptr, nullptr, spinnerUpdate});
+  registerUiDemo(en);
   KLOG("game module %s", reload ? "reloaded" : "loaded");
 }
 

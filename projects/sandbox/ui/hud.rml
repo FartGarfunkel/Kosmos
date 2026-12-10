@@ -1,0 +1,35 @@
+<rml>
+<head>
+  <title>HUD</title>
+  <link type="text/rcss" href="theme.rcss"/>
+  <style>
+    body { pointer-events: none; }   /* clicks go through to the game (and to world-space panels) */
+    #stats { position: absolute; left: 32dp; bottom: 32dp; width: 360dp; padding: 14dp 18dp; border-radius: 12dp; }
+    .stat { display: flex; flex-direction: row; align-items: center; margin: 6dp 0; }
+    .stat .name { width: 110dp; font-size: 17dp; color: #cfe3f2; }
+    .stat .bar { flex: 1; }
+    .stat .num { width: 48dp; text-align: right; font-size: 17dp; font-weight: bold; }
+    #crosshair { position: absolute; left: 50%; top: 50%; margin-left: -3dp; margin-top: -3dp; width: 6dp; height: 6dp;
+                 border-radius: 3dp; background-color: #ffffffd0; box-shadow: #0008 0 0 3dp 1dp; }
+    #hint { position: absolute; left: 0; right: 0; top: 24dp; text-align: center; font-size: 17dp; color: #e6edf5c0; white-space: pre; }
+    .low .fill { animation: 0.6s cubic-in-out infinite alternate pulse; }
+    @keyframes pulse { from { opacity: 1; } to { opacity: 0.45; } }
+  </style>
+</head>
+<body data-model="game">
+  <div id="hint" data-if="hud.showHint">[[hud.hint]]</div>
+  <div id="crosshair"></div>
+  <div id="stats" class="panel glass">
+    <div class="stat">
+      <span class="name">[[hud.health]]</span>
+      <div class="bar health" data-class-low="hud.health &lt; 25"><div class="fill" data-style-width="hud.health + '%'"></div></div>
+      <span class="num">{{ hud.health }}</span>
+    </div>
+    <div class="stat">
+      <span class="name">[[hud.stamina]]</span>
+      <div class="bar stamina"><div class="fill" data-style-width="hud.stamina + '%'"></div></div>
+      <span class="num">{{ hud.stamina }}</span>
+    </div>
+  </div>
+</body>
+</rml>

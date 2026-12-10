@@ -116,6 +116,30 @@ if(UNIX AND NOT APPLE)
   target_link_libraries(box2d PUBLIC m)
 endif()
 
+# FreeType 2.15.0 (FTL): font rasterising for the game UI. Its own CMake, every optional dependency off (no zlib, png...)
+foreach(dep ZLIB BZIP2 PNG HARFBUZZ BROTLI)
+  set(FT_DISABLE_${dep} ON CACHE BOOL "" FORCE)
+endforeach()
+set(SKIP_INSTALL_ALL ON CACHE BOOL "" FORCE)
+add_subdirectory(freetype EXCLUDE_FROM_ALL)
+if(NOT MSVC)
+  target_compile_options(freetype PRIVATE -w)
+endif()
+
+# RmlUi 6.3 (MIT): player-facing UI (HTML/CSS-like .rml/.rcss documents, data bindings), engine/ui*.cpp. Core with the
+# FreeType font engine, the visual debugger, and the OpenGL 3 renderer backend (patched: see VERSIONS.md).
+file(GLOB RMLUI_SRC CONFIGURE_DEPENDS rmlui/Source/Core/*.cpp rmlui/Source/Core/Elements/*.cpp rmlui/Source/Core/Layout/*.cpp
+  rmlui/Source/Core/FontEngineDefault/*.cpp rmlui/Source/Debugger/*.cpp)
+add_library(rmlui STATIC ${RMLUI_SRC} rmlui/Backends/RmlUi_Renderer_GL3.cpp)
+target_compile_features(rmlui PUBLIC cxx_std_17)
+target_include_directories(rmlui SYSTEM PUBLIC rmlui/Include rmlui/Backends)
+target_compile_definitions(rmlui PUBLIC RMLUI_STATIC_LIB
+  PRIVATE RMLUI_FONT_ENGINE_FREETYPE RMLUI_VERSION="6.3" "RMLUI_GL3_CUSTOM_LOADER=<glad/gl.h>")
+target_link_libraries(rmlui PRIVATE freetype glad)
+if(NOT MSVC)
+  target_compile_options(rmlui PRIVATE -w)
+endif()
+
 # header-only libraries: glm, nlohmann json, stb, miniaudio, FastNoiseLite, cgltf
 # Recast/Detour (navigation meshes) + DetourCrowd (steering, avoidance). 64-bit poly refs: endless tiled worlds.
 set(RCN_DIR ${CMAKE_CURRENT_SOURCE_DIR}/recastnavigation)
