@@ -9,6 +9,7 @@
 #include "graphics.h"
 #include "nav.h"
 #include "options.h"
+#include "environment.h"
 #include "savegame.h"
 #include "script.h"
 #include "twod.h"
@@ -147,6 +148,7 @@ bool Engine::init(int argc, char** argv) {
   physics().init();
   registerBuiltinComponents();
   registerBuiltinBehaviours();
+  registerEnvironment();             // environment.h: env::windAt / temperatureAt / weatherAt shared by every system
   registerVehicleBehaviours(this);   // vehicles.cpp: "Car" and "Checkpoint" behaviours, vehicle.* commands, the car HUD
   registerSaveGames();               // savegame.h: save slots, autosave, quick save/load, save.* commands, Saves panel
   if (server) setenv("KOSMOS_AUDIO", "off", 1);   // a dedicated server plays no sound
