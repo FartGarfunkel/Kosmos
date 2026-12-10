@@ -70,6 +70,12 @@ void vfxClearDecals() {
   D().next = 0;
 }
 int decalsCount() { return D().lastCount; }
+bool decalsAny() {
+  if (!D().ring.empty()) return true;
+  for (auto& [id, e] : engine().scene.entities())
+    if (e->enabled && e->get<Decal>()) return true;
+  return false;
+}
 
 // one decal box (world position, rotation, full size) -> GPU entry
 static bool makeGpu(DecalGpu& g, const FrameCtx& f, dvec3 posW, dquat rotW, vec3 size, const std::string& texture, int frame,

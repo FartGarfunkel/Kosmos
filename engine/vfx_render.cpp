@@ -301,7 +301,13 @@ void vfxAfterOpaque(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   uploadPending();
   if (f.rs->wireframe) glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
   VfxView& v = vfxView(f);
-  vfxCopyDepth(f, v);
+  // the scene's depth, copied once for everything that reads it while drawing into this view (only when needed)
+  bool needDepth = particlesAny() || decalsAny() || weatherSurfacesAny() || trailsAny() || cloudsActive(f);
+  if (needDepth) {
+    g.tCopy.begin();
+    vfxCopyDepth(f, v);
+    g.tCopy.end();
+  }
   if (g.simulatedFrame != engine().frame) {   // once per frame, in the first view (split-screen draws several)
     g.simulatedFrame = engine().frame;
     double s0 = nowSeconds();
@@ -340,6 +346,9 @@ void vfxAfterPost(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   g.tParticles.begin();
   particlesDraw(I, f, v);
   g.tParticles.end();
+  g.tTrails.begin();
+  trailsDraw(I, f, v);
+  g.tTrails.end();
   g.tWeather.begin();
   weatherDraw(I, f, v);
   g.tWeather.end();
@@ -360,6 +369,7 @@ static void shutdownAll() {
   weatherShutdown();
   cloudsShutdown();
   decalsShutdown();
+  trailsShutdown();
   if (engine().server) return;
   for (auto& [vt, v] : g.views) {
     GLuint t[] = {v.depthCopy, v.cloudRaw, v.cloudRawD, v.cloudHist[0], v.cloudHist[1], v.cloudHistD[0], v.cloudHistD[1]};
@@ -370,7 +380,7 @@ static void shutdownAll() {
   if (g.texArray) glDeleteTextures(1, &g.texArray);
   if (g.curlTex) glDeleteTextures(1, &g.curlTex);
   if (g.texFbo[0]) glDeleteFramebuffers(2, g.texFbo);
-  for (GpuTimer* t : {&g.tSim, &g.tParticles, &g.tClouds, &g.tWeather, &g.tDecals, &g.tSurface, &g.tOcclusion}) t->destroy();
+  for (GpuTimer* t : {&g.tSim, &g.tParticles, &g.tClouds, &g.tWeather, &g.tDecals, &g.tSurface, &g.tOcclusion, &g.tCopy, &g.tTrails}) t->destroy();
   for (Shader* s : g.shaders) {
     if (s->prog) glDeleteProgram(s->prog);
     delete s;
@@ -386,12 +396,14 @@ void registerVfx() {
   weatherRegister();
   cloudsRegister();
   decalsRegister();
+  trailsRegister();
   vfxEditorRegister();
   engine().addUpdateHook([](double dt) {
     double c0 = nowSeconds();
     if (vfxG().inited) pollShaders();
     weatherUpdate(dt);
     particlesUpdate(dt);
+    trailsUpdate();
     smooth(vfxG().cpuUpdateMs, c0);
   });
   engine().addShutdownHook(shutdownAll);

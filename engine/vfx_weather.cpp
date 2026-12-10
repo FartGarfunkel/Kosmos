@@ -329,6 +329,11 @@ void weatherOcclusion(Renderer::Impl& I, FrameCtx& f) {
   }
 }
 
+bool weatherSurfacesAny() {
+  const WeatherState& st = W().st;
+  return (st.wetOn && st.wetness > 0.01f) || (st.coverOn && st.snowCover > 0.01f);
+}
+
 // ---- surfaces: wet, snow-covered, under cloud shadows ------------------------------------------------------------------
 void weatherSurface(Renderer::Impl& I, FrameCtx& f, VfxView& v) {
   auto& w = W();

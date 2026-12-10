@@ -19,6 +19,7 @@
 //  - Decal: a box projected onto whatever is under it (terrain, grids, models), along the entity's -Y: scorch, blood,
 //    paint, dirt, cracks... Lit, multiply or emissive. `spawnDecal` places throw-away decals (bullet holes, footprints)
 //    without making entities.
+//  - Trail: a ribbon behind a moving entity (camera-facing, or an edge along its +Y for weapon swings).
 // Textures: built-in procedural ones (see `vfxTextureNames`) or any image path; they share one texture array.
 // Console: vfx.spawn <preset> [x y z], vfx.burst, vfx.decal, vfx.weather, vfx.clouds, vfx.stats, vfx.stress...
 // Editor: the "Particles" panel (curves, presets, stats) and "Weather & Clouds".
@@ -159,6 +160,30 @@ struct Decal : Component {
   int frame = 0;                 // atlas cell for flipbook-style sheets (cols x rows)
   int cols = 1, rows = 1;
   double born = -1;              // scene time it appeared (runtime)
+};
+
+enum class TrailMode : u8 { Camera, Edge };
+struct Trail : Component {      // a ribbon left behind as the entity moves
+  static constexpr const char* TYPE = "Trail";
+  const char* typeName() const override { return TYPE; }
+  bool emitting = true;
+  float lifetime = 0.6f;         // seconds a point lasts
+  float width = 0.15f;           // metres (Edge mode: the edge's length along the entity's +Y)
+  float widthEnd = 0;            // width at the tail (x width)
+  float minDistance = 0.1f;      // a new point every this many metres
+  TrailMode mode = TrailMode::Camera;
+  vec3 colorStart{1, 0.8f, 0.4f}, colorEnd{1, 0.3f, 0.1f};
+  float alphaStart = 1, alphaEnd = 0;
+  float intensity = 3;
+  ParticleBlend blend = ParticleBlend::Additive;
+  std::string texture = "soft";  // its profile across the ribbon
+  // runtime: the points (in the frame of the planet it is on) and where it is now
+  struct Point { dvec3 a, b; double t; };
+  std::vector<Point> points;
+  Point head{};
+  u32 frame = ~0u;
+  void clear();
+  void onRemove(Scene&) override { clear(); }
 };
 
 // ---- API (engine and game code) ----------------------------------------------------------------------------------

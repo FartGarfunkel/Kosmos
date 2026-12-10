@@ -547,9 +547,11 @@ static void registerCommands() {
                 {"weather", {{"rain", w.rain}, {"snow", w.snow}, {"dust", w.dust}, {"storm", w.storm}, {"wet", w.wetness}, {"snowCover", w.snowCover},
                              {"wind", glm::length(w.wind)}, {"flash", w.flash}}},
                 {"gpuMs", {{"sim", g.tSim.ms}, {"particles", g.tParticles.ms}, {"clouds", g.tClouds.ms}, {"weather", g.tWeather.ms},
-                           {"roofMap", g.tOcclusion.ms}, {"decals", g.tDecals.ms}, {"surfaces", g.tSurface.ms}}},
+                           {"roofMap", g.tOcclusion.ms}, {"decals", g.tDecals.ms}, {"surfaces", g.tSurface.ms}, {"depthCopy", g.tCopy.ms},
+                           {"trails", g.tTrails.ms}}},
                 {"gpuMinMs", {{"sim", g.tSim.minMs}, {"particles", g.tParticles.minMs}, {"clouds", g.tClouds.minMs}, {"weather", g.tWeather.minMs},
-                              {"roofMap", g.tOcclusion.minMs}, {"decals", g.tDecals.minMs}, {"surfaces", g.tSurface.minMs}}},
+                              {"roofMap", g.tOcclusion.minMs}, {"decals", g.tDecals.minMs}, {"surfaces", g.tSurface.minMs}, {"depthCopy", g.tCopy.minMs},
+                              {"trails", g.tTrails.minMs}}},
                 {"cpuMs", {{"update", g.cpuUpdateMs}, {"afterOpaque", g.cpuOpaqueMs}, {"sim", g.cpuSimMs}, {"afterPost", g.cpuPostMs}}},
                 {"frameGpuMs", renderer().stats.gpuMs}};
   });
@@ -586,6 +588,25 @@ static void registerCommands() {
     editorSelection() = e->id;
     return json{{"id", e->id}, {"rate", pe->rate}};
   });
+  registerCommand("vfx.trail.test", "vfx.trail.test: an entity that flies circles where the camera looks, with a Trail (and sparks)", [](auto& a) {
+    Scene& sc = engine().scene;
+    dvec3 p = lookPoint(nullptr, 12);
+    u32 frame = sc.planetAt(p);
+    WorldXf fx = sc.world(frame);
+    dvec3 up = vfxUpAt(sc, p, frame);
+    editorPushUndo("trail test");
+    Entity* pivot = sc.create("Trail test", frame);
+    pivot->pos = fx.toLocal(p + up * 2.0);
+    dvec3 ref = std::abs(up.y) < 0.9 ? dvec3(0, 1, 0) : dvec3(1, 0, 0);
+    dvec3 x = glm::normalize(glm::cross(up, ref)), z = glm::cross(x, up);
+    pivot->rot = glm::normalize(glm::inverse(fx.rot) * glm::quat_cast(dmat3(x, up, z)));
+    Entity* e = sc.create("Trail mover", pivot->id);
+    e->pos = dvec3(2.5, 0, 0);
+    auto* t = sc.add<Trail>(e);
+    t->width = 0.25f, t->lifetime = 1.2f;
+    t->colorStart = vec3(0.4f, 0.8f, 1), t->colorEnd = vec3(0.6f, 0.3f, 1);
+    return json{{"pivot", pivot->id}, {"mover", e->id}};
+  });
   registerCommand("vfx.clear", "kill every particle now", [](auto&) {
     particlesClearAll();
     return json("ok");
@@ -601,8 +622,49 @@ static void registerCommands() {
   registerCommand("vfx.textures", "the built-in VFX texture names (particles and decals)", [](auto&) { return json(vfxTextureNames()); });
 }
 
+// the selected Decal's box and the selected emitter's shape, drawn in the editor (debug lines show this frame)
+static void drawGizmos() {
+  Engine& en = engine();
+  if (en.mode != Mode::Editor || en.playing()) return;
+  Scene& sc = en.scene;
+  Entity* e = sc.get(editorSelection());
+  if (!e) return;
+  WorldXf xf = sc.world(e);
+  Renderer& r = renderer();
+  if (Decal* d = e->get<Decal>()) {
+    vec3 h = d->size * e->scale * 0.5f;
+    r.box(xf.pos, xf.rot, h, vec4(1.0f, 0.55f, 0.2f, 0.9f));
+    r.line(xf.pos, xf.pos - xf.rot * dvec3(0, h.y * 1.4, 0), vec4(1.0f, 0.55f, 0.2f, 0.9f));   // projects this way
+  }
+  if (ParticleEmitter* pe = e->get<ParticleEmitter>()) {
+    vec4 c(0.4f, 0.85f, 1.0f, 0.8f);
+    dvec3 up = xf.rot * dvec3(0, 1, 0), right = xf.rot * dvec3(1, 0, 0), fwd = xf.rot * dvec3(0, 0, 1);
+    double s = std::max({e->scale.x, e->scale.y, e->scale.z});
+    double rad = pe->radius * s;
+    switch (pe->shape) {
+      case EmitShape::Sphere:
+      case EmitShape::Hemisphere:
+        r.circle(xf.pos, up, rad, c);
+        r.circle(xf.pos, right, rad, c);
+        r.circle(xf.pos, fwd, rad, c);
+        break;
+      case EmitShape::Cone: {
+        double len = std::max(1.0, rad * 3), top = rad + len * std::tan(std::clamp((double)pe->coneAngle, 0.0, 1.5));
+        r.circle(xf.pos, up, rad, c);
+        r.circle(xf.pos + up * len, up, top, c);
+        for (dvec3 d : {right, -right, fwd, -fwd}) r.line(xf.pos + d * rad, xf.pos + up * len + d * top, c);
+        break;
+      }
+      case EmitShape::Box: r.box(xf.pos, xf.rot, pe->boxSize * e->scale, c); break;
+      case EmitShape::Circle: r.circle(xf.pos, up, rad, c); break;
+      default: r.line(xf.pos, xf.pos + up * std::max(0.5, rad * 2), c); break;
+    }
+  }
+}
+
 void vfxEditorRegister() {
   registerCommands();
+  engine().addUpdateHook([](double) { drawGizmos(); });
   editorAddPanel("Particles", panelParticles);
   editorAddPanel("Weather & Clouds", panelWeather);
 }

@@ -762,6 +762,7 @@ static void bakeCurves(int slot, const ParticleEmitter& pe) {
 }
 
 void particlesClearAll() { P().clearRequested = true; }
+bool particlesAny() { return P().highSlot > 0 || P().total > 0; }
 
 void particlesSimulate(Renderer::Impl& I, FrameCtx& f, VfxView& v) {
   auto& s = P();

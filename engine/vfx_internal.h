@@ -59,7 +59,7 @@ struct VfxGlobals {
   GLuint curlTex = 0;                // 64^3 curl noise (particles' turbulence)
   GLuint texFbo[2] = {};             // blits user images into layers
   std::unordered_map<const ViewTarget*, VfxView> views;
-  GpuTimer tSim, tParticles, tClouds, tWeather, tDecals, tSurface, tOcclusion;
+  GpuTimer tSim, tParticles, tClouds, tWeather, tDecals, tSurface, tOcclusion, tCopy, tTrails;
   u64 simulatedFrame = ~0ull;
   double cpuSimMs = 0, cpuOpaqueMs = 0, cpuPostMs = 0, cpuUpdateMs = 0;   // CPU time to submit (smoothed)
   bool enabled = true;          // vfx.enable: every VFX pass on/off (A/B timing)
@@ -125,6 +125,7 @@ struct CloudShadowParams {      // for the surface pass: the cloud layer of the 
   Shader* bind = nullptr;
 };
 bool cloudsSetShadowUniforms(Shader& s, const FrameCtx& f);   // false: no cloud layer here
+bool cloudsActive(const FrameCtx& f);                         // a cloud layer covers this view's world
 double cloudsGpuMs();
 
 // decals (vfx_decals.cpp)
@@ -132,6 +133,16 @@ void decalsRegister();
 void decalsDraw(Renderer::Impl& I, FrameCtx& f, VfxView& v);
 void decalsShutdown();
 int decalsCount();
+bool decalsAny();                                             // decal entities or throw-away decals exist
+bool particlesAny();                                          // emitters or particles still out
+bool weatherSurfacesAny();                                    // wet ground or snow cover to draw
+
+// trails (vfx_trails.cpp)
+void trailsRegister();
+void trailsUpdate();
+void trailsDraw(Renderer::Impl& I, FrameCtx& f, VfxView& v);
+bool trailsAny();
+void trailsShutdown();
 
 // editor + commands (vfx_editor.cpp)
 void vfxEditorRegister();

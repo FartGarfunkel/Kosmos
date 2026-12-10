@@ -187,6 +187,11 @@ static void setCommonUniforms(Shader& s, const CloudSetup& cs, const FrameCtx& f
   glBindTextureUnit(6, C().detail);
 }
 
+bool cloudsActive(const FrameCtx& f) {
+  CloudSetup cs;
+  return setupClouds(f, cs);
+}
+
 bool cloudsSetShadowUniforms(Shader& s, const FrameCtx& f) {
   CloudSetup cs;
   if (!C().noiseReady || !setupClouds(f, cs) || !cs.c->shadows) return false;
