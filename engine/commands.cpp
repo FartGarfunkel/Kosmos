@@ -49,8 +49,8 @@ void Engine::registerCommands() {
     engine().openProject(a[1]);
     return json("opening");
   });
-  registerCommand("project.new", "project.new <name> [flat|space|empty]: make a new game project", [](auto& a) {
-    if (a.size() < 2) return fail("project.new <name> [flat|space|empty]");
+  registerCommand("project.new", "project.new <name> [flat|space|empty|2d]: make a new game project", [](auto& a) {
+    if (a.size() < 2) return fail("project.new <name> [flat|space|empty|2d]");
     return json{{"created", createProject(a[1], a.size() > 2 ? a[2] : "flat")}};
   });
   registerCommand("project.export", "project.export [folder]: a standalone build of the open project (default dist/<project>)", [](auto& a) {

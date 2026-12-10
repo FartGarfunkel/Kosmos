@@ -1564,3 +1564,192 @@ Each phase builds on the one before it. Within a phase, items are in build order
 | Platform | SDL2 now → SDL3 (zlib) | – |
 | Editor graphs | imgui-node-editor (MIT) | imnodes |
 | Rendering API | OpenGL 4.6 behind an RHI | Vulkan backend (Phase E) |
+
+---
+
+# Part 3: Open-source engine code we can reuse
+
+## 28. Engine source reuse map (researched 2026-12-09)
+
+**Facts**
+- Sources surveyed: the GitHub "Game Engines" collection, bobeff/open-source-engines (≈60 engines), plus engines known
+  to match Kosmos's needs. Licences were read from each repository's licence file, not from GitHub's label.
+- Reference copies (shallow, sparse, NOT built or linked) live in `~/.cache/kosmos-ref/<name>`; `tools/fetch-refs.sh`
+  recreates them. Paths below are relative to that folder.
+
+### 28.1 Licence rules
+| Licence | Engines | What we may do |
+|---|---|---|
+| MIT | Godot, godot_voxel, solar_system_demo, Lumix, Esoterica, Torque3D, Wicked, Ogre-next, three.js, Terrain3D, road generator, Scatter, GodotOceanWaves, XeGTAO, Urho3D/rbfx, Stride, s&box, Fyrox, Effekseer, imgui-node-editor, imnodes, BehaviorTree.CPP, SLikeNet, msdfgen, meshoptimizer, xatlas | Copy, port and modify. Keep the copyright line in the file header; add a row to `third_party/NOTICES.md` |
+| Apache-2.0 | Filament, O3DE (Apache-2.0 or MIT), Babylon.js, The Forge, Hazel, Bevy, Nakama, Terasology | Same, plus mark changed files as modified and carry any NOTICE text |
+| zlib / BSD | raylib, LÖVE, cute_framework (zlib); jMonkeyEngine, Tracy, GameNetworkingSockets, yojimbo (BSD-3) | Copy with the notice |
+| LGPL / GPL / custom | Luanti (LGPL-2.1), Veloren (GPL-3), Spring, Serious Engine, Xash3D (GPL), Castle (LGPL), Defold (Defold Licence), Spartan (revenue licence since 2026), Flax (EULA), Unreal, Unity | **Ideas only.** Never copy code, shaders or data |
+
+How to copy: put ported code in the Kosmos file it belongs to (or `third_party/<lib>` for whole libraries). Start the
+copied part with `// Ported from <engine> <path> (<licence>, Copyright <holder>)`. HLSL/Vulkan GLSL must be adapted to
+OpenGL 4.5 (descriptor sets become bindings, push constants become uniforms or UBOs).
+
+### 28.2 What to take, by Kosmos subsystem
+**Rendering** (we are on OpenGL 4.5; Godot's Vulkan shaders are GLSL 450 and port with small changes)
+- Godot `servers/rendering/renderer_rd/shaders/`:
+  - effects: `effects/ssao*.glsl` and `ssil*.glsl` (ambient occlusion and indirect light, from Intel ASSAO); `taa_resolve.glsl`;
+    `smaa_*.glsl`; `screen_space_reflection*.glsl` (with Hi-Z); `screen_space_contact_shadows.glsl`; `bokeh_dof*.glsl`;
+    `subsurface_scattering.glsl`; `fsr_upscale.glsl` and `fsr2/`; `motion_vectors.glsl`;
+  - `environment/volumetric_fog*.glsl` (froxel fog, also lights fog volumes), `environment/sky.glsl`;
+  - SDFGI and VoxelGI (`environment/sdfgi_*`, `voxel_gi*`) as a later reference for real-time global illumination;
+  - `effects/tonemap.glsl` (AgX, Filmic, ACES), `cluster_*` (compare with our clustered lights), `particles.glsl`.
+- Godot `drivers/gles3/shaders/` is its OpenGL 3.3 renderer: `scene.glsl`, `sky.glsl`, `canvas.glsl` (2D), `particles.glsl`
+  are already OpenGL GLSL.
+- Filament `shaders/src/` (Apache): the reference PBR (clear coat, sheen, anisotropy, cloth, subsurface), IBL
+  prefiltering in `libs/ibl/`, and post-processing in `filament/src/materials/` (SAO, DoF, bloom, colour grading, TAA,
+  fog). Filament has an OpenGL backend, so its GLSL runs on OpenGL.
+- three.js `src/renderers/shaders/ShaderChunk/` (MIT): compact GLSL for KHR material extensions (transmission,
+  iridescence, sheen, clear coat), used as a check when we add glTF material extensions.
+- XeGTAO `Source/Rendering/Shaders/` (MIT, Intel): the best-quality ground-truth AO, HLSL → GLSL compute.
+- Wicked `WickedEngine/shaders/` (MIT, HLSL):
+  - sky and water: `skyAtmosphere_*` (Hillaire LUT atmosphere: better skies from the ground and from orbit than our
+    analytic one); `ocean*` (FFT ocean);
+  - GI and foliage: `ddgi_*` (probe GI); `impostor*` (far trees and rocks);
+  - particles: `emittedparticle_*` (GPU particles incl. SPH fluid: water physics); `hairparticle*` (grass and fur);
+  - surfaces and weather: `ssr_*`; weather, rain and lightning.
+- GodotOceanWaves (MIT): FFT ocean in GLSL compute, ready for planet and flat-world seas.
+
+**Voxels and terrain**: the closest match to our core
+- godot_voxel (Zylann, MIT), smooth and blocky voxel terrain with LOD, the same problem as ours:
+  - `edition/floating_chunks.cpp`: chunks cut loose by edits become rigid bodies (our missing "destruction" row);
+  - `edition/mesh_sdf.cpp`: models stamped into terrain as SDF; `voxel_tool_lod_terrain.cpp`: edits on LOD terrain;
+  - `generators/graph/`: a node-graph terrain generator, compiled to CPU and GPU (`voxel_graph_shader_generator.cpp`);
+    `generate_block_gpu_task.cpp`: generation on the GPU;
+  - `meshers/transvoxel/` (seam-free LOD), `meshers/blocky/` (Minecraft-style blocks with a model library);
+  - `terrain/instancing/`: scatter on voxel terrain, removed where edited, colliders near players;
+  - `streams/region` + `sqlite`: chunked world saves; `fixed_lod/voxel_terrain_multiplayer_synchronizer.cpp`: networked
+    terrain; `voxel_a_star_grid_3d.cpp`: pathfinding on voxels.
+- solar_system_demo (Zylann, MIT): planets with voxel terrain, orbits, a ship, an atmosphere shader. The same genre as the
+  space sandbox: a reference for flight, landing and LOD while orbiting.
+- Terrain3D (MIT): clipmap heightmap terrain with texture painting, holes and foliage, for big flat worlds.
+
+**World building**
+- Torque3D `Engine/source/environment/`:
+  - `meshRoad.cpp`, `decalRoad.cpp` and `river.cpp`: spline roads and rivers with editors;
+  - `timeOfDay.cpp`, `scatterSky.cpp`, `waterBlock.cpp`.
+- Torque3D `forest/`: large-scale tree placement, wind, cell batching, collision.
+- Torque3D `T3D/fx/groundCover.cpp`: grass near the camera.
+- godot-road-generator (MIT): road networks with intersections, lanes and traffic following lanes (driving games).
+- Scatter (MIT): rule-based placement (what, where, filters, spacing), a model for our Scatter component.
+- Godot `scene/resources/curve.cpp` (Curve3D baking with tilt and up vectors) and `scene/3d/path_3d.cpp`.
+
+**Animation**
+- Godot `scene/animation/`:
+  - `animation_node_state_machine.cpp` (transitions, travel, sub-machines);
+  - `animation_blend_space_2d.cpp` (Delaunay triangles);
+  - `animation_blend_tree.cpp`, `animation_mixer.cpp` (root motion, blend).
+- Godot `scene/3d/` skeleton modifiers (added 2025-26):
+  - IK: `two_bone_ik_3d`, `fabr_ik_3d`, `ccd_ik_3d`, `spline_ik_3d`, `jacobian_ik_3d`;
+  - aim and follow-through: `look_at_modifier_3d`, `aim_modifier_3d`, `spring_bone_simulator_3d` (hair, tails, cloth);
+  - `retarget_modifier_3d` (share animations between skeletons);
+  - `physics/physical_bone_simulator_3d.cpp` (ragdolls).
+- Esoterica `Code/Engine/Animation/` (MIT, a production-quality animation engine):
+  - `Graph/`: the runtime graph, with state machines, parameterised blends and sync tracks;
+  - root motion: `AnimationRootMotionWarp.cpp` (warping);
+  - `IK/TwoBoneIK.cpp`, `Physics/Ragdoll/`;
+  - `EngineTools/NodeGraph`, `Timeline`: ImGui graph and timeline editors we can port almost directly.
+
+**Physics and characters**
+- Godot `scene/3d/physics/`:
+  - `character_body_3d.cpp` (`move_and_slide`: slopes, steps, platforms, snapping);
+  - `spring_arm_3d.cpp` (camera boom that doesn't clip);
+  - `physical_bone_3d.cpp`, `soft_body_3d.cpp`.
+- Torque3D `T3D/vehicles/`: hover and flying vehicles (we only have wheeled and tracked).
+- Godot `modules/navigation_3d/nav_link_3d.cpp`: off-mesh links (jumps, ladders, doors), our nav's missing piece.
+
+**Networking** (BattleSpades, MMO)
+- Torque3D `sim/netConnection.cpp`, `netGhost.cpp`, `T3D/gameBase/moveManager.cpp`, `moveList.cpp`, `tickCache.cpp`:
+  the classic Tribes model (ghost scoping by priority, client move prediction and replay). This is exactly what the
+  shooter needs.
+- Godot `modules/multiplayer/`: spawner, synchronizer (per-property replication with visibility filters), RPCs. A clean
+  model for "replicate this node and these fields".
+- O3DE `Gems/Multiplayer` (Apache/MIT): network properties, rewind for lag compensation, input history. Not fetched
+  (large); fetch with a sparse checkout when the netcode work starts.
+- Libraries: GameNetworkingSockets (Valve, BSD-3: encrypted reliable UDP, P2P relay), yojimbo (BSD-3: connect tokens).
+  Nakama (Apache-2.0): accounts, friends, chat, parties, matchmaking, leaderboards, storage, for the MMO's services.
+
+**Audio**
+- Godot `servers/audio/effects/`: reverb, chorus, compressor, limiter, EQ, filters, delay, distortion, phaser,
+  pitch shift, stereo enhance, spectrum analyser. Small C++ DSP files that slot into our bus mixer.
+- Godot `modules/interactive_music/`: interactive music (clip transitions on beats, playlists, synchronised stems),
+  alongside the owner's composer.
+
+**2D**
+- Godot `scene/2d/tile_map_layer.cpp` + `scene/resources/2d/tile_set.cpp`: terrain autotiling (peering bits, match
+  corners and sides), physics and navigation per tile. Godot `drivers/gles3/shaders/canvas.glsl`: 2D lights and
+  shadows (`canvas_occlusion.glsl`, `canvas_sdf.glsl`).
+
+**Editor and tools**
+- Lumix `src/editor/` (MIT, an ImGui editor like ours):
+  - `property_grid.cpp`, `asset_browser.cpp` (thumbnails), `asset_compiler.cpp` (import pipeline);
+  - `prefab_system.cpp`, `spline_editor.cpp`, `profiler_ui.cpp`, `gizmo.cpp`.
+- Lumix `src/animation/` and `src/renderer/editor/`: ImGui node editors for animation, particles and materials.
+- imgui-node-editor / imnodes (MIT): node graph widgets for animation graphs, materials, behaviour trees and visual
+  scripting.
+- Godot `modules/visual_shader/`: a node-based material graph that generates shader code, the design for a Kosmos material
+  graph.
+- Godot `core/object/undo_redo.cpp`, `editor/` (inspector, animation track editor, tile editor), for UX ideas (Godot
+  uses its own UI, so ideas only, not code).
+
+**Gameplay and AI**
+- BehaviorTree.CPP (MIT): behaviour trees with XML, blackboard, async nodes, ready to vendor for NPC AI.
+- Godot `core/math/`: `a_star.cpp`, `a_star_grid_2d.cpp`, `delaunay_*`, `geometry_2d/3d`, `convex_hull`, `triangle_mesh`
+  (BVH), `random_pcg`: tested maths we can lift.
+
+**Not from engines, but found while surveying**
+- Effekseer (MIT): a complete particle-effect editor and runtime with an OpenGL backend. It could be an optional
+  "effect asset" format next to our own GPU particles.
+- meshoptimizer and xatlas (MIT): mesh LOD/simplification and UV unwrapping for lightmaps. msdfgen (MIT): sharp text at
+  any size, for world-space UI and 3D labels.
+
+### 28.3 Voxel and isosurface techniques (the owner's links, 2026-12-09)
+| Project | Licence | What it is | Use in Kosmos |
+|---|---|---|---|
+| Cubiquity (D. Williams, `cubiquity/src/library`) | public domain | Micro-voxel engine, successor of PolyVox. `storage.cpp`: Sparse Voxel DAG (a sub-cm voxelisation of a Quake level fits on a floppy). `voxelization.cpp`: meshes to voxels. `raytracing.cpp`: Laine–Karras efficient SVO ray casts. Instancing renderer with software occlusion culling; MagicaVoxel `.vox` export | Compressing 2.5 cm build grids in saves and over the network; importing models as voxels; fast voxel ray casts (bullets, picking); `.vox` import/export |
+| BinaryMeshFitting (Lin20, `binarymeshfitting/BinaryMeshFitting`) | MIT | C++/OpenGL massive-LOD smooth voxel terrain. Dual marching cubes and manifold dual contouring on an octree, then dual/primal mesh optimisation (Ohtake–Belyaev, Nielson) with a QEF to keep sharp edges. LOD stitching, threads, quads | A "sharp" meshing mode: terrain and grids with crisp walls and edges next to smooth ground; smooth surfaces from block data |
+| PushingVoxelsForward (Lin20) | MIT | SnapMC on a tetrahedral hierarchy, 18 LOD levels; ~40% fewer triangles than marching cubes in its benchmark | Triangle reduction reference |
+| VoxelHex (successor of Shocovox, D. Tóth) | MIT / Apache-2.0 | Rust/WGPU sparse voxel brick tree: leaves hold voxel bricks, resolutions can mix; GPU ray tracing | Design for a brick-map ray-marched renderer for micro-voxel objects |
+| Lepton (MountainLabs) | MIT | Rust/WGPU micro-voxel ray tracing with 64-ary ("contree") chunks | Same, a second design |
+| Qubatron (milgra) | GPL-3: ideas only | Ray-traced micro-voxel FPS. Point clouds packed into a sparse octree on the GPU, ray-traced shadows, animated point clouds re-inserted each frame by a compute shader | Ideas for the shooter: animated and destructible micro-voxel objects |
+| VoxyEnginePlus (KosmosisDire) | no licence: ideas only | C++/Vulkan (Daxa) voxel renderer | – |
+| Lin20 `isosurface`, `ClosestPointContouringTable` | no licence: ideas only | Uniform and adaptive dual contouring, dual marching squares; closest-point contouring table | – |
+
+Isosurface extraction, from the literature (the ScienceDirect topic page summarises the same papers):
+- **Marching cubes** (Lorensen & Cline 1987) and marching tetrahedra: simple, many triangles, ambiguous cases.
+- **Surface nets** (Gibson 1998), what Kosmos uses now: one vertex per cell, quads, smooth and cheap, but sharp edges
+  come out rounded.
+- **Dual contouring** (Ju, Losasso, Schaefer & Warren 2002): edge crossings plus normals ("Hermite data") solved per
+  cell with a QEF, which keeps sharp features and allows octree simplification. Manifold DC (Schaefer, Ju & Warren
+  2007) fixes non-manifold output. Occupancy-based DC (Hwang & Sung, SIGGRAPH Asia 2024) needs no gradients.
+- **Dual marching cubes** (Nielson 2004; Schaefer & Warren 2004) and **cubical marching squares** (Ho et al. 2005):
+  adaptive meshes that keep features.
+- **Transvoxel** (Lengyel 2010): transition cells that join LOD levels without cracks; godot_voxel implements it.
+  Kosmos hides cracks with skirts instead.
+- **SnapMC** (Raman & Wenger 2008): snaps vertices to grid corners to drop slivers.
+
+**Implications (voxels)**
+1. Keep surface nets as the default. Add a dual-contouring mode with QEF vertices, using SDF gradients we already have,
+   for sharp-edged building and carving. Port it from BinaryMeshFitting (MIT).
+2. Micro-voxels (2.5 cm):
+   - store them as bricks in a sparse tree (the VoxelHex design);
+   - compress them with an SVDAG for saves and the network (Cubiquity);
+   - draw dense objects by GPU ray marching of bricks instead of meshing them;
+   - give them physics from merged boxes at a coarser level.
+3. Destruction: when an edit leaves pieces unconnected, they fall as bodies (godot_voxel's `floating_chunks.cpp`).
+4. Tools: meshes → voxels (Cubiquity `voxelization.cpp`) and MagicaVoxel `.vox` import/export.
+5. Transvoxel replaces skirts only if skirts show artefacts.
+
+**Implications for Kosmos**
+1. Before building a subsystem, read the matching rows above. Port proven code instead of inventing it.
+2. Biggest wins:
+   - godot_voxel's floating chunks, graph generator, transvoxel and instancer (voxel core);
+   - Esoterica and Godot animation (anim);
+   - Torque3D's move prediction and ghosting (shooter netcode);
+   - Wicked and Godot sky, ocean and GI shaders (looks).
+3. Keep Kosmos's own architecture: port algorithms and shaders, not Godot's Object/Variant/Node framework.
+4. Record every copied piece in `third_party/NOTICES.md` so exported games carry the notices.
