@@ -88,7 +88,7 @@
     "use":          {"label": "Use / fire", "category": "Actions", "deadzone": 0.1},
     "alt_use":      {"label": "Alternate use / aim", "category": "Actions", "deadzone": 0.1, "toggleable": true},
     "interact":     {"label": "Interact", "category": "Actions"},
-    "skip_cutscene": {"label": "Skip cutscene", "category": "Actions", "set": "always"},
+    "skip_cutscene": {"label": "Skip cutscene", "category": "Actions", "set": "cutscene"},
     "next_tool":    {"label": "Next tool", "category": "Actions"},
     "prev_tool":    {"label": "Previous tool", "category": "Actions"},
     "throttle":     {"label": "Accelerate", "category": "Vehicle", "set": "vehicle"},
