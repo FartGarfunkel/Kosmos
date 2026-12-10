@@ -173,6 +173,8 @@ bool exportProject(const std::string& outDir, std::string& err) {
       return false;
     }
   }
+  for (const char* f : {"libsteam_api.so", "steam_api64.dll", "libsteam_api.dylib"})   // (parity2) a build with the Steam store
+    if (fileExists(paths::exeDir() + "/" + f)) fs::copy_file(paths::exeDir() + "/" + f, outDir + "/" + f, fs::copy_options::overwrite_existing, ec);
   for (auto d : {"data", "shaders", "assets"}) {
     fs::remove_all(outDir + "/" + d, ec);
     fs::copy(paths::root() + "/" + d, outDir + "/" + d, fs::copy_options::recursive, ec);

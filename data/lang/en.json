@@ -68,7 +68,8 @@
     "pad_unknown": "{name} is new to Kosmos: set it up in Options > Controls > Set up a controller",
     "player_left": "Player {n} left the game",
     "password": "Password",
-    "locked": "password"
+    "locked": "password",
+    "achievements": "Achievements"
   },
   "opt": {
     "page": {
@@ -321,5 +322,16 @@
     "vehicle": "Vehicle",
     "system": "System",
     "menus": "Menus"
+  },
+  "store": {
+    "unlocked": "Achievement unlocked",
+    "progress": "Progress: {cur} / {max}",
+    "hidden_name": "Hidden achievement",
+    "hidden_desc": "Keep playing to find out.",
+    "summary": "{done} of {total} unlocked ({pct}%)",
+    "none": "This game has no achievements.",
+    "locked": "Locked",
+    "joining": "Joining {addr}...",
+    "invite_copied": "Address copied: {addr}. Send it to a friend."
   }
 }

@@ -44,6 +44,11 @@ end
 
 declare extern type Entity with
 	id: number
+	-- tags (parity1's; declared by parity2)
+	tags: { string }
+	function hasTag(self, tag: string): boolean
+	function addTag(self, tag: string): boolean
+	function removeTag(self, tag: string): boolean
 	name: string
 	enabled: boolean
 	parent: Entity?
@@ -130,6 +135,7 @@ declare scene: {
 	player: (index: number?) -> Entity?,
 	selected: () -> Entity?,
 	frame: () -> Entity?,
+	tagged: (tag: string) -> { Entity },
 }
 
 declare input: {
@@ -307,4 +313,57 @@ declare interact: {
 declare kit: {
 	send: (name: string, entity: Entity, other: Entity?, args: any?) -> (),
 	floatText: (pos: vec3, text: string, colour: vec3?, seconds: number?) -> (),
+}
+
+-- store and platform services (parity2, store_lua.cpp): achievements, stats, leaderboards, cloud saves, presence, lobbies
+export type Achievement = { id: string, name: string, description: string, icon: string, hidden: boolean, unlocked: boolean,
+	unlockedAt: number, progress: number, goal: number }
+export type ScoreList = { ok: boolean, board: string, error: string, entries: { { rank: number, score: number, user: string, me: boolean } } }
+export type Lobby = { id: string, name: string, owner: string, members: number, max: number, locked: boolean, connect: string }
+declare store: {
+	unlock: (id: string) -> boolean,
+	lock: (id: string) -> boolean,
+	progress: (id: string, cur: number, max: number?) -> (),
+	unlocked: (id: string) -> boolean,
+	achievements: () -> { Achievement },
+	stat: (name: string) -> number,
+	setStat: (name: string, value: number) -> (),
+	addStat: (name: string, delta: number?) -> (),
+	stats: () -> { [string]: number },
+	submitScore: (board: string, score: number, fn: ((ScoreList) -> ())?) -> (),
+	scores: (board: string, opts: { range: ("global" | "around" | "friends")?, count: number? } | ((ScoreList) -> ()), fn: ((ScoreList) -> ())?) -> (),
+	presence: (key: string, value: string?) -> (),
+	user: () -> string,
+	friends: () -> { { id: string, name: string, online: boolean, playing: boolean } },
+	invite: (friendId: string?) -> boolean,
+	connect: () -> string,
+	lobbies: (fn: (ok: boolean, lobbies: { Lobby }, err: string) -> ()) -> (),
+	createLobby: (opts: { max: number?, public: boolean? }?, fn: ((ok: boolean, lobby: Lobby, err: string) -> ())?) -> (),
+	joinLobby: (id: string, fn: ((ok: boolean, lobby: Lobby, err: string) -> ())?) -> (),
+	backend: () -> string,
+	cloudSync: () -> { [string]: any },
+}
+
+-- parity1's libraries (tween.h, http.h, cursor.h); declared by parity2 so scripts using them type-check
+export type HttpResponse = { status: number, ok: boolean, body: string, error: string, headers: { [string]: string },
+	seconds: number, json: () -> (any, string?) }
+declare tween: {
+	to: (e: Entity, prop: string, value: any, seconds: number, ease: string?, opts: { [string]: any }?) -> number,
+	from: (e: Entity, prop: string, startValue: any, seconds: number, ease: string?, opts: { [string]: any }?) -> number,
+	sequence: (steps: { any }, opts: { [string]: any }?) -> number,
+	cancel: (idOrEntity: number | Entity, prop: string?) -> number,
+	active: (id: number) -> boolean,
+	pause: (id: number, on: boolean?) -> (),
+	ease: (name: string, t: number) -> number,
+	count: () -> number,
+}
+declare http: {
+	get: (url: string, fn: ((HttpResponse) -> ())?, opts: { [string]: any }?) -> number,
+	post: (url: string, body: string | { [any]: any }, fn: ((HttpResponse) -> ())?, opts: { [string]: any }?) -> number,
+	request: (req: { [string]: any }, fn: ((HttpResponse) -> ())?) -> number,
+	pending: () -> number,
+}
+declare cursor: {
+	set: (image: string?, hotX: number?, hotY: number?) -> boolean,
+	define: (name: string, image: string, hotX: number?, hotY: number?) -> boolean,
 }
