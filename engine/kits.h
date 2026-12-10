@@ -26,6 +26,14 @@
 // Players: project.json "kits": {"player": {"Health": {...}, "Inventory": {...}, ...}} adds those components (with
 // those fields) to every local player's entity. Input actions used (engine defaults are added if a project has none):
 // interact (E / pad X), inventory (I, Tab / pad D-pad up).
+// Network sessions (kit_net.cpp): each machine simulates the entities it owns (the server: NPCs, chests, pickups; a
+// client: its players), and a change aimed at another machine's entity travels there as the RPC "kits.op".
+// Commands (console / live API): kits.status kits.demo(sandbox) kits.goto kits.face roll dice.seed | interact.target
+// interact.do interact.list | health.get health.damage health.heal health.kill health.revive explode hitscan |
+// items.list items.reload inv.get inv.give inv.take inv.count inv.move inv.split inv.transfer inv.sort inv.use inv.equip
+// inv.unequip inv.drop inv.open item.spawn | craft craft.list craft.can craft.open | stats.get stats.base stats.mod
+// stats.unmod effect.add effect.clear effects.list | water.at | ai.list ai.bb ai.tree ai.nodes ai.reload ai.budget
+// ai.stats ai.spawn ai.noise ai.sees ai.perception ai.factions. Editor panel: "Gameplay".
 #pragma once
 #include <map>
 
