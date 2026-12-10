@@ -303,13 +303,15 @@ void registerLagCommands() {
     return json{{"fired", tgt->id}, {"distance", glm::distance(o, tgt->pos)}, {"interpDelayMs", meanDelay() * 1000.0}, {"rttMs", st.rtt},
                 {"then", "net.lagtest result"}};
   });
-  registerCommand("net.rewind", "net.rewind <peer | -msAgo> <ox oy oz> <dx dy dz> [maxDist]: (server) a ray (active frame) rewound to what that "
-                  "client saw, or to that many ms ago", [](auto& a) -> json {
+  registerCommand("net.rewind", "net.rewind <peer | -msAgo | @serverTime> <ox oy oz> <dx dy dz> [maxDist]: (server) a ray (active frame) rewound to "
+                  "what that client saw, to that many ms ago, or to a server time", [](auto& a) -> json {
     if (a.size() < 8) return json{{"error", "net.rewind <peer | -msAgo> ox oy oz dx dy dz [maxDist]"}};
     dvec3 o(std::stod(a[2]), std::stod(a[3]), std::stod(a[4])), d(std::stod(a[5]), std::stod(a[6]), std::stod(a[7]));
     NetRewindHit h;
     double maxD = a.size() > 8 ? std::stod(a[8]) : 1000;
-    bool hit = a[1][0] == '-' ? rewindRaycastAt(nowSeconds() + std::stod(a[1]) * 0.001, o, d, maxD, h) : rewindRaycast(std::stoi(a[1]), o, d, maxD, h);
+    bool hit = a[1][0] == '@'   ? rewindRaycastAt(std::stod(a[1].substr(1)), o, d, maxD, h)   // (a server time: net.pose's "t")
+               : a[1][0] == '-' ? rewindRaycastAt(nowSeconds() + std::stod(a[1]) * 0.001, o, d, maxD, h)
+                                : rewindRaycast(std::stoi(a[1]), o, d, maxD, h);
     json r = {{"hit", hit}, {"entity", h.entity}, {"dist", h.dist}, {"rewindMs", (nowSeconds() - h.at) * 1000.0}, {"tracked", g_tracks.size()}};
     if (hit) r["pos"] = {h.pos.x, h.pos.y, h.pos.z};
     return r;
@@ -318,8 +320,9 @@ void registerLagCommands() {
     if (a.size() < 2) return json{{"error", "net.pose <entity> [msAgo]"}};
     dvec3 p;
     dquat q;
-    if (!rewoundPose((u32)std::stoul(a[1]), nowSeconds() - (a.size() > 2 ? std::stod(a[2]) * 0.001 : 0.0), p, q)) return json{{"error", "not tracked"}};
-    return json{{"pos", {p.x, p.y, p.z}}};
+    double t = nowSeconds() - (a.size() > 2 ? std::stod(a[2]) * 0.001 : 0.0);
+    if (!rewoundPose((u32)std::stoul(a[1]), t, p, q)) return json{{"error", "not tracked"}};
+    return json{{"pos", {p.x, p.y, p.z}}, {"t", t}};
   });
 }
 
