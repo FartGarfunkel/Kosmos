@@ -354,7 +354,7 @@ static void footIK(AnimInstance& in, FootIK& fk, Entity& e, const WorldXf& xf, d
     rt.bodySpeed += (v - rt.bodySpeed) * (1 - std::exp(-10 * fdt));
     rt.lastPos = posF, rt.havePos = true;
   }
-  bool lock = fk.lockFeet && fdt > 0 && rt.init;
+  bool lock = fk.lockFeet && fdt > 0 && rt.init && rt.bodySpeed < fk.lockMaxSpeed;   // (moving faster: the clips carry the feet)
   int stepping = 0;
   for (auto& L : rt.legs) stepping += L.st == FootIKRt::Leg::St::Step;
   int maxStepping = std::max(1, (int)rt.legs.size() / 2);
@@ -444,7 +444,7 @@ static void footIK(AnimInstance& in, FootIK& fk, Entity& e, const WorldXf& xf, d
     if (fdt > 0) {
       dvec3 drawnF = toFrame(vec3(g[L.c][3]));
       dvec3 drawnW = fx.toWorld(drawnF);
-      bool contact = L.rayHit && glm::dot(drawnW - L.rayPoint, L.rayNormal) - L.hLow < std::max(0.02, 0.04 * lenM);
+      bool contact = L.rayHit && glm::dot(drawnW - L.rayPoint, L.rayNormal) - L.hLow < std::max(0.008, 0.012 * lenM);
       float v = L.haveDrawn ? (float)(glm::length(flat(drawnF - L.lastDrawn)) / dt) : 0.0f;
       if (v < 30 && contact) rt.slipAcc += v * dt, rt.contactAcc += dt;
       rt.timeAcc += dt;

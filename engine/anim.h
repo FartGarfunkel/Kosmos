@@ -180,9 +180,10 @@ struct FootIK : Component {
   float smoothing = 14;        // 1/s: how fast the pelvis, feet and tilt follow
   float lodDistance = 60;      // metres from the camera beyond which it stays off
   // step planning: a foot the animation puts down stays where it landed (world, on the ground) until the animation
-  // lifts it, so blends of walk and run, speeds the clips don't match and turning on the spot don't slide it. A
+  // lifts it, so turning on the spot, shuffles and slow starts don't slide it (faster, the clips plant them). A
   // planted foot that lags its animated spot by more than stepStrain (share of the leg's length) steps there.
   bool lockFeet = true;
+  float lockMaxSpeed = 0.6f;   // m/s: faster than this the locomotion clips plant the feet themselves (no locks)
   float stepStrain = 0.3f;     // share of the leg's length
   float stepTime = 0.22f;      // seconds per procedural step (for a 1 m leg; shorter legs step quicker)
   float stepHeight = 0.12f;    // share of the leg's length a procedural step lifts the foot

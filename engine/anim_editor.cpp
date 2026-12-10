@@ -1009,6 +1009,7 @@ void registerAnimEditor() {
                 KFIELD(FootIK, bodyTilt, FieldType::Float, 0, 1, "the body pitches with the ground (four legs: ~0.8)"),
                 KFIELD(FootIK, smoothing, FieldType::Float, 1, 40, "1/s"), KFIELD(FootIK, lodDistance, FieldType::Float, 5, 500, "m from the camera"),
                 inGroup(KFIELD(FootIK, lockFeet, FieldType::Bool, 0, 0, "planted feet stay where they landed until the animation lifts them (no sliding)"), "Steps"),
+                inGroup(KFIELD(FootIK, lockMaxSpeed, FieldType::Float, 0, 20, "m/s: moving faster, the clips plant the feet (no locks)"), "Steps"),
                 inGroup(KFIELD(FootIK, stepStrain, FieldType::Float, 0.05f, 1, "share of the leg's length a planted foot may lag before it steps"), "Steps"),
                 inGroup(KFIELD(FootIK, stepTime, FieldType::Float, 0.05f, 1, "seconds per step (1 m leg)"), "Steps"),
                 inGroup(KFIELD(FootIK, stepHeight, FieldType::Float, 0, 0.5f, "share of the leg's length a step lifts"), "Steps"),
