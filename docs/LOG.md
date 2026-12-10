@@ -21,6 +21,18 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-11 (13): published on GitHub; assets organised
+- Owner bought heyheythere's PSX bundle. The lead unpacked the 61 engine-neutral packs into
+  `Project-Kosmos/source-packs/<theme>/` (index README + packs.json) and moved the 157 zips into
+  `Project-Kosmos/downloads/`.
+- The Unsorted free packs were copied in as `13-other-creators-different-style`, with licences noted.
+- GI follow-up bugs fixed: deep caves mesh (octree shell depth), no haze underground, blur warm-up.
+- Pre-publish audit:
+  - commit identity is always "Kosmos dev"; no personal data, keys or bought assets;
+  - sample model and font licences are present; the largest file is 9.6 MB.
+- Published to https://github.com/FartGarfunkel/Kosmos (public, all rights reserved): a new README with screenshots,
+  LICENSE, and CI on manual trigger. GitHub's initial commit was merged in, with no force push.
+
 ## 2026-12-11 (12): real-time GI and the asset-pack workflow merged
 - MUST #32 real-time GI (polishB):
   - voxel cascades plus software-traced probes; High costs +0.5-1.1 ms;

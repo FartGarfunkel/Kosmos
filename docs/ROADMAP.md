@@ -292,6 +292,8 @@ Assignment plan (2026-12-10 night; each agent stabilises its written work first,
 - [ ] Restyle: skinned models keep their geometry (bake output is static glTF); verify with the real packs
 
 **M. Publishing (owner, 2026-12-11): once the engine work is done, Kosmos goes on https://github.com/FartGarfunkel/Kosmos with a description and example screenshots. Ask the owner before pushing anything.**
-- [ ] Owner's choice: the engine's own licence and public/private
-- [ ] Audit every file in the repo for redistribution: sample models/textures/fonts in projects/ and data/ (licences recorded), no bought pack files, no keys/tokens/personal paths, no large stray files in history
-- [ ] README for GitHub: what Kosmos is, features, screenshots (planets from orbit, ship interior, weather, vehicle damage, GI, PS1 look, editor with the timeline/visual scripting), build instructions (Linux, Windows cross-build), licences
+- [x] Owner's choice: the engine's own licence and public/private (public, all rights reserved; MIT or similar maybe later)
+- [x] Audit every file in the repo for redistribution: sample models/textures/fonts in projects/ and data/ (licences recorded), no bought pack files, no keys/tokens/personal paths, no large stray files in history
+- [x] (pushed 2026-12-11) README for GitHub: what Kosmos is, features, screenshots (planets from orbit, ship interior, weather, vehicle damage, GI, PS1 look, editor with the timeline/visual scripting), build instructions (Linux, Windows cross-build), licences
+- [ ] Run the CI workflow once on GitHub by hand (Actions > build > Run workflow), fix it, then turn push triggers back on
+- [ ] Refresh the screenshots with real art once the game imports its packs (screenshots of bought assets are allowed)
