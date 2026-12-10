@@ -300,6 +300,30 @@ declare timeline: {
 	time: (director: Entity | number) -> number,
 	playing: (director: Entity | number) -> boolean,
 }
+-- tween.h / script_extras.cpp: animate any property over time (opts: delay, loops (-1 forever), pingPong, relative,
+-- exclusive, from, onComplete(), onLoop(), onUpdate(p))
+declare tween: {
+	to: (e: Entity | number, prop: string, value: any, seconds: number, ease: string?, opts: { [string]: any }?) -> number,
+	from: (e: Entity | number, prop: string, start: any, seconds: number, ease: string?, opts: { [string]: any }?) -> number,
+	sequence: (steps: { any }, opts: { [string]: any }?) -> number,
+	cancel: (what: Entity | number, prop: string?) -> number,
+	active: (id: number) -> boolean,
+	pause: (id: number, on: boolean?) -> (),
+	ease: (name: string, t: number) -> number,
+	count: () -> number,
+}
+-- http.h: HTTP requests for game code; the callback gets {ok, status, body, headers, error, json: () -> any}
+declare http: {
+	get: (url: string, fn: (any) -> (), opts: { [string]: any }?) -> number,
+	post: (url: string, body: string | { [any]: any }, fn: (any) -> (), opts: { [string]: any }?) -> number,
+	request: (req: { [string]: any }, fn: (any) -> ()) -> number,
+	pending: () -> number,
+}
+-- cursor.h: custom mouse cursors ("" = the arrow); define a named one for RCSS `cursor: name;`
+declare cursor: {
+	set: (image: string, hx: number?, hy: number?) -> (),
+	define: (name: string, image: string, hx: number?, hy: number?) -> (),
+}
 declare interact: {
 	target: (player: number?) -> Entity?,
 	use: (user: Entity, target: Entity) -> (boolean, string?),

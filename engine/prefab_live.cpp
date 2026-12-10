@@ -27,7 +27,7 @@ int g_quiet = 0;                                    // syncing, applying, revert
 std::unordered_map<u64, std::string> g_synced;      // instance root guid -> the files' state it was last synced with
 
 std::string absOf(const std::string& rel) {
-  if (rel.empty() || rel[0] == '/') return rel;
+  if (rel.empty() || isAbsPath(rel)) return rel;   // (C:/... on Windows too)
   std::string p = paths::projectFile(rel);
   if (fileExists(p)) return p;
   std::string r = paths::root() + "/" + rel;

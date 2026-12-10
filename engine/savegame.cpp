@@ -668,7 +668,7 @@ bool saves::importBackup(const std::string& zip, std::string& slotOut, std::stri
     mz_zip_reader_get_filename(&z, i, fn, sizeof fn);
     if (mz_zip_reader_is_file_a_directory(&z, i)) continue;
     std::string rel = fn;
-    if (rel.find("..") != std::string::npos || (!rel.empty() && (rel[0] == '/' || rel[0] == '\\'))) continue;   // stay inside the slot
+    if (rel.find("..") != std::string::npos || (!rel.empty() && (rel[0] == '/' || rel[0] == '\\' || isAbsPath(rel)))) continue;   // stay inside the slot (C:\... too)
     fs::path dst = fs::path(slotDir(slot)) / fs::path(rel);
     std::error_code ec;
     fs::create_directories(dst.parent_path(), ec);

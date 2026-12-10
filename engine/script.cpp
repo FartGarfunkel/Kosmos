@@ -314,7 +314,7 @@ ScriptFile* loadFile(const std::string& path, bool isModule, std::string* err) {
 
 int requireModule(lua_State* L) {
   std::string name = luaL_checkstring(L, 1);
-  if (name.empty() || name[0] == '/' || name.find("..") != std::string::npos) luaL_error(L, "require: '%s' must be a path inside the project", name.c_str());
+  if (name.empty() || name[0] == '/' || isAbsPath(name) || name.find("..") != std::string::npos) luaL_error(L, "require: '%s' must be a path inside the project", name.c_str());
   std::string path = name.ends_with(".lua") || name.ends_with(".luau") ? name : name + ".lua";
   if (path.find('/') == std::string::npos) path = "scripts/" + path;
   ScriptFile* f = getFile(path);

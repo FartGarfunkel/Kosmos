@@ -139,7 +139,7 @@ void readMaterial(Mat& m) {
   if (!I.shader.empty()) {   // next to the material, the project, the engine root
     std::string dir = std::filesystem::path(I.abs).parent_path().string();
     std::vector<std::string> cand{dir + "/" + I.shader, paths::projectFile(I.shader), paths::root() + "/" + I.shader};
-    if (I.shader[0] == '/') cand = {I.shader};
+    if (isAbsPath(I.shader)) cand = {I.shader};
     for (auto& c : cand)
       if (fileExists(c)) {
         I.shaderAbs = std::filesystem::path(c).lexically_normal().string();
@@ -171,7 +171,7 @@ void compile(Prog& p) {
 }  // namespace
 
 std::string resolve(const std::string& path) {
-  if (path.empty() || path[0] == '/') return path;
+  if (path.empty() || isAbsPath(path)) return path;
   if (fileExists(paths::root() + "/" + path)) return paths::root() + "/" + path;
   if (fileExists(paths::projectFile(path))) return paths::projectFile(path);
   return paths::root() + "/" + path;
