@@ -314,3 +314,4 @@ Assignment plan (2026-12-10 night; each agent stabilises its written work first,
 - [x] Surface-crawling movement + navigation (spiders on walls/ceilings: per-creature "down" from the surface, NavAgent on vertical/ceiling surfaces)
 - [x] Procedural gaits/foot planting for imported creature models (today only generated creatures)
 - [~] Flicker far from the planet centre: shadow cascade stability; PS1 vertex snap jitter option
+- [ ] FLAKY: test_combat "lag compensation: the shot at what the client saw hits" fails ~1 in 3 (rewind 251 ms, walking host 4.4 m/s misses); check pristine main, find the rewind error
