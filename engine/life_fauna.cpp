@@ -176,7 +176,12 @@ static void steer(Scene& sc, Creature& c, CreatureRt& rt, const Frame& f, double
     double g2 = f.altitude(f.groundPoint(np));
     double a2 = f.altitude(np) - g2;
     double minAlt = landing ? 0.0 : 1.5 * s;
-    if (a2 < minAlt) np += f.up(np) * (minAlt - a2), v += vec3(f.up(np)) * (float)((minAlt - a2) / std::max(dt, 1e-3));
+    if (a2 < minAlt) {   // over a rise: lifted onto the clearance, never flung (no velocity from the push)
+      vec3 u = vec3(f.up(np));
+      np += f.up(np) * (minAlt - a2);
+      float down = glm::dot(v, u);
+      if (down < 0) v -= u * down;
+    }
     if (landing && (dist < 0.4 || a2 < 0.08)) {   // touched down
       np = f.groundPoint(np);
       v = vec3(0);
@@ -1110,11 +1115,16 @@ static void lifeFrame(double) {
   auto& H = herds();
   for (auto& [k, v] : H) v.clear();
   int n = 0;
+  std::vector<std::pair<Entity*, Component*>> extraAgents;
   for (Creature* c : creatures()) {
     if (!c->entity) continue;
     n++;
     if (c->herd) H[c->herd].push_back(c);
+    // a Brain adds a NavAgent when it builds its tree (kit_brain.cpp); flyers and swimmers steer themselves
+    if (!walker(c->plan) && (!engine().simulates || engine().simulates(*c->entity)))
+      if (Component* na = c->entity->get(NavAgent::TYPE)) extraAgents.push_back({c->entity, na});
   }
+  for (auto& [e, na] : extraAgents) sc.removeComponent(e, na);
   std::erase_if(H, [](auto& kv) { return kv.second.empty(); });
   for (Fauna* f : std::vector<Fauna*>(faunas().begin(), faunas().end()))   // (spawning may remove components: a copy)
     if (faunas().count(f)) f->step(sc);

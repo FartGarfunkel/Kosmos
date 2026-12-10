@@ -304,21 +304,23 @@ void lifeRegisterPanel() {
                     }
                     return j;
                   });
-  registerCommand("life.spawn", "life.spawn [count] [seed | herd | predator | skittish | territorial | passive | flyer | swimmer | serpent | roster index] [plan]: "
-                                "creatures where the view looks (more than one of a herding kind: one herd)",
+  registerCommand("life.spawn", "life.spawn [count] [seed | herd | predator | skittish | territorial | passive | flyer | swimmer | serpent | roster index] [plan] "
+                                "[at x y z]: creatures where the view looks, or at a terrain-local point (more than one: one herd)",
                   [](auto& a) {
                     Engine& en = engine();
                     Scene& sc = en.scene;
                     int n = a.size() > 1 ? std::clamp(std::stoi(a[1]), 1, 500) : 1;
                     Entity* te = viewTerrain(sc);
                     dvec3 g;
-                    if (!te || !viewGround(te, g)) return fail("no terrain in view");
+                    size_t at = std::find(a.begin(), a.end(), std::string("at")) - a.begin();
+                    if (te && at + 3 < a.size()) g = dvec3(std::stod(a[at + 1]), std::stod(a[at + 2]), std::stod(a[at + 3]));   // terrain-local
+                    else if (!te || !viewGround(te, g)) return fail("no terrain in view");
                     Climate c = lifeClimateOf(sc, te->id);
                     Fauna* f = te->get<Fauna>();
                     std::vector<u64> roster = lifeFaunaRoster(c, f ? f->seed : 0, f ? std::clamp(f->species, 1, 24) : 10);
                     u64 seed = roster.empty() ? 1 : roster[0];
-                    int plan = a.size() > 3 ? planArg(a[3]) : -1;
-                    if (a.size() > 2) {
+                    int plan = a.size() > 3 && a[3] != "at" ? planArg(a[3]) : -1;
+                    if (a.size() > 2 && a[2] != "at") {
                       const std::string& w = a[2];
                       bool found = false;
                       for (u64 s : roster) {
@@ -346,10 +348,10 @@ void lifeRegisterPanel() {
                     for (int i = 0; i < n; i++) {
                       double ang = r.range(0, TAU), d = i ? std::sqrt(r.uniform()) * (2.0 + std::sqrt((double)n) * std::max(1.2f, s.length * 1.2f)) : 0.0;
                       dvec3 q = t->rt->groundBelow(g + (e1 * std::cos(ang) + e2 * std::sin(ang)) * d + up * 3.0);
+                      if (p == BodyPlan::Swimmer && t->rt->gen().altitude(q) > t->p.seaLevel - s.height) continue;   // too shallow here
                       if (p == BodyPlan::Flyer) q += t->rt->upAt(q) * (double)(s.cruiseHeight * r.range(0.5, 1.0));
                       if (p == BodyPlan::Swimmer) {
                         double depth = t->p.seaLevel - t->rt->gen().altitude(q);
-                        if (depth < s.height) continue;
                         q += t->rt->upAt(q) * std::min(depth * 0.5, depth - s.height * 0.5);
                       }
                       u32 id = lifeSpawnCreature(sc, te->id, q, seed, (int)p, (float)r.range(0.9, 1.1), herd);
@@ -368,6 +370,17 @@ void lifeRegisterPanel() {
     json out = json::array();
     for (u64 s : lifeFaunaRoster(c, f ? f->seed : 0, f ? std::clamp(f->species, 1, 24) : 10)) out.push_back(speciesJson(lifeCreatureSpecies(s)));
     return json{{"terrain", te->id}, {"roster", out}};
+  });
+  registerCommand("life.debug", "life.debug <creature entity>: its runtime (motion, steering goal, medium, flags, look, pose layer)", [](auto& a) {
+    Entity* e = a.size() > 1 ? kit::entityArg(a[1]) : nullptr;
+    Creature* c = e ? e->get<Creature>() : nullptr;
+    if (!c || !c->rt) return fail("life.debug <creature entity>");
+    CreatureRt& r = *c->rt;
+    static const char* steers[] = {"none", "goto", "circle", "land", "hover"};
+    return json{{"entity", e->id}, {"species", speciesJson(r.sp)}, {"pos", {e->pos.x, e->pos.y, e->pos.z}}, {"speed", r.speed}, {"turnRate", r.turnRate},
+                {"steer", steers[(int)r.steer]}, {"goal", {r.goal.x, r.goal.y, r.goal.z}}, {"goalSpeed", r.goalSpeed}, {"airVel", {r.airVel.x, r.airVel.y, r.airVel.z}},
+                {"medium", (int)c->medium}, {"eating", r.eating}, {"resting", r.resting}, {"dead", r.deadSeen}, {"lookWeight", r.lookWeight},
+                {"bank", r.bank}, {"lean", r.pose.lean}, {"springChains", r.pose.chains.size()}, {"state", c->state}};
   });
   registerCommand("life.tame", "life.tame <entity> [owner]: tame a creature (it follows its owner, default player 1, and is kept in saves)", [](auto& a) {
     Scene& sc = engine().scene;
