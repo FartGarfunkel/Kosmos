@@ -9,6 +9,7 @@
 #include <sstream>
 
 #include "net_internal.h"
+#include "terrain_edits.h"
 
 #ifndef _WIN32
 #include <arpa/inet.h>
@@ -97,27 +98,14 @@ QState readState(Reader& r, u32 id) {
   return s;
 }
 
-void writeEdit(Writer& w, const SdfEdit& e) {
-  w.u8_((u8)e.kind);
-  w.u8_((u8)e.shape);
-  w.u8_(e.material);
-  w.f32(e.radius);
-  w.f32(e.strength);
-  w.f64(e.center.x), w.f64(e.center.y), w.f64(e.center.z);
-  w.f32(e.normal.x), w.f32(e.normal.y), w.f32(e.normal.z);
-  w.var(e.author);
+void writeEdit(Writer& w, const SdfEdit& e) {   // the 32-byte record (terrain_edits.h): the numbers every log holds
+  EditRecord r = packEdit(e);
+  w.raw(r.b, 32);
 }
 SdfEdit readEdit(Reader& r) {
-  SdfEdit e;
-  e.kind = (EditKind)r.u8_();
-  e.shape = (BrushShape)r.u8_();
-  e.material = r.u8_();
-  e.radius = r.f32();
-  e.strength = r.f32();
-  e.center.x = r.f64(), e.center.y = r.f64(), e.center.z = r.f64();
-  e.normal.x = r.f32(), e.normal.y = r.f32(), e.normal.z = r.f32();
-  e.author = (u32)r.var();
-  return e;
+  EditRecord rec{};
+  r.raw(rec.b, 32);
+  return unpackEdit(rec);
 }
 bool sameEdit(const SdfEdit& a, const SdfEdit& b) {
   return a.kind == b.kind && a.shape == b.shape && a.material == b.material && a.radius == b.radius && a.strength == b.strength &&
@@ -158,6 +146,8 @@ const char* msgName(u8 t) {
     case C_CMDS: return "CMDS";
     case C_RPC: case S_RPC: return "RPC";
     case S_TLOG: return "TLOG";
+    case C_TBAKE: return "TBAKE";
+    case S_TBAKED: return "TBAKED";
   }
   return "?";
 }

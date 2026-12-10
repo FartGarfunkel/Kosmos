@@ -396,12 +396,15 @@ void Grid::draw(const Scene&, const WorldXf& xf, FrameScene& fs) const {
 }
 
 void Grid::save(json& j) const {
+  if (saveFor() == SaveFor::Store && storeSave && storeSave(*this, j)) return;   // (its own file, written when changed)
   std::string s = b64encode(grid.toBinary());
   if (rt) rt->savedHash = hashString(s), rt->savedRev = grid.revision();
   j["vbin"] = std::move(s);
 }
 void Grid::load(Scene&, const json& j) {
-  if (j.contains("vbin") && j["vbin"].is_string()) {
+  if (j.contains("store") && storeLoad) {
+    if (!storeLoad(*this, j)) KWARN("grid: the world store has no voxels for '%s'", entity ? entity->name.c_str() : "?");
+  } else if (j.contains("vbin") && j["vbin"].is_string()) {
     const std::string& s = j["vbin"].get_ref<const std::string&>();
     u64 h = hashString(s);
     if (!(rt && rt->savedHash == h && rt->savedRev == grid.revision())) {   // unchanged since saved: keep everything

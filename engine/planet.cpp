@@ -8,13 +8,10 @@
 #include "physics.h"
 #include "render.h"
 #include "render_terrain.h"
+#include "streaming.h"
+#include "terrain_edits.h"
 
 namespace kosmos {
-
-struct EditList {
-  std::vector<SdfEdit> v;
-  std::vector<ShaperPtr> shapers;   // procedural shapers (roads, rivers): applied before the edits, not saved
-};
 
 // the shapers whose box holds p (plane: by x/z; sphere: the box grown by how far they move the ground)
 static void shapersAt(const EditList* e, dvec3 lo, dvec3 hi, bool plane, std::vector<const TerrainShaper*>& out) {
@@ -33,7 +30,7 @@ static json v3j(vec3 v) { return json::array({v.x, v.y, v.z}); }
 static vec3 jv3(const json& j, vec3 d) { return j.is_array() && j.size() == 3 ? vec3(j[0].get<float>(), j[1].get<float>(), j[2].get<float>()) : d; }
 
 json PlanetParams::toJson() const {
-  return {{"shape", (int)shape}, {"style", (int)style}, {"seed", std::to_string(seed)}, {"radius", radius}, {"voxel", voxel}, {"maxHeight", maxHeight}, {"maxDepth", maxDepth},
+  return {{"genVersion", genVersion}, {"shape", (int)shape}, {"style", (int)style}, {"seed", std::to_string(seed)}, {"radius", radius}, {"voxel", voxel}, {"maxHeight", maxHeight}, {"maxDepth", maxDepth},
           {"ocean", ocean}, {"seaLevel", seaLevel}, {"continentFreq", continentFreq}, {"continentHeight", continentHeight},
           {"mountainFreq", mountainFreq}, {"mountainHeight", mountainHeight}, {"hillHeight", hillHeight},
           {"detailHeight", detailHeight}, {"warp", warp}, {"caves", caves}, {"ores", ores}, {"snowLine", snowLine},
@@ -44,6 +41,7 @@ json PlanetParams::toJson() const {
 }
 void PlanetParams::fromJson(const json& j) {
   PlanetParams d;
+  genVersion = j.value("genVersion", 1);   // (params from before versions: the first generator)
   shape = (TerrainShape)j.value("shape", 0);
   style = (TerrainStyle)j.value("style", 0);
   seed = std::stoull(j.value("seed", std::string("1")));
@@ -223,39 +221,69 @@ float PlanetGen::shape(dvec3 p, float d, const std::vector<const TerrainShaper*>
 }
 
 float PlanetGen::density(dvec3 p, const EditList* edits) const {
-  float d = baseField(p, nullptr, nullptr, p_.voxel), w = 0;
-  if (edits && !edits->shapers.empty()) {
-    thread_local std::vector<const TerrainShaper*> sh;
-    shapersAt(edits, p, p, flat(), sh);
-    d = shape(p, d, sh, &w);
-  }
-  if (std::abs(d) < p_.detailHeight * 2 + 4) d += detail(p) * (1 - w);
-  if (edits) {
-    u8 m = 0;
-    for (auto& e : edits->v) {
-      dvec3 rel = p - e.center;
-      if (std::abs(rel.x) > e.reach() || std::abs(rel.y) > e.reach() || std::abs(rel.z) > e.reach()) continue;
-      e.apply(vec3(rel), d, m, p_.voxel);
+  float d;
+  u64 from = 0;   // a baked chunk holds the edits before its sequence: only newer live ones apply on top
+  // baked ground (old edits): the level-0 chunk's samples, interpolated (the drawn surface comes from the same samples)
+  if (!(edits && edits->baked && edits->baked->voxel == p_.voxel && edits->baked->density(p, d, &from))) {
+    d = baseField(p, nullptr, nullptr, p_.voxel);
+    float w = 0;
+    if (edits && !edits->shapers.empty()) {
+      thread_local std::vector<const TerrainShaper*> sh;
+      shapersAt(edits, p, p, flat(), sh);
+      d = shape(p, d, sh, &w);
     }
+    if (std::abs(d) < p_.detailHeight * 2 + 4) d += detail(p) * (1 - w);
+  }
+  if (edits) {   // the live edits whose reach holds p (the index: only those near it)
+    u8 m = 0;
+    edits->forAt(p, [&](const SdfEdit& e) { e.apply(vec3(p - e.center), d, m, p_.voxel); }, from);
   }
   return d;
 }
 
 u8 PlanetGen::materialAt(dvec3 p, const EditList* edits) const {
-  float ore = 0;
-  float d = baseField(p, &ore, nullptr, p_.voxel);
-  u8 m = pickMaterial(p, std::min(d, -0.01f), ore, oreTypeAt(p), p_.voxel);
+  u8 m;
+  u64 from = 0;
+  if (!(edits && edits->baked && edits->baked->voxel == p_.voxel && edits->baked->material(p, m, &from))) {
+    float ore = 0;
+    float d = baseField(p, &ore, nullptr, p_.voxel);
+    m = pickMaterial(p, std::min(d, -0.01f), ore, oreTypeAt(p), p_.voxel);
+  }
   if (edits)
-    for (auto& e : edits->v) {
+    edits->forAt(p, [&](const SdfEdit& e) {
       dvec3 rel = p - e.center;
-      if (glm::length(rel) > e.reach()) continue;
+      if (glm::length(rel) > e.reach()) return;
       float dd = -0.01f;
       e.apply(vec3(rel), dd, m, p_.voxel);
-    }
+    }, from);
   return m;
 }
 
-bool PlanetGen::fillChunk(VoxelSamples& s, dvec3 origin, float voxel, const EditList* edits) const {
+bool PlanetGen::fillChunk(VoxelSamples& s, dvec3 origin, float voxel, const EditList* edits, bool always) const {
+  // a baked chunk: its samples, then the live edits (all newer than it) on top
+  if (edits && edits->baked && edits->baked->voxel == p_.voxel) {
+    int level = std::max(0, (int)std::lround(std::log2(voxel / p_.voxel)));
+    ivec3 c = ivec3(glm::round(origin / (CHUNK * (double)voxel)));
+    if (const BakedChunk* b = edits->baked->ready(level, c)) {
+      bakedToSamples(*b, s);
+      thread_local std::vector<const SdfEdit*> live;   // (only the ones newer than its bake)
+      edits->query(origin - dvec3(SPAD * voxel), origin + dvec3((CHUNK + 2) * voxel), live, b->seq);
+      for (const SdfEdit* e : live) {
+        double r = e->reach();
+        ivec3 lo = glm::max(ivec3(glm::floor((e->center - r - origin) / (double)voxel)), ivec3(-SPAD));
+        ivec3 hi = glm::min(ivec3(glm::ceil((e->center + r - origin) / (double)voxel)), ivec3(SN - SPAD - 1));
+        for (int z = lo.z; z <= hi.z; z++)
+          for (int y = lo.y; y <= hi.y; y++)
+            for (int x = lo.x; x <= hi.x; x++) {
+              int i = VoxelSamples::idx(x, y, z);
+              e->apply(vec3(origin + dvec3(x, y, z) * (double)voxel - e->center), s.d[i], s.m[i], voxel);
+            }
+      }
+      bool neg = false, pos = false;
+      for (int i = 0; i < SN * SN * SN && !(neg && pos); i++) (s.d[i] < 0 ? neg : pos) = true;
+      return neg && pos;
+    }
+  }
   // 1. the smooth part of the field on a coarse lattice (every 4 samples), trilinearly interpolated per sample
   constexpr int STEP = 4, LN = (SN + STEP - 1) / STEP + 1;   // lattice points cover samples -2 .. -2+4*(LN-1)
   float lat[LN * LN * LN], latOre[LN * LN * LN], latType[LN * LN * LN], latW[LN * LN * LN];
@@ -280,19 +308,11 @@ bool PlanetGen::fillChunk(VoxelSamples& s, dvec3 origin, float voxel, const Edit
         allAir &= d > margin;
         allSolid &= d < -margin;
       }
-  // edits touching this chunk
-  std::vector<const SdfEdit*> mine;
-  if (edits) {
-    dvec3 lo = origin - dvec3(SPAD * voxel), hi = origin + dvec3((CHUNK + 2) * voxel);
-    for (auto& e : edits->v) {
-      double r = e.reach();
-      if (e.center.x + r < lo.x || e.center.x - r > hi.x || e.center.y + r < lo.y || e.center.y - r > hi.y ||
-          e.center.z + r < lo.z || e.center.z - r > hi.z)
-        continue;
-      mine.push_back(&e);
-    }
-  }
-  if ((allAir || allSolid) && mine.empty()) return false;
+  // edits touching this chunk (the index: only the cells round it)
+  thread_local std::vector<const SdfEdit*> mine;
+  mine.clear();
+  if (edits) edits->query(origin - dvec3(SPAD * voxel), origin + dvec3((CHUNK + 2) * voxel), mine);
+  if ((allAir || allSolid) && mine.empty() && !always) return false;
 
   // 2. per sample: interpolate, add fine detail near the surface, pick the material
   for (int z = -SPAD; z < SN - SPAD; z++)
@@ -375,20 +395,15 @@ struct PlanetTerrain::Shared {
 // Node keys. Spheres: level 7 bits + 3 x 19-bit signed coordinates (+-262,144 nodes: +-2,097 km at LOD0 with 0.25 m
 // voxels, far beyond any planet). Planes are thin and endless: level 5 bits, y 13 bits (+-32 km of height), x and z 23
 // bits each (+-4.19 M nodes: +-33,554 km at LOD0), so a flat world drives for thousands of km without key collisions.
-u64 PlanetTerrain::key(int level, ivec3 c) const {
-  if (params_.shape == TerrainShape::Plane) {
-    auto m = [](int v, u32 bits) { return u64(u32(v) & ((1u << bits) - 1)); };
-    return (u64(level) << 59) | (m(c.y, 13) << 46) | (m(c.x, 23) << 23) | m(c.z, 23);
-  }
-  auto m = [](int v) { return u64(u32(v) & 0x7ffff); };
-  return (u64(level) << 57) | (m(c.x) << 38) | (m(c.y) << 19) | m(c.z);
-}
+u64 PlanetTerrain::key(int level, ivec3 c) const { return terrainNodeKey(params_.shape == TerrainShape::Plane, level, c); }
 
 PlanetTerrain::PlanetTerrain() : shared_(std::make_shared<Shared>()) {
   chunks_.reserve(32768);   // (no rehash of tens of thousands of nodes in the middle of a flight)
   edits_ = std::make_shared<EditList>();
   setParams(params_);
 }
+// note: a baked layer stays through any params change (it is absolute ground; one baked at another voxel size is kept
+// but unused until the size comes back)
 PlanetTerrain::~PlanetTerrain() {
   shared_->alive = false;
   for (auto& [k, ch] : chunks_) freeChunk(*ch);
@@ -413,6 +428,12 @@ void PlanetTerrain::setParams(const PlanetParams& p) {
   }
   c0_ = c0;
   rootLevel_ = root;
+  if (edits_->cell != c0) {   // the edit index's cells are one LOD0 chunk
+    auto nl = std::make_shared<EditList>(*edits_);
+    nl->cell = c0;
+    nl->reindex();
+    edits_ = nl;
+  }
   version_++;
   for (auto& [k, ch] : chunks_) ch->want = version_, ch->maySurface = -1;   // the ground moved: classify nodes again
 }
@@ -468,9 +489,25 @@ int TerrainField::surfaceClass(int level, ivec3 c) const {
   if (edits)   // roads and rivers move the ground by up to maxDelta here
     for (auto& s : edits->shapers)
       if (s->touches(dvec3(c) * S, dvec3(c) * S + S)) margin = std::max(margin, S * 1.2 + s->maxDelta + 4.0);
-  if (rc - half > surf + margin) return 0;
+  if (rc - half > surf + margin) {   // in the air, unless something was built up here
+    if (edits && edits->baked && edits->baked->voxel == p.voxel)
+      if (const BakedChunk* b = edits->baked->find(level, c); b && (b->surface || b->stub)) return 1;
+    double v = p.voxel * double(1 << level) * (SPAD + 1);
+    if (edits && edits->any(dvec3(c) * S - v, dvec3(c) * S + S + v)) return 1;
+    return 0;
+  }
   if (rc + half < surf - margin) return 2;   // under the ground: only caves
   return 1;
+}
+
+bool TerrainField::inShell(int level, ivec3 c) const {
+  const PlanetParams& p = gen->params();
+  double S = chunkSize(level);
+  dvec3 lo = dvec3(c) * S, hi = lo + S;
+  double m = p.voxel * double(1 << level) * 3;
+  if (p.shape == TerrainShape::Plane) return lo.y <= p.maxHeight + m && hi.y >= -p.maxDepth - m;
+  double dmin = glm::length(glm::clamp(dvec3(0), lo, hi)), dmax = glm::length(glm::max(glm::abs(lo), glm::abs(hi)));
+  return dmin <= p.radius + p.maxHeight + m && dmax >= p.radius - p.maxDepth - m;
 }
 
 bool TerrainField::meshChunk(int level, ivec3 c, MeshData& out) const {
@@ -483,7 +520,57 @@ bool TerrainField::meshChunk(int level, ivec3 c, MeshData& out) const {
   return !out.empty();
 }
 
-const std::vector<SdfEdit>& TerrainField::editList() const { return edits->v; }
+void TerrainField::editsIn(dvec3 lo, dvec3 hi, std::vector<const SdfEdit*>& out) const {
+  out.clear();
+  if (edits) edits->query(lo, hi, out);
+}
+bool TerrainField::editedAt(dvec3 p, double margin) const {
+  if (!edits) return false;
+  if (edits->baked && edits->baked->voxel == gen->params().voxel && edits->baked->edited(p)) return true;
+  thread_local std::vector<const SdfEdit*> near;
+  edits->query(p - (margin + 0.01), p + (margin + 0.01), near);
+  for (const SdfEdit* e : near)
+    if (glm::distance(p, e->center) < e->reach() + margin) return true;
+  return false;
+}
+void TerrainField::editBoxes(dvec3 lo, dvec3 hi, std::vector<std::pair<dvec3, dvec3>>& out) const {
+  out.clear();
+  if (!edits) return;
+  std::vector<const SdfEdit*> near;
+  edits->query(lo, hi, near);
+  for (const SdfEdit* e : near) out.push_back({e->center - (double)e->reach(), e->center + (double)e->reach()});
+  if (edits->baked && edits->baked->voxel == gen->params().voxel) {
+    double S = chunkSize(0);
+    ivec3 a = ivec3(glm::floor(lo / S)), b = ivec3(glm::floor(hi / S));
+    dvec3 n = dvec3(b - a) + 1.0;
+    auto take = [&](const BakedChunk& bc) {
+      bool any = false;
+      for (u64 w : bc.edited) any |= w != 0;
+      dvec3 o = dvec3(bc.c) * S;
+      if (any && o.x <= hi.x && o.y <= hi.y && o.z <= hi.z && o.x + S >= lo.x && o.y + S >= lo.y && o.z + S >= lo.z) out.push_back({o, o + S});
+    };
+    if (n.x * n.y * n.z <= 4096) {
+      for (int z = a.z; z <= b.z; z++)
+        for (int y = a.y; y <= b.y; y++)
+          for (int x = a.x; x <= b.x; x++)
+            if (const BakedChunk* bc = edits->baked->ready(0, {x, y, z})) take(*bc);
+    } else
+      for (auto& [k, bc] : edits->baked->chunks)
+        if (bc->level == 0 && !bc->stub) take(*bc);
+  }
+}
+void TerrainField::changedBoxes(const TerrainField& A, const TerrainField& B, std::vector<std::pair<dvec3, dvec3>>& out, bool& all) {
+  out.clear();
+  all = false;
+  if (!A.edits || !B.edits) return void(all = A.edits != B.edits);
+  const EditList &a = *A.edits, &b = *B.edits;
+  // another log was loaded, or edits were baked before the old snapshot saw them: not known edit by edit
+  if (a.lineage != b.lineage || b.first > a.last) return void(all = true);
+  u64 common = EditList::commonEnd(a, b);
+  auto box = [&](const SdfEdit& e) { out.push_back({e.center - (double)e.reach(), e.center + (double)e.reach()}); };
+  for (u64 s = std::max(common, a.first); s < a.last; s++) box(a.at(s));
+  for (u64 s = std::max(common, b.first); s < b.last; s++) box(b.at(s));
+}
 const std::vector<ShaperPtr>& TerrainField::shapers() const { return edits->shapers; }
 float TerrainField::shapedWeight(dvec3 p) const {
   if (!edits || edits->shapers.empty()) return 0;
@@ -574,6 +661,12 @@ void PlanetTerrain::select(int level, ivec3 c, dvec3 cam, std::vector<std::pair<
 }
 
 void PlanetTerrain::request(Chunk& ch, double cost) {
+  if (edits_->baked && edits_->baked->stubs)   // its baked ground is not here yet: ask for it, keep the coarser node
+    if (const BakedChunk* b = edits_->baked->find(ch.level, ch.c); b && b->stub) {
+      missingCount_++;
+      if (onMissing) onMissing(ch.level, ch.c);
+      return;
+    }
   ch.queued = true;
   shared_->inFlight++;
   stats_.queued++;
@@ -628,8 +721,8 @@ void PlanetTerrain::applyResults() {
     std::lock_guard lk(shared_->mu);
     res.swap(shared_->results);
   }
-  // upload budget: shared by every terrain this frame (TerrainGfx::uploadBudgetMs); the rest waits a frame
-  double t0 = nowSeconds(), spent = terrainUploadMs(), budget = terrainGfx().uploadBudgetMs;
+  // upload budget: shared by every terrain this frame (the streaming budget; terrain.gfx uploadBudgetMs sets it too)
+  double t0 = nowSeconds(), spent = terrainUploadMs(), budget = streaming::budgets().terrainUploadMs;
   size_t i = 0;
   for (; i < res.size(); i++) {
     auto& r = res[i];
@@ -730,6 +823,8 @@ void PlanetTerrain::updateColliders(const std::vector<dvec3>& viewers, bool on) 
 
 void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vector<dvec3>& physicsViewers, bool phys) {
   frame_++;
+  missingWanted_ = missingCount_;
+  missingCount_ = 0;
   {
     KPROFILE("apply results");
     applyResults();
@@ -771,6 +866,12 @@ void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vect
       for (auto& r : rs) select(rootLevel_, r, lodViewers[v], want, 0);
       drawSet_ = keep;
     }
+  for (dvec3 v : streamViewers) {   // stream anchors: their detail is requested (cost-sorted with the rest), never drawn
+    std::vector<u64> keep = drawSet_;
+    roots(v, rs);
+    for (auto& r : rs) select(rootLevel_, r, v, want, 0);
+    drawSet_ = keep;
+  }
   // look-ahead: where a fast viewer (a car, an aircraft) will be in ~2.5 s gets its detail requested now, so the ground
   // ahead is ready when it arrives (requested, not drawn; cost-sorted with the rest)
   KPROFILE_BEGIN(profAhead, "look-ahead");
@@ -835,7 +936,11 @@ void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vect
     for (auto& [k, ch] : chunks_) stats_.gpuBytes += ch->bytes;
     for (u64 k : drawSet_) stats_.triangles += chunks_[k]->tris;
   }
-  stats_.edits = (int)edits_->v.size();
+  bakeUpdate();
+  stats_.edits = (int)edits_->count();
+  stats_.editSeq = edits_->last;
+  stats_.bakedChunks = edits_->baked ? (int)edits_->baked->chunks.size() : 0;
+  if (frame_ % 60 == 0) stats_.bakedBytes = edits_->baked ? edits_->baked->bytes() : 0;
 }
 
 // LOD cross-fades, by presence. Every drawn node has a presence p (0..1) and, per octant, the presence q of the
@@ -979,7 +1084,12 @@ void PlanetTerrain::collect(std::vector<TerrainDraw>& out) const {
   }
 }
 
-float PlanetTerrain::density(dvec3 p) const { return gen_->density(p, edits_.get()); }
+float PlanetTerrain::density(dvec3 p) const {
+  // ground baked and not here yet answers from the generator this time: ask for it (main thread: the stores live there)
+  if (edits_->baked && edits_->baked->stubs && onMissing && profiler::isMainThread())
+    if (const BakedChunk* b = edits_->baked->find(0, ivec3(glm::floor(p / c0_))); b && b->stub) onMissing(0, b->c);
+  return gen_->density(p, edits_.get());
+}
 
 bool PlanetTerrain::raycast(dvec3 o, dvec3 dir, double maxDist, dvec3& hit, dvec3* normal) const {
   dir = glm::normalize(dir);
@@ -1027,6 +1137,39 @@ bool PlanetTerrain::raycast(dvec3 o, dvec3 dir, double maxDist, dvec3& hit, dvec
   return false;
 }
 
+bool PlanetTerrain::readyAround(dvec3 p, double r, bool colliders) const {
+  ivec3 lo = ivec3(glm::floor((p - r) / c0_)), hi = ivec3(glm::floor((p + r) / c0_));
+  const BakedLayer* L = edits_->baked && edits_->baked->stubs ? edits_->baked.get() : nullptr;
+  bool ok = true;
+  for (int z = lo.z; z <= hi.z; z++)
+    for (int y = lo.y; y <= hi.y; y++)
+      for (int x = lo.x; x <= hi.x; x++) {
+        ivec3 c(x, y, z);
+        if (!shellHit(0, c)) continue;
+        if (L)
+          if (const BakedChunk* b = L->find(0, c); b && b->stub) {   // still on disk / on the server: fetch it
+            if (onMissing && profiler::isMainThread()) onMissing(0, c);
+            ok = false;
+            continue;
+          }
+        if (!ok) continue;
+        auto it = chunks_.find(key(0, c));
+        if (it == chunks_.end() || it->second->c != c || it->second->maySurface < 0) {   // not even looked at yet
+          ok = false;
+          continue;
+        }
+        const Chunk& ch = *it->second;
+        if (!wanted(ch, 0)) continue;   // all air, or rock with no caves here
+        if (!ch.ready || (colliders && ch.shape && ch.body == NO_BODY)) ok = false;
+      }
+  return ok;
+}
+bool PlanetTerrain::groundKnown(dvec3 p) const {
+  if (!edits_->baked || !edits_->baked->stubs) return true;
+  const BakedChunk* b = edits_->baked->find(0, ivec3(glm::floor(p / c0_)));
+  return !(b && b->stub);
+}
+
 double PlanetTerrain::surfaceRadius(dvec3 dir) const {
   dir = glm::normalize(dir);
   double top = params_.radius + params_.maxHeight + 1, step = std::max(0.5, params_.voxel * 2.0);
@@ -1052,20 +1195,41 @@ dvec3 PlanetTerrain::groundBelow(dvec3 p) const {
   return dvec3(p.x, b, p.z);
 }
 
-void PlanetTerrain::edit(const SdfEdit& e) {
-  auto nl = std::make_shared<EditList>(*edits_);
-  nl->v.push_back(e);
+// chunks whose samples a box reaches, at every level (found by key: no walk over every chunk)
+void PlanetTerrain::markBox(dvec3 lo, dvec3 hi) {
+  for (int lv = 0; lv <= rootLevel_; lv++) {
+    double S = c0_ * double(1 << lv), m = params_.voxel * double(1 << lv) * 3;
+    ivec3 a = ivec3(glm::floor((lo - m) / S)), b = ivec3(glm::floor((hi + m) / S));
+    if (dvec3(b - a + 1).x * dvec3(b - a + 1).y * dvec3(b - a + 1).z > 4096.0) {   // a huge box: walk the chunks instead
+      for (auto& [k, ch] : chunks_)
+        if (ch->level == lv && glm::all(glm::greaterThanEqual(ch->c, a)) && glm::all(glm::lessThanEqual(ch->c, b))) ch->want = version_, ch->maySurface = -1;
+      continue;
+    }
+    for (int z = a.z; z <= b.z; z++)
+      for (int y = a.y; y <= b.y; y++)
+        for (int x = a.x; x <= b.x; x++) {
+          auto it = chunks_.find(key(lv, {x, y, z}));
+          if (it == chunks_.end() || it->second->c != ivec3(x, y, z)) continue;
+          it->second->want = version_;
+          it->second->maySurface = -1;   // (an edit can make ground where the estimate saw only air)
+        }
+  }
+}
+void PlanetTerrain::markAll() {
+  version_++;
+  for (auto& [k, ch] : chunks_) ch->want = version_, ch->maySurface = -1;
+}
+
+void PlanetTerrain::edit(const SdfEdit& in) {
+  SdfEdit e = canonicalEdit(in);   // the 32-byte record's numbers: what saves, undo and the network carry
+  auto nl = std::make_shared<EditList>(*edits_);   // (copies one segment, a pointer table and the shards it touches)
+  if (!nl->lineage) nl->lineage = hash64((u64)(uintptr_t)this ^ (u64)(nowSeconds() * 1e9));
+  nl->push(e);
   edits_ = nl;
+  editTimes_.push_back({nl->last - 1, nowSeconds()});
   version_++;
   double r = e.reach();
-  for (auto& [k, ch] : chunks_) {
-    double S = c0_ * double(1 << ch->level), m = params_.voxel * double(1 << ch->level) * 3;
-    dvec3 lo = dvec3(ch->c) * S - m, hi = dvec3(ch->c) * S + S + m;
-    if (e.center.x + r < lo.x || e.center.x - r > hi.x || e.center.y + r < lo.y || e.center.y - r > hi.y || e.center.z + r < lo.z ||
-        e.center.z - r > hi.z)
-      continue;
-    ch->want = version_;
-  }
+  markBox(e.center - r, e.center + r);
   // urgent: rebuild the finest touched chunks right away so the dig feels instant
   ivec3 lo = ivec3(glm::floor((e.center - r) / c0_)), hi = ivec3(glm::floor((e.center + r) / c0_));
   for (int z = lo.z; z <= hi.z; z++)
@@ -1077,48 +1241,109 @@ void PlanetTerrain::edit(const SdfEdit& e) {
 }
 
 bool PlanetTerrain::undoEdit() {
-  if (edits_->v.empty()) return false;
-  json j = editsToJson();
-  j.erase(j.size() - 1);
-  editsFromJson(j);
+  if (edits_->count() == 0) return false;
+  SdfEdit e = edits_->at(edits_->last - 1);
+  auto nl = std::make_shared<EditList>(*edits_);
+  nl->truncate(nl->last - 1);
+  edits_ = nl;
+  if (!editTimes_.empty() && editTimes_.back().first >= nl->last) editTimes_.pop_back();
+  version_++;
+  markBox(e.center - (double)e.reach(), e.center + (double)e.reach());
   return true;
 }
-int PlanetTerrain::editCount() const { return (int)edits_->v.size(); }
+int PlanetTerrain::editCount() const { return (int)edits_->last; }
 std::vector<SdfEdit> PlanetTerrain::editsFrom(int first) const {
-  return {edits_->v.begin() + std::clamp(first, 0, editCount()), edits_->v.end()};
+  std::vector<SdfEdit> out;
+  for (u64 s = std::max<u64>((u64)std::max(first, 0), edits_->first); s < edits_->last; s++) out.push_back(edits_->at(s));
+  return out;
 }
 json PlanetTerrain::editsToJson() const {
   json a = json::array();
-  for (auto& e : edits_->v) a.push_back(e.toJson());
+  for (u64 s = edits_->first; s < edits_->last; s++) a.push_back(edits_->at(s).toJson());
   return a;
 }
+std::vector<u8> PlanetTerrain::logBlob(u64 from) const { return packEditBlob(editsFrom((int)std::min<u64>(from, INT32_MAX)), std::max(from, edits_->first)); }
 void PlanetTerrain::editsFromJson(const json& j) {
-  auto nl = std::make_shared<EditList>();
-  nl->shapers = edits_->shapers;
-  if (j.is_array())
-    for (auto& e : j) nl->v.push_back(SdfEdit::fromJson(e));
-  // find where the two logs part; every edit after that (in either) marks chunks for rebuild
-  size_t same = 0;
-  while (same < nl->v.size() && same < edits_->v.size() && nl->v[same].toJson() == edits_->v[same].toJson()) same++;
-  std::vector<SdfEdit> changed(edits_->v.begin() + same, edits_->v.end());
-  changed.insert(changed.end(), nl->v.begin() + same, nl->v.end());
-  edits_ = nl;
-  if (changed.empty()) return;
-  version_++;
-  for (auto& [k, ch] : chunks_) {
-    double S = c0_ * double(1 << ch->level), m = params_.voxel * double(1 << ch->level) * 3;
-    dvec3 lo = dvec3(ch->c) * S - m, hi = dvec3(ch->c) * S + S + m;
-    for (auto& e : changed) {
-      double r = e.reach();
-      if (e.center.x + r < lo.x || e.center.x - r > hi.x || e.center.y + r < lo.y || e.center.y - r > hi.y ||
-          e.center.z + r < lo.z || e.center.z - r > hi.z)
-        continue;
-      ch->want = version_;
-      break;
-    }
+  std::vector<SdfEdit> v;
+  if (j.is_array()) {
+    v.reserve(j.size());
+    for (auto& e : j) v.push_back(SdfEdit::fromJson(e));
   }
+  loadLog(v, 0, nullptr);
 }
-void PlanetTerrain::clearEdits() { editsFromJson(json::array()); }
+
+void PlanetTerrain::loadLog(const std::vector<SdfEdit>& in, u64 first, std::shared_ptr<const BakedLayer> baked) {
+  if (bakePass_) bakePass_.reset();   // (its result would no longer fit)
+  const EditList& cur = *edits_;
+  // the same ground under both logs, and the incoming one joins this one (it does not start past its end)
+  bool sameBase = baked == cur.baked && (baked ? first == cur.first : true) && first <= cur.last;
+  // where the two logs part (edits compared as records); everything after that, in either, rebuilds its chunks
+  u64 same = first;
+  if (sameBase) {
+    same = std::max(first, cur.first);
+    while (same < cur.last && same - first < in.size() && editsEqual(cur.at(same), canonicalEdit(in[same - first]))) same++;
+    if (same - first >= in.size() && same == cur.last && first <= cur.first) return;   // nothing changed
+  }
+  std::shared_ptr<EditList> nl;
+  if (sameBase && same >= cur.first) {   // keep the shared prefix (segments and index), change only the rest
+    nl = std::make_shared<EditList>(cur);
+    for (u64 s = same; s < cur.last; s++) {
+      const SdfEdit& e = cur.at(s);
+      markBox(e.center - (double)e.reach(), e.center + (double)e.reach());
+    }
+    nl->truncate(same);
+  } else {   // another base: start over from `first`
+    nl = std::make_shared<EditList>();
+    nl->cell = c0_;
+    nl->shapers = cur.shapers;
+    nl->baked = baked;
+    nl->first = nl->last = nl->ibase = first;
+    nl->segFirst = first / EditList::SEG;
+    nl->lineage = hash64((u64)(uintptr_t)this ^ (u64)(nowSeconds() * 1e9) ^ in.size());
+    same = first;
+    markAll();
+  }
+  for (u64 s = same; s - first < in.size(); s++) {
+    SdfEdit e = canonicalEdit(in[s - first]);
+    nl->push(e);
+    markBox(e.center - (double)e.reach(), e.center + (double)e.reach());
+  }
+  edits_ = nl;
+  std::erase_if(editTimes_, [&](auto& st) { return st.first >= same || st.first < nl->first; });
+  version_++;
+  // (chunks marked above carry the previous version: give them this one)
+  for (auto& [k, ch] : chunks_)
+    if (ch->want == version_ - 1) ch->want = version_;
+}
+// chunks arriving (a region file read, the server): stubs become ground, or new chunks join the layer
+void PlanetTerrain::addBaked(const std::vector<std::shared_ptr<const BakedChunk>>& in) {
+  if (in.empty()) return;
+  auto layer = std::make_shared<BakedLayer>();
+  if (edits_->baked) *layer = *edits_->baked;
+  else {
+    layer->lineage = newBakedLineage();
+    layer->plane = params_.shape == TerrainShape::Plane;
+    layer->voxel = params_.voxel;
+  }
+  version_++;
+  for (auto& b : in) {
+    auto& slot = layer->chunks[terrainNodeKey(layer->plane, b->level, b->c)];
+    if (slot && slot->stub && !b->stub) layer->stubs--;
+    else if ((!slot || !slot->stub) && b->stub) layer->stubs++;
+    if (slot && !slot->stub && b->stub) continue;   // (never trade ground for a stub)
+    slot = b;
+    if (b->stub) continue;
+    double S = c0_ * double(1 << b->level);
+    auto it = chunks_.find(key(b->level, b->c));
+    if (it != chunks_.end()) it->second->want = version_, it->second->maySurface = -1;
+    if (b->level == 0) markBox(dvec3(b->c) * S, dvec3(b->c) * S + S);   // (finer and coarser nodes over it: density, colliders)
+  }
+  auto nl = std::make_shared<EditList>(*edits_);
+  nl->baked = layer;
+  edits_ = nl;
+}
+
+void PlanetTerrain::clearEdits() { loadLog({}, 0, nullptr); }
 
 void PlanetTerrain::setShaper(u64 k, ShaperPtr s) {
   auto it = shaperMap_.find(k);

@@ -7,6 +7,7 @@
 //  - terrain.gfx (settings, saved in settings.json "terrainGfx") and terrain.stats commands.
 #include <stb_image.h>
 
+#include "streaming.h"
 #include "render_impl.h"
 #include "render_terrain.h"
 
@@ -50,6 +51,7 @@ void gfxFromJson(const json& j) {
   g.shadowCache = j.value("shadowCache", g.shadowCache);
   g.shadowFilter = std::clamp(j.value("shadowFilter", g.shadowFilter), 0, 1);
   g.uploadBudgetMs = std::clamp(j.value("uploadBudgetMs", g.uploadBudgetMs), 0.25f, 50.0f);
+  streaming::budgets().terrainUploadMs = g.uploadBudgetMs;   // (one budget: the streaming manager's)
 }
 
 void makeNoise() {

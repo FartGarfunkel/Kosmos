@@ -12,6 +12,7 @@
 
 #include "app.h"
 #include "physics_components.h"
+#include "streaming.h"
 #include "world.h"
 
 namespace kosmos {
@@ -202,6 +203,7 @@ void registerWorldBuilding() {
                       c->setPosition(g + dvec3(0, 1.2, 0));
                       c->setVelocity(vec3(0));
                       e->pos = g + dvec3(0, 1.2, 0);
+                      streaming::hold(id, "travel");   // until the ground there is in (streaming.h)
                     }
                     return json{{"entity", id}, {"pos", {g.x, g.y, g.z}}};
                   });
