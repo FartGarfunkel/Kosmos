@@ -271,11 +271,25 @@ class PlanetTerrain {
   u64 key(int level, ivec3 c) const;   // octree node key (planes: +-33,000 km at LOD0 with 0.25 m voxels)
   Chunk* touch(int level, ivec3 c);
   void request(Chunk& ch, double dist);
-  void select(int level, ivec3 c, dvec3 cam, std::vector<std::pair<double, Chunk*>>& want, int depth);
+  // LOD selection walks the octree through child pointers (no hash lookups per node), and only when a viewer moved
+  // or the tree changed (results, edits, evictions) since the last walk (selectNeeded)
+  void select(Chunk* self, dvec3 cam, std::vector<std::pair<double, Chunk*>>& want, int depth);
+  Chunk* kidOf(Chunk& p, int i);     // child i (made when missing)
+  Chunk* findKid(Chunk& p, int i);   // child i if it exists (linked on the way)
+  u8 kidShell(Chunk& p);             // which children lie in the shell (cached)
+  void unlink(Chunk& ch);            // before a chunk is erased or reused
+  void classify(Chunk& ch);          // maySurface, when unknown
+  bool selectNeeded(const std::vector<dvec3>& viewers);
+  std::vector<dvec3> selViewers_;
+  u32 selVersion_ = 0;
+  u64 selFrame_ = 0;
+  bool selDirty_ = true;
+  int newBudget_ = 0;                // nodes a walk may still create this frame (the rest come next frames)
+  size_t evictBucket_ = 0;           // the eviction scan's place in chunks_ (a few thousand buckets a frame)
   bool shellHit(int level, ivec3 c) const;
   bool wanted(const Chunk& ch, double dist) const;
   bool ready(int level, ivec3 c) const;
-  void drawSubtree(int level, ivec3 c);
+  void drawSubtree(Chunk* ch);
   void applyResults();
   void updateColliders(const std::vector<dvec3>& viewers, bool physics);
   void freeChunk(Chunk& ch);

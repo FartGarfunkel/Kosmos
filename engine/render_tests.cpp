@@ -27,7 +27,7 @@ struct Fly {
   double speed = 300, seconds = 10, alt = 150, t = 0, last = 0;
   dvec3 dir0{0, 1, 0}, axis{1, 0, 0};   // sphere: start direction and the great circle's axis (terrain-local)
   dvec3 start{0}, heading{1, 0, 0};     // plane: start point and heading (terrain-local)
-  std::vector<double> frameMs, selectMs, terrainMs;
+  std::vector<double> frameMs, selectMs, terrainMs, classifyMs, aheadMs, fadesMs, reqMs, evMs, sortMs, chunks;
   json result;
 };
 Fly& fly() {
@@ -73,6 +73,13 @@ void flyStep(double) {
     F.frameMs.push_back((now - F.last) * 1000.0);
     F.selectMs.push_back(scopeMs("select"));
     F.terrainMs.push_back(scopeMs("terrain"));
+    F.classifyMs.push_back(scopeMs("classify"));
+    F.aheadMs.push_back(scopeMs("look-ahead"));
+    F.fadesMs.push_back(scopeMs("fades"));
+    F.reqMs.push_back(scopeMs("requests + evict"));
+    F.evMs.push_back(scopeMs("evict"));
+    F.sortMs.push_back(scopeMs("want sort"));
+    F.chunks.push_back(0);
   }
   F.last = now;
   F.t += en.dt;
@@ -96,6 +103,8 @@ void flyStep(double) {
   if (F.t >= F.seconds) {
     F.on = false;
     F.result = json{{"frame", summarize(F.frameMs)}, {"select", summarize(F.selectMs)}, {"terrainUpdate", summarize(F.terrainMs)},
+                    {"classify", summarize(F.classifyMs)}, {"lookAhead", summarize(F.aheadMs)}, {"fades", summarize(F.fadesMs)},
+                    {"requests", summarize(F.reqMs)}, {"evict", summarize(F.evMs)}, {"wantSort", summarize(F.sortMs)},
                     {"distanceM", F.speed * F.t}};
     KLOG("terrain.fly: done, %d frames", (int)F.frameMs.size());
   }
