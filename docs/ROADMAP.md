@@ -313,4 +313,4 @@ Assignment plan (2026-12-10 night; each agent stabilises its written work first,
 - [ ] A Static body switched to Dynamic at runtime doesn't start simulating
 - [x] Surface-crawling movement + navigation (spiders on walls/ceilings: per-creature "down" from the surface, NavAgent on vertical/ceiling surfaces)
 - [x] Procedural gaits/foot planting for imported creature models (today only generated creatures)
-- [ ] Flicker far from the planet centre: shadow cascade stability; PS1 vertex snap jitter option
+- [~] Flicker far from the planet centre: shadow cascade stability; PS1 vertex snap jitter option
