@@ -1,5 +1,7 @@
 # Kosmos: map and rules for AI agents (and people)
 
+> **Start here:** `docs/HANDOFF.md` (state, how the engine connects, what is in flight, next steps).
+
 Kosmos is a game engine with a live editor and the space-sandbox game built in it: smooth voxel planets (no cubes)
 you can see from orbit and walk on, Astroneer-style terrain tools, optional cube building (2.5 cm .. 1 m voxels),
 Jolt physics, real Kepler orbits, an endless procedural galaxy. The owner and agents build it **together, live**: the
