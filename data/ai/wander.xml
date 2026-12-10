@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<!-- An engine example brain (BehaviorTree.CPP v4 format; a tree ID must not be a node name): wander about; run from anything hostile that comes close.
+     Kosmos nodes: see engine/kit_brain.cpp. A project's ai/ folder holds its own trees (projects/sandbox/ai/guard.xml). -->
+<root BTCPP_format="4" main_tree_to_execute="Roam">
+  <BehaviorTree ID="Roam">
+    <ReactiveFallback>
+      <ReactiveSequence>
+        <HasTarget/>
+        <Flee from="{target}" distance="20"/>
+      </ReactiveSequence>
+      <Wander radius="12"/>
+    </ReactiveFallback>
+  </BehaviorTree>
+</root>

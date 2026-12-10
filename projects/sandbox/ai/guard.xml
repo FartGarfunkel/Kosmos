@@ -1,0 +1,37 @@
+<?xml version="1.0"?>
+<!-- A guard (BehaviorTree.CPP v4 XML; open it in Groot2 to edit it as a graph). Every tick, from the top:
+       hurt badly and an enemy about -> run away;
+       an enemy seen (or remembered) -> shout, chase, and hit it when in reach;
+       otherwise -> walk the patrol route (the NavAgent's patrol points).
+     The blackboard keys target, health... are filled by the Brain from Perception and Health (engine/kit_brain.cpp). -->
+<root BTCPP_format="4" main_tree_to_execute="Guard">
+  <BehaviorTree ID="Guard">
+    <ReactiveFallback name="root">
+      <ReactiveSequence name="flee">
+        <HealthBelow fraction="0.3"/>
+        <HasTarget/>
+        <Sequence>
+          <Say text="Help!" cooldown="10"/>
+          <SetSpeed speed="5.5"/>
+          <Flee from="{target}" distance="22"/>
+        </Sequence>
+      </ReactiveSequence>
+      <ReactiveSequence name="fight">
+        <HasTarget/>
+        <Say text="Halt!" cooldown="8"/>
+        <SetSpeed speed="4.2"/>
+        <Fallback>
+          <Sequence>
+            <InRange target="{target}" range="1.6"/>
+            <Attack target="{target}" damage="8" range="1.9" cooldown="1.0" knockback="4"/>
+          </Sequence>
+          <Follow target="{target}" distance="1.3"/>
+        </Fallback>
+      </ReactiveSequence>
+      <Sequence name="patrol">
+        <SetSpeed speed="2.0"/>
+        <Patrol/>
+      </Sequence>
+    </ReactiveFallback>
+  </BehaviorTree>
+</root>

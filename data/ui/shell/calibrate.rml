@@ -1,0 +1,32 @@
+<rml>
+<head>
+  <title>Calibrate sticks</title>
+  <link type="text/rcss" href="@ui/theme.rcss"/>
+  <link type="text/rcss" href="@ui/shell/shell.rcss"/>
+</head>
+<!-- Stick calibration (engine/ui_options.cpp): where the sticks rest is measured and saved for this pad model; worn
+     sticks that drift stop walking the player. The circles show the sticks live, the orange ring the dead zone. -->
+<body data-model="game" capture="true" onback="close" controller="calibrate">
+  <div class="shade-all"></div>
+  <div class="frame small fade-in">
+    <div class="frame-head"><div class="frame-title">[[cal.title]]</div><span class="dim small">{{ calib.pad }}</span></div>
+    <div class="frame-body">
+      <div class="big">{{ calib.text }}</div>
+      <div class="sticks">
+        <div class="stick-box">
+          <div class="stick-dz" data-style-width="(calib.dz * 1.8) + 'dp'" data-style-height="(calib.dz * 1.8) + 'dp'"></div>
+          <div class="stick-dot" data-style-left="calib.lx + '%'" data-style-top="calib.ly + '%'"></div>
+        </div>
+        <div class="stick-box">
+          <div class="stick-dz" data-style-width="(calib.dz * 1.8) + 'dp'" data-style-height="(calib.dz * 1.8) + 'dp'"></div>
+          <div class="stick-dot" data-style-left="calib.rx + '%'" data-style-top="calib.ry + '%'"></div>
+        </div>
+      </div>
+      <div class="row-buttons">
+        <button id="cal_again" class="inline" onclick="calibrate again">[[cal.again]]</button>
+        <button id="cal_done" class="inline primary" autofocus="true" onclick="close">[[cal.ok]]</button>
+      </div>
+    </div>
+  </div>
+</body>
+</rml>

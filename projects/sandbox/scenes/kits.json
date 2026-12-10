@@ -1,0 +1,1849 @@
+{
+ "activeFrame": 2,
+ "entities": [
+  {
+   "components": {
+    "World": {
+     "gravity": [
+      0.0,
+      -9.8100004196167,
+      0.0
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 1,
+   "name": "World",
+   "parent": 0,
+   "pos": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "Atmosphere": {
+     "density": 1.0,
+     "height": 60000.0,
+     "mie": 0.5,
+     "rayleigh": [
+      0.18000000715255737,
+      0.41999998688697815,
+      1.0
+     ]
+    },
+    "Terrain": {
+     "caves": 0.5,
+     "continentFreq": 1.0,
+     "continentHeight": 25.0,
+     "detailHeight": 1.2000000476837158,
+     "edits": [
+      {
+       "a": 0,
+       "c": [
+        -24.0,
+        0.9647632598877198,
+        -24.0
+       ],
+       "k": 1,
+       "m": 1,
+       "n": [
+        0.0,
+        1.0,
+        0.0
+       ],
+       "r": 2.5999999046325684,
+       "s": 1,
+       "st": 1.0
+      }
+     ],
+     "grassColor": [
+      0.30000001192092896,
+      0.41999998688697815,
+      0.1599999964237213
+     ],
+     "hillHeight": 10.0,
+     "lodDistance": 4.0,
+     "maxDepth": 120.0,
+     "maxHeight": 220.0,
+     "mountainFreq": 0.800000011920929,
+     "mountainHeight": 120.0,
+     "ocean": true,
+     "ores": 0.5,
+     "radius": 2500.0,
+     "rockColor": [
+      0.41999998688697815,
+      0.4000000059604645,
+      0.3799999952316284
+     ],
+     "sandColor": [
+      0.7599999904632568,
+      0.6800000071525574,
+      0.47999998927116394
+     ],
+     "seaLevel": -8.0,
+     "seed": 2382771462659140283,
+     "shape": "Plane (endless flat world)",
+     "snowColor": [
+      0.9200000166893005,
+      0.9399999976158142,
+      0.9700000286102295
+     ],
+     "snowLine": 150.0,
+     "soilColor": [
+      0.36000001430511475,
+      0.25999999046325684,
+      0.1599999964237213
+     ],
+     "soilDepth": 1.600000023841858,
+     "style": "Smooth",
+     "voxel": 0.25,
+     "warp": 0.3499999940395355,
+     "waterColor": [
+      0.019999999552965164,
+      0.12999999523162842,
+      0.20999999344348907
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 2,
+   "name": "Land",
+   "parent": 0,
+   "pos": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "DayCycle": {
+     "dayLength": 1200.0,
+     "distance": 150000000000.0,
+     "tilt": 0.45,
+     "timeOfDay": 0.32
+    },
+    "Star": {
+     "intensity": 20.0,
+     "temperature": 5800.0
+    }
+   },
+   "enabled": true,
+   "id": 3,
+   "name": "Sun",
+   "parent": 0,
+   "pos": [
+    130991894611.26816,
+    65807367308.69377,
+    31788582133.35535
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "SpawnPoint": {
+     "team": 0
+    }
+   },
+   "enabled": true,
+   "id": 4,
+   "name": "Spawn",
+   "parent": 2,
+   "pos": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {},
+   "enabled": true,
+   "id": 5,
+   "name": "Game UI",
+   "parent": 0,
+   "pos": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "UIDocument": {
+     "height": 0.8999999761581421,
+     "interactDistance": 5.0,
+     "interactive": true,
+     "order": 0,
+     "path": "ui/hud.rml",
+     "pixelsPerMetre": 600.0,
+     "player": -1,
+     "toggleAction": "",
+     "visible": true,
+     "width": 1.600000023841858,
+     "worldSpace": false
+    }
+   },
+   "enabled": true,
+   "id": 6,
+   "name": "HUD",
+   "parent": 5,
+   "pos": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "UIDocument": {
+     "height": 0.8999999761581421,
+     "interactDistance": 5.0,
+     "interactive": true,
+     "order": 0,
+     "path": "ui/inventory.rml",
+     "pixelsPerMetre": 600.0,
+     "player": -1,
+     "toggleAction": "inventory",
+     "visible": false,
+     "width": 1.600000023841858,
+     "worldSpace": false
+    }
+   },
+   "enabled": true,
+   "id": 7,
+   "name": "Inventory",
+   "parent": 5,
+   "pos": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "Brain": {
+     "blackboard": {},
+     "debug": false,
+     "enabled": true,
+     "node": "",
+     "status": "",
+     "tickRate": 10.0,
+     "tree": "ai/guard.xml"
+    },
+    "Health": {
+     "armour": 2.0,
+     "current": 60.0,
+     "dead": false,
+     "deathSound": "synth:villager_death",
+     "destroyAfter": 8.0,
+     "fallDamage": 0.0,
+     "fallSpeed": 9.0,
+     "hurtSound": "synth:villager_hurt",
+     "invulnTime": 0.25,
+     "invulnerable": false,
+     "knockbackScale": 1.0,
+     "max": 60.0,
+     "numbers": true,
+     "regen": 0.0,
+     "regenDelay": 3.0,
+     "resist": "",
+     "respawnTime": 0.0,
+     "zones": "head:1.75 neck:1.5 arm:0.85 hand:0.7 leg:0.85 foot:0.7 tail:0.7 wing:0.85"
+    },
+    "Inventory": {
+     "autoPickup": false,
+     "items": [
+      {
+       "id": "coin",
+       "n": 5
+      },
+      null,
+      null,
+      null
+     ],
+     "maxWeight": 0.0,
+     "pickupRadius": 1.600000023841858,
+     "size": 4,
+     "title": ""
+    },
+    "NavAgent": {
+     "acceleration": 10.0,
+     "arrivalDistance": 0.6000000238418579,
+     "avoidance": true,
+     "height": 1.7999999523162842,
+     "maxClimb": 0.44999998807907104,
+     "maxSlope": 45.0,
+     "mode": "Idle",
+     "patrol": "-16.00 -1.55 -22.00; -8.00 -4.17 -22.00; -8.00 -4.73 -14.00; -16.00 -4.40 -14.00",
+     "pause": 1.5,
+     "radius": 0.4000000059604645,
+     "speed": 2.0,
+     "target": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "targetEntity": 0,
+     "wanderRadius": 12.0
+    },
+    "Perception": {
+     "eyeHeight": 1.600000023841858,
+     "faction": "guards",
+     "fov": 140.0,
+     "hearing": 15.0,
+     "hostileTo": "",
+     "memory": 8.0,
+     "sight": 18.0,
+     "tickRate": 5.0
+    }
+   },
+   "enabled": true,
+   "id": 8,
+   "name": "Guard 1",
+   "parent": 2,
+   "pos": [
+    -12.0,
+    -3.701202392578125,
+    -18.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "RigidBody": {
+     "color": [
+      0.75,
+      0.20000000298023224,
+      0.15000000596046448
+     ],
+     "density": 600.0,
+     "friction": 0.6000000238418579,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Dynamic",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.2800000011920929,
+      0.699999988079071,
+      0.20000000298023224
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 9,
+   "name": "body",
+   "parent": 8,
+   "pos": [
+    0.0,
+    0.75,
+    0.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "RigidBody": {
+     "color": [
+      0.949999988079071,
+      0.800000011920929,
+      0.6499999761581421
+     ],
+     "density": 600.0,
+     "friction": 0.6000000238418579,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Dynamic",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.15000000596046448,
+      0.15000000596046448,
+      0.15000000596046448
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 10,
+   "name": "head",
+   "parent": 8,
+   "pos": [
+    0.0,
+    1.62,
+    -0.03
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "Brain": {
+     "blackboard": {},
+     "debug": false,
+     "enabled": true,
+     "node": "",
+     "status": "",
+     "tickRate": 10.0,
+     "tree": "ai/guard.xml"
+    },
+    "Health": {
+     "armour": 2.0,
+     "current": 60.0,
+     "dead": false,
+     "deathSound": "synth:villager_death",
+     "destroyAfter": 8.0,
+     "fallDamage": 0.0,
+     "fallSpeed": 9.0,
+     "hurtSound": "synth:villager_hurt",
+     "invulnTime": 0.25,
+     "invulnerable": false,
+     "knockbackScale": 1.0,
+     "max": 60.0,
+     "numbers": true,
+     "regen": 0.0,
+     "regenDelay": 3.0,
+     "resist": "",
+     "respawnTime": 0.0,
+     "zones": "head:1.75 neck:1.5 arm:0.85 hand:0.7 leg:0.85 foot:0.7 tail:0.7 wing:0.85"
+    },
+    "Inventory": {
+     "autoPickup": false,
+     "items": [
+      {
+       "id": "coin",
+       "n": 8
+      },
+      {
+       "id": "key",
+       "n": 1
+      },
+      null,
+      null
+     ],
+     "maxWeight": 0.0,
+     "pickupRadius": 1.600000023841858,
+     "size": 4,
+     "title": ""
+    },
+    "NavAgent": {
+     "acceleration": 10.0,
+     "arrivalDistance": 0.6000000238418579,
+     "avoidance": true,
+     "height": 1.7999999523162842,
+     "maxClimb": 0.44999998807907104,
+     "maxSlope": 45.0,
+     "mode": "Idle",
+     "patrol": "-4.00 -3.39 -22.00; 4.00 -3.86 -22.00; 4.00 -6.17 -14.00; -4.00 -5.69 -14.00",
+     "pause": 1.5,
+     "radius": 0.4000000059604645,
+     "speed": 2.0,
+     "target": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "targetEntity": 0,
+     "wanderRadius": 12.0
+    },
+    "Perception": {
+     "eyeHeight": 1.600000023841858,
+     "faction": "guards",
+     "fov": 140.0,
+     "hearing": 15.0,
+     "hostileTo": "",
+     "memory": 8.0,
+     "sight": 18.0,
+     "tickRate": 5.0
+    }
+   },
+   "enabled": true,
+   "id": 11,
+   "name": "Guard 2",
+   "parent": 2,
+   "pos": [
+    0.0,
+    -5.126665115356445,
+    -18.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "RigidBody": {
+     "color": [
+      0.75,
+      0.20000000298023224,
+      0.15000000596046448
+     ],
+     "density": 600.0,
+     "friction": 0.6000000238418579,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Dynamic",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.2800000011920929,
+      0.699999988079071,
+      0.20000000298023224
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 12,
+   "name": "body",
+   "parent": 11,
+   "pos": [
+    0.0,
+    0.75,
+    0.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "RigidBody": {
+     "color": [
+      0.949999988079071,
+      0.800000011920929,
+      0.6499999761581421
+     ],
+     "density": 600.0,
+     "friction": 0.6000000238418579,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Dynamic",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.15000000596046448,
+      0.15000000596046448,
+      0.15000000596046448
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 13,
+   "name": "head",
+   "parent": 11,
+   "pos": [
+    0.0,
+    1.62,
+    -0.03
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "Brain": {
+     "blackboard": {},
+     "debug": false,
+     "enabled": true,
+     "node": "",
+     "status": "",
+     "tickRate": 10.0,
+     "tree": "ai/guard.xml"
+    },
+    "Health": {
+     "armour": 2.0,
+     "current": 60.0,
+     "dead": false,
+     "deathSound": "synth:villager_death",
+     "destroyAfter": 8.0,
+     "fallDamage": 0.0,
+     "fallSpeed": 9.0,
+     "hurtSound": "synth:villager_hurt",
+     "invulnTime": 0.25,
+     "invulnerable": false,
+     "knockbackScale": 1.0,
+     "max": 60.0,
+     "numbers": true,
+     "regen": 0.0,
+     "regenDelay": 3.0,
+     "resist": "",
+     "respawnTime": 0.0,
+     "zones": "head:1.75 neck:1.5 arm:0.85 hand:0.7 leg:0.85 foot:0.7 tail:0.7 wing:0.85"
+    },
+    "Inventory": {
+     "autoPickup": false,
+     "items": [
+      {
+       "id": "coin",
+       "n": 11
+      },
+      null,
+      null,
+      null
+     ],
+     "maxWeight": 0.0,
+     "pickupRadius": 1.600000023841858,
+     "size": 4,
+     "title": ""
+    },
+    "NavAgent": {
+     "acceleration": 10.0,
+     "arrivalDistance": 0.6000000238418579,
+     "avoidance": true,
+     "height": 1.7999999523162842,
+     "maxClimb": 0.44999998807907104,
+     "maxSlope": 45.0,
+     "mode": "Idle",
+     "patrol": "8.00 -4.31 -22.00; 16.00 -4.52 -22.00; 16.00 -6.46 -14.00; 8.00 -6.55 -14.00",
+     "pause": 1.5,
+     "radius": 0.4000000059604645,
+     "speed": 2.0,
+     "target": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "targetEntity": 0,
+     "wanderRadius": 12.0
+    },
+    "Perception": {
+     "eyeHeight": 1.600000023841858,
+     "faction": "guards",
+     "fov": 140.0,
+     "hearing": 15.0,
+     "hostileTo": "",
+     "memory": 8.0,
+     "sight": 18.0,
+     "tickRate": 5.0
+    }
+   },
+   "enabled": true,
+   "id": 14,
+   "name": "Guard 3",
+   "parent": 2,
+   "pos": [
+    12.0,
+    -4.8364081382751465,
+    -18.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "RigidBody": {
+     "color": [
+      0.75,
+      0.20000000298023224,
+      0.15000000596046448
+     ],
+     "density": 600.0,
+     "friction": 0.6000000238418579,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Dynamic",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.2800000011920929,
+      0.699999988079071,
+      0.20000000298023224
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 15,
+   "name": "body",
+   "parent": 14,
+   "pos": [
+    0.0,
+    0.75,
+    0.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "RigidBody": {
+     "color": [
+      0.949999988079071,
+      0.800000011920929,
+      0.6499999761581421
+     ],
+     "density": 600.0,
+     "friction": 0.6000000238418579,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Dynamic",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.15000000596046448,
+      0.15000000596046448,
+      0.15000000596046448
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 16,
+   "name": "head",
+   "parent": 14,
+   "pos": [
+    0.0,
+    1.62,
+    -0.03
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "Interactable": {
+     "action": "interact",
+     "consume": false,
+     "cooldown": 0.30000001192092896,
+     "enabled": true,
+     "hold": 0.0,
+     "needLook": true,
+     "needs": "",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "prompt": "Open chest",
+     "range": 2.5,
+     "uses": 0
+    },
+    "Inventory": {
+     "autoPickup": false,
+     "items": [
+      {
+       "id": "iron_ore",
+       "n": 6
+      },
+      {
+       "id": "wood",
+       "n": 6
+      },
+      {
+       "id": "stone",
+       "n": 4
+      },
+      {
+       "id": "helmet",
+       "n": 1
+      },
+      {
+       "id": "breastplate",
+       "n": 1
+      },
+      {
+       "id": "medkit",
+       "n": 1
+      },
+      {
+       "id": "potion_haste",
+       "n": 2
+      },
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     "maxWeight": 0.0,
+     "pickupRadius": 1.600000023841858,
+     "size": 12,
+     "title": "Old chest"
+    },
+    "RigidBody": {
+     "color": [
+      0.550000011920929,
+      0.36000001430511475,
+      0.18000000715255737
+     ],
+     "density": 600.0,
+     "friction": 0.6000000238418579,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Static",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.5,
+      0.3499999940395355,
+      0.3499999940395355
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 17,
+   "name": "Chest",
+   "parent": 2,
+   "pos": [
+    4.0,
+    -6.734443426132179,
+    -4.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "CraftingStation": {
+     "range": 3.0,
+     "station": "workbench"
+    },
+    "Interactable": {
+     "action": "interact",
+     "consume": false,
+     "cooldown": 0.30000001192092896,
+     "enabled": true,
+     "hold": 0.0,
+     "needLook": true,
+     "needs": "",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "prompt": "Craft",
+     "range": 2.5,
+     "uses": 0
+    },
+    "RigidBody": {
+     "color": [
+      0.6200000047683716,
+      0.44999998807907104,
+      0.2800000011920929
+     ],
+     "density": 600.0,
+     "friction": 0.6000000238418579,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Static",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.800000011920929,
+      0.44999998807907104,
+      0.4000000059604645
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 18,
+   "name": "Workbench",
+   "parent": 2,
+   "pos": [
+    7.0,
+    -6.802319276332839,
+    -2.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "CraftingStation": {
+     "range": 3.0,
+     "station": "forge"
+    },
+    "Interactable": {
+     "action": "interact",
+     "consume": false,
+     "cooldown": 0.30000001192092896,
+     "enabled": true,
+     "hold": 0.0,
+     "needLook": true,
+     "needs": "",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "prompt": "Smelt",
+     "range": 2.5,
+     "uses": 0
+    },
+    "Light": {
+     "castShadows": false,
+     "color": [
+      1.0,
+      0.5,
+      0.20000000298023224
+     ],
+     "innerCone": 0.35,
+     "intensity": 6.0,
+     "outerCone": 0.6,
+     "range": 12.0,
+     "type": "Point"
+    },
+    "RigidBody": {
+     "color": [
+      0.30000001192092896,
+      0.30000001192092896,
+      0.3199999928474426
+     ],
+     "density": 600.0,
+     "friction": 0.6000000238418579,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Static",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.6000000238418579,
+      0.6000000238418579,
+      0.6000000238418579
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 19,
+   "name": "Forge",
+   "parent": 2,
+   "pos": [
+    7.0,
+    -7.034319663047784,
+    2.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "Interactable": {
+     "action": "interact",
+     "consume": false,
+     "cooldown": 0.30000001192092896,
+     "enabled": true,
+     "hold": 0.0,
+     "needLook": true,
+     "needs": "",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "prompt": "Pick up Wood (2)",
+     "range": 2.5999999046325684,
+     "uses": 0
+    },
+    "ItemPickup": {
+     "autoPickup": true,
+     "count": 2,
+     "despawn": 0.0,
+     "item": "wood",
+     "wear": 0.0
+    },
+    "RigidBody": {
+     "color": [
+      0.6039215922355652,
+      0.41960784792900085,
+      0.24705882370471954
+     ],
+     "density": 300.0,
+     "friction": 0.800000011920929,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Dynamic",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.14000000059604645,
+      0.14000000059604645,
+      0.14000000059604645
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 20,
+   "name": "Wood",
+   "parent": 2,
+   "pos": [
+    3.0,
+    -6.301865363121015,
+    4.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "Interactable": {
+     "action": "interact",
+     "consume": false,
+     "cooldown": 0.30000001192092896,
+     "enabled": true,
+     "hold": 0.0,
+     "needLook": true,
+     "needs": "",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "prompt": "Pick up Stone (2)",
+     "range": 2.5999999046325684,
+     "uses": 0
+    },
+    "ItemPickup": {
+     "autoPickup": true,
+     "count": 2,
+     "despawn": 0.0,
+     "item": "stone",
+     "wear": 0.0
+    },
+    "RigidBody": {
+     "color": [
+      0.5411764979362488,
+      0.5607843399047852,
+      0.5882353186607361
+     ],
+     "density": 300.0,
+     "friction": 0.800000011920929,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Dynamic",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.14000000059604645,
+      0.14000000059604645,
+      0.14000000059604645
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 21,
+   "name": "Stone",
+   "parent": 2,
+   "pos": [
+    1.4927131436751808,
+    -7.060832774639116,
+    6.602269676782051
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "Interactable": {
+     "action": "interact",
+     "consume": false,
+     "cooldown": 0.30000001192092896,
+     "enabled": true,
+     "hold": 0.0,
+     "needLook": true,
+     "needs": "",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "prompt": "Pick up Cloth (2)",
+     "range": 2.5999999046325684,
+     "uses": 0
+    },
+    "ItemPickup": {
+     "autoPickup": true,
+     "count": 2,
+     "despawn": 0.0,
+     "item": "cloth",
+     "wear": 0.0
+    },
+    "RigidBody": {
+     "color": [
+      0.9058823585510254,
+      0.8627451062202454,
+      0.7215686440467834
+     ],
+     "density": 300.0,
+     "friction": 0.800000011920929,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Dynamic",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.14000000059604645,
+      0.14000000059604645,
+      0.14000000059604645
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 22,
+   "name": "Cloth",
+   "parent": 2,
+   "pos": [
+    -1.5145383137995727,
+    -6.808516216278068,
+    6.589628099946621
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "Interactable": {
+     "action": "interact",
+     "consume": false,
+     "cooldown": 0.30000001192092896,
+     "enabled": true,
+     "hold": 0.0,
+     "needLook": true,
+     "needs": "",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "prompt": "Pick up Iron ore (2)",
+     "range": 2.5999999046325684,
+     "uses": 0
+    },
+    "ItemPickup": {
+     "autoPickup": true,
+     "count": 2,
+     "despawn": 0.0,
+     "item": "iron_ore",
+     "wear": 0.0
+    },
+    "RigidBody": {
+     "color": [
+      0.6901960968971252,
+      0.3764705955982208,
+      0.29019609093666077
+     ],
+     "density": 300.0,
+     "friction": 0.800000011920929,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Dynamic",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.14000000059604645,
+      0.14000000059604645,
+      0.14000000059604645
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 23,
+   "name": "Iron ore",
+   "parent": 2,
+   "pos": [
+    -2.999893975414026,
+    -5.743129873275736,
+    3.974778257898553
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "Interactable": {
+     "action": "interact",
+     "consume": false,
+     "cooldown": 0.30000001192092896,
+     "enabled": true,
+     "hold": 0.0,
+     "needLook": true,
+     "needs": "",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "prompt": "Pick up Bandage (2)",
+     "range": 2.5999999046325684,
+     "uses": 0
+    },
+    "ItemPickup": {
+     "autoPickup": true,
+     "count": 2,
+     "despawn": 0.0,
+     "item": "bandage",
+     "wear": 0.0
+    },
+    "RigidBody": {
+     "color": [
+      0.9490196108818054,
+      0.9490196108818054,
+      0.9490196108818054
+     ],
+     "density": 300.0,
+     "friction": 0.800000011920929,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Dynamic",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.14000000059604645,
+      0.14000000059604645,
+      0.14000000059604645
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 24,
+   "name": "Bandage",
+   "parent": 2,
+   "pos": [
+    -1.4707824640220983,
+    -6.512627303600287,
+    1.3852726827592354
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "Interactable": {
+     "action": "interact",
+     "consume": false,
+     "cooldown": 0.30000001192092896,
+     "enabled": true,
+     "hold": 0.0,
+     "needLook": true,
+     "needs": "",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "prompt": "Pick up Coin (10)",
+     "range": 2.5999999046325684,
+     "uses": 0
+    },
+    "ItemPickup": {
+     "autoPickup": true,
+     "count": 10,
+     "despawn": 0.0,
+     "item": "coin",
+     "wear": 0.0
+    },
+    "RigidBody": {
+     "color": [
+      1.0,
+      0.8274509906768799,
+      0.3019607961177826
+     ],
+     "density": 300.0,
+     "friction": 0.800000011920929,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Dynamic",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.14000000059604645,
+      0.14000000059604645,
+      0.14000000059604645
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 25,
+   "name": "Coin",
+   "parent": 2,
+   "pos": [
+    1.5362564317255223,
+    -6.716805517673472,
+    1.423196519720224
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "WaterVolume": {
+     "affectCharacters": true,
+     "color": [
+      0.10000000149011612,
+      0.44999998807907104,
+      0.800000011920929
+     ],
+     "density": 1000.0,
+     "drag": 1.0,
+     "flow": [
+      0.30000001192092896,
+      0.0,
+      0.0
+     ],
+     "global": false,
+     "outline": true,
+     "size": [
+      2.5,
+      1.399999976158142,
+      2.5
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 26,
+   "name": "Pool",
+   "parent": 2,
+   "pos": [
+    -24.0,
+    -0.23523674011228035,
+    -24.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "RigidBody": {
+     "color": [
+      0.699999988079071,
+      0.550000011920929,
+      0.30000001192092896
+     ],
+     "density": 450.0,
+     "friction": 0.6000000238418579,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Dynamic",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.3499999940395355,
+      0.3499999940395355,
+      0.3499999940395355
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 27,
+   "name": "Floating crate",
+   "parent": 2,
+   "pos": [
+    -24.0,
+    1.4647632598877198,
+    -24.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "RigidBody": {
+     "color": [
+      0.44999998807907104,
+      0.44999998807907104,
+      0.47999998927116394
+     ],
+     "density": 2600.0,
+     "friction": 0.6000000238418579,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Dynamic",
+     "restitution": 0.20000000298023224,
+     "shape": "Sphere",
+     "size": [
+      0.25,
+      0.25,
+      0.25
+     ]
+    }
+   },
+   "enabled": true,
+   "id": 28,
+   "name": "Sinking rock",
+   "parent": 2,
+   "pos": [
+    -23.0,
+    1.4647632598877198,
+    -23.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "Interactable": {
+     "action": "interact",
+     "consume": false,
+     "cooldown": 0.30000001192092896,
+     "enabled": true,
+     "hold": 1.0,
+     "needLook": true,
+     "needs": "key",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "prompt": "Unlock",
+     "range": 2.5,
+     "uses": 0
+    },
+    "RigidBody": {
+     "color": [
+      0.4000000059604645,
+      0.2800000011920929,
+      0.1599999964237213
+     ],
+     "density": 600.0,
+     "friction": 0.6000000238418579,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Static",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.6000000238418579,
+      1.100000023841858,
+      0.07999999821186066
+     ]
+    },
+    "Script": {
+     "behaviour": "lua:scripts/kit_door.lua",
+     "props": {}
+    }
+   },
+   "enabled": true,
+   "id": 29,
+   "name": "Shed door",
+   "parent": 2,
+   "pos": [
+    -4.0,
+    -4.201430666446667,
+    -6.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "Light": {
+     "castShadows": false,
+     "color": [
+      1.0,
+      0.8500000238418579,
+      0.6499999761581421
+     ],
+     "innerCone": 0.35,
+     "intensity": 8.0,
+     "outerCone": 0.6,
+     "range": 10.0,
+     "type": "Point"
+    }
+   },
+   "enabled": true,
+   "id": 30,
+   "name": "Lamp 1",
+   "parent": 2,
+   "pos": [
+    0.0,
+    -2.939302814006794,
+    -8.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "Light": {
+     "castShadows": false,
+     "color": [
+      1.0,
+      0.8500000238418579,
+      0.6499999761581421
+     ],
+     "innerCone": 0.35,
+     "intensity": 8.0,
+     "outerCone": 0.6,
+     "range": 10.0,
+     "type": "Point"
+    }
+   },
+   "enabled": true,
+   "id": 31,
+   "name": "Lamp 2",
+   "parent": 2,
+   "pos": [
+    6.0,
+    -4.123171710968,
+    -8.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "components": {
+    "Interactable": {
+     "action": "interact",
+     "consume": false,
+     "cooldown": 0.30000001192092896,
+     "enabled": true,
+     "hold": 0.0,
+     "needLook": true,
+     "needs": "",
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "prompt": "Pull lever",
+     "range": 2.5,
+     "uses": 0
+    },
+    "RigidBody": {
+     "color": [
+      0.8500000238418579,
+      0.800000011920929,
+      0.20000000298023224
+     ],
+     "density": 600.0,
+     "friction": 0.6000000238418579,
+     "isSensor": false,
+     "layer": "Auto",
+     "motion": "Static",
+     "restitution": 0.20000000298023224,
+     "shape": "Box",
+     "size": [
+      0.07999999821186066,
+      0.5,
+      0.07999999821186066
+     ]
+    },
+    "Script": {
+     "behaviour": "Lever",
+     "props": {
+      "lights": [
+       30,
+       31
+      ]
+     }
+    }
+   },
+   "enabled": true,
+   "id": 32,
+   "name": "Lever",
+   "parent": 2,
+   "pos": [
+    2.0,
+    -5.395393896102885,
+    -6.0
+   ],
+   "rot": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ ],
+ "format": "kosmos.scene/1",
+ "name": "Gameplay kits demo",
+ "nextId": 33,
+ "starId": "0",
+ "time": 13.193398053997953,
+ "timeScale": 1.0
+}

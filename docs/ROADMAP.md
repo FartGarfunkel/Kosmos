@@ -12,7 +12,8 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 | Live collaboration: live API, game-code hot swap, engine restart into the session | all | ✅ |
 | Editor productivity: multi-select, copy/paste, snapping/grid, scene tabs, thumbnails, material editor | all | ✅ |
 | Projects, templates, prefabs, assets panel, export (Linux) | all | ✅ (nested prefab overrides ⬜, Windows ⬜) |
-| Input actions, gamepads, split-screen views | all | ✅ player 1 keyboard+pad, per-player UI (rebinding UI ⬜, pad wizard ⬜) |
+| Input actions, gamepads, split-screen views | all | ✅ rebinding, pad wizard, per-player menus, on-screen keyboard, glyphs |
+| Player options + default game shell (title, load, pause, multiplayer, credits), accessibility | all | ✅ (per-player options ⬜, translations beyond English for shell ⬜) |
 | Scripting language (no compile step) alongside C++ hot reload | all | ✅ Luau (editor tool scripts ⬜, type checking ⬜) |
 | Game UI: HUD, menus, inventories, dialogue boxes, fonts, gamepad navigation | all | ✅ RmlUi (icons for button prompts ⬜, HarfBuzz ⬜) |
 | Save games: slots, runtime state, autosave, quick save, thumbnails, game data hooks | all | ✅ (network sessions ⬜) |
@@ -21,20 +22,20 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 | Foliage/scatter (grass, trees, rocks), splines (roads, rivers, rails) | S D R M | ✅ (junctions/bridges ⬜, Bezier handles ⬜) |
 | Floating origin / huge distances (thousands of km) | D M S | ✅ flat worlds (3,058 km tested) |
 | Rendering: PBR, lights, cascaded + spot shadows, bloom, exposure, FXAA, instancing | all | ✅ (point shadows ⬜, TAA ⬜, GI ⬜) |
-| Particles/VFX, weather, volumetric clouds, decals | all | 🔄 |
+| Particles/VFX, weather, volumetric clouds, decals | all | ✅ (sub-emitters ⬜, fog on particles ⬜) |
 | Skeletal animation + crossfade | all | ✅ |
 | Animation state machines, blend spaces, IK, root motion, ragdolls | R M F S | ✅ (retargeting ⬜, powered ragdolls ⬜) |
 | Physics: bodies, characters, vehicles, joints, triggers, queries, buoyancy | all | ✅ |
-| Destruction (blocks fall as bodies) | F S | 🔄 |
-| Micro-voxels (2.5 cm) at scale: chunked grids, ray-marched bricks, sharp (dual contouring) meshing, .vox import | S F | 🔄 |
+| Destruction (blocks fall as bodies) | F S | ✅ grids (terrain islands ⬜, structural stress ⬜) |
+| Micro-voxels (2.5 cm) at scale: chunked grids, ray-marched bricks, sharp (dual contouring) meshing, .vox import | S F | ✅ (edit operations over the network ⬜) |
 | Navigation (navmesh, crowds) | R M S | ✅ flat worlds, 🔶 planets (long trips) |
-| AI behaviour trees / state machines / perception | R M S F | ⬜ |
+| AI behaviour trees / state machines / perception | R M S F | ✅ (spatial index for perception ⬜) |
 | Audio: 3D, buses, synth, procedural music | all | ✅ (occlusion ⬜) |
 | Networking: sessions, replication, edits, dedicated server | all online | ✅ |
-| Netcode for shooters: prediction, lag compensation, RPCs, scoping | F M | 🔄 |
+| Netcode for shooters: prediction, lag compensation, RPCs, scoping | F M | ✅ (vehicle prediction ⬜, IPv6 UDP ⬜) |
 | MMO stack: zone servers, database, login, chat, interest-managed spawns | M | ⬜ |
 | 2D: sprites, tilemaps, 2D physics, 2D lighting | 2 | ✅ (2D shadows ⬜, one-way platforms ⬜, networked tiles ⬜) |
-| RPG kit: stats/dice (SRD 5.2), inventory, dialogue, quests | R M | ⬜ |
+| RPG kit: stats/dice (SRD 5.2), inventory, dialogue, quests | R M | 🔶 stats, effects, dice, items, crafting, health ✅; dialogue/quests ⬜ |
 
 Status: `[x]` done · `[~]` started · `[ ]` to do. Keep items short; details go in ARCHITECTURE (design) or LOG (history).
 

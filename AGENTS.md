@@ -31,6 +31,11 @@ owner keeps the editor open and sees every change an agent makes. Read `docs/REA
 | `engine/world.h`, `scatter.cpp`, `spline.cpp`, `road.cpp`, `origin.cpp`, `heightmap.cpp`, `render_world.cpp` | world building: Scatter (grass, trees, rocks, models; wind, colliders), Spline (roads, rivers, rails, walls, fences; terrain shaping), RoadGenerator (endless road), floating origin, heightmap terrain; `scatter.*`, `spline.*`, `road.*`, `world.*` |
 | `engine/anim.h`, `anim_graph.cpp`, `anim_ik.cpp`, `anim_ragdoll.cpp`, `anim_editor.cpp` | animation v2: `*.animgraph.json` (state machines, 1D/2D blend spaces, layers with masks, events, root motion), FootIK, LookAt, IKTarget, Ragdoll (Jolt), `anim.*`, Animation panel |
 | `engine/editor_*.cpp`, `editor_internal.h`, `profiler.cpp` | the editor in parts: `editor.cpp` (selection, undo, menus, layout), `_panels`, `_viewport` (camera, picking, gizmos, viewport tools), `_assets` (thumbnails), `_scenes` (tabs, autosave, Project Settings), `_extras` (palette, toasts, clipboard, `window.*` input commands), `_profiler`; `KPROFILE` scopes |
+| `engine/vfx.h`, `vfx_*.cpp`, `shaders/vfx_*.glsl`, `clouds_*.glsl` | VFX: ParticleEmitter (1M GPU particles, presets), Weather (rain/snow/storm/dust, roof map, wet ground, lightning), Clouds (volumetric, DokuQuest port), Decal (+ `vfxSpawnDecal`), Trail; `vfx.*`, Particles and Weather & Clouds panels |
+| `engine/net_predict.cpp`, `net_scope.cpp`, `net_lagcomp.cpp`, `net_rpc.cpp`, `net_connect.cpp`, `net_players.cpp`, `net_panel.cpp` | netcode v2: command tick + prediction (NetMover), Torque-style scoping and budgets, lag compensation, RPCs, the DokuQuest connection kit (UPnP, TCP relay, firewall help), identity and player records, the Network panel |
+| `engine/voxel_grid.h`, `voxel_grid.cpp`, `voxel_runtime.cpp`, `voxel_destruct.cpp`, `voxel_render.cpp`, `voxel_dc.cpp`, `voxel_tools.cpp` | voxels v2: packed chunked grids, dirty re-meshing, compound physics, destruction (`voxelExplode`, splits), ray-marched bricks (`shaders/voxel_raymarch.glsl`), dual-contouring Sharp style, KVX1 binary (`vbin`), `.vox`/glTF import, `voxel.*`, Voxels panel |
+| `engine/kits.h`, `kit_*.cpp` | gameplay kits: Interactable, Health (damage pipeline, `explode`, `hitscan`), items/Inventory/Equipment/crafting (`data/items`, `data/recipes`), Stats/effects/dice, WaterVolume + `kit::waterAt`, Perception + Brain (BehaviorTree.CPP, `projects/<p>/ai/*.xml`); events `kit::send/on` to C++ and Luau; Gameplay panel; demo `projects/sandbox/scenes/kits.json` |
+| `engine/options.h`, `ui_options.cpp`, `ui_shell.cpp`, `ui_imgui.cpp`, `data/settings_schema.json`, `data/ui/shell/` | player layer: settings schema (graphics/controls/audio/language/accessibility/network; projects add their own), the Options screen with press-to-bind rebinding and the controller wizard, the default game shell (title, load, pause, multiplayer, credits; override in `projects/<p>/ui/shell/`), ImGui pad navigation, on-screen keyboard, `<glyph action=..>` button prompts, colour-blind filters, captions |
 | `engine/savegame.*` | save games: slots (`user()/saves/<project>/<slot>/`), thumbnails, autosave, quick save/load, hooks for game data, `save.*`, Saves panel |
 | `engine/vehicles.cpp` | built-in "Car" (drive any Vehicle: enter/exit, chase camera, HUD) and "Checkpoint" behaviours, `vehicle.*` |
 | `engine/nav.h`, `nav.cpp`, `navmesh.h`, `agents.cpp` | navigation: Recast/Detour tiled navmesh built at runtime round agents (flat worlds; tangent regions on planets), NavAgent crowds, path/ray queries, `nav.*`, Navigation panel |
@@ -84,7 +89,9 @@ build/bin/kosmos --game                 # the game alone (what "Run in window" /
   Headless runs at ~400 fps, so 120 frames is ~0.3 s. `input.*` answers after its frames have passed.
 - Subsystem commands: `model.spawn <path> [scale]`, `light.spawn`, `anim.play`; `vehicle.spawn car|truck|bike|tank`,
   `vehicle.enter`, `vehicle.info`; `physics.debug`, `physics.ray`; `audio.play synth:<name>`, `audio.music <mood>`;
-  `net.host`, `net.join <addr>`, `net.status`; a dedicated server is `kosmos --server` (live API on 7870);
+  `net.host [port] [noupnp]`, `net.join <addr>`, `net.status`, `net.sim <lag> <jitter> <loss>`; a dedicated server is
+  `kosmos --server` (live API on 7870). **`net.host` asks the real home router to forward ports**: tests must run
+  through `tools/headless.sh` (it sets KOSMOS_NO_UPNP=1) or pass `noupnp`;
   `nav.spawn <n>` (test NPCs where the view looks; not in water), `nav.goto`, `nav.debug on`, `nav.stats`.
 - Scripts: `projects/<p>/scripts/*.lua` (examples in projects/sandbox/scripts). `script.attach <ent> <path>`, `lua <code>`
   (REPL in the running scene), `script.list`, `script.errors`, `script.bench`.
@@ -93,7 +100,8 @@ build/bin/kosmos --game                 # the game alone (what "Run in window" /
 - Input: player 1 = keyboard, mouse and the first gamepad touched (`Input::sharedPad`); Start on another pad adds a
   split-screen player. Gameplay reads `actions()` with `kbm = engine().gameInput`, so pads play even when the editor
   has the keyboard. `input.vpad add|<n> <button>|<n> axis <A> <v>` is a virtual gamepad for tests.
-- UI regression test: `tools/ui_test.sh <outdir> <port>`.
+- UI regression tests: `tools/ui_test.sh <outdir> <port>`, `tools/options_test.sh <outdir> <live-port> <net-port>`.
+- Player options from code: `options::get/set/onChange`; commands `options.list/get/set/reset/open`, `shell.open <screen>`.
 - Editor for agents: `ent.find <words> [c:Comp]`, `selection get|set|add`, `batch [atomic] [dry] cmd ; cmd` (one undo step),
   `editor.state`, `scene.tabs/open/switch`, `profile.start/stop/dump`. Raw window input for tests: `window.click x y`,
   `window.key ctrl+d`, `window.type text` (`ui.*` is the game UI: `ui.open`, `ui.click <id>`, `ui.type`).

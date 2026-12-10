@@ -8,11 +8,15 @@
 #include "physics_components.h"
 #include "graphics.h"
 #include "nav.h"
+#include "options.h"
 #include "savegame.h"
 #include "script.h"
 #include "twod.h"
 #include "ui.h"
+#include "vfx.h"
 #include "world.h"
+#include "voxel_grid.h"
+#include "kits.h"
 
 #include <SDL.h>
 #include <glad/gl.h>
@@ -149,12 +153,15 @@ bool Engine::init(int argc, char** argv) {
   registerNetComponents();     // net.h: sessions, replication, the Network panel
   registerPhysicsComponents();
   registerGraphicsComponents();   // MeshRenderer, Light, Animator, model./light./anim. commands, Rendering panel
+  registerVfx();                  // vfx.h: particles, weather, clouds, decals; vfx.* commands; Particles + Weather panels
   registerNavComponents();
   registerScripting();            // script.h: Luau scripts ("lua:<path>" behaviours), lua/script.* commands, Scripts panel
   registerTwoD();                 // twod.h: sprites, tilemaps, 2D camera/lights/physics (Box2D), platformer, 2D editor
   registerUi();                   // ui.h: game UI (RmlUi documents: HUD, menus, world-space panels), UIDocument, ui.*, UI panel
   registerWorldBuilding();        // world.h: Scatter, Spline, RoadGenerator, floating origin, terrain.heightmap
   registerAnimation();            // anim.h: anim graphs (state machines, blend spaces, events, root motion), IK, ragdolls, Animation panel
+  registerVoxelTools();   // voxel_grid.h: voxel.* commands, the Voxels panel, destruction and debris each frame
+  registerKits();                 // kits.h: interaction, health/damage, items/crafting, stats/effects/dice, water, AI (after scripting and UI)
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));
@@ -224,26 +231,28 @@ void Engine::shutdown() {
 }
 
 // ---- sessions: restart into the same state ---------------------------------------------------------------------------
-// a shared library or program the linker has finished: its section table (the end of an ELF file) is all there
-static bool elfComplete(const std::string& path) {
-#ifndef _WIN32
+// a whole ELF file: the section header table (written last by the linker) fits inside the file
+static i64 fileSize(const std::string& path) {
+  std::error_code ec;
+  auto n = std::filesystem::file_size(path, ec);
+  return ec ? 0 : (i64)n;
+}
+static bool binaryComplete(const std::string& path) {
+#ifdef _WIN32
+  return fileSize(path) > 0;
+#else
   FILE* f = fopen(path.c_str(), "rb");
   if (!f) return false;
   unsigned char h[64] = {};
   size_t n = fread(h, 1, sizeof h, f);
-  fseek(f, 0, SEEK_END);
-  long size = ftell(f);
   fclose(f);
-  if (n < 64 || memcmp(h, "\x7f" "ELF", 4) != 0 || h[4] != 2) return false;   // 64-bit ELF
-  u64 shoff;
-  u16 shentsize, shnum;
+  if (n < 64 || h[0] != 0x7f || h[1] != 'E' || h[2] != 'L' || h[3] != 'F' || h[4] != 2) return false;   // 64-bit ELF
+  u64 shoff = 0;
+  u16 shentsize = 0, shnum = 0;
   memcpy(&shoff, h + 0x28, 8);
   memcpy(&shentsize, h + 0x3A, 2);
   memcpy(&shnum, h + 0x3C, 2);
-  return shoff > 0 && (u64)size >= shoff + (u64)shentsize * shnum;
-#else
-  (void)path;
-  return true;
+  return shoff > 0 && (i64)(shoff + (u64)shentsize * shnum) <= fileSize(path);
 #endif
 }
 
@@ -251,9 +260,9 @@ static bool elfComplete(const std::string& path) {
 bool engineBinariesReady() {
   std::string lib = paths::exeDir() + "/" + sharedLibName("kosmos_engine"), exe = paths::exeDir() + "/kosmos";
   i64 a = fileMTime(lib), b = fileMTime(exe);
-  if (!elfComplete(lib) || !elfComplete(exe)) return false;
+  if (!binaryComplete(lib) || !binaryComplete(exe)) return false;
   std::this_thread::sleep_for(std::chrono::milliseconds(700));
-  return fileMTime(lib) == a && fileMTime(exe) == b && elfComplete(lib) && elfComplete(exe);
+  return fileMTime(lib) == a && fileMTime(exe) == b && binaryComplete(lib) && binaryComplete(exe);
 }
 
 json Engine::sessionJson() {
@@ -538,7 +547,8 @@ void Engine::play() {
   if (playing()) return;
   impl->playSnapshot = scene.save();
   impl->playReturn = mode;
-  physics().clear();
+  resetPlayWorld();   // (not just physics().clear(): game mode steps the world while stopped, and the characters and
+                      // body ids made then would dangle: a crash in characterUpdate, props stuck at the origin)
   scene.playing = true;
   paused = false;
   if (players.empty()) addLocalPlayer(-1);
@@ -948,6 +958,7 @@ void Engine::frameOnce() {
   std::erase_if(impl->inject, [](auto& in) { return in.frames < -1; });
   ImGui_ImplOpenGL3_NewFrame();
   ImGui_ImplSDL2_NewFrame();
+  ui::imguiPadInput(impl->gameMenu);   // pads reach ImGui menus from one place only (ui_imgui.cpp)
   ImGui::NewFrame();
   input.uiWantsKeyboard = ImGui::GetIO().WantCaptureKeyboard;
   input.uiWantsMouse = ImGui::GetIO().WantCaptureMouse;
@@ -963,16 +974,17 @@ void Engine::frameOnce() {
     else if (!impl->game.loaded() && !building && fileExists(moduleFile())) loadGameModule();   // first build of a new project
     // the engine itself was rebuilt: restart into this session once the build has settled (all outputs quiet 1.5 s)
     if (mode == Mode::Editor && autoRestart) {
-      i64 e = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine")), x = fileMTime(paths::exeDir() + "/kosmos");
+      std::string ef = paths::exeDir() + "/" + sharedLibName("kosmos_engine"), xf = paths::exeDir() + "/kosmos";
+      i64 e = fileMTime(ef), x = fileMTime(xf);
       if ((e && e != impl->engineMTime) || (x && x != impl->exeMTime)) {
         if (impl->engineChangedAt == 0) KLOG("engine rebuilt: restarting when the build settles");
-        static i64 lastE = 0, lastX = 0, lastG = 0;
-        i64 g = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_game"));
-        if (e != lastE || x != lastX || g != lastG) impl->engineChangedAt = time;
-        lastE = e, lastX = x, lastG = g;
-        if (time - impl->engineChangedAt > 1.5 && elfComplete(paths::exeDir() + "/" + sharedLibName("kosmos_engine")) &&
-            elfComplete(paths::exeDir() + "/kosmos"))   // (a slow link can pause longer than 1.5 s)
-          requestRestart("engine rebuilt");
+        // settled = no output changed (time or size) for 1.5 s, and both files are whole programs (the linker may
+        // still be writing on a busy machine: restarting into a half-written library crashed with "invalid ELF header")
+        static i64 lastE = 0, lastX = 0, lastG = 0, lastSize = 0;
+        i64 g = fileMTime(moduleFile()), size = fileSize(ef) + fileSize(xf);
+        if (e != lastE || x != lastX || g != lastG || size != lastSize) impl->engineChangedAt = time;
+        lastE = e, lastX = x, lastG = g, lastSize = size;
+        if (time - impl->engineChangedAt > 1.5 && binaryComplete(ef) && binaryComplete(xf)) requestRestart("engine rebuilt");
       }
     }
   }
@@ -990,12 +1002,14 @@ void Engine::frameOnce() {
   if (mode == Mode::Editor) {
     editorFrame();
   } else {
-    // Start: on player 1's pad (or any claimed pad) the menu; on another, unclaimed pad a new split-screen player
+    // Escape / Start open the game shell's pause menu (the UI takes them first: ui_input.cpp); what reaches here: Start on
+    // an unclaimed pad adds a split-screen player, and without the shell (no RmlUi, a missing document) the ImGui menu
     bool menu = input.pressed(SDL_SCANCODE_ESCAPE);
     for (int i = 0; i < (int)input.pads.size(); i++) {
       if (!input.pads[i].pressed(PAD_START)) continue;
       bool claimed = input.claimedPads >> i & 1;
-      if (claimed || input.sharedPad < 0 || input.sharedPad == i || players.size() >= 4 || impl->gameMenu) menu = true;
+      if (claimed || input.sharedPad < 0 || input.sharedPad == i || impl->gameMenu) menu = true;
+      else if (players.size() >= 4 || ui::capturing(0)) continue;   // (no joining while the title or a menu is up)
       else {
         LocalPlayer& lp = addLocalPlayer(i);
         lp.entity = spawnPlayer(lp.index);
@@ -1028,17 +1042,20 @@ void Engine::frameOnce() {
     glViewport(0, 0, ws.x, ws.y);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
+    float scale = options::resolutionScale();   // Options > Graphics: views drawn smaller, blitted up; the UI stays crisp
     for (auto& p : players) {
-      p.view.resize(ivec2(p.rect.z, p.rect.w));
+      p.view.resize(glm::max(ivec2(vec2(p.rect.z, p.rect.w) * scale + 0.5f), ivec2(16)));
       renderer().render(p.view, p.cam, fs, rs);
       drawViewHooks(p.view, p.cam, &p);   // world-space and player UI (ui.cpp)
       renderer().blitToScreen(p.view, ws, p.rect);
+      ui::drawScaledUi(p, p.rect);
     }
     drawGameUi();
   }
 
   // UI on top
   KPROFILE_BEGIN(profUi, "UI draw");
+  ui::imguiOverlay();   // the pad's first highlight in ImGui menus, on-screen keyboards
   ImGui::Render();
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glViewport(0, 0, ws.x, ws.y);

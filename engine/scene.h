@@ -137,21 +137,38 @@ struct Star : Component {
   StarClass cls = StarClass::G;
 };
 enum class GridPhysics : u8 { None, Static, Dynamic };
-struct Grid : Component {
+enum class GridRender : u8 { Auto, Mesh, RayMarch };   // Auto: ray-march dense grids of small voxels
+enum class GridAnchor : u8 { None, Base, Terrain };    // what holds a destructible grid up (voxel_destruct.cpp)
+struct GridRuntime;                                    // chunk meshes, physics parts, GPU data (voxel_grid.h)
+struct Grid : Component {   // methods in voxel_runtime.cpp
   static constexpr const char* TYPE = "Grid";
   const char* typeName() const override { return TYPE; }
   VoxelGrid grid;
   GridPhysics physicsMode = GridPhysics::Static;
   float voxelSize = 0.25f;
-  u8 style = 0;                // 0 cubes, 1 smooth
-  u32 mesh = 0;
+  u8 style = 0;                // 0 cubes, 1 smooth, 2 sharp
+  u8 renderMode = 0;           // GridRender
+  bool castShadows = true;
+  float density = 1000;        // kg/m3 (dynamic grids)
+  // destruction: pieces cut off from the anchor fall as new dynamic grids
+  bool destructible = false;
+  u8 anchor = (u8)GridAnchor::Base;
+  int anchorLayers = 1;        // Base: voxel layers at the bottom that hold the grid up
+  int maxPieces = 16;          // per split; the smallest beyond this become debris
+  int debrisVoxels = 64;       // pieces smaller than this are debris (short-lived, debris layer)
+  float debrisLifetime = 5;    // seconds
+  float lifetime = 0;          // > 0: removed after this many seconds of play (debris)
+  int splitFrom = 0;           // a piece cut off this entity: clients remove its voxels there too (network)
+  vec3 splitOffset{0};         // the piece's voxel (0,0,0) in the source grid's coordinates
   BodyId body = NO_BODY;
   vec3 com{0};                 // centre of mass offset (dynamic grids)
+  std::shared_ptr<GridRuntime> rt;
   void onEdited(Scene&, const Field&) override;
   void update(Scene&, double dt) override;
   void onRemove(Scene&) override;
   void save(json& j) const override;
   void load(Scene&, const json& j) override;
+  void draw(const Scene&, const WorldXf&, FrameScene&) const override;
 };
 enum class PropShape : u8 { Box, Sphere, Capsule };
 struct RigidBody : Component {
@@ -225,6 +242,7 @@ struct PropSpec {
 PropSpec propSpec(const std::string& name, json def, const std::string& tip = "", float min = 0, float max = 0, const std::string& type = "");
 
 // behaviours: game code attached to entities through Script
+struct NetCall;   // net.h
 struct Behaviour {
   std::string name, help;
   std::function<void(Scene&, Entity&, Script&)> start, stop;
@@ -232,6 +250,7 @@ struct Behaviour {
   std::function<void(Scene&, Entity&, Script&, const ContactEvent&)> contact;   // optional: physics events (userA = self)
   std::function<void(Scene&, Entity&, Script&, double dt)> lateUpdate;          // optional: after the physics step
   std::function<void(Scene&, Entity&, Script&, const AnimEvent&)> animEvent;   // optional: its Animator's events (anim.h)
+  std::function<void(Scene&, Entity&, Script&, const NetCall&)> netEvent;       // optional: net::sendEvent (net.h)
   int module = 0;
   std::vector<PropSpec> props;       // optional: its settings, for the inspector (and Help > Reference)
 };

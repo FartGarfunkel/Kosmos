@@ -1,0 +1,25 @@
+<rml>
+<head>
+  <title>Credits</title>
+  <link type="text/rcss" href="@ui/theme.rcss"/>
+  <link type="text/rcss" href="@ui/shell/shell.rcss"/>
+</head>
+<!-- Credits: the project's (project.json "credits", projects/<p>/CREDITS.md), then the engine and every library and
+     ported piece of code with its licence (third_party/VERSIONS.md, NOTICES.md). -->
+<body data-model="game" capture="true" onback="close" controller="credits">
+  <div class="shade-all"></div>
+  <div class="frame fade-in">
+    <div class="frame-head"><div class="frame-title">[[shell.credits]]</div></div>
+    <div class="frame-body">
+      <div class="credit-sec" data-for="c : credits.sections">
+        <span class="h">{{ c.title }}</span>
+        <span class="l" data-for="l : c.lines">{{ l }}</span>
+      </div>
+    </div>
+    <div class="frame-foot">
+      <div class="tip"></div>
+      <button id="back" class="inline" onclick="close">[[ui.back]]</button>
+    </div>
+  </div>
+</body>
+</rml>

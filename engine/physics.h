@@ -25,6 +25,9 @@ ShapePtr makeBoxShape(vec3 halfExtents);
 ShapePtr makeSphereShape(float radius);
 ShapePtr makeCapsuleShape(float halfHeight, float radius);
 ShapePtr makeGridShape(const VoxelGrid& g, vec3* centerOfMass = nullptr);   // compound of the grid's greedy boxes
+ShapePtr makeBoxesShape(const std::vector<VoxelGrid::Box>& boxes, float voxel);   // boxes in voxel units. Thread-safe.
+// parts placed as they are (their own coordinates); one part is returned as is. Thread-safe.
+ShapePtr makeCompoundShape(const std::vector<ShapePtr>& parts, vec3* centerOfMass = nullptr);
 
 // ---- collision layers -----------------------------------------------------------------------------------------------
 // Every body is on one layer; a symmetric mask table says which layers collide (setLayersCollide). Defaults:
@@ -168,6 +171,11 @@ class Character {   // walking capsule
   // disabled: not simulated and collides with nothing (e.g. while driving a vehicle); position still settable
   virtual void setEnabled(bool on) = 0;
   virtual bool enabled() const = 0;
+  // stepped by hand (network prediction, server-side commands): step() leaves it alone; simulate() moves it one step
+  // now with the last update() input; refresh() re-reads its ground contacts after setPosition (before a replay)
+  bool manual = false;
+  virtual void simulate(float dt) = 0;
+  virtual void refresh() = 0;
   float height = 1.8f, radius = 0.35f, jumpSpeed = 5.0f;
 };
 

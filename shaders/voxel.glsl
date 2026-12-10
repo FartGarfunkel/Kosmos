@@ -11,6 +11,8 @@ layout(std140, binding = 0) uniform Materials {
   vec4 matParams[64];   // x = noise scale, y = ore, z = planet tint, w = hardness
 };
 
+layout(std140, binding = 7) uniform GridPalette { vec4 gridPal[256]; };   // grids with their own colours (.vox)
+
 uniform mat4 uViewProj;
 uniform mat4 uModel;          // rotation + camera-relative translation
 uniform vec3 uLocalOrigin;    // chunk/grid origin in its body's local frame (for noise that sticks to the ground)
@@ -26,6 +28,7 @@ uniform int uMode;            // 0 terrain, 1 grid / prop
 uniform int uBlocks;          // terrain meshed as cubes: tops and sides keep their own material (grass top, soil sides)
 uniform vec4 uTint;
 uniform float uSelected;
+uniform int uUsePalette;      // grid: voxel values index gridPal instead of the material table
 
 #ifdef VERTEX
 layout(location = 0) in vec3 aPos;
@@ -74,10 +77,24 @@ out GS {
 void main() {
   uvec3 m = uvec3(gi[0].mat, gi[1].mat, gi[2].mat);
   uint sk = (gi[0].flags | gi[1].flags | gi[2].flags) & 1u;
+  // sharp (dual-contoured) triangles touching a crease vertex (an edge or corner the QEF found) are shaded flat, so the
+  // edge looks as crisp as it is; on a flat face the flat normal is the face's own, so no seam shows
+  bool crease = false;
+  vec3 fn = vec3(0.0);
+  if (((gi[0].flags & gi[1].flags & gi[2].flags) & 2u) != 0u && ((gi[0].flags | gi[1].flags | gi[2].flags) & 4u) != 0u) {
+    fn = cross(gi[1].worldRel - gi[0].worldRel, gi[2].worldRel - gi[0].worldRel);
+    float fl = length(fn);
+    if (fl > 1e-12) {
+      fn /= fl;
+      vec3 avg = gi[0].normal + gi[1].normal + gi[2].normal;
+      if (dot(fn, avg) < 0.0) fn = -fn;
+      crease = true;
+    }
+  }
   for (int i = 0; i < 3; i++) {
     go.worldRel = gi[i].worldRel;
     go.localPos = gi[i].localPos;
-    go.normal = gi[i].normal;
+    go.normal = crease ? fn : gi[i].normal;
     go.ao = gi[i].ao;
     go.bary = vec3(i == 0, i == 1, i == 2);
     go.mats = m;
@@ -147,8 +164,9 @@ void main() {
   w /= max(w.x + w.y + w.z, 1e-5);
   vec3 albedo;
   if (uMode == 1 && fi.mats.x == 0u) albedo = uTint.rgb;   // props: tinted
+  else if (uUsePalette != 0) albedo = gridPal[fi.mats.x].rgb * w.x + gridPal[fi.mats.y].rgb * w.y + gridPal[fi.mats.z].rgb * w.z;
   else albedo = materialColor(fi.mats.x, lp, slope) * w.x + materialColor(fi.mats.y, lp, slope) * w.y + materialColor(fi.mats.z, lp, slope) * w.z;
-  float emissive = matColor2[fi.mats.x].a * w.x + matColor2[fi.mats.y].a * w.y + matColor2[fi.mats.z].a * w.z;
+  float emissive = uUsePalette != 0 ? 0.0 : matColor2[fi.mats.x].a * w.x + matColor2[fi.mats.y].a * w.y + matColor2[fi.mats.z].a * w.z;
 
   // light: sun (fades at dusk, reddens near the horizon) + sky ambient + ground bounce, all darkened by AO
   vec3 L = normalize(uSunDir);

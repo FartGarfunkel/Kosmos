@@ -1,0 +1,27 @@
+<rml>
+<head>
+  <title>Interact</title>
+  <link type="text/rcss" href="theme.rcss"/>
+  <style>
+    body { pointer-events: none; }
+    #prompt { position: absolute; left: 0; right: 0; top: 58%; text-align: center; }
+    #box { display: inline-block; padding: 9dp 18dp; border-radius: 10dp; background-color: #0b1119c8; border: 1dp #5fd4ff40; font-size: 20dp; }
+    #box.blocked { border-color: #ff7a6a60; color: #c9b4b0; }
+    .key { margin-left: 0; margin-right: 10dp; }
+    .reason { font-size: 15dp; color: #ff9a8a; margin-top: 4dp; }
+    #hold { position: relative; width: 160dp; height: 6dp; margin: 6dp auto 0 auto; border-radius: 3dp; background-color: #ffffff22; }
+    #hold .progress { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3dp; background-color: #5fd4ff; }
+  </style>
+</head>
+<!-- The interaction prompt (engine default; a project's ui/interact.rml replaces it). Bound to "interact": show, text,
+     name, key (keyboard), button (pad), pad (this player last used a pad), hold, progress (0..100), blocked, reason. -->
+<body data-model="game">
+  <div id="prompt" data-if="interact.show">
+    <div id="box" data-class-blocked="interact.blocked">
+      <span class="key" data-if="interact.pad">{{ interact.button }}</span><span class="key" data-if="!interact.pad">{{ interact.key }}</span><span>{{ interact.text }}</span>
+      <div class="reason" data-if="interact.blocked">{{ interact.reason }}</div>
+    </div>
+    <div id="hold" data-if="interact.hold &amp;&amp; !interact.blocked"><div class="progress" data-style-width="interact.progress + '%'"></div></div>
+  </div>
+</body>
+</rml>
