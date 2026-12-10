@@ -78,6 +78,15 @@ struct MeshDraw {   // a grid or a prop
   vec4 tint{1};
   u64 entity = 0;
 };
+struct GridDraw {        // a building grid: meshed chunks (culled one by one) or ray-marched bricks (voxel_render.cpp)
+  dvec3 pos{0};
+  dquat rot{1, 0, 0, 0};
+  u64 entity = 0;
+  u32 gpu = 0;            // the grid's GPU data: chunk meshes (one buffer), bricks for ray marching, its palette
+  bool rayMarch = false;
+  bool castShadows = true;
+  float voxel = 0.25f;
+};
 struct ModelDraw {   // one MeshRenderer: draws of the same model are instanced together
   const Model* model = nullptr;
   dvec3 pos{0};
@@ -85,6 +94,8 @@ struct ModelDraw {   // one MeshRenderer: draws of the same model are instanced 
   vec3 scale{1};
   vec4 tint{1};
   bool castShadows = true;
+  vec2 metalRough{-1};            // per-instance material override (MeshRenderer): metallic, roughness (< 0: the model's)
+  vec3 emissive{0};               // extra emission (linear HDR), added to the model's
   u64 entity = 0;
   const mat4* nodes = nullptr;    // animated pose: model-space matrix per node (null: rest pose)
   const mat4* joints = nullptr;   // animated pose: joint matrices, Model::jointCount (null: rest pose)
@@ -104,6 +115,7 @@ struct FrameScene {
   std::vector<PlanetDraw> planets;
   std::vector<StarDraw> stars;   // [0] is the lit sun
   std::vector<MeshDraw> meshes;
+  std::vector<GridDraw> grids;
   std::vector<ModelDraw> models;
   std::vector<LightDraw> lights;
   double time = 0;

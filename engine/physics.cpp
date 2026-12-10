@@ -19,6 +19,7 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Constraints/ConeConstraint.h>
@@ -27,9 +28,11 @@
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/PointConstraint.h>
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
+#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsStepListener.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/Ragdoll/Ragdoll.h>
 #include <Jolt/Physics/Vehicle/MotorcycleController.h>
 #include <Jolt/Physics/Vehicle/TrackedVehicleController.h>
 #include <Jolt/Physics/Vehicle/VehicleCollisionTester.h>
@@ -51,10 +54,16 @@ class PhysShape {
   RefConst<Shape> s;
 };
 
-static inline RVec3 toR(dvec3 v) { return RVec3(v.x, v.y, v.z); }
+// Floating origin (Physics::setOrigin): Jolt positions = frame positions - g_origin. Only toR/toD (positions) apply it;
+// directions, velocities and differences never do.
+static dvec3 g_origin{0};
+static inline RVec3 toR(dvec3 v) {
+  v -= g_origin;
+  return RVec3(v.x, v.y, v.z);
+}
 static inline Vec3 toJ(vec3 v) { return Vec3(v.x, v.y, v.z); }
 static inline Vec3 toJ(dvec3 v) { return Vec3((float)v.x, (float)v.y, (float)v.z); }
-static inline dvec3 toD(RVec3Arg v) { return dvec3(v.GetX(), v.GetY(), v.GetZ()); }
+static inline dvec3 toD(RVec3Arg v) { return dvec3(v.GetX(), v.GetY(), v.GetZ()) + g_origin; }
 static inline vec3 toF(Vec3Arg v) { return vec3(v.GetX(), v.GetY(), v.GetZ()); }
 static inline Quat toQ(dquat q) { return Quat((float)q.x, (float)q.y, (float)q.z, (float)q.w).Normalized(); }
 static inline dquat fromQ(QuatArg q) { return dquat(q.GetW(), q.GetX(), q.GetY(), q.GetZ()); }
@@ -190,6 +199,8 @@ struct Physics::Impl : public PhysicsStepListener, public ContactListener {
   std::unordered_set<u32> vehicleBodies;                            // read by the step listener
   std::unordered_map<JointId, JointImpl> joints;
   JointId nextJoint = 1;
+  std::unordered_map<RagdollId, Ref<Ragdoll>> ragdolls;
+  RagdollId nextRagdoll = 1;
   // contacts (worker threads write under cmu; the main thread reads after the step)
   std::mutex cmu;
   std::unordered_map<u64, ContactPair> pairs;
@@ -368,6 +379,13 @@ struct CharacterImpl : public Character {
     cv->SetLinearVelocity(Vec3::sZero());
   }
   bool enabled() const override { return on; }
+  void simulate(float dt) override {
+    if (on && dt > 0) substep(dt);
+  }
+  void refresh() override {
+    ObjectLayer L = OL(PhysLayer::Character);
+    cv->RefreshContacts(P->sys.GetDefaultBroadPhaseLayerFilter(L), P->sys.GetDefaultLayerFilter(L), {}, {}, *P->temp);
+  }
 };
 
 static void joltTrace(const char* fmt, ...) {
@@ -420,6 +438,8 @@ void Physics::shutdown() {
 
 void Physics::clear() {
   if (!impl_) return;
+  for (auto& [id, r] : impl_->ragdolls) r->RemoveFromPhysicsSystem();
+  impl_->ragdolls.clear();   // (a ragdoll destroys its own bodies)
   for (auto& [id, j] : impl_->joints)
     if (j.c) impl_->sys.RemoveConstraint(j.c);
   impl_->joints.clear();
@@ -441,28 +461,59 @@ void Physics::clear() {
   impl_->events.clear();
   impl_->dbgContacts.clear();
   gen_++;
+  g_origin = dvec3(0);   // an empty world starts at the frame's origin again
+}
+
+static std::vector<std::function<void(dvec3, dvec3)>>& rebaseListeners() {
+  static std::vector<std::function<void(dvec3, dvec3)>> v;
+  return v;
+}
+void Physics::addRebaseListener(std::function<void(dvec3, dvec3)> fn) { rebaseListeners().push_back(std::move(fn)); }
+dvec3 Physics::origin() const { return g_origin; }
+void Physics::setOrigin(dvec3 o) {
+  dvec3 from = g_origin;
+  if (o == from) return;
+  if (impl_) {   // move the simulated world by -(o - from): every body, character and world-anchored joint
+    dvec3 dd = o - from;
+    RVec3 d(dd.x, dd.y, dd.z);
+    BodyInterface& bi = impl_->bi();
+    BodyIDVector ids;
+    impl_->sys.GetBodies(ids);
+    for (auto& id : ids) bi.SetPosition(id, bi.GetPosition(id) - d, EActivation::DontActivate);
+    for (auto* c : impl_->chars) c->cv->SetPosition(c->cv->GetPosition() - d);
+    for (auto& [jid, j] : impl_->joints)
+      if (j.b.IsInvalid()) {   // anchored to the world: its anchor lives in Jolt's space
+        j.lbW -= d;
+        if (j.c) j.c->NotifyShapeChanged(BodyID(), Vec3((float)dd.x, (float)dd.y, (float)dd.z));
+      }
+    std::lock_guard lk(impl_->cmu);
+    impl_->dbgContacts.clear();
+  }
+  g_origin = o;
+  for (auto& fn : rebaseListeners()) fn(from, o);
 }
 
 void Physics::step(float dt) {
   if (!impl_) return;
-  const float h = 1.0f / 60.0f;
+  const float h = 1.0f / std::clamp(stepRate, 10.0f, 1000.0f);
+  const int maxSteps = std::max(4, (int)std::ceil(stepRate / 30.0f));   // catch up to 1/30 s per frame
   accum_ += std::min(dt, 0.1f);
   impl_->events.clear();
   int n = 0;
-  while (accum_ >= h && n < 4) {
+  while (accum_ >= h && n < maxSteps) {
     if (n == 0) {
       std::lock_guard lk(impl_->cmu);
       impl_->dbgContacts.clear();
     }
     for (auto* c : impl_->chars)
-      if (c->on) c->substep(h);
+      if (c->on && !c->manual) c->substep(h);
     impl_->sys.Update(h, 1, impl_->temp.get(), impl_->jobs.get());
     impl_->checkJoints(h);
     accum_ -= h;
     n++;
     steps_++;
   }
-  if (n == 4) accum_ = 0;
+  if (n == maxSteps) accum_ = 0;
   // hand the events over; several Hits of one pair in a step (mesh triangles) become one, the strongest
   std::lock_guard lk(impl_->cmu);
   std::unordered_map<u64, size_t> hitAt;
@@ -563,7 +614,7 @@ bool Physics::isActive(BodyId id) const { return impl_ && id != NO_BODY && impl_
 void Physics::wakeIn(dvec3 mn, dvec3 mx) {
   if (!impl_) return;
   ObjectLayer L = OL(PhysLayer::Dynamic);
-  impl_->bi().ActivateBodiesInAABox(AABox(toJ(mn), toJ(mx)), impl_->sys.GetDefaultBroadPhaseLayerFilter(L), impl_->sys.GetDefaultLayerFilter(L));
+  impl_->bi().ActivateBodiesInAABox(AABox(toJ(mn - g_origin), toJ(mx - g_origin)), impl_->sys.GetDefaultBroadPhaseLayerFilter(L), impl_->sys.GetDefaultLayerFilter(L));
 }
 void Physics::setLayer(BodyId id, PhysLayer l) {
   if (impl_ && id != NO_BODY && l != PhysLayer::Auto && l < PhysLayer::Count) impl_->bi().SetObjectLayer(BodyID(id), OL(l));
@@ -826,7 +877,8 @@ float Physics::jointValue(JointId id) const {
   const BodyInterface& bi = impl_->sys.GetBodyInterface();
   RVec3 wa = bi.GetWorldTransform(j.a) * j.la;
   RVec3 wb = j.b.IsInvalid() ? j.lbW : bi.GetWorldTransform(j.b) * j.lb;
-  return (float)glm::length(toD(wa - wb));
+  RVec3 dw = wa - wb;
+  return (float)glm::length(dvec3(dw.GetX(), dw.GetY(), dw.GetZ()));
 }
 void Physics::Impl::checkJoints(float h) {
   for (auto& [id, j] : joints) {
@@ -1126,6 +1178,112 @@ bool Physics::vehicleTelemetry(BodyId id, VehicleTelemetry& t) const {
 }
 
 // ---- characters -----------------------------------------------------------------------------------------------------
+// ---- ragdolls -------------------------------------------------------------------------------------------------------
+RagdollId Physics::addRagdoll(const RagdollDesc& d) {
+  if (!impl_ || d.parts.empty()) return NO_RAGDOLL;
+  Ref<RagdollSettings> rs = new RagdollSettings();
+  rs->mSkeleton = new Skeleton();
+  RVec3 origin = toR(d.parts[0].pos);
+  std::vector<Mat44> mats;
+  ObjectLayer layer = OL(d.layer == PhysLayer::Auto ? PhysLayer::Dynamic : d.layer);
+  for (size_t i = 0; i < d.parts.size(); i++) {
+    const RagdollPartDesc& p = d.parts[i];
+    int parent = p.parent >= 0 && p.parent < (int)i ? p.parent : -1;
+    rs->mSkeleton->AddJoint(std::to_string(i), parent);
+    Ref<CapsuleShape> cap = new CapsuleShape(std::max(p.halfHeight, 0.002f), std::max(p.radius, 0.004f));
+    cap->SetDensity(std::max(d.density, 1.0f));
+    RagdollSettings::Part part;
+    part.SetShape(cap);
+    part.mPosition = toR(p.pos);
+    part.mRotation = toQ(p.rot);
+    part.mMotionType = EMotionType::Dynamic;
+    part.mObjectLayer = layer;
+    part.mMotionQuality = EMotionQuality::LinearCast;   // thin limbs must not tunnel through the ground
+    part.mFriction = d.friction;
+    part.mRestitution = d.restitution;
+    part.mLinearDamping = d.linearDamping;
+    part.mAngularDamping = d.angularDamping;
+    part.mLinearVelocity = toJ(p.velocity);
+    part.mAngularVelocity = toJ(p.angularVelocity);
+    if (parent >= 0) {
+      Ref<SwingTwistConstraintSettings> c = new SwingTwistConstraintSettings();
+      c->mSpace = EConstraintSpace::LocalToBodyCOM;
+      c->mPosition1 = RVec3(p.pivotParent.x, p.pivotParent.y, p.pivotParent.z);
+      c->mTwistAxis1 = toJ(p.frameParent * vec3(1, 0, 0)).Normalized();
+      c->mPlaneAxis1 = toJ(p.frameParent * vec3(0, 1, 0)).Normalized();
+      c->mPosition2 = RVec3(p.pivotSelf.x, p.pivotSelf.y, p.pivotSelf.z);
+      c->mTwistAxis2 = toJ(p.frameSelf * vec3(1, 0, 0)).Normalized();
+      c->mPlaneAxis2 = toJ(p.frameSelf * vec3(0, 1, 0)).Normalized();
+      c->mNormalHalfConeAngle = c->mPlaneHalfConeAngle = std::clamp(p.swing, 0.01f, 3.0f);
+      c->mTwistMinAngle = std::clamp(p.twistMin, -3.1f, 0.0f);
+      c->mTwistMaxAngle = std::clamp(p.twistMax, 0.0f, 3.1f);
+      c->mMaxFrictionTorque = p.jointFriction;
+      part.mToParent = c;
+    }
+    rs->mParts.push_back(part);
+    mats.push_back(Mat44::sRotationTranslation(toQ(p.rot), Vec3(toR(p.pos) - origin)));
+  }
+  rs->Stabilize();
+  rs->DisableParentChildCollisions(mats.data(), 0.0f);   // parents, and parts touching in the starting pose
+  rs->CalculateBodyIndexToConstraintIndex();
+  RagdollId id = impl_->nextRagdoll++;
+  Ragdoll* r = rs->CreateRagdoll((CollisionGroup::GroupID)id, d.user, &impl_->sys);
+  if (!r) return NO_RAGDOLL;
+  r->AddToPhysicsSystem(EActivation::Activate);
+  impl_->ragdolls[id] = r;
+  return id;
+}
+void Physics::removeRagdoll(RagdollId id) {
+  if (!impl_) return;
+  auto it = impl_->ragdolls.find(id);
+  if (it == impl_->ragdolls.end()) return;
+  it->second->RemoveFromPhysicsSystem();
+  impl_->ragdolls.erase(it);
+}
+bool Physics::ragdollExists(RagdollId id) const { return impl_ && impl_->ragdolls.count(id); }
+int Physics::ragdollCount() const { return impl_ ? (int)impl_->ragdolls.size() : 0; }
+bool Physics::ragdollPose(RagdollId id, std::vector<dvec3>& pos, std::vector<dquat>& rot) const {
+  if (!impl_) return false;
+  auto it = impl_->ragdolls.find(id);
+  if (it == impl_->ragdolls.end()) return false;
+  const Ragdoll& r = *it->second;
+  size_t n = r.GetBodyCount();
+  pos.resize(n), rot.resize(n);
+  const BodyInterface& bi = impl_->sys.GetBodyInterface();
+  for (size_t i = 0; i < n; i++) {
+    RVec3 p;
+    Quat q;
+    bi.GetPositionAndRotation(r.GetBodyID((int)i), p, q);
+    pos[i] = toD(p);
+    rot[i] = fromQ(q);
+  }
+  return true;
+}
+void Physics::ragdollImpulse(RagdollId id, int part, vec3 imp) {
+  if (!impl_) return;
+  auto it = impl_->ragdolls.find(id);
+  if (it == impl_->ragdolls.end()) return;
+  Ragdoll& r = *it->second;
+  BodyInterface& bi = impl_->bi();
+  if (part >= 0) {
+    if (part < (int)r.GetBodyCount()) bi.AddImpulse(r.GetBodyID(part), toJ(imp));
+    return;
+  }
+  float total = 0;
+  for (size_t i = 0; i < r.GetBodyCount(); i++) total += mass(r.GetBodyID((int)i).GetIndexAndSequenceNumber());
+  if (total <= 0) return;
+  for (size_t i = 0; i < r.GetBodyCount(); i++) {
+    BodyID b = r.GetBodyID((int)i);
+    bi.AddImpulse(b, toJ(imp * (mass(b.GetIndexAndSequenceNumber()) / total)));
+  }
+}
+BodyId Physics::ragdollBody(RagdollId id, int part) const {
+  if (!impl_) return NO_BODY;
+  auto it = impl_->ragdolls.find(id);
+  if (it == impl_->ragdolls.end() || part < 0 || part >= (int)it->second->GetBodyCount()) return NO_BODY;
+  return it->second->GetBodyID(part).GetIndexAndSequenceNumber();
+}
+
 Character* Physics::createCharacter(dvec3 pos, float height, float radius, u64 user) {
   if (!impl_) return nullptr;
   float halfCyl = std::max(0.05f, height * 0.5f - radius);
@@ -1188,7 +1346,7 @@ void Physics::debugDraw(const PhysicsDebug& o, const DebugLineFn& line) {
     ds.mDrawShapeColor = o.sleeping ? BodyManager::EShapeColor::SleepColor : BodyManager::EShapeColor::MotionTypeColor;
     ds.mDrawVelocity = o.velocities;
     NearFilter f;
-    f.c = toJ(o.center);
+    f.c = toJ(o.center - g_origin);
     f.r2 = (float)(o.radius * o.radius);
     f.terrain = o.terrain;
     impl_->sys.DrawBodies(ds, &r, &f);
@@ -1241,6 +1399,46 @@ ShapePtr makeSphereShape(float r) {
 ShapePtr makeCapsuleShape(float hh, float r) {
   auto p = std::make_shared<PhysShape>();
   p->s = new CapsuleShape(hh, r);
+  return p;
+}
+ShapePtr makeBoxesShape(const std::vector<VoxelGrid::Box>& boxes, float voxel) {
+  if (boxes.empty()) return nullptr;
+  auto box = [&](const VoxelGrid::Box& b) {
+    vec3 mn = vec3(b.a) * voxel, mx = vec3(b.b + 1) * voxel, h = (mx - mn) * 0.5f;
+    float m = std::min(h.x, std::min(h.y, h.z));
+    return std::pair<Vec3, Ref<Shape>>(toJ((mn + mx) * 0.5f), new BoxShape(toJ(h), std::min(cDefaultConvexRadius, m * 0.5f)));
+  };
+  auto p = std::make_shared<PhysShape>();
+  if (boxes.size() == 1) {
+    auto [c, sh] = box(boxes[0]);
+    p->s = new RotatedTranslatedShape(c, Quat::sIdentity(), sh);
+    return p;
+  }
+  StaticCompoundShapeSettings s;
+  for (auto& b : boxes) {
+    auto [c, sh] = box(b);
+    s.AddShape(c, Quat::sIdentity(), sh);
+  }
+  auto r = s.Create();
+  if (r.HasError()) return nullptr;
+  p->s = r.Get();
+  return p;
+}
+ShapePtr makeCompoundShape(const std::vector<ShapePtr>& parts, vec3* com) {
+  StaticCompoundShapeSettings s;
+  const PhysShape* only = nullptr;
+  int n = 0;
+  for (auto& part : parts)
+    if (part && part->s) s.AddShape(Vec3::sZero(), Quat::sIdentity(), part->s), only = part.get(), n++;
+  if (!n) return nullptr;
+  auto p = std::make_shared<PhysShape>();
+  if (n == 1) p->s = only->s;
+  else {
+    auto r = s.Create();
+    if (r.HasError()) return nullptr;
+    p->s = r.Get();
+  }
+  if (com) *com = toF(p->s->GetCenterOfMass());
   return p;
 }
 ShapePtr makeGridShape(const VoxelGrid& g, vec3* com) {

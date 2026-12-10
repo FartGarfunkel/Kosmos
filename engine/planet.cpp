@@ -12,7 +12,20 @@ namespace kosmos {
 
 struct EditList {
   std::vector<SdfEdit> v;
+  std::vector<ShaperPtr> shapers;   // procedural shapers (roads, rivers): applied before the edits, not saved
 };
+
+// the shapers whose box holds p (plane: by x/z; sphere: the box grown by how far they move the ground)
+static void shapersAt(const EditList* e, dvec3 lo, dvec3 hi, bool plane, std::vector<const TerrainShaper*>& out) {
+  out.clear();
+  if (!e) return;
+  for (auto& s : e->shapers) {
+    double m = plane ? 0.0 : s->maxDelta + 8.0;
+    if (lo.x > s->hi.x + m || hi.x < s->lo.x - m || lo.z > s->hi.z + m || hi.z < s->lo.z - m) continue;
+    if (!plane && (lo.y > s->hi.y + m || hi.y < s->lo.y - m)) continue;
+    out.push_back(s.get());
+  }
+}
 
 // ---- params ---------------------------------------------------------------------------------------------------------
 static json v3j(vec3 v) { return json::array({v.x, v.y, v.z}); }
@@ -24,7 +37,9 @@ json PlanetParams::toJson() const {
           {"mountainFreq", mountainFreq}, {"mountainHeight", mountainHeight}, {"hillHeight", hillHeight},
           {"detailHeight", detailHeight}, {"warp", warp}, {"caves", caves}, {"ores", ores}, {"snowLine", snowLine},
           {"soilDepth", soilDepth}, {"lodDistance", lodDistance}, {"grassColor", v3j(grassColor)}, {"soilColor", v3j(soilColor)},
-          {"rockColor", v3j(rockColor)}, {"sandColor", v3j(sandColor)}, {"snowColor", v3j(snowColor)}};
+          {"rockColor", v3j(rockColor)}, {"sandColor", v3j(sandColor)}, {"snowColor", v3j(snowColor)},
+          {"heightmap", heightmap}, {"hmPixel", hmPixel}, {"hmHeight", hmHeight}, {"hmOffset", hmOffset}, {"hmBlend", hmBlend},
+          {"hmTile", hmTile}, {"hmFade", hmFade}};
 }
 void PlanetParams::fromJson(const json& j) {
   PlanetParams d;
@@ -54,6 +69,13 @@ void PlanetParams::fromJson(const json& j) {
   rockColor = jv3(j.value("rockColor", json()), d.rockColor);
   sandColor = jv3(j.value("sandColor", json()), d.sandColor);
   snowColor = jv3(j.value("snowColor", json()), d.snowColor);
+  heightmap = j.value("heightmap", d.heightmap);
+  hmPixel = j.value("hmPixel", d.hmPixel);
+  hmHeight = j.value("hmHeight", d.hmHeight);
+  hmOffset = j.value("hmOffset", d.hmOffset);
+  hmBlend = j.value("hmBlend", d.hmBlend);
+  hmTile = j.value("hmTile", d.hmTile);
+  hmFade = j.value("hmFade", d.hmFade);
 }
 
 // ---- generator ------------------------------------------------------------------------------------------------------
@@ -89,12 +111,33 @@ PlanetGen::PlanetGen(const PlanetParams& p) : p_(p), n_(std::make_unique<Noise>(
     int m = materials().find(ores[i]);
     n_->oreMat[i] = m ? (u8)m : (u8)MAT_ROCK;
   }
+  if (flat() && !p.heightmap.empty()) {
+    std::string err;
+    hm_ = loadHeightmap(p.heightmap, &err);
+    if (!hm_) KWARN("terrain: %s", err.c_str());
+  }
 }
 PlanetGen::~PlanetGen() = default;
 
 float PlanetGen::height(dvec3 dir) const { return heightAt(dir * p_.radius); }
 
 float PlanetGen::heightAt(dvec3 q) const {
+  double hmH = 0, hmW = 0;   // flat terrains: the heightmap's height here and how much of it to take
+  if (hm_) {
+    double px = q.x / p_.hmPixel + hm_->w * 0.5, py = q.z / p_.hmPixel + hm_->h * 0.5;
+    hmH = hm_->sample(px, py, p_.hmTile) * p_.hmHeight + p_.hmOffset;
+    hmW = std::clamp((double)p_.hmBlend, 0.0, 1.0);
+    if (!p_.hmTile) {   // fade into the generator at the image's border
+      double edge = std::min(std::min(px, hm_->w - 1 - px), std::min(py, hm_->h - 1 - py)) * p_.hmPixel;
+      hmW *= glm::smoothstep(0.0, std::max(1.0, (double)p_.hmFade), edge);
+    }
+    if (hmW >= 0.9999) return (float)hmH;
+  }
+  float h = heightNoise(q);
+  return hmW > 0 ? float(h + (hmH - h) * hmW) : h;
+}
+
+float PlanetGen::heightNoise(dvec3 q) const {
   float c = n_->continent.GetNoise(q.x, q.y, q.z);
   float land = glm::smoothstep(-0.25f, 0.35f, c);
   float h = p_.continentHeight * (2 * land - 1);
@@ -161,9 +204,31 @@ u8 PlanetGen::pickMaterial(dvec3 p, float d, float ore, int oreType, float voxel
   return depth < 35.0f ? MAT_ROCK : MAT_DEEPROCK;
 }
 
+float PlanetGen::shape(dvec3 p, float d, const std::vector<const TerrainShaper*>& list, float* wOut) const {
+  float wMax = 0;
+  if (!list.empty()) {
+    dvec3 q = flat() ? dvec3(p.x, 0, p.z) : glm::normalize(p) * p_.radius;
+    double alt = altitude(p);
+    for (const TerrainShaper* s : list) {
+      float h = 0, w = 0;
+      if (!s->sample(q, h, w) || w <= 0) continue;
+      w = std::min(w, 1.0f);
+      d = glm::mix(d, float(alt - h), w);
+      wMax = std::max(wMax, w);
+    }
+  }
+  if (wOut) *wOut = wMax;
+  return d;
+}
+
 float PlanetGen::density(dvec3 p, const EditList* edits) const {
-  float d = baseField(p, nullptr, nullptr, p_.voxel);
-  if (std::abs(d) < p_.detailHeight * 2 + 4) d += detail(p);
+  float d = baseField(p, nullptr, nullptr, p_.voxel), w = 0;
+  if (edits && !edits->shapers.empty()) {
+    thread_local std::vector<const TerrainShaper*> sh;
+    shapersAt(edits, p, p, flat(), sh);
+    d = shape(p, d, sh, &w);
+  }
+  if (std::abs(d) < p_.detailHeight * 2 + 4) d += detail(p) * (1 - w);
   if (edits) {
     u8 m = 0;
     for (auto& e : edits->v) {
@@ -192,9 +257,12 @@ u8 PlanetGen::materialAt(dvec3 p, const EditList* edits) const {
 bool PlanetGen::fillChunk(VoxelSamples& s, dvec3 origin, float voxel, const EditList* edits) const {
   // 1. the smooth part of the field on a coarse lattice (every 4 samples), trilinearly interpolated per sample
   constexpr int STEP = 4, LN = (SN + STEP - 1) / STEP + 1;   // lattice points cover samples -2 .. -2+4*(LN-1)
-  float lat[LN * LN * LN], latOre[LN * LN * LN], latType[LN * LN * LN];
+  float lat[LN * LN * LN], latOre[LN * LN * LN], latType[LN * LN * LN], latW[LN * LN * LN];
   bool allAir = true, allSolid = true;
   float margin = voxel * STEP * 1.8f + p_.detailHeight + voxel * 2;
+  // shapers (roads, rivers) that reach this chunk: blended into the lattice; they also calm the fine detail
+  thread_local std::vector<const TerrainShaper*> sh;
+  shapersAt(edits, origin - dvec3(SPAD * voxel), origin + dvec3((CHUNK + 2) * voxel), flat(), sh);
   for (int k = 0; k < LN; k++)
     for (int j = 0; j < LN; j++)
       for (int i = 0; i < LN; i++) {
@@ -204,6 +272,8 @@ bool PlanetGen::fillChunk(VoxelSamples& s, dvec3 origin, float voxel, const Edit
         // back, so the planet stays perfectly round at every level of detail (interpolating |p| itself made facets)
         float sphereD = float(altitude(p));
         float d = baseField(p, &latOre[li], nullptr, voxel);
+        latW[li] = 0;
+        if (!sh.empty()) d = shape(p, d, sh, &latW[li]);
         lat[li] = d - sphereD;
         latType[li] = (float)oreTypeAt(p);
         allAir &= d > margin;
@@ -238,7 +308,7 @@ bool PlanetGen::fillChunk(VoxelSamples& s, dvec3 origin, float voxel, const Edit
         };
         dvec3 p = origin + dvec3(x, y, z) * (double)voxel;
         float d = float(altitude(p)) + tri(lat);
-        if (std::abs(d) < margin) d += detail(p);
+        if (std::abs(d) < margin) d += sh.empty() ? detail(p) : detail(p) * (1 - tri(latW));
         int i = VoxelSamples::idx(x, y, z);
         s.d[i] = d;
         // materials are picked from the undisturbed field so a dug hole shows what was really there
@@ -293,7 +363,14 @@ struct PlanetTerrain::Shared {
   std::atomic<bool> alive{true};
 };
 
-static u64 nodeKey(int level, ivec3 c) {
+// Node keys. Spheres: level 7 bits + 3 x 19-bit signed coordinates (+-262,144 nodes: +-2,097 km at LOD0 with 0.25 m
+// voxels, far beyond any planet). Planes are thin and endless: level 5 bits, y 13 bits (+-32 km of height), x and z 23
+// bits each (+-4.19 M nodes: +-33,554 km at LOD0), so a flat world drives for thousands of km without key collisions.
+u64 PlanetTerrain::key(int level, ivec3 c) const {
+  if (params_.shape == TerrainShape::Plane) {
+    auto m = [](int v, u32 bits) { return u64(u32(v) & ((1u << bits) - 1)); };
+    return (u64(level) << 59) | (m(c.y, 13) << 46) | (m(c.x, 23) << 23) | m(c.z, 23);
+  }
   auto m = [](int v) { return u64(u32(v) & 0x7ffff); };
   return (u64(level) << 57) | (m(c.x) << 38) | (m(c.y) << 19) | m(c.z);
 }
@@ -308,6 +385,7 @@ PlanetTerrain::~PlanetTerrain() {
 }
 
 void PlanetTerrain::setParams(const PlanetParams& p) {
+  bool reshape = p.shape != params_.shape;   // node keys differ per shape
   params_ = p;
   params_.voxel = std::clamp(params_.voxel, 0.05f, 8.0f);
   params_.lodDistance = std::clamp(params_.lodDistance, 1.1f, 8.0f);
@@ -318,7 +396,7 @@ void PlanetTerrain::setParams(const PlanetParams& p) {
                                                       : params_.radius + params_.maxHeight + c0;
   int root = 0;
   while (c0 * double(1 << root) < reach && root < 18) root++;
-  if (c0 != c0_ || root != rootLevel_) {   // the octree's shape changed: start over
+  if (c0 != c0_ || root != rootLevel_ || reshape) {   // the octree's shape changed: start over
     for (auto& [k, ch] : chunks_) freeChunk(*ch);
     chunks_.clear();
     drawSet_.clear();
@@ -326,7 +404,7 @@ void PlanetTerrain::setParams(const PlanetParams& p) {
   c0_ = c0;
   rootLevel_ = root;
   version_++;
-  for (auto& [k, ch] : chunks_) ch->want = version_;
+  for (auto& [k, ch] : chunks_) ch->want = version_, ch->maySurface = -1;   // the ground moved: classify nodes again
 }
 
 bool PlanetTerrain::shellHit(int level, ivec3 c) const {
@@ -345,7 +423,7 @@ bool PlanetTerrain::shellHit(int level, ivec3 c) const {
 }
 
 PlanetTerrain::Chunk* PlanetTerrain::touch(int level, ivec3 c) {
-  u64 k = nodeKey(level, c);
+  u64 k = key(level, c);
   auto it = chunks_.find(k);
   if (it == chunks_.end()) {
     auto ch = std::make_unique<Chunk>();
@@ -356,6 +434,11 @@ PlanetTerrain::Chunk* PlanetTerrain::touch(int level, ivec3 c) {
     it = chunks_.emplace(k, std::move(ch)).first;
   }
   Chunk* ch = it->second.get();
+  if (ch->c != c && !ch->queued) {   // a node a whole key range away (tens of thousands of km): take the slot over
+    freeChunk(*ch);
+    *ch = Chunk{};
+    ch->key = k, ch->level = level, ch->c = c, ch->want = version_;
+  }
   ch->lastUsed = frame_;
   if (ch->maySurface < 0) ch->maySurface = (i8)field().surfaceClass(level, c);
   return ch;
@@ -372,6 +455,9 @@ int TerrainField::surfaceClass(int level, ivec3 c) const {
   double rc = plane ? centre.y : glm::length(centre), half = S * 0.8660254;
   double surf = plane ? gen->heightAt(dvec3(centre.x, 0, centre.z)) : p.radius + gen->height(glm::normalize(centre));
   double margin = S * 1.2 + p.warp * 22.0 + p.detailHeight + p.voxel * double(1 << level) * 4;
+  if (edits)   // roads and rivers move the ground by up to maxDelta here
+    for (auto& s : edits->shapers)
+      if (s->touches(dvec3(c) * S, dvec3(c) * S + S)) margin = std::max(margin, S * 1.2 + s->maxDelta + 4.0);
   if (rc - half > surf + margin) return 0;
   if (rc + half < surf - margin) return 2;   // under the ground: only caves
   return 1;
@@ -383,20 +469,33 @@ bool TerrainField::meshChunk(int level, ivec3 c, MeshData& out) const {
   if (!samples) samples = std::make_unique<VoxelSamples>();
   float voxel = gen->params().voxel * float(1 << level);
   if (!gen->fillChunk(*samples, dvec3(c) * chunkSize(level), voxel, edits.get())) return false;
-  if (gen->params().style == TerrainStyle::Blocks) meshBlocks(*samples, voxel, out);
-  else meshSurfaceNets(*samples, voxel, false, out);
+  meshSamples(*samples, voxel, (MeshStyle)gen->params().style, false, out);
   return !out.empty();
 }
 
 const std::vector<SdfEdit>& TerrainField::editList() const { return edits->v; }
+const std::vector<ShaperPtr>& TerrainField::shapers() const { return edits->shapers; }
+float TerrainField::shapedWeight(dvec3 p) const {
+  if (!edits || edits->shapers.empty()) return 0;
+  bool plane = gen->flat();
+  dvec3 q = plane ? dvec3(p.x, 0, p.z) : glm::normalize(p) * gen->params().radius;
+  std::vector<const TerrainShaper*> sh;
+  shapersAt(edits.get(), p, p, plane, sh);
+  float wMax = 0;
+  for (auto* s : sh) {
+    float h = 0, w = 0;
+    if (s->sample(q, h, w)) wMax = std::max(wMax, w);
+  }
+  return wMax;
+}
 
 bool PlanetTerrain::ready(int level, ivec3 c) const {
-  auto it = chunks_.find(nodeKey(level, c));
+  auto it = chunks_.find(key(level, c));
   return it != chunks_.end() && it->second->ready;
 }
 
 void PlanetTerrain::drawSubtree(int level, ivec3 c) {
-  auto it = chunks_.find(nodeKey(level, c));
+  auto it = chunks_.find(key(level, c));
   if (it != chunks_.end() && it->second->ready) {
     it->second->lastUsed = frame_;
     drawSet_.push_back(it->second->key);
@@ -405,7 +504,7 @@ void PlanetTerrain::drawSubtree(int level, ivec3 c) {
   if (level == 0) return;
   for (int i = 0; i < 8; i++) {
     ivec3 cc = c * 2 + ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
-    if (chunks_.count(nodeKey(level - 1, cc))) drawSubtree(level - 1, cc);
+    if (chunks_.count(key(level - 1, cc))) drawSubtree(level - 1, cc);
   }
 }
 
@@ -460,7 +559,7 @@ void PlanetTerrain::select(int level, ivec3 c, dvec3 cam, std::vector<std::pair<
   else if (level > 0)   // merging: show the children we still have until this node is ready
     for (int i = 0; i < 8; i++) {
       ivec3 cc = c * 2 + ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
-      if (chunks_.count(nodeKey(level - 1, cc))) drawSubtree(level - 1, cc);
+      if (chunks_.count(key(level - 1, cc))) drawSubtree(level - 1, cc);
     }
 }
 
@@ -491,8 +590,7 @@ void PlanetTerrain::request(Chunk& ch, double cost) {
         r.version = version;
         vec3 down = gen->flat() ? vec3(0, -1, 0) : vec3(-glm::normalize(origin + dvec3(CHUNK * 0.5 * voxel)));
         if (gen->fillChunk(*samples, origin, voxel, edits.get())) {
-          if (gen->params().style == TerrainStyle::Blocks) meshBlocks(*samples, voxel, r.mesh);
-          else meshSurfaceNets(*samples, voxel, true, r.mesh, down);
+          meshSamples(*samples, voxel, (MeshStyle)gen->params().style, true, r.mesh, down);
         }
         if (level == 0 && r.mesh.solidIndexCount) r.shape = makeMeshShape(r.mesh);
         r.ms = (nowSeconds() - t0) * 1000;
@@ -637,6 +735,24 @@ void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vect
       for (auto& r : rs) select(rootLevel_, r, lodViewers[v], want, 0);
       drawSet_ = keep;
     }
+  // look-ahead: where a fast viewer (a car, an aircraft) will be in ~2.5 s gets its detail requested now, so the ground
+  // ahead is ready when it arrives (requested, not drawn; cost-sorted with the rest)
+  double now = nowSeconds(), dt = now - lookTime_;
+  if (lookPrev_.size() != lodViewers.size()) lookPrev_ = lodViewers, lookVel_.assign(lodViewers.size(), dvec3(0));
+  for (size_t v = 0; v < lodViewers.size(); v++) {
+    dvec3 vel = dt > 1e-4 && dt < 0.5 ? (lodViewers[v] - lookPrev_[v]) / dt : dvec3(0);
+    if (glm::length(vel) > 2000) vel = dvec3(0);   // a teleport, not a journey
+    lookVel_[v] = glm::mix(lookVel_[v], vel, 0.15);
+    double speed = glm::length(lookVel_[v]);
+    if (speed < 8) continue;
+    dvec3 ahead = lodViewers[v] + lookVel_[v] * std::min(2.5, 600.0 / speed);
+    std::vector<u64> keep = drawSet_;
+    roots(ahead, rs);
+    for (auto& r : rs) select(rootLevel_, r, ahead, want, 0);
+    drawSet_ = keep;
+  }
+  lookPrev_ = lodViewers;
+  lookTime_ = now;
   updateColliders(physicsViewers, phys);
   std::sort(want.begin(), want.end(), [](auto& a, auto& b) { return a.first < b.first; });
   int budget = std::max(0, jobs().threads() * 6 - shared_->inFlight.load());
@@ -774,7 +890,7 @@ void PlanetTerrain::edit(const SdfEdit& e) {
   for (int z = lo.z; z <= hi.z; z++)
     for (int y = lo.y; y <= hi.y; y++)
       for (int x = lo.x; x <= hi.x; x++) {
-        auto it = chunks_.find(nodeKey(0, {x, y, z}));
+        auto it = chunks_.find(key(0, {x, y, z}));
         if (it != chunks_.end() && !it->second->queued) request(*it->second, -2.0);
       }
 }
@@ -797,6 +913,7 @@ json PlanetTerrain::editsToJson() const {
 }
 void PlanetTerrain::editsFromJson(const json& j) {
   auto nl = std::make_shared<EditList>();
+  nl->shapers = edits_->shapers;
   if (j.is_array())
     for (auto& e : j) nl->v.push_back(SdfEdit::fromJson(e));
   // find where the two logs part; every edit after that (in either) marks chunks for rebuild
@@ -821,6 +938,29 @@ void PlanetTerrain::editsFromJson(const json& j) {
   }
 }
 void PlanetTerrain::clearEdits() { editsFromJson(json::array()); }
+
+void PlanetTerrain::setShaper(u64 k, ShaperPtr s) {
+  auto it = shaperMap_.find(k);
+  ShaperPtr old = it == shaperMap_.end() ? nullptr : it->second;
+  if (old == s) return;
+  if (s) shaperMap_[k] = s;
+  else if (it != shaperMap_.end()) shaperMap_.erase(it);
+  auto nl = std::make_shared<EditList>(*edits_);
+  nl->shapers.clear();
+  for (auto& [key, sp] : shaperMap_) nl->shapers.push_back(sp);
+  edits_ = nl;
+  // rebuild the chunks the old or the new shaper touches (the rest of the ground did not change)
+  version_++;
+  for (auto& [kk, ch] : chunks_) {
+    double S = c0_ * double(1 << ch->level), m = params_.voxel * double(1 << ch->level) * 3;
+    dvec3 lo = dvec3(ch->c) * S - m, hi = dvec3(ch->c) * S + S + m;
+    if ((old && old->touches(lo, hi)) || (s && s->touches(lo, hi))) {
+      ch->want = version_;
+      ch->maySurface = -1;
+    }
+  }
+}
+int PlanetTerrain::shaperCount() const { return (int)shaperMap_.size(); }
 void PlanetTerrain::dropColliders() { updateColliders({}, false); }
 int PlanetTerrain::colliderCount() const { return stats_.colliders; }
 

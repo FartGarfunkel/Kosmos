@@ -1,5 +1,6 @@
 // net_internal.h: what engine/net*.cpp share (not for other code: use net.h). Wire helpers, message ids, the session.
 #pragma once
+#include <array>
 #include <deque>
 #include <unordered_set>
 
@@ -11,21 +12,44 @@ struct _ENetPeer;
 
 namespace kosmos::net {
 
-constexpr u16 PROTO = 1;            // bump when an older peer could no longer understand a newer one
-constexpr int CHANNELS = 3;
+constexpr u16 PROTO = 2;            // bump when an older peer could no longer understand a newer one
+constexpr int CHANNELS = 4;
 constexpr int CH_WORLD = 0;         // reliable, ordered: everything that changes the scene (and the scene itself)
 constexpr int CH_EVENT = 1;         // reliable, its own order: hello, players, chat, kicks, corrections
-constexpr int CH_MOVE = 2;          // unreliable, sequenced: snapshots and client states (a lost one holds nothing up)
+constexpr int CH_MOVE = 2;          // unreliable, sequenced: snapshots, commands, client states (a lost one holds nothing up)
+constexpr int CH_UNREL = 3;         // unreliable: RPCs and entity events sent unreliably
 constexpr u32 ID_SHIFT = 24;        // peer k creates entity ids in [k << 24, (k + 1) << 24); the server from 1
 constexpr int MAX_PEERS = 64;
-constexpr int SENT_RING = 32, SNAP_RING = 64;
+constexpr int SENT_RING = 128;      // server: snapshot packets remembered per client (what each carried, for acks)
+constexpr int RECV_RING = 32;       // client: states kept per entity (delta baselines)
+constexpr size_t SNAP_MTU = 1150;   // a snapshot packet is cut here (no fragments: one lost piece would lose it all)
 
 enum Msg : u8 {
   // client -> server
   C_HELLO = 1, C_STATE = 2, C_SPAWN = 3, C_DESTROY = 4, C_PATCH = 5, C_TEDIT = 6, C_VEDIT = 7, C_CHAT = 8, C_TSYNC = 9,
+  C_CMDS = 10, C_RPC = 11,
   // server -> client
   S_REFUSE = 32, S_WELCOME = 33, S_SCENE = 34, S_SNAP = 35, S_SPAWN = 36, S_DESTROY = 37, S_PATCH = 38, S_TEDIT = 39,
-  S_VEDIT = 40, S_TSYNC = 41, S_PLAYERS = 42, S_CHAT = 43, S_KICK = 44, S_CORRECT = 45,
+  S_VEDIT = 40, S_TSYNC = 41, S_PLAYERS = 42, S_CHAT = 43, S_KICK = 44, S_CORRECT = 45, S_RPC = 46, S_TLOG = 47,
+};
+// disconnect reasons (ENet's disconnect data), logged on both sides (DokuQuest protocol.h Bye)
+// disconnect codes. 0 is what ENet reports when a peer stops answering (a timeout: the line dropped), so a goodbye must
+// never be 0: that is how the server tells a dropped player (kept 60 s to come back) from one who left.
+enum Bye : u32 { BYE_TIMEOUT = 0, BYE_KICKED = 4000, BYE_CLOSED = 4001, BYE_REFUSED = 4002, BYE_TAKEN_OVER = 4003, BYE_NORMAL = 4004,
+                 BYE_FULL = 4005, BYE_VERSION = 0x00560000 /* + the server's protocol: a different version */ };
+const char* byeText(u32 code);
+constexpr size_t CLIENT_INFLATE_MAX = 1u << 20;   // what a client's compressed message may grow to (1 MB)
+struct Bucket {                         // a token bucket: `rate` a second, up to `burst` at once
+  double tokens = -1, at = 0;
+  bool take(double rate, double burst, double n = 1) {
+    double now = nowSeconds();
+    if (tokens < 0) tokens = burst;
+    tokens = std::min(burst, tokens + (now - at) * rate);
+    at = now;
+    if (tokens < n) return false;
+    tokens -= n;
+    return true;
+  }
 };
 const char* msgName(u8 t);
 
@@ -106,9 +130,9 @@ struct Reader {
 
 // deflate / inflate (miniz) with the raw size in front
 std::vector<u8> pack(const std::vector<u8>& raw);
-bool unpack(const std::vector<u8>& packed, std::vector<u8>& raw);
+bool unpack(const std::vector<u8>& packed, std::vector<u8>& raw, size_t maxRaw = 512u << 20);
 std::vector<u8> packJson(const json& j);   // msgpack, then deflate
-bool unpackJson(const std::vector<u8>& packed, json& j);
+bool unpackJson(const std::vector<u8>& packed, json& j, size_t maxRaw = 512u << 20);
 
 // ---- transforms on the wire: millimetres (parent frame) and a quaternion in 1/32767 ----------------------------------
 struct QState {
@@ -132,6 +156,11 @@ bool sameEdit(const SdfEdit& a, const SdfEdit& b);
 struct CompBase {                       // a component as last sent or received: each field's bytes, extra save data
   std::vector<std::vector<u8>> fields;
   json extra;
+  // server: the version each field last changed at and who changed it (0 = the server, else the peer it came from)
+  std::vector<u32> ver;
+  std::vector<u8> who;
+  u32 extraVer = 0;
+  u8 extraWho = 0;
 };
 struct Rep {
   std::unordered_map<std::string, CompBase> comps;
@@ -142,6 +171,34 @@ struct Rep {
   double rawClientT = -1, lastCorrect = -10;
   QState sent;                          // client: the last state sent for an entity of ours
   double lastChange = -10, lastSentAt = -10;
+  // server: field versions (interest management sends each client what changed since it last heard)
+  u32 ver = 0;                          // newest change among its components
+  std::vector<std::pair<std::string, u32>> removed;   // components removed, at version
+  // client: the last states received (snapshot seq, state): delta baselines
+  struct Recv { u32 seq = 0; QState s; };
+  std::array<Recv, RECV_RING> recv{};
+  u32 recvAt = 0, lastSeq = 0;
+};
+
+// server: one entity as one client has it (Torque's "ghost"). A ghost root (a NetObject entity whose parent has none)
+// is in or out of a client's scope as a whole, with everything under it.
+struct Ghost {
+  u8 state = 0;                         // 0 = to spawn on the client, 1 = there
+  u32 root = 0;
+  float prio = 0;                       // last priority (debug)
+  u16 skips = 0;                        // ticks it waited with something to send (raises its priority)
+  u32 fieldVer = 0;                     // field changes up to this version are on the client
+  QState sent, acked;                   // transform last sent / last the client acknowledged
+  u32 sentSeq = 0, ackedSeq = 0;        // sentSeq: 0 = lost (send again), ~0 = came with the spawn
+  u32 sendIdx = 0, ackedIdx = 0;        // records sent / the one acked (deltas only against a recent ack)
+  bool hasSent = false, hasAcked = false;
+  double since = 0;                     // when it came into scope
+  double outSince = -1;                 // when it left scope (despawned after a grace time)
+};
+struct SentSnap {                       // one snapshot packet: what it carried (fate known from the client's acks)
+  u32 seq = 0;
+  struct Rec { u32 id; u32 idx; QState s; };
+  std::vector<Rec> recs;
 };
 struct TerrainSync {                    // a planet's edit log against the server's order
   int known = 0;                        // log length at the last look (more = new local edits)
@@ -158,12 +215,94 @@ struct Peer {                           // server: one connected machine
   std::string name, address;
   int state = 0;                        // 0 connected, 1 said hello (gets the world next tick), 2 in the world
   NetClock clock;
-  u32 ack = 0, nextSeq = 1;
-  struct Sent { u32 seq = 0; std::vector<QState> s; };
-  std::vector<Sent> sent;               // ring of SENT_RING snapshots (delta baselines)
-  u64 bytesOut = 0, bytesIn = 0;
+  u32 ack = 0, ackDone = 0, nextSeq = 1;   // highest snapshot it has / highest whose fate is settled / next to send
+  std::vector<SentSnap> sent;           // ring of SENT_RING snapshot packets
+  std::unordered_map<u32, Ghost> ghosts;   // what it has of the world (interest management)
+  double credit = 0, lastPass = 0;      // bandwidth budget (bytes it may still send), when the last pass ran
+  dvec3 viewHint{0};                    // where it starts (scope before it has a player)
+  bool hasViewHint = false;
+  // commands and lag compensation
+  double moveCredit = 10, creditAt = 0; // commands it may still run (Torque's move credit: no faster than real time)
+  double viewT = 0;                     // server time of what it saw when it last acted
+  double echoT = -1, echoAt = 0;        // its latest packet's clock and when we got it (sent back: it measures the RTT)
+  float rtt = 0;                        // ms, measured by the client at the application level (includes net.sim)
+  u64 cmdsIn = 0, cmdsLate = 0, cmdsDropped = 0;
+  // stats
+  u64 bytesOut = 0, bytesIn = 0, lastOut = 0, lastIn = 0;
+  double outRate = 0, inRate = 0;       // bytes/s
+  int inScope = 0, pending = 0;         // ghosts it has / waiting for budget
+  u64 snapsGot = 0, snapsLost = 0, lastGot = 0, lastLost = 0;
+  double loss = 0;                      // snapshot packets lost (its acks), last second
+  u64 recsOut = 0;
   int violations = 0;
   double joinedAt = 0;
+  // who it is, and what it may do
+  std::string idHash, realAddress, recordKey;   // identity (hash of its key), its real address (TCP relay), its record
+  Bucket chat, edits, voxels, spawns, rpcs;
+  u64 floodBytes = 0, floodMsgs = 0;    // this second
+  double floodAt = 0;
+  int floodSeconds = 0;                 // seconds in a row over the limits
+  int spawned = 0;                      // live entities it made (not players)
+  u32 resume = 0;                       // a player entity it takes back (it reconnected)
+  double motdAt = -1;
+  u32 patchSeq = 0;                     // its last field patch the server took in
+};
+
+// net.sim: lag, jitter and loss on this machine's packets, both ways (half the lag each way)
+struct NetSim {
+  double lag = 0, jitter = 0, loss = 0; // ms (round trip), ms, 0..1
+  struct Pkt { double at; _ENetPeer* peer; int ch; bool in; std::vector<u8> data; };
+  std::deque<Pkt> q;                    // ordered by release time
+  std::unordered_map<u64, double> lastAt;   // (peer, channel, direction) -> last release (reliable channels keep order)
+  u64 dropped = 0, delayed = 0;
+  bool on() const { return lag > 0 || jitter > 0 || loss > 0; }
+};
+
+// the connection kit (net_connect.cpp, from DokuQuest's net/: tcp_relay, lan, portmap, client, server_host)
+struct TcpRelayServer {                 // the host also listens for TCP on its own port; each connection is bridged to
+  ~TcpRelayServer() { stop(); }         // the ENet server through a loopback UDP socket (the player's real address kept)
+  bool start(int tcpPort, int gamePort);
+  void stop();
+  std::vector<std::string> takeLog();
+  std::string realAddress(int loopPort);   // the real address of the player whose packets come from 127.0.0.1:loopPort
+  bool dual = false;                    // takes IPv6 as well as IPv4
+ private:
+  void run();
+  std::thread th;
+  std::atomic<bool> running{false};
+  intptr_t listener = -1;
+  int game = 0;
+  std::mutex mu;
+  std::vector<std::string> log;
+  std::unordered_map<int, std::string> real;
+};
+struct TcpRelayClient {                 // a joining game's UDP socket on 127.0.0.1 whose packets go over one TCP connection
+  ~TcpRelayClient() { stop(); }
+  bool start(const std::string& host, int port);
+  int localPort() const { return local; }
+  void stop();
+  bool failed() const { return dead; }
+ private:
+  void run(std::string host, int port);
+  std::thread th;
+  std::atomic<bool> running{false}, dead{false};
+  intptr_t udp = -1;
+  int local = 0;
+  std::vector<std::string> targets;
+};
+// joining (net.cpp): a UDP attempt, a TCP one alongside after a moment, patient timeouts, progress
+struct JoinState {
+  JoinOptions opts;
+  std::string hostName;
+  int port = 0;
+  _ENetHost* host2 = nullptr;           // the TCP attempt's own connection while both are tried
+  _ENetPeer* peer2 = nullptr;
+  std::unique_ptr<TcpRelayClient> tcp;
+  bool triedTcp = false, overTcp = false, udpNowhere = false;
+  double heardAt = 0;
+  u64 worldBytes = 0, worldGot = 0;     // the world download (S_SCENE pieces)
+  std::vector<u8> worldBuf;
+  u64 logBytes = 0, logGot = 0;         // terrain edit logs streaming after the world
 };
 
 struct LanBeacon;
@@ -186,9 +325,9 @@ struct State {
   std::unordered_map<u32, TerrainSync> terrains;
   std::unordered_map<u32, Journal> journals;   // grid entity -> its voxel change journal
   NetClock serverClock;
-  struct Snap { u32 seq = 0; std::vector<QState> s; };
-  std::vector<Snap> snaps;              // client: ring of SNAP_RING decoded snapshots
-  u32 lastSnap = 0;
+  u32 lastSnap = 0, snapBits = 0;       // client: newest snapshot packet and which of the 32 before it came
+  double echoT = -1, echoHold = 0;      // client: the server's echo of our clock (RTT)
+  float rtt = 0;                        // client: ms, application level (includes net.sim)
   u32 idBase = 1, idEnd = 1u << ID_SHIFT, idNext = 1;   // the ids this machine creates entities with
   // client: from the welcome
   u32 spawnPlanet = 0;
@@ -198,25 +337,57 @@ struct State {
   bool restore = false;
   // settings
   double rate = 30, fieldRate = 10, radius = 600, maxSpeed = 120, reach = 64;   // Hz, Hz, m, m/s, m
+  double tickRate = 60;                 // command tick (Hz): input commands, prediction, server-side movement
+  bool serverMove = true;               // movers run on the server from commands (else: client-authoritative + speed check)
+  int redundancy = 4;                   // commands per packet (the newest and the ones before it)
+  double tolerance = 0.01;              // m: a predicted place this near the server's needs no replay
+  double bandwidth = 64 * 1024;         // bytes/s per client (interest management budget)
+  double hysteresis = 1.25;             // in scope within radius, out beyond radius * this
   double tickAcc = 0, fieldAcc = 0;
   bool playersDirty = true;
   double playersAt = 0;
   std::vector<NetPlayer> playerList;
+  u32 fieldVersion = 0;                 // server: field change counter
+  std::function<int(const Entity&, int)> visibility;   // server: game filter (net::setVisibility)
+  NetSim sim;
+  HostOptions hostOpts;
+  std::unique_ptr<TcpRelayServer> tcp;  // server: the TCP relay
+  JoinState join;                       // client: the join in progress
+  u32 resumeEntity = 0;                 // client: the server kept our player (we reconnected): take it back
+  json record;                          // client: our player's saved record from the server
+  u32 patchSeq = 0;                     // client: field patches sent
+  std::unordered_map<u64, u32> patchPending;   // client: (entity, component/field) -> the patch seq that changed it
+  // server: players who dropped, kept for a while to come back to (identity hash -> entity, until)
+  struct Kept { u32 entity = 0; double until = 0; std::string name; };
+  std::unordered_map<std::string, Kept> kept;
   // stats
   double statAt = 0, upRate = 0, downRate = 0, snapBytes = 0, snapEnts = 0;
   u64 msgsIn = 0, msgsOut = 0, editsIn = 0, editsOut = 0, corrections = 0, rejected = 0;
+  u64 appOut = 0, appIn = 0, lastAppOut = 0, lastAppIn = 0;   // application bytes (what we sent / took)
+  double appOutRate = 0, appInRate = 0;
+  double tickMs = 0, tickMsMax = 0, scopeMs = 0;   // server: CPU per replication tick (mean, max), of it interest management
+  u64 decodeFails = 0;
+  struct Graph {                        // the Network panel's net graph (10 samples a second, 30 s)
+    static constexpr int N = 300;
+    float rtt[N]{}, up[N]{}, down[N]{}, loss[N]{}, corr[N]{}, err[N]{}, scope[N]{};
+    int at = 0;
+    double nextAt = 0;
+  } graph;
   std::vector<std::string> chat;
   std::unique_ptr<LanBeacon> lan;
   std::unique_ptr<PortMapper> upnp;
 };
 State& S();
 
-// transport (net.cpp)
+// transport (net.cpp); with net.sim on, packets wait in NetSim's queue (simPump releases them)
 void sendTo(_ENetPeer* p, int ch, const Writer& w);
 void toServer(int ch, const Writer& w);
 void broadcast(int ch, const Writer& w, int exceptPeer = -1);   // to every machine in the world
 Peer* peerById(int id);
 inline bool isServer() { return S().role == NetRole::Host; }
+bool isPlayerEntity(const Entity& e);   // a player: behaviour "Player" (a game's) or "Character" (the built-in one)
+void simPump();                         // net.sim: send and deliver what is due
+void drawPanel();                       // the Network editor panel (net_panel.cpp)
 
 // replication (net_repl.cpp)
 void replStart();
@@ -227,11 +398,66 @@ void sendWorld(Peer& p);
 bool loadWorld(Reader& r);
 void onClientMessage(Peer& p, u8 type, Reader& r);    // server: C_* world messages
 void onServerMessage(u8 type, Reader& r);             // client: S_* world messages
-void peerGone(Peer& p);                               // server: its players go, its other entities pass to the server
-void entityFrame(Entity& e);                          // NetObject::update: remote entities follow the network
+void peerGone(Peer& p, bool keep);                    // server: its players go (or wait, keep: it dropped), the rest to the server
+void entityFrame(Entity& e, double dt);               // NetObject::update: remote entities follow the network
 bool ownsHere(const Entity& e);
 int replicatedCount();
 double meanDelay();
+Entity* loadEntityJson(const json& je);               // one entity from the wire, in place by id
+void rebase(Entity& e, Rep& rep);                     // its components as they are now = the baseline
+bool applyPatch(Reader& r, Entity& e, Rep& rep, const std::function<bool(const std::string&, int)>& skip = nullptr);
+void destroyHere(u32 id);                             // the entity and everything under it, without telling anyone
+QState stateOf(Entity& e, const NetObject& n);        // server: its transform as clients get it
+
+// interest management (net_scope.cpp): per client, Torque-style ghosts with priorities and a bandwidth budget
+bool detectChanges(Entity& e, Rep& rep, u8 writer);   // server: changed fields get a new version (and their writer)
+void scopeTick(double now);                           // server: per client: scope, priorities, spawns, fields, snapshots
+void ghostGone(u32 id);                               // server: an entity left the world: off every client that has it
+void ghostMade(Peer& p, u32 id, bool resend);         // server: a client made this entity (it has it, unless resend)
+void onAcks(Peer& p, u32 ack, u32 bits);              // server: which snapshot packets arrived
+void onSnapshot(Reader& r);                           // client: S_SNAP
+void writeAcks(Writer& w);                            // client: [newest snapshot][32 bits before it]
+json sceneForJoin();                                  // the scene a joining client gets: the world without the ghosts
+json scopeStatus(const Peer& p);
+void stressFrame();                                   // net.stress: move the test entities (server, every frame)
+void registerScopeCommands();
+
+// commands and prediction (net_predict.cpp)
+void predictStart();
+void predictStop();
+bool predictsHere(const Entity& e);                   // client: this machine moves it from commands (prediction)
+bool movedByServer(const Entity& e);                  // server: it moves from its owner's commands
+void predictEntityFrame(Entity& e, double dt);        // client: NetObject::update of an entity it predicts
+void predictAfterUpdate(double dt);                   // client: after the world update: draw where predicted, send commands
+void onCommands(Peer& p, Reader& r);                  // server: C_CMDS
+void writePredAcks(Peer& p, Writer& w);               // server: its server-moved entities' state at its last command
+void readPredAcks(Reader& r);                         // client
+json predictStatus();
+void predictGraph(float& corrPerSec, float& errMm);
+void registerPredictCommands();
+
+void predictForget(u32 entity);                       // server: a new owner starts its command numbers afresh
+
+// players (net_players.cpp): records, identity claims, reconnect
+void loadPlayerRecords();
+void savePlayerRecords();
+std::string claimRecord(Peer& p);                     // "" or why the name isn't theirs; finds a player kept for it
+json recordFor(const Peer& p);
+bool keepOrDropPlayer(const Peer& p, Entity& e, bool keep);   // true: kept for a reconnect (not destroyed)
+void resumePlayer(Peer& p);                           // its kept player goes back to it
+void playerRecordsFrame(double now);
+void applyRecordHere(Entity& e, const json& r);       // the player's own machine
+void registerPlayerCommands();
+
+// lag compensation (net_lagcomp.cpp)
+void historyRecord(double now);                       // server: once a frame, after the world moved
+void historyClear();
+void registerLagCommands();
+
+// RPCs and entity events (net_rpc.cpp)
+void onRpc(Peer* from, Reader& r);                    // C_RPC (from = the client) / S_RPC (from = null)
+void registerRpcCommands();
+void rpcReset();
 
 // LAN and router (net_util.cpp)
 struct LanBeacon {
@@ -247,12 +473,30 @@ struct PortMapper {
   struct Shared;
   std::shared_ptr<Shared> sh;
   void start(int port);                 // asks the router on its own thread
-  void stop();
+  void stop(bool waitForRouter = false);   // the forwards are taken back on the mapper's thread; wait only at exit
   std::vector<std::string> takeLog();
   ~PortMapper() { stop(); }
 };
-std::string localAddress();             // this machine on the home network ("" if none)
+std::string localAddress();             // this machine on the home network ("" if none; not a VPN's address)
+bool hostResolves(const std::string& host);   // the name has any address (IPv4 or IPv6)
+void findPublicAddress();               // asks api.ipify.org on a worker (only when the player clicks), answer in the connection log
 bool enetUp();
 void enetDown();
+
+int knockIntercept(_ENetHost* h, struct _ENetEvent* e);     // server: "Heard from X"
+int hairpinIntercept(_ENetHost* h, struct _ENetEvent* e);   // client: the host's answer from another address
+bool privateAddress(const std::string& ip);
+std::string vpnOn();                    // the VPN's name, or ""
+std::string vpnAdvice(int port);
+std::string internetAddress6();
+bool firewalldRunning();
+std::string firewallCommand(int port);
+void firewallOpen(int port);            // through pkexec (Linux) or one UAC prompt (Windows); the result goes to the log
+bool firewallAllowSelf(std::string* err);   // Windows only
+std::string identityKey();              // this install's secret (user()/identity.key)
+std::string identityHash(const std::string& key);
+void connLog(const std::string& line);  // the connection log (Network panel + engine log)
+void connLogClear();
+
 
 }  // namespace kosmos::net

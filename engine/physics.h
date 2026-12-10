@@ -25,6 +25,9 @@ ShapePtr makeBoxShape(vec3 halfExtents);
 ShapePtr makeSphereShape(float radius);
 ShapePtr makeCapsuleShape(float halfHeight, float radius);
 ShapePtr makeGridShape(const VoxelGrid& g, vec3* centerOfMass = nullptr);   // compound of the grid's greedy boxes
+ShapePtr makeBoxesShape(const std::vector<VoxelGrid::Box>& boxes, float voxel);   // boxes in voxel units. Thread-safe.
+// parts placed as they are (their own coordinates); one part is returned as is. Thread-safe.
+ShapePtr makeCompoundShape(const std::vector<ShapePtr>& parts, vec3* centerOfMass = nullptr);
 
 // ---- collision layers -----------------------------------------------------------------------------------------------
 // Every body is on one layer; a symmetric mask table says which layers collide (setLayersCollide). Defaults:
@@ -168,7 +171,39 @@ class Character {   // walking capsule
   // disabled: not simulated and collides with nothing (e.g. while driving a vehicle); position still settable
   virtual void setEnabled(bool on) = 0;
   virtual bool enabled() const = 0;
+  // stepped by hand (network prediction, server-side commands): step() leaves it alone; simulate() moves it one step
+  // now with the last update() input; refresh() re-reads its ground contacts after setPosition (before a replay)
+  bool manual = false;
+  virtual void simulate(float dt) = 0;
+  virtual void refresh() = 0;
   float height = 1.8f, radius = 0.35f, jumpSpeed = 5.0f;
+};
+
+// ---- ragdolls -------------------------------------------------------------------------------------------------------
+// Capsule bodies joined by swing-twist joints (a Jolt Ragdoll: parts are stabilised, parents and initially touching
+// parts do not collide). anim_ragdoll.cpp builds them from a skeleton.
+using RagdollId = u32;
+constexpr RagdollId NO_RAGDOLL = 0;
+struct RagdollPartDesc {
+  int parent = -1;                   // index of the parent part (parents come first); -1 = the root
+  float radius = 0.05f, halfHeight = 0.1f;   // capsule along the part's local Y
+  dvec3 pos{0};                      // frame space
+  dquat rot{1, 0, 0, 0};
+  vec3 velocity{0}, angularVelocity{0};
+  // the joint to the parent, in each part's own frame (from its centre): pivot and the constraint frame (X = twist
+  // axis, Y = plane axis). The joint is centred when the two frames line up.
+  vec3 pivotSelf{0}, pivotParent{0};
+  quat frameSelf{1, 0, 0, 0}, frameParent{1, 0, 0, 0};
+  float swing = 0.6f;                // cone half angle (rad)
+  float twistMin = -0.3f, twistMax = 0.3f;
+  float jointFriction = 0;           // N m
+};
+struct RagdollDesc {
+  std::vector<RagdollPartDesc> parts;
+  float density = 1000, friction = 0.8f, restitution = 0.05f;
+  float linearDamping = 0.05f, angularDamping = 0.6f;
+  u64 user = 0;                      // the owning entity (contact events)
+  PhysLayer layer = PhysLayer::Dynamic;
 };
 
 // ---- debug drawing --------------------------------------------------------------------------------------------------
@@ -195,7 +230,8 @@ class Physics {
   bool ready() const { return impl_ != nullptr; }
   void clear();                              // remove every body, joint, vehicle and character
   u32 generation() const { return gen_; }    // bumps on clear(): ids kept from before are stale
-  void step(float dt);                       // fixed 60 Hz substeps
+  void step(float dt);                       // fixed substeps at stepRate (Hz)
+  float stepRate = 60;                       // project setting (Project Settings > physics rate)
   float stepRemainder() const { return (float)accum_; }   // simulated time owed (s): extrapolate drawn poses by it
   u64 stepCount() const { return steps_; }
   BodyId add(const BodyDesc& d);
@@ -244,11 +280,26 @@ class Physics {
   void setVehicleGear(BodyId chassis, int gear);   // manual gearbox: -1 reverse, 0 neutral, 1..
   bool vehicleTelemetry(BodyId chassis, VehicleTelemetry& t) const;
   int vehicleCount() const;
+  // ragdolls
+  RagdollId addRagdoll(const RagdollDesc& d);
+  void removeRagdoll(RagdollId r);
+  bool ragdollExists(RagdollId r) const;
+  bool ragdollPose(RagdollId r, std::vector<dvec3>& pos, std::vector<dquat>& rot) const;   // per part, frame space
+  void ragdollImpulse(RagdollId r, int part, vec3 impulse);   // part < 0: spread over all parts (by mass)
+  BodyId ragdollBody(RagdollId r, int part) const;
+  int ragdollCount() const;
   // characters
   Character* createCharacter(dvec3 pos, float height = 1.8f, float radius = 0.35f, u64 user = 0);
   void destroyCharacter(Character* c);
   int bodyCount() const;
   int activeCount() const;
+  // Floating origin: Jolt simulates positions relative to this frame-space point, kept near the players (origin.cpp
+  // moves it on flat worlds), so Jolt's float parts (broadphase bounds, world-anchored joints) stay exact thousands of
+  // km out. Every position in this API stays frame space; nothing outside physics.cpp sees the shift. setOrigin moves
+  // the simulated world (bodies, characters, world-anchored joints) in one go and calls the listeners. clear() resets it.
+  void setOrigin(dvec3 o);
+  dvec3 origin() const;
+  void addRebaseListener(std::function<void(dvec3 from, dvec3 to)> fn);
   // debug: lines for shapes (wireframe), contacts, joints and wheels, velocities
   void debugDraw(const PhysicsDebug& o, const DebugLineFn& line);
   bool debugContacts = false;                // record contact points during steps (debugDraw shows them)

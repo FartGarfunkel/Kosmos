@@ -229,6 +229,124 @@ Update this file when a design decision changes.
   move the player, but a gamepad still plays (in editor Play too, without capturing the mouse).
 - Stick and trigger bindings have last-frame values, so they count as "pressed" once.
 
+## 9l. World building (merged 2026-12-09)
+- Scatter: layers per terrain. Placement is deterministic per tile on jobs, using godot_voxel's filter maths;
+  nothing grows where the terrain was edited.
+- Static per-tile instance buffers, per-view batches with frustum culling and distance thinning, wind in the vertex
+  shader. Small things skip shadow cascades where they'd be under a few texels.
+- Splines (centripetal Catmull-Rom, Bezier, linear) extrude road/river/rail/wall profiles and repeat posts, fences
+  and poles. They shape the terrain live through TerrainShapers (inside the generator, never logged) or bake into
+  SdfEdits.
+- RoadGenerator: an endless road built ahead of the player (3,000 km of centre line in 216 ms).
+- Floating origin for flat worlds: Jolt positions are offset by a rebasing origin; plane node keys reach about
+  ±33,000 km.
+- Terrain LOD is requested ~2.5 s ahead of fast viewers. Heightmaps (16-bit PNG/RAW) blend into flat terrain.
+
+## 9m. Animation v2 (merged 2026-12-09)
+- Graph assets (JSON, hot reload):
+  - parameters, which can fill themselves from the entity's motion, so NavAgents animate with no code;
+  - layers with bone masks (override or additive);
+  - states with a clip or a 1D/2D blend space; clips in a space share one phase;
+  - transitions with conditions, exit time, cross-fade, interruption and Any-State;
+  - events (C++, Luau) and root motion (Apply or Velocity).
+- IK after physics: two-bone (from Esoterica, MIT), FootIK with physics rays or the terrain, LookAt, IKTarget.
+- Ragdolls: Jolt Ragdoll built from the skin, with capsules fitted to the skinned vertices and joint limits taken from
+  the clips' range of motion. They start from the pose on screen and blend back.
+- ~5 µs per character (graph); 1000 foxes ≈ 2 ms per frame in parallel; FootIK +15–40 µs.
+
+## 9n. Editor v2 (merged 2026-12-09)
+- Split into `editor_*.cpp`.
+- Selection and transforms: multi-select and multi-edit, clipboard as JSON (prefab-aware), move/rotate/scale gizmos
+  with snapping and surface snap.
+- Scenes and assets: scene tabs with save prompts and autosave backups, offscreen-rendered thumbnails, per-instance
+  material overrides.
+- Tools: a CPU/GPU profiler (`KPROFILE`, Chrome trace export), a command palette, toasts, camera bookmarks, and a
+  Project Settings panel.
+- Layout: panels dock (never float over the viewport), grouped by category in View.
+- For agents: `batch` (one undo step, atomic or dry), `selection`, `ent.find`, `editor.state`, and `window.*` for real
+  input events.
+
+## 9o. Netcode v2 and the connection kit (merged 2026-12-09)
+- Movement:
+  - a fixed command tick (60 Hz) with redundant commands;
+  - server-authoritative movement by default, with client prediction and replay (NetMover per behaviour; the built-in
+    Character has one).
+- Delivery:
+  - Torque-style scoping (distance with hysteresis, owner, always-relevant, ownerOnly);
+  - one per-client byte budget shared by spawns, patches and transforms, sent by priority (2000 entities: 16-256 KB/s
+    per client, server tick ~1.4 ms);
+  - lag compensation from ~1.2 s of history.
+- Calls: RPCs keyed by name (server-only by default), and entity events through `Behaviour::netEvent`.
+- DokuQuest connection kit:
+  - UPnP on by default: TCP+UDP forwards, IPv6 pinholes, renewal and removal, CGNAT advice;
+  - a TCP relay fallback that is raced against UDP;
+  - patient joins (15/25/300 s) and plain failure messages;
+  - hairpin, MTU 1200, port fallback, VPN advice;
+  - firewalld/netsh help;
+  - password, MOTD and max players.
+- Identity:
+  - a per-install key; player records by name, tied to it;
+  - a 60 s reconnect grace with session takeover.
+- Security:
+  - clients patch and destroy only what they own;
+  - whitelisted client spawns with caps;
+  - voxel edits checked for reach and rate;
+  - a 1 MB inflate cap, chat and flood limits, numbered patches.
+- The world downloads in 32 KB pieces with progress; replicated entities arrive by scope, nearest first.
+- Checked line by line against the owner's known-good DokuQuest v1.0.0-alpha.42 (`docs/audit/D2_net_vs_alpha42.md`;
+  its portmap, TCP relay and LAN code are byte-identical to what was ported). Fixed after that review:
+  - Reconnect: a real drop (ENet code 0) now keeps the player 60 s; a goodbye is never 0 (`BYE_NORMAL` = 4004).
+  - Version and full-server refusals say why.
+  - An unknown host name fails at once.
+  - TCP races UDP from the start, as alpha.42 does, and the TCP attempt gets its own 15 s.
+  - "Unreliable" channels really are unreliable, and fragment at 1172 B.
+  - Stopping hosting never waits for the router (only exit does).
+  - Joins, leaves, drops and refusals go to the connection log; the connection log has a mutex.
+  - The joiner gets a VPN hint.
+  - The firewall commands also open the LAN discovery port.
+  - Windows firewall button, run on a worker.
+  - "Find my internet address" (api.ipify.org, only on click).
+  - A client's goodbye no longer drops its queued data.
+- Test runs set KOSMOS_NO_UPNP so they never touch the real router (one early test did forward a port on the
+  owner's router; it was removed, and a later read-only check of the router showed no forwards left).
+
+## 9p. VFX (merged 2026-12-09)
+- Particles: 1M GPU particles in compute; dead/alive lists and indirect dispatches (scheme from Wicked, MIT).
+  - Sorting: a per-view 4096-bucket distance sort, then one draw.
+  - Simulation: depth-buffer collisions, curl noise, planet or World gravity, planet-frame particles.
+  - Authoring: curves baked into a texture, 11 presets, 16 procedural textures.
+- Weather zones (rain, snow, storm, dust) round the camera:
+  - a roof map keeps rain out from under roofs;
+  - wet ground and snow cover are screen-space; lightning; shared wind (`vfxWindAt`).
+- Clouds (DokuQuest port):
+  - a spherical shell on planets, a layer on the flat world's virtual planet;
+  - half-resolution march with temporal reprojection in the planet frame;
+  - atmosphere haze applied by distance; cloud shadows.
+- Decals (entity or a 2048 ring for gameplay) and trails.
+- Costs: 1M particles 1.3 ms GPU; clouds 0.1-0.5 ms.
+
+## 9q. Voxels v2 (merged 2026-12-09)
+- Storage:
+  - 16³ chunks, either uniform, packed (1/2/4-bit palette indices) or dense while being edited; repacked 2 s after the
+    last edit;
+  - KVX1 binary (local palettes + deflate) as `vbin` in scenes, saves and the network; the old `voxels` JSON still
+    loads.
+- Meshing and physics:
+  - 32³ mesh chunks re-meshed on jobs only where dirty, drawn from one buffer with a merged multi-draw;
+  - physics as a compound of per-chunk box/triangle parts swapped in on a job.
+- Destruction:
+  - deterministic connectivity searches from the removed voxels' neighbours toward anchors (Base, Terrain or None);
+  - pieces become dynamic Grids; tiny ones become debris;
+  - clients cut the same pieces from the spawn message.
+- Micro-voxels: ray-marched bricks (8³ bricks, a region map, a 4-level DDA). They write reversed-Z depth, are lit
+  like terrain, and have a shadow variant. Auto mode applies at ≤5 cm voxels and ≥2M voxels.
+- Sharp style:
+  - terrain: dual contouring with a QEF (from BinaryMeshFitting, MIT);
+  - grids: a face-normal mesher;
+  - crease triangles are flat-shaded.
+- 20×20×5 m at 2.5 cm (25M voxels): 7.9 MB RAM, 75 KB on disk; an edit shows the next frame.
+- Grid physics bodies exist only for grids that are direct children of the active frame.
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular

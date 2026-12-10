@@ -37,6 +37,7 @@ class Engine {
   bool quit = false;
   bool headless = false;
   bool server = false;              // dedicated server (--server): no window, GPU or UI; runServer() drives tick()
+  bool release = false;             // a shipped game (--release, set by exported play.sh): no live API, no editor links
   double dt = 0, fps = 0, frameMs = 0, time = 0;
   u64 frame = 0;
   std::string worldName;            // the save the game plays (user()/worlds/<name>/scene.json)
@@ -98,7 +99,8 @@ class Engine {
   // focus helpers
   u32 focusPlanet() const;         // the planet the editor camera is nearest
   bool pickRay(const Camera& cam, vec2 ndc, dvec3& origin, dvec3& dir) const;
-  bool raycastWorld(dvec3 origin, dvec3 dir, double maxDist, dvec3& hit, dvec3& normal, u32& entity) const;
+  bool raycastWorld(dvec3 origin, dvec3 dir, double maxDist, dvec3& hit, dvec3& normal, u32& entity,
+                    const std::function<bool(u32)>& skip = nullptr) const;   // skip(id): ignore that entity
 
   // live collaboration: what an agent (live API) did last, shown in the editor
   std::string agentLast;
@@ -163,14 +165,33 @@ void editorFrame();      // draws the whole editor UI and renders its viewport
 void editorShutdown();
 u32& editorSelection();
 // a dockable editor panel from any subsystem or the game module (View menu lists it); dropped with its module
-void editorAddPanel(const std::string& name, std::function<void()> draw);
+// category: the View menu's group ("Rendering", "Simulation", "Audio", "Online", "Game", "Content", "Diagnostics"...;
+// empty: known panels' own, else "Other"). A panel the layout has never seen opens docked as a tab, never floating.
+void editorAddPanel(const std::string& name, std::function<void()> draw, const std::string& category = "");
 void editorDropModulePanels(int module);
+// a viewport tool from any subsystem (spline points, volumes...): runs inside the editor viewport in edit mode, after
+// the selection gizmo and before the editor's own picking/brushes; return true when it used the mouse this frame
+struct ViewportInfo {
+  vec2 min{0}, size{0};      // screen rectangle (ImGui coordinates)
+  const Camera* cam = nullptr;
+  mat4 view{1}, proj{1};     // camera-relative view and a standard GL projection (what ImGuizmo wants)
+  bool hovered = false;
+};
+void editorAddViewportTool(std::function<bool(const ViewportInfo&)> fn);
 u32 spawnAsset(const std::string& path, dvec3 world, u32 hitEntity);   // prefab or model at a world point
 bool savePrefab(u32 entity, const std::string& name);                   // projects/<p>/prefabs/<name>.prefab.json
 void editorPushUndo(const char* what);   // snapshot the scene before a change
 bool editorUndo();
 bool editorRedo();
 void applyTheme();
+// multi-selection: editorSelection() is the active entity (the last one selected); these see and set all of them
+std::vector<u32> editorSelectionList();
+void editorSelect(const std::vector<u32>& ids);           // the last becomes the active entity
+void editorBeginUndoGroup(const std::string& what);       // every change until the matching End is one undo step
+void editorEndUndoGroup();
+json editorBatch(const json& commands, bool atomic, bool dryRun);   // command lines as one undo step (live API /batch)
+void editorToast(const std::string& text, int kind = 0);  // a notification: 0 info, 1 ok, 2 warning, 3 error
+bool editorConfirmQuit();                                 // false: unsaved scenes, the editor asks first
 // the live API server (live.cpp): HTTP on 127.0.0.1 for tools and AI agents (tools/kctl)
 bool liveStart(int port);
 void livePump();         // main thread, once per frame

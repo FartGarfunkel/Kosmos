@@ -352,6 +352,16 @@ void Renderer::endFrame() {
 }
 
 // ---- rendering ------------------------------------------------------------------------------------------------------
+dvec3 flatAnchor(const PlanetDraw& pd, dvec3 camPos) {
+  dvec3 l = glm::inverse(pd.terrainRot) * (camPos - pd.terrainPos);
+  auto snap = [](double v) { return std::floor(v / FLAT_WRAP + 0.5) * FLAT_WRAP; };   // grid lines at +-4 km, not through the origin
+  return pd.terrainPos + pd.terrainRot * dvec3(snap(l.x), 0, snap(l.z));
+}
+static dvec3 wrapFlat(dvec3 o) {
+  auto w = [](double v) { return v - std::floor(v / FLAT_WRAP + 0.5) * FLAT_WRAP; };
+  return dvec3(w(o.x), o.y, w(o.z));
+}
+
 void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, const RenderSettings& rs) {
   if (!impl_) return;
   auto& I = *impl_;
@@ -392,6 +402,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   f.fr.from(VP);
   Frustum& fr = f.fr;
   pbrPrepare(I, f, stats);   // the sun, lights -> clusters, model instances
+  worldPrepare(I, f, stats); // scatter and spline batches (render_world.cpp)
   double cpu1 = nowSeconds();
   pbrShadows(I, f, stats);   // sun cascades
   stats.cpuPrepMs = (cpu1 - cpu0) * 1000, stats.cpuShadowMs = (nowSeconds() - cpu1) * 1000;
@@ -444,7 +455,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
     if (!pd.terrain) continue;
     dvec3 upW = pd.terrainRot * dvec3(0, 1, 0);
     // "up" in the shader comes from the planet's centre; a flat world uses a point far below its terrain
-    vec3 pc = pd.flat ? vec3(pd.terrainPos - upW * 1.0e7 - cam.pos) : vec3(pd.center - cam.pos);
+    vec3 pc = pd.flat ? vec3(flatAnchor(pd, cam.pos) - upW * 1.0e7 - cam.pos) : vec3(pd.center - cam.pos);
     vec3 sunDir = sun ? vec3(glm::normalize(sun->center - pd.center)) : vec3(0, 1, 0);
     S.set("uPlanetCenter", pc);
     S.set("uSunDir", sunDir);
@@ -465,7 +476,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
         continue;
       }
       S.set("uModel", M);
-      S.set("uLocalOrigin", vec3(t.origin));
+      S.set("uLocalOrigin", vec3(pd.flat ? wrapFlat(t.origin) : t.origin));   // texture noise stays exact far out
       S.set("uLevel", t.level);
       drawMesh(t.mesh, rs.skirts);
       stats.chunksDrawn++;
@@ -486,7 +497,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
       double d = pd.flat ? 0.0 : glm::distance(pd.center, md.pos) - pd.radius;
       if (d < best) best = d, near = &pd;
     }
-    vec3 pc = !near ? vec3(0, -1e6f, 0) : near->flat ? vec3(near->terrainPos - near->terrainRot * dvec3(0, 1e7, 0) - cam.pos) : vec3(near->center - cam.pos);
+    vec3 pc = !near ? vec3(0, -1e6f, 0) : near->flat ? vec3(flatAnchor(*near, cam.pos) - near->terrainRot * dvec3(0, 1e7, 0) - cam.pos) : vec3(near->center - cam.pos);
     S.set("uPlanetCenter", pc);
     S.set("uSunDir", sun ? vec3(glm::normalize(sun->center - md.pos)) : vec3(0, 1, 0));
     S.set("uSkyColor", (near && near->atmosphere ? near->rayleigh * 0.35f + vec3(0.05f) : vec3(0.03f)) * (sun ? sun->intensity * 0.05f : 0.0f));
@@ -498,7 +509,10 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
     S.set("uSelected", md.entity && md.entity == sc.selected ? 1.0f : 0.0f);
     drawMesh(md.mesh, false);
   }
+  voxelDrawGrids(I, f, stats);         // building grids (voxel_render.cpp)
   pbrDrawModels(I, f, stats, false);   // glTF models, opaque and alpha-tested
+  worldDraw(I, f, stats);              // foliage, rocks, roads, rivers (render_world.cpp)
+  vfxAfterOpaque(I, f, stats);         // decals, wet ground / snow cover / cloud shadows, particle simulation
   pbrDrawModels(I, f, stats, true);    // then alpha-blended, far to near
   if (rs.wireframe) glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 
@@ -562,7 +576,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   for (size_t i = 0; i < pl.size(); i++) {
     const PlanetDraw& p = *pl[i];
     if (p.flat) {   // see post.glsl: origin, atmosphere height, sea level, kind 2
-      A[i] = vec4(vec3(p.terrainPos - cam.pos), 0.0f);
+      A[i] = vec4(vec3(flatAnchor(p, cam.pos) - cam.pos), 0.0f);
       B[i] = vec4(p.atmosphere ? (float)p.atmoRadius : 0.f, (float)(p.seaRadius), 2.0f, p.atmoDensity);
       Rot[i] = mat3(glm::mat3_cast(p.terrainRot));
     } else {
@@ -583,6 +597,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   }
   glBindVertexArray(I.emptyVao);
   glDrawArrays(GL_TRIANGLES, 0, 3);
+  vfxAfterPost(I, f, stats);           // clouds and weather haze, particles, rain and snow (into hdrTex)
   postRun(I, f, stats);
   for (auto& fn : viewPasses_) fn(ViewPass{&vt, &cam, &sc, &rs, VP, aspect});   // 2D and other late passes
   stage(3);
