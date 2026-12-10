@@ -531,7 +531,7 @@ void main() {
   col *= uExposure;
   col = acesTonemap(col);
   col = pow(col, vec3(1.0 / 2.2));
-  col += (hash13(vec3(gl_FragCoord.xy, uTime)) - 0.5) / 255.0;   // dither (no banding in the sky)
+  col += (hash13(vec3(gl_FragCoord.xy, 0.0)) - 0.5) / 255.0;   // dither (no banding in the sky); (polishB) the same each frame: after TAA a changing one is only flicker (the retro colour reduction blew it up into steps)
   outColor = vec4(col, 1.0);
 #endif
 }

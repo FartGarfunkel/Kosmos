@@ -15,6 +15,7 @@ layout(binding = 1) uniform sampler2D uDepth;   // the 3D render's depth (revers
 layout(location = 0) out vec4 outColor;
 
 uniform vec2 uLow;        // this target's size
+uniform vec3 uMap;        // (polishB) x screen pixels per big pixel, yz where big pixel 0 starts on the screen (<= 0)
 uniform vec4 uFog;        // x start, y end (metres), z strength (0 off), w near plane
 uniform vec3 uFogColor;   // sRGB
 uniform vec2 uColor;      // x levels per channel (0: full depth), y dither strength
@@ -26,7 +27,17 @@ float bayer4(ivec2 p) {
 
 void main() {
   vec2 uv = gl_FragCoord.xy / uLow;   // the big pixel's centre
-  vec3 c = texelFetch(uSrc, ivec2(uv * vec2(textureSize(uSrc, 0))), 0).rgb;
+  // (polishB) the average of every source pixel under the big pixel, not one of them: a single point sample carried
+  // each frame's sub-pixel noise (TAA jitter, dithering, alpha-tested edges) straight to the screen, where the colour
+  // reduction turned it into flicker
+  vec2 src = vec2(textureSize(uSrc, 0));
+  ivec2 a = ivec2(uMap.yz + floor(gl_FragCoord.xy) * uMap.x), b = a + int(uMap.x) - 1;   // (exactly the screen pixels it covers)
+  b = min(b, a + 7);
+  uv = (vec2(a + b) * 0.5 + 0.5) / src;
+  vec3 c = vec3(0.0);
+  for (int y = a.y; y <= b.y; y++)
+    for (int x = a.x; x <= b.x; x++) c += texelFetch(uSrc, clamp(ivec2(x, y), ivec2(0), ivec2(src) - 1), 0).rgb;
+  c /= float((b.x - a.x + 1) * (b.y - a.y + 1));
   if (uFog.z > 0.0) {
     float d = texelFetch(uDepth, ivec2(uv * vec2(textureSize(uDepth, 0))), 0).r;
     float z = d > 0.0 ? uFog.w / d : 1e9;   // (nothing drawn: the sky, as fogged as the far end)
