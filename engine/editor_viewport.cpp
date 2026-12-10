@@ -18,6 +18,7 @@
 #include "editor_internal.h"
 #include "graphics.h"
 #include "twod.h"
+#include "ui.h"
 
 namespace kosmos {
 
@@ -798,7 +799,7 @@ void panelViewport() {
     ImGui::GetWindowDrawList()->AddText(ImVec2(E.vpMin.x + 8, E.vpMin.y + avail.y - 22), IM_COL32(220, 225, 235, 170), s.c_str());
   }
   if (en.playing()) {
-    if (E.viewportHovered && ImGui::IsMouseClicked(0) && !en.input.relativeMouse()) en.input.setRelativeMouse(true);
+    if (E.viewportHovered && ImGui::IsMouseClicked(0) && !en.input.relativeMouse() && !ui::capturing(0)) en.input.setRelativeMouse(true);   // (not while a game menu has the cursor)
     if (en.input.relativeMouse() && en.input.pressed(SDL_SCANCODE_ESCAPE)) en.input.setRelativeMouse(false);
     en.gameInput = en.input.relativeMouse() && !en.paused;
     if (!en.players.empty()) en.drawHud(en.players[0], ivec4((int)E.vpMin.x, (int)E.vpMin.y, (int)avail.x, (int)avail.y));

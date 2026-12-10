@@ -12,9 +12,9 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 | Live collaboration: live API, game-code hot swap, engine restart into the session | all | ✅ |
 | Editor productivity: multi-select, copy/paste, snapping/grid, scene tabs, thumbnails, material editor | all | 🔄 |
 | Projects, templates, prefabs, assets panel, export (Linux) | all | ✅ (nested prefab overrides ⬜, Windows ⬜) |
-| Input actions, gamepads, split-screen views | all | ✅ (per-player UI ⬜) |
+| Input actions, gamepads, split-screen views | all | ✅ player 1 keyboard+pad, per-player UI (rebinding UI ⬜, pad wizard ⬜) |
 | Scripting language (no compile step) alongside C++ hot reload | all | ✅ Luau (editor tool scripts ⬜, type checking ⬜) |
-| Game UI: HUD, menus, inventories, dialogue boxes, fonts, gamepad navigation | all | 🔄 |
+| Game UI: HUD, menus, inventories, dialogue boxes, fonts, gamepad navigation | all | ✅ RmlUi (icons for button prompts ⬜, HarfBuzz ⬜) |
 | Save games: slots, runtime state, autosave, quick save, thumbnails, game data hooks | all | ✅ (network sessions ⬜) |
 | Profiler (CPU/GPU per system) | all | 🔶 (stats panel) |
 | Smooth voxel planets, flat endless worlds, block worlds, building grids, edits | S D F R M | ✅ |
@@ -33,7 +33,7 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 | Networking: sessions, replication, edits, dedicated server | all online | ✅ |
 | Netcode for shooters: prediction, lag compensation, RPCs, scoping | F M | 🔄 |
 | MMO stack: zone servers, database, login, chat, interest-managed spawns | M | ⬜ |
-| 2D: sprites, tilemaps, 2D physics, 2D lighting | 2 | 🔄 |
+| 2D: sprites, tilemaps, 2D physics, 2D lighting | 2 | ✅ (2D shadows ⬜, one-way platforms ⬜, networked tiles ⬜) |
 | RPG kit: stats/dice (SRD 5.2), inventory, dialogue, quests | R M | ⬜ |
 
 Status: `[x]` done · `[~]` started · `[ ]` to do. Keep items short; details go in ARCHITECTURE (design) or LOG (history).

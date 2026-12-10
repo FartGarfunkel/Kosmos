@@ -748,8 +748,13 @@ void editorFrame() {
   }
   fs.selected = E.selected;
   KPROFILE("renderer");
-  if (en.playing() && !en.players.empty()) renderer().render(en.players[0].view, en.players[0].cam, fs, en.rs);
-  else renderer().render(en.editorView, en.editorCam, fs, en.rs);
+  if (en.playing() && !en.players.empty()) {
+    renderer().render(en.players[0].view, en.players[0].cam, fs, en.rs);
+    en.drawViewHooks(en.players[0].view, en.players[0].cam, &en.players[0]);   // world-space and player UI
+  } else {
+    renderer().render(en.editorView, en.editorCam, fs, en.rs);
+    en.drawViewHooks(en.editorView, en.editorCam, nullptr);
+  }
 }
 
 }  // namespace kosmos

@@ -123,6 +123,7 @@ void Input::beginFrame() {
   text.clear();
   for (auto& p : pads) {
     memcpy(p.prev, p.btn, sizeof p.btn);
+    memcpy(p.axisPrev, p.axis, sizeof p.axis);
     for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX && b < PAD_BUTTONS; b++)
       p.btn[b] = SDL_GameControllerGetButton(p.gc, (SDL_GameControllerButton)b);
     auto ax = [&](SDL_GameControllerAxis a) { return SDL_GameControllerGetAxis(p.gc, a) / 32767.0f; };
@@ -131,6 +132,20 @@ void Input::beginFrame() {
     p.axis[PAD_LT] = std::max(0.0f, ax(SDL_CONTROLLER_AXIS_TRIGGERLEFT));
     p.axis[PAD_RT] = std::max(0.0f, ax(SDL_CONTROLLER_AXIS_TRIGGERRIGHT));
   }
+  // player 1's pad: kept once chosen; before that, the first unclaimed pad that is touched
+  if (sharedPad >= (int)pads.size() || (sharedPad >= 0 && (claimedPads >> sharedPad & 1))) sharedPad = -1;
+  if (sharedPad < 0)
+    for (int i = 0; i < (int)pads.size(); i++) {
+      if (claimedPads >> i & 1) continue;
+      bool any = false;
+      for (int b = 0; b < PAD_BUTTONS; b++) any |= pads[i].btn[b];
+      for (int a = 0; a < PAD_AXES; a++) any |= std::abs(pads[i].axis[a]) > 0.3f;
+      if (any) {
+        sharedPad = i;
+        KLOG("input: gamepad %d (%s) is player 1's", i, pads[i].name.c_str());
+        break;
+      }
+    }
 }
 
 void Input::handle(const SDL_Event& e) {
@@ -203,11 +218,19 @@ static int padButtonByName(const std::string& n) {
   return -1;
 }
 
-float Actions::one(const std::string& b, const Input& in, int pad, bool prev) const {
+float Actions::one(const std::string& b, const Input& in, int pad, bool prev, bool kbm) const {
   auto colon = b.find(':');
   if (colon == std::string::npos) return 0;
   std::string kind = b.substr(0, colon), name = b.substr(colon + 1);
+  if (pad < 0 && kind != "key" && kind != "mouse") {   // player 1's pad, or before it has one, any unclaimed pad
+    if (in.sharedPad >= 0 && in.sharedPad < (int)in.pads.size()) return one(b, in, in.sharedPad, prev);
+    float v = 0;
+    for (int i = 0; i < (int)in.pads.size(); i++)
+      if (!(in.claimedPads >> i & 1)) v = std::max(v, one(b, in, i, prev));
+    return v;
+  }
   if (pad < 0) {
+    if (!kbm) return 0;
     if (kind == "key") {
       SDL_Scancode sc = SDL_GetScancodeFromName(name.c_str());
       return sc != SDL_SCANCODE_UNKNOWN && (prev ? in.keyPrev[sc] : in.key[sc]) ? 1.f : 0.f;
@@ -224,31 +247,31 @@ float Actions::one(const std::string& b, const Input& in, int pad, bool prev) co
     int i = padButtonByName(name);
     return i >= 0 && (prev ? p.prev[i] : p.btn[i]) ? 1.f : 0.f;
   }
-  if (kind == "axis" && !prev) {   // "LX+", "LY-", "LT", "RT"
+  if (kind == "axis") {   // "LX+", "LY-", "LT", "RT"
     static const char* ax[] = {"LX", "LY", "RX", "RY", "LT", "RT"};
     for (int i = 0; i < 6; i++)
       if (name.rfind(ax[i], 0) == 0) {
-        float v = p.axis[i];
+        float v = prev ? p.axisPrev[i] : p.axis[i];
         if (name.size() > 2 && name[2] == '-') v = -v;
         return std::max(0.f, v);
       }
   }
   return 0;
 }
-float Actions::value(const std::string& action, const Input& in, int pad) const {
+float Actions::value(const std::string& action, const Input& in, int pad, bool kbm) const {
   auto it = map_.find(action);
   if (it == map_.end()) return 0;
   float v = 0;
-  for (auto& b : *it) v = std::max(v, one(b.get<std::string>(), in, pad, false));
+  for (auto& b : *it) v = std::max(v, one(b.get<std::string>(), in, pad, false, kbm));
   return v;
 }
-bool Actions::pressed(const std::string& action, const Input& in, int pad) const {
+bool Actions::pressed(const std::string& action, const Input& in, int pad, bool kbm) const {
   auto it = map_.find(action);
   if (it == map_.end()) return false;
   bool now = false, before = false;
   for (auto& b : *it) {
-    now |= one(b.get<std::string>(), in, pad, false) > 0.5f;
-    before |= one(b.get<std::string>(), in, pad, true) > 0.5f;
+    now |= one(b.get<std::string>(), in, pad, false, kbm) > 0.5f;
+    before |= one(b.get<std::string>(), in, pad, true, kbm) > 0.5f;
   }
   return now && !before;
 }

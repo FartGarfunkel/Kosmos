@@ -75,26 +75,21 @@ struct DriveInput {
   vec2 look{0};
 };
 
+// driving through input actions (data/input.json: throttle, brake, steer_left/right, handbrake, vehicle_toggle), so
+// it can be rebound and player 1 drives with the keyboard or their gamepad
 DriveInput readDrive(Engine& en, const LocalPlayer& lp) {
   DriveInput d;
+  if (en.paused) return d;
   Input& in = en.input;
-  if (lp.pad < 0) {
-    if (!en.gameInput) return d;
-    auto k = [&](SDL_Scancode a, SDL_Scancode b) { return in.down(a) || in.down(b) ? 1.0f : 0.0f; };
-    d.throttle = k(SDL_SCANCODE_W, SDL_SCANCODE_UP) - k(SDL_SCANCODE_S, SDL_SCANCODE_DOWN);
-    d.steer = k(SDL_SCANCODE_D, SDL_SCANCODE_RIGHT) - k(SDL_SCANCODE_A, SDL_SCANCODE_LEFT);
-    d.handbrake = in.down(SDL_SCANCODE_SPACE) ? 1.0f : 0.0f;
-    d.toggle = in.pressed(SDL_SCANCODE_F);
-    d.look = in.mouseDelta * settings().value("mouseSensitivity", 0.12f) * 0.0174533f;
-    return d;
-  }
-  if (lp.pad >= (int)in.pads.size()) return d;
-  Gamepad& p = in.pads[lp.pad];
-  d.throttle = p.axis[PAD_RT] - p.axis[PAD_LT];
-  d.steer = p.axis[PAD_LX];
-  d.handbrake = p.btn[PAD_X] ? 1.0f : 0.0f;
-  d.toggle = p.pressed(PAD_B);
-  d.look = vec2(p.axis[PAD_RX], p.axis[PAD_RY]) * (float)en.dt * 2.6f;
+  Actions& A = actions();
+  int pad = lp.pad;
+  bool kbm = en.gameInput;
+  d.throttle = std::clamp(A.value("throttle", in, pad, kbm) - A.value("brake", in, pad, kbm), -1.0f, 1.0f);
+  d.steer = A.axis("steer_left", "steer_right", in, pad, kbm);
+  d.handbrake = A.value("handbrake", in, pad, kbm);
+  d.toggle = A.pressed("vehicle_toggle", in, pad, kbm);
+  d.look = vec2(A.axis("look_left", "look_right", in, pad, kbm), A.axis("look_up", "look_down", in, pad, kbm)) * (float)en.dt * 2.6f;
+  if (pad < 0 && kbm) d.look += in.mouseDelta * settings().value("mouseSensitivity", 0.12f) * 0.0174533f;
   return d;
 }
 

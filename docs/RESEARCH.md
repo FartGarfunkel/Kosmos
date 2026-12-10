@@ -1753,3 +1753,124 @@ Isosurface extraction, from the literature (the ScienceDirect topic page summari
    - Wicked and Godot sky, ocean and GI shaders (looks).
 3. Keep Kosmos's own architecture: port algorithms and shaders, not Godot's Object/Variant/Node framework.
 4. Record every copied piece in `third_party/NOTICES.md` so exported games carry the notices.
+
+---
+
+# Part 4: Best-of audit and master plan
+
+## 29. Kosmos vs DokuQuest vs the reference engines (audited 2026-12-09)
+Five read-only audits compared, feature by feature, Kosmos's code, the owner's DokuQuest and the reference engines
+(§28). Each report has a full best-of table with file paths, licence fit and effort:
+- `docs/audit/A_rendering.md`
+- `docs/audit/B_world.md`
+- `docs/audit/C_simulation.md`
+- `docs/audit/D_networking.md`
+- `docs/audit/E_editor.md`
+
+### 29.1 Verdict by area
+| Area | Keep from Kosmos | DokuQuest is better at | Best outside source |
+|---|---|---|---|
+| Rendering | camera-relative doubles + reversed-Z, stable cascades, GGX, bloom, GPU eye adaptation, shader hot reload, async glTF | textured triplanar terrain without a geometry shader, a batched terrain arena + multi-draw, horizon culling, LOD fades, galaxy sky + nebula + planet impostors, water optics, sun rays, quality presets, photo mode | Wicked (LUT atmosphere, ocean, impostors), Filament (IBL, GTAO, TAA, FSR), Godot (TAA, volumetric fog, SSR), GodotOceanWaves |
+| World & persistence | one SDF + material with exact colliders, orbit-to-ground LOD octree, Kepler orbits, 64-bit galaxy, save slots | continuous world folder (changed chunks in region files), genVersion, player records, stream anchors, seamless portals, a disciplined seed tree + data-driven planets | godot_voxel (region files, baking, instancer, multiplayer sync), solar_system_demo (frame switching) |
+| Simulation | Jolt in double precision, joints, vehicles, planet gravity, navmesh crowds | movement feel, cameras, flight/jetpack/ships, combat and stats, items/inventory/crafting, creature life, wind and weather | Godot (move_and_slide, spring arm, IK), Esoterica (animation), Wicked (Jolt water), BehaviorTree.CPP |
+| Networking | binary deltas, ack-based snapshots, reflection patches, ordered edits; prediction and lag compensation (in progress) | 28 connection tricks (UPnP TCP+UDP+IPv6, TCP relay, hairpin, MTU, VPN advice, patient joins...), admin, player records, split-screen menus, mods sandbox, launcher | Torque3D (ghosting, move prediction), Godot multiplayer, GameNetworkingSockets, Nakama (MMO services) |
+| Editor & usability | live API + AI badge, hot-swapped game code, engine restart into the session, docking editor, reflection inspector | input layer, 9-page options + rebinding + pad wizard, on-screen keyboard, ImGui pad navigation, help book, crash handler, title/world/multiplayer screens, launcher, Mod Studio, scripted playtests, MCP bridge | Lumix (property grid, command undo, asset compiler, profiler), Esoterica (undo stack, node graph, timeline) |
+
+### 29.2 Already fixed from the audits
+- Characters standing on slopes slid downhill.
+- A single player's gamepad was ignored; stick and trigger bindings repeated every frame; cars ignored actions; Start
+  spawned player 2.
+- Autosave froze the game: the thumbnail is now a GPU downscale with an async readback.
+- The dedicated server lost its world on restart.
+- Trigger zones ignored kinematic bodies.
+- The netcode agent took the security holes, identity and session takeover, reconnect, chunked join, and all of
+  DokuQuest's connection kit.
+
+### 29.3 Master plan (waves of parallel agents; each wave owns separate files)
+**Wave A: now, new files, no conflicts with the running agents**
+- *Gameplay kits*, from C#6, #7, #9, #10, #13:
+  - Interactable;
+  - Health/Damage/explode;
+  - Items, Inventory, Crafting, pickups;
+  - Stats and modifiers;
+  - Water volumes and swimming;
+  - Perception plus BehaviorTree.CPP brains.
+- *Release export*, from E#3:
+  - NOTICES and licences copied into exports;
+  - `--release` hides editor links and turns the live API off.
+
+**Wave B: after vfx, world and voxel merge (they own render.cpp and planet.cpp)**
+- *Terrain rendering v3*, from A#1, #2, #3, #7, #9, #12:
+  - horizon culling and near-to-far sort;
+  - terrain arena + multi-draw;
+  - render-pass hooks;
+  - DokuQuest textured triplanar terrain without the geometry shader;
+  - shadow caching;
+  - LOD dither fades.
+- *Lighting and sky*, from A#4, #5, #6, #8, #11, #14:
+  - sky IBL;
+  - Wicked LUT atmosphere;
+  - TAA + FSR1 and dynamic resolution;
+  - GTAO;
+  - the DokuQuest space sky and planet impostors;
+  - AgX, grading and quality presets.
+- *Persistence and streaming*, from B#1–#8 and #11:
+  - edit-log index and binary record;
+  - genVersion + "upgrade terrain";
+  - an engine PlayerRecords API;
+  - WorldStore with region files;
+  - stable entity GUIDs + versioned migrations;
+  - a StreamingManager with look-ahead and budgets;
+  - slots as snapshots of the store.
+
+**Wave C: after anim and netcode merge (they own physics, controllers and net)**
+- *Feel*, from C#2, #3, #4, #5, #12:
+  - interpolated drawn poses;
+  - DokuQuest character movement feel;
+  - a CameraRig used by Character and Car;
+  - physics materials (grip, footsteps);
+  - vehicle polish.
+- *Multiplayer v3*, from D#6–#12 and #14:
+  - split-screen menus per player;
+  - admin kit;
+  - IPv6 UDP;
+  - per-field replication rules;
+  - tolerant versions;
+  - server browser;
+  - NAT punch and public relay;
+  - network tooling.
+
+**Wave D: after the editor merges**
+- *Usability*, from E#2 and #4–#11:
+  - crash safety + Problems panel;
+  - settings schema → options, rebinding and pad wizard;
+  - controller everywhere: ImGui pad navigation, on-screen keyboard, button glyphs;
+  - typed behaviour props;
+  - entity-scoped undo tagged human or agent;
+  - Help and Getting Started;
+  - Create menu + genre templates;
+  - drag-and-drop import;
+  - MCP adapter + scripted playtests.
+
+**Wave E: the big rocks**
+- Engine and world:
+  - mods on Luau (`.kpak`, budgets, consent);
+  - the MMO path M0→M1 (persistence DB, gateway tokens, chat, 64-bit ids) then zones;
+  - entity cells and frame switching for seamless space ↔ ground ↔ system;
+  - data-driven planets from DokuQuest gen (seed tree, layer stacks, biomes, flora and creatures);
+  - portals and interiors as streamed sub-levels.
+- Gameplay:
+  - flight and ships;
+  - ship and vehicle interiors as sub-frame physics worlds;
+  - procedural and secondary animation.
+- Visuals:
+  - FFT ocean near field;
+  - volumetric fog;
+  - GPU-driven culling.
+
+**Principles kept throughout**
+- No loading screens: everything streams with per-frame budgets and readiness holds.
+- Full controller support.
+- No hunger mechanic in survival kits.
+- Port algorithms, not other engines' object frameworks.
+- Every port is recorded in `third_party/NOTICES.md`.

@@ -1,0 +1,25 @@
+<rml>
+<head>
+  <title>Dialogue</title>
+  <link type="text/rcss" href="theme.rcss"/>
+  <style>
+    #dlg { position: absolute; left: 50%; bottom: 48dp; width: 1000dp; margin-left: -500dp; padding: 24dp 30dp; }
+    .speaker { font-size: 24dp; font-weight: bold; color: #5fd4ff; margin-bottom: 8dp; }
+    .line { font-size: 22dp; line-height: 1.45em; min-height: 64dp; }
+    .choices { margin-top: 10dp; }
+    .choices button { text-align: left; min-width: 0; padding: 10dp 18dp; font-size: 20dp; }
+  </style>
+</head>
+<!-- A dialogue box: speaker, line and choices come from the data model (keys into the language files; a dialogue
+     system or script sets them). Each choice runs an action: emit(choice.action, choice.a1, choice.a2). -->
+<body data-model="game" capture="true" onback="close">
+  <div id="dlg" class="panel fade-in">
+    <div class="speaker">{{ dialogue.speaker | tr }}</div>
+    <div class="line" id="line">{{ dialogue.text | tr }}</div>
+    <div class="choices">
+      <button data-for="c, i : dialogue.choices" data-attr-id="'choice' + i"
+              data-event-click="emit(c.action, c.a1, c.a2)">{{ i + 1 }}.  {{ c.text | tr }}</button>
+    </div>
+  </div>
+</body>
+</rml>

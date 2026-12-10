@@ -21,6 +21,21 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-09 (night, 4): audits in, UI and 2D merged, fixes from the audits
+- All five audits are in (`docs/audit/A_rendering.md` ... `E_editor.md`). RESEARCH §29 sums them up.
+- Merged:
+  - 2D toolkit (§9j);
+  - game UI (§9i). Its regression test `tools/ui_test.sh` passes after the merge.
+- Fixed from the audits:
+  - Standing characters slid downhill (gravity along the slope while grounded).
+  - A gamepad did nothing for a single player; triggers repeated every frame; cars ignored input actions; Start on a
+    pad spawned player 2 (§9k).
+  - Autosave froze the game (full-size screenshot read back and encoded on the main thread). Thumbnails are now a GPU
+    downscale with an async readback and PNG encoding on a job.
+  - A dedicated server never saved its `--world`. It now saves every 2 minutes and on shutdown.
+- My first input change cut keyboard actions whenever the game didn't own the keyboard, which broke the UI's menu
+  keys. Caught by the UI regression test; actions now take an explicit keyboard flag.
+
 ## 2026-12-09 (night, 3): DokuQuest netcode, best-of audit
 - Owner: DokuQuest's netcode solved real connection problems and must be in the engine. Kosmos had only part of it:
   UPnP for UDP, off by default. Missing:

@@ -9,6 +9,7 @@
 #include "savegame.h"
 #include "script.h"
 #include "twod.h"
+#include "ui.h"
 
 #include <SDL.h>
 #include <glad/gl.h>
@@ -34,6 +35,8 @@ struct Engine::Impl {
   std::vector<std::pair<int, HudFn>> huds;
   std::vector<std::pair<int, std::function<void(double)>>> updates;
   std::vector<std::pair<int, std::function<void()>>> shutdowns;
+  std::vector<std::pair<int, std::function<void()>>> inputHooks;
+  std::vector<std::pair<int, std::function<void(ViewTarget&, const Camera&, LocalPlayer*)>>> viewHooks;
   std::unordered_map<u32, Character*> chars;
   json playSnapshot;
   Mode playReturn = Mode::Editor;
@@ -145,6 +148,7 @@ bool Engine::init(int argc, char** argv) {
   registerNavComponents();
   registerScripting();            // script.h: Luau scripts ("lua:<path>" behaviours), lua/script.* commands, Scripts panel
   registerTwoD();                 // twod.h: sprites, tilemaps, 2D camera/lights/physics (Box2D), platformer, 2D editor
+  registerUi();                   // ui.h: game UI (RmlUi documents: HUD, menus, world-space panels), UIDocument, ui.*, UI panel
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));
@@ -595,10 +599,9 @@ void Engine::updatePlay(double dtp) {
     }
     if (b->update) b->update(scene, *e, *s, step);
   }
-  if (step > 0) {
-    KPROFILE("physics step");
-    physics().step((float)step);
-  }
+  KPROFILE_BEGIN(profPhys, "physics step");
+  if (step > 0) physics().step((float)step);
+  KPROFILE_END(profPhys);
   // bodies back to entities; physics viewers (terrain colliders follow them)
   scene.physicsViewers.clear();
   Terrain* frameT = frameE ? frameE->get<Terrain>() : nullptr;
@@ -778,6 +781,8 @@ void Engine::reloadGameModule() {
   std::erase_if(impl->updates, [](auto& h) { return h.first == GAME_MODULE; });
   std::erase_if(impl->shutdowns, [](auto& h) { return h.first == GAME_MODULE; });
   saves::dropModuleHooks(GAME_MODULE);
+  std::erase_if(impl->inputHooks, [](auto& h) { return h.first == GAME_MODULE; });
+  std::erase_if(impl->viewHooks, [](auto& h) { return h.first == GAME_MODULE; });
   editorDropModulePanels(GAME_MODULE);
   impl->game.unload();
   impl->unload = nullptr;
@@ -797,6 +802,11 @@ void Engine::addUpdateHook(std::function<void(double)> fn) { impl->updates.push_
 void Engine::addShutdownHook(std::function<void()> fn) { impl->shutdowns.push_back({currentModule(), std::move(fn)}); }
 void Engine::runUpdateHooks(double dtFrame) {
   for (auto& [m, fn] : impl->updates) fn(dtFrame);
+}
+void Engine::addInputHook(std::function<void()> fn) { impl->inputHooks.push_back({currentModule(), std::move(fn)}); }
+void Engine::addViewHook(std::function<void(ViewTarget&, const Camera&, LocalPlayer*)> fn) { impl->viewHooks.push_back({currentModule(), std::move(fn)}); }
+void Engine::drawViewHooks(ViewTarget& v, const Camera& cam, LocalPlayer* p) {
+  for (auto& [m, fn] : impl->viewHooks) fn(v, cam, p);
 }
 void Engine::drawHud(LocalPlayer& p, ivec4 r) {
   for (auto& [m, fn] : impl->huds) fn(p, r);
@@ -868,96 +878,97 @@ bool Engine::raycastWorld(dvec3 o, dvec3 dir, double maxDist, dvec3& hit, dvec3&
 
 // ---- the frame ------------------------------------------------------------------------------------------------------
 void Engine::frameOnce() {
-  {
-    KPROFILE("input");
-    input.beginFrame();
-    SDL_Event ev;
-    while (SDL_PollEvent(&ev)) {
-      ImGui_ImplSDL2_ProcessEvent(&ev);
-      input.handle(ev);
-    }
-    if (input.quit) {   // the window's close button: the editor asks about unsaved scenes first
-      input.quit = false;
-      if (mode != Mode::Editor || editorConfirmQuit()) quit = true;
-    }
-    for (auto& in : impl->inject) {   // injected input holds for its frames, then lets go
-      bool on = in.frames > 0;
-      if (in.kind == 0) input.key[in.code] = on;
-      else if (in.kind == 1) input.mouse[in.code] = on;
-      else if (on) input.mouseDelta += in.delta;
-      in.frames--;
-    }
-    std::erase_if(impl->inject, [](auto& in) { return in.frames < -1; });
-    ImGui_ImplOpenGL3_NewFrame();
-    ImGui_ImplSDL2_NewFrame();
-    ImGui::NewFrame();
-    input.uiWantsKeyboard = ImGui::GetIO().WantCaptureKeyboard;
-    input.uiWantsMouse = ImGui::GetIO().WantCaptureMouse;
+  KPROFILE_BEGIN(profInput, "input");
+  input.beginFrame();
+  SDL_Event ev;
+  while (SDL_PollEvent(&ev)) {
+    ImGui_ImplSDL2_ProcessEvent(&ev);
+    input.handle(ev);
   }
+  if (input.quit) {   // the window's close button: the editor asks about unsaved scenes first
+    input.quit = false;
+    if (mode != Mode::Editor || editorConfirmQuit()) quit = true;
+  }
+  for (auto& in : impl->inject) {   // injected input holds for its frames, then lets go
+    bool on = in.frames > 0;
+    if (in.kind == 0) input.key[in.code] = on;
+    else if (in.kind == 1) input.mouse[in.code] = on;
+    else if (on) input.mouseDelta += in.delta;
+    in.frames--;
+  }
+  std::erase_if(impl->inject, [](auto& in) { return in.frames < -1; });
+  ImGui_ImplOpenGL3_NewFrame();
+  ImGui_ImplSDL2_NewFrame();
+  ImGui::NewFrame();
+  input.uiWantsKeyboard = ImGui::GetIO().WantCaptureKeyboard;
+  input.uiWantsMouse = ImGui::GetIO().WantCaptureMouse;
+  for (auto& [m, fn] : impl->inputHooks) fn();   // the game UI takes its input first (ui.cpp)
+  KPROFILE_END(profInput);
 
-  {
-    KPROFILE("hot reload checks");
-    impl->watcher.poll();
-    renderer().pollShaderChanges();
-    if (time - impl->lastModuleCheck > 0.5) {   // the game module was rebuilt: swap it in, live
-      impl->lastModuleCheck = time;
-      if (impl->game.loaded() && impl->game.changedOnDisk() && !building) reloadGameModule();
-      else if (!impl->game.loaded() && !building && fileExists(moduleFile())) loadGameModule();   // first build of a new project
-      // the engine itself was rebuilt: restart into this session once the build has settled (all outputs quiet 1.5 s)
-      if (mode == Mode::Editor && autoRestart) {
-        i64 e = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine")), x = fileMTime(paths::exeDir() + "/kosmos");
-        if ((e && e != impl->engineMTime) || (x && x != impl->exeMTime)) {
-          if (impl->engineChangedAt == 0) KLOG("engine rebuilt: restarting when the build settles");
-          static i64 lastE = 0, lastX = 0, lastG = 0;
-          i64 g = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_game"));
-          if (e != lastE || x != lastX || g != lastG) impl->engineChangedAt = time;
-          lastE = e, lastX = x, lastG = g;
-          if (time - impl->engineChangedAt > 1.5) requestRestart("engine rebuilt");
-        }
+  KPROFILE_BEGIN(profReload, "hot reload checks");
+  impl->watcher.poll();
+  renderer().pollShaderChanges();
+  if (time - impl->lastModuleCheck > 0.5) {   // the game module was rebuilt: swap it in, live
+    impl->lastModuleCheck = time;
+    if (impl->game.loaded() && impl->game.changedOnDisk() && !building) reloadGameModule();
+    else if (!impl->game.loaded() && !building && fileExists(moduleFile())) loadGameModule();   // first build of a new project
+    // the engine itself was rebuilt: restart into this session once the build has settled (all outputs quiet 1.5 s)
+    if (mode == Mode::Editor && autoRestart) {
+      i64 e = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine")), x = fileMTime(paths::exeDir() + "/kosmos");
+      if ((e && e != impl->engineMTime) || (x && x != impl->exeMTime)) {
+        if (impl->engineChangedAt == 0) KLOG("engine rebuilt: restarting when the build settles");
+        static i64 lastE = 0, lastX = 0, lastG = 0;
+        i64 g = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_game"));
+        if (e != lastE || x != lastX || g != lastG) impl->engineChangedAt = time;
+        lastE = e, lastX = x, lastG = g;
+        if (time - impl->engineChangedAt > 1.5) requestRestart("engine rebuilt");
       }
     }
   }
+  KPROFILE_END(profReload);
   jobs().pumpMain();
-  {
-    KPROFILE("live API");
-    livePump();
-  }
+  KPROFILE_BEGIN(profLive, "live API");
+  livePump();
+  KPROFILE_END(profLive);
   if (input.pressed(SDL_SCANCODE_F11)) window.setFullscreen(!window.fullscreen());
 
   ivec2 ws = window.size();
+  input.claimedPads = 0;   // pads of split-screen players 2+ (player 1 shares keyboard, mouse and its own pad)
+  for (auto& p : players)
+    if (p.pad >= 0 && p.pad < 32) input.claimedPads |= 1u << p.pad;
   if (mode == Mode::Editor) {
     editorFrame();
   } else {
-    if (input.pressed(SDL_SCANCODE_ESCAPE) || (!players.empty() && players[0].pad >= 0 && players[0].pad < (int)input.pads.size() && input.pads[players[0].pad].pressed(PAD_START))) {
+    // Start: on player 1's pad (or any claimed pad) the menu; on another, unclaimed pad a new split-screen player
+    bool menu = input.pressed(SDL_SCANCODE_ESCAPE);
+    for (int i = 0; i < (int)input.pads.size(); i++) {
+      if (!input.pads[i].pressed(PAD_START)) continue;
+      bool claimed = input.claimedPads >> i & 1;
+      if (claimed || input.sharedPad < 0 || input.sharedPad == i || players.size() >= 4 || impl->gameMenu) menu = true;
+      else {
+        LocalPlayer& lp = addLocalPlayer(i);
+        lp.entity = spawnPlayer(lp.index);
+        input.claimedPads |= 1u << i;
+        KLOG("player %d joined (pad %d)", lp.index + 1, i);
+      }
+    }
+    if (menu) {
       impl->gameMenu = !impl->gameMenu;
       paused = impl->gameMenu;
       input.setRelativeMouse(!impl->gameMenu);
     }
-    // join: Start on an unused pad adds a split-screen player
-    for (int i = 0; i < (int)input.pads.size(); i++) {
-      bool used = false;
-      for (auto& p : players) used |= p.pad == i;
-      if (!used && input.pads[i].pressed(PAD_START) && players.size() < 4) {
-        LocalPlayer& lp = addLocalPlayer(i);
-        lp.entity = spawnPlayer(lp.index);
-        KLOG("player %d joined (pad %d)", lp.index + 1, i);
-      }
-    }
     gameInput = !impl->gameMenu && !input.uiWantsKeyboard;
     scene.lodViewers.clear();
     for (auto& p : players) scene.lodViewers.push_back(p.cam.pos);
-    {
-      KPROFILE("scene update");
-      scene.update(paused ? 0 : dt);
-    }
-    {
-      KPROFILE("play");
-      updatePlay(dt);
-    }
-    {
-      KPROFILE("update hooks");
-      runUpdateHooks(dt);   // after the world moved, before it is drawn (debug lines from hooks show this frame)
-    }
+    KPROFILE_BEGIN(profScene, "scene update");
+    scene.update(paused ? 0 : dt);
+    KPROFILE_END(profScene);
+    KPROFILE_BEGIN(profPlay, "play");
+    updatePlay(dt);
+    KPROFILE_END(profPlay);
+    KPROFILE_BEGIN(profHooks, "update hooks");
+    runUpdateHooks(dt);   // after the world moved, before it is drawn (debug lines from hooks show this frame)
+    KPROFILE_END(profHooks);
     KPROFILE("render");
     layoutPlayers(ws);
     FrameScene fs;
@@ -969,23 +980,23 @@ void Engine::frameOnce() {
     for (auto& p : players) {
       p.view.resize(ivec2(p.rect.z, p.rect.w));
       renderer().render(p.view, p.cam, fs, rs);
+      drawViewHooks(p.view, p.cam, &p);   // world-space and player UI (ui.cpp)
       renderer().blitToScreen(p.view, ws, p.rect);
     }
     drawGameUi();
   }
 
   // UI on top
-  {
-    KPROFILE("UI draw");
-    ImGui::Render();
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, ws.x, ws.y);
-    if (mode == Mode::Editor) {
-      glClearColor(0.06f, 0.07f, 0.09f, 1);
-      glClear(GL_COLOR_BUFFER_BIT);
-    }
-    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+  KPROFILE_BEGIN(profUi, "UI draw");
+  ImGui::Render();
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glViewport(0, 0, ws.x, ws.y);
+  if (mode == Mode::Editor) {
+    glClearColor(0.06f, 0.07f, 0.09f, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
   }
+  ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+  KPROFILE_END(profUi);
 
   // screenshots asked for this frame
   for (auto& s : impl->shots) {
@@ -1009,10 +1020,9 @@ void Engine::frameOnce() {
     lastScreenshot = s.path;
   }
   impl->shots.clear();
-  {
-    KPROFILE("present (vsync)");
-    window.swap();
-  }
+  KPROFILE_BEGIN(profSwap, "present (vsync)");
+  window.swap();
+  KPROFILE_END(profSwap);
   renderer().endFrame();
   const RenderStats& rst = renderer().stats;   // GPU stage times (timer queries, a few frames old)
   profiler::gpu("shadows + light culling", rst.shadowMs);

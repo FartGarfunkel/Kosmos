@@ -210,6 +210,12 @@ struct ProfileScope {
 #define KPROFILE(name)                                                                     \
   static const int KPROFILE_CAT(kprofId_, __LINE__) = ::kosmos::profiler::intern(name);    \
   ::kosmos::ProfileScope KPROFILE_CAT(kprof_, __LINE__)(KPROFILE_CAT(kprofId_, __LINE__))
+// the same without a block: KPROFILE_BEGIN(x, "name"); ... KPROFILE_END(x); (no early return in between)
+#define KPROFILE_BEGIN(var, name)                                                \
+  static const int var##Id_ = ::kosmos::profiler::intern(name);                  \
+  const double var##T0_ = ::kosmos::nowSeconds();                                \
+  ::kosmos::profiler::begin(var##Id_)
+#define KPROFILE_END(var) ::kosmos::profiler::end(var##Id_, var##T0_)
 
 // small helpers
 inline float saturate(float x) { return x < 0 ? 0 : (x > 1 ? 1 : x); }
