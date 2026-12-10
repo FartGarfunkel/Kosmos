@@ -32,6 +32,22 @@ Everything you change happens at once: there is nothing to compile or reload.
 
 The plain worlds (flat world, star system, empty stage, 2D level) are at the bottom of the list.
 
+## Make your first game
+Step-by-step tutorials, one for each kind of starter, from an empty project to a game you can give away:
+- [A 3D walk-around](tutorial-walkaround.md): land, trees, things to push, a first script.
+- [Driving](tutorial-driving.md): tune a car, shape the road, a lap timer with a leaderboard.
+- [Space with ships](tutorial-space.md): walk on a planet, fly to orbit and to another planet.
+- [A 2D platformer](tutorial-platformer.md): paint tiles, tune the jump, collect stars.
+- [An RPG village](tutorial-rpg.md): chests, crafting, guards, a villager who talks.
+
+## How each part works
+[Scenes, entities and components](scenes-and-entities.md) · [Prefabs](prefabs.md) ·
+[Scripting in Luau](scripting-luau.md) and [the Luau API list](luau-api.md) · [Input actions](input-actions.md) ·
+[Game UI](game-ui.md) · [Audio](audio.md) · [Physics and vehicles](physics-and-vehicles.md) ·
+[Animation and timelines](animation-and-timelines.md) · [AI and navigation](ai-and-navigation.md) ·
+[Networking](networking.md) · [Saving games](saving-games.md) ·
+[Achievements, leaderboards and stores](achievements-and-stores.md) · [Exporting](exporting.md)
+
 ## Where to go next
 - [Editor basics](editor-basics.md): every panel and shortcut.
 - [Making each game type](game-types.md): what to add for a sandbox, driving, shooter, RPG, online or 2D game.
