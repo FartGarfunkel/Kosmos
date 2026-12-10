@@ -166,6 +166,57 @@ void dropModuleCommands(int m);
 json& settings();
 void saveSettings();
 
+// ---- profiler: KPROFILE("name") times the enclosing scope (any thread; cheap when nobody looks) ---------------------
+// The main thread's scopes nest (a per-frame tree: calls and milliseconds per scope, summed over the frame); worker
+// threads' scopes are summed per name. profiler::frameMark() closes a frame (the main loop calls it). The editor's
+// Profiler panel shows the history; `profile.start/stop/dump` record frames to a Chrome-trace JSON (Perfetto opens it).
+namespace profiler {
+int intern(const char* name);         // a stable id per scope name (KPROFILE does this once per call site)
+void begin(int id);                   // main thread: push; workers: start a timer
+void end(int id, double t0);
+struct Entry {                        // one scope's total in a frame
+  int id = 0, parent = -1, depth = 0; // parent: index into Frame::entries (-1 = top level)
+  double ms = 0;
+  int calls = 0;
+};
+struct Frame {
+  u64 index = 0;
+  double ms = 0;                      // wall time from the previous mark
+  std::vector<Entry> entries;         // main thread, tree order (a parent before its children)
+  std::vector<Entry> workers;         // worker threads, flat, summed over every thread
+  std::vector<std::pair<int, double>> gpu;   // GPU stage times reported this frame (id, ms)
+};
+void gpu(const char* name, double ms);       // a GPU stage time for this frame (renderer timer queries)
+void frameMark();                            // main thread, once per frame
+const std::string& name(int id);
+const std::vector<Frame>& history();         // the last ~600 frames, oldest first
+bool capturing();
+void captureStart();
+void captureStop();
+bool captureDump(const std::string& path, std::string* err = nullptr);   // Chrome trace events + a per-scope summary
+json summary(int frames = 120);              // averages over the last frames (live API, tests)
+bool isMainThread();
+}  // namespace profiler
+struct ProfileScope {
+  int id;
+  double t0;
+  explicit ProfileScope(int i) : id(i), t0(nowSeconds()) { profiler::begin(i); }
+  ~ProfileScope() { profiler::end(id, t0); }
+  ProfileScope(const ProfileScope&) = delete;
+  ProfileScope& operator=(const ProfileScope&) = delete;
+};
+#define KPROFILE_CAT2(a, b) a##b
+#define KPROFILE_CAT(a, b) KPROFILE_CAT2(a, b)
+#define KPROFILE(name)                                                                     \
+  static const int KPROFILE_CAT(kprofId_, __LINE__) = ::kosmos::profiler::intern(name);    \
+  ::kosmos::ProfileScope KPROFILE_CAT(kprof_, __LINE__)(KPROFILE_CAT(kprofId_, __LINE__))
+// the same without a block: KPROFILE_BEGIN(x, "name"); ... KPROFILE_END(x); (no early return in between)
+#define KPROFILE_BEGIN(var, name)                                                \
+  static const int var##Id_ = ::kosmos::profiler::intern(name);                  \
+  const double var##T0_ = ::kosmos::nowSeconds();                                \
+  ::kosmos::profiler::begin(var##Id_)
+#define KPROFILE_END(var) ::kosmos::profiler::end(var##Id_, var##T0_)
+
 // small helpers
 inline float saturate(float x) { return x < 0 ? 0 : (x > 1 ? 1 : x); }
 template <class T> T sq(T x) { return x * x; }

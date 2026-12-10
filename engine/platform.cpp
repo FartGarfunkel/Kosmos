@@ -201,7 +201,7 @@ Actions& actions() {
 }
 void Actions::load() {
   map_ = json::object();
-  for (std::string f : {paths::data("input.json"), paths::projectFile("data/input.json")}) {
+  for (std::string f : {paths::data("input.json"), paths::projectFile(projectFile)}) {
     json j;
     if (!paths::project().empty() || f == paths::data("input.json"))
       if (loadJson(f, j) && j.contains("actions"))
@@ -209,7 +209,7 @@ void Actions::load() {
   }
   KLOG("input: %d actions", (int)map_.size());
 }
-bool Actions::save() { return saveJson(paths::projectFile("data/input.json"), json{{"actions", map_}}); }
+bool Actions::save() { return saveJson(paths::projectFile(projectFile), json{{"actions", map_}}); }
 
 static int padButtonByName(const std::string& n) {
   static const char* names[] = {"A", "B", "X", "Y", "Back", "Guide", "Start", "LS", "RS", "LB", "RB", "Up", "Down", "Left", "Right"};

@@ -155,6 +155,7 @@ void DayCycle::update(Scene& s, double) {
   entity->pos = dir * distance;
 }
 void Terrain::update(Scene& s, double) {
+  KPROFILE("terrain");
   if (!rt || !entity) return;
   WorldXf xf = s.world(entity);
   std::vector<dvec3> lod, phys;

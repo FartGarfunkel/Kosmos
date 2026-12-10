@@ -5,6 +5,7 @@
 //   GET  /cmd?q=...      the same, URL-encoded
 //   GET  /screenshot     PNG of the current view (?window=1 for the whole window with the UI)
 //   GET  /log?since=N    log lines after id N
+//   POST /batch          body: ["cmd", "cmd", ...] or {"commands": [...], "atomic": true, "dryRun": false}: one undo step
 //   GET  /               what is here
 // tools/kctl is a small command-line client.
 #include <algorithm>
@@ -189,7 +190,8 @@ int livePort() { return g_port; }
 static void handle(LiveReq& r) {
   if (r.path == "/" || r.path == "/help") {
     json h = {{"kosmos", KOSMOS_VERSION},
-              {"endpoints", {"POST /cmd (body: command line)", "GET /cmd?q=<command>", "GET /screenshot[?window=1]", "GET /log?since=<id>"}},
+              {"endpoints", {"POST /cmd (body: command line)", "GET /cmd?q=<command>", "GET /screenshot[?window=1]", "GET /log?since=<id>",
+                             "POST /batch (body: JSON array of command lines, or {commands, atomic, dryRun}): one undo step"}},
               {"commands", runCommand("help")}};
     r.out = h.dump(2);
     return;
@@ -232,6 +234,25 @@ static void handle(LiveReq& r) {
     }
     r.out = res.dump(2);
     if (res.is_object() && res.contains("error")) r.status = 400;
+    return;
+  }
+  if (r.path == "/batch") {   // several commands as one undo step (atomic: all or nothing; dryRun: run, report, put back)
+    json body;
+    try {
+      body = json::parse(r.body);
+    } catch (std::exception& e) {
+      r.status = 400;
+      r.out = json{{"error", std::string("batch: bad JSON: ") + e.what()}}.dump();
+      return;
+    }
+    json cmds = body.is_array() ? body : body.value("commands", json::array());
+    bool atomic = body.is_object() && body.value("atomic", false), dry = body.is_object() && body.value("dryRun", false);
+    logMsg(LogLevel::Agent, "batch of %d command(s)%s", (int)cmds.size(), dry ? " (dry run)" : "");
+    engine().agentLast = strf("batch (%d)", (int)cmds.size());
+    engine().agentTime = engine().time;
+    json res = editorBatch(cmds, atomic, dry);
+    r.out = res.dump(2);
+    if (!res.value("ok", false)) r.status = 400;
     return;
   }
   r.status = 404;

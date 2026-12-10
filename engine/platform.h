@@ -89,6 +89,7 @@ class Actions {
   }
   json& bindings() { return map_; }   // {"action": ["key:W", "axis:LY-"], ...}
   bool save();                        // into the project's data/input.json
+  std::string projectFile = "data/input.json";   // the project's bindings, relative to it (Project Settings)
  private:
   json map_ = json::object();
   float one(const std::string& b, const Input& in, int pad, bool prev, bool kbm = true) const;

@@ -481,11 +481,12 @@ void Physics::setOrigin(dvec3 o) {
 
 void Physics::step(float dt) {
   if (!impl_) return;
-  const float h = 1.0f / 60.0f;
+  const float h = 1.0f / std::clamp(stepRate, 10.0f, 1000.0f);
+  const int maxSteps = std::max(4, (int)std::ceil(stepRate / 30.0f));   // catch up to 1/30 s per frame
   accum_ += std::min(dt, 0.1f);
   impl_->events.clear();
   int n = 0;
-  while (accum_ >= h && n < 4) {
+  while (accum_ >= h && n < maxSteps) {
     if (n == 0) {
       std::lock_guard lk(impl_->cmu);
       impl_->dbgContacts.clear();
@@ -498,7 +499,7 @@ void Physics::step(float dt) {
     n++;
     steps_++;
   }
-  if (n == 4) accum_ = 0;
+  if (n == maxSteps) accum_ = 0;
   // hand the events over; several Hits of one pair in a step (mesh triangles) become one, the strongest
   std::lock_guard lk(impl_->cmu);
   std::unordered_map<u64, size_t> hitAt;
