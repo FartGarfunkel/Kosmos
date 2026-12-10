@@ -1007,7 +1007,7 @@ void registerAnimEditor() {
                 KFIELD(FootIK, weight, FieldType::Float, 0, 1), KFIELD(FootIK, rayUp, FieldType::Float, 0, 3, "m above the foot the ground search starts"),
                 KFIELD(FootIK, rayDown, FieldType::Float, 0, 3, "m below the foot it ends"), KFIELD(FootIK, maxPelvisDrop, FieldType::Float, 0, 2, "m"),
                 KFIELD(FootIK, footAlign, FieldType::Float, 0, 1, "feet turn to the slope"), KFIELD(FootIK, maxFootAngle, FieldType::Angle, 0, 80),
-                KFIELD(FootIK, bodyTilt, FieldType::Float, 0, 1, "the body pitches with the ground (four legs: ~0.8)"),
+                KFIELD(FootIK, bodyTilt, FieldType::Float, -1, 1, "the body pitches with the ground (-1: automatic, 0.8 with four or more legs)"),
                 KFIELD(FootIK, smoothing, FieldType::Float, 1, 40, "1/s"), KFIELD(FootIK, lodDistance, FieldType::Float, 5, 500, "m from the camera"),
                 inGroup(KFIELD(FootIK, lockFeet, FieldType::Bool, 0, 0, "planted feet stay where they landed until the animation lifts them (no sliding)"), "Steps"),
                 inGroup(KFIELD(FootIK, lockMaxSpeed, FieldType::Float, 0, 20, "m/s: moving faster, the clips plant the feet (no locks)"), "Steps"),
