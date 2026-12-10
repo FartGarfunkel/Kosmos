@@ -63,7 +63,7 @@ Read this first, then `AGENTS.md` (code map and rules), then `docs/ROADMAP.md` (
 ## 4. In flight at handoff (branches/worktrees; resume or merge)
 | Worktree / branch | Task | State at handoff |
 |---|---|---|
-| `worldgen` | Biomes from climate, per-biome ground cover/trees (game data), ore layers/veins/tiers, caverns, dungeons, tree felling (promote scatter trees, topple with physics), wind sway on game prefabs | running; merge when READY, then switch Project-Kosmos to it |
+| `worldgen` | MERGED 2026-12-11: biomes (generator 2), biome scatter with game prefabs + wind sway, strata and ore veins by planet tier, caverns + cave biomes, structures (ruins, crypts), tree felling; `terrain.materialAt`, `world.biomeAt`. Format: `engine/worldgen.h`, defaults `data/biomes.json`, games add `data/biomes/*.json`. Open: felled-tree save/reload and network untested, structures respawn (loot dupes), core layers, planet.cpp > 1500 lines | idle |
 | `polishB` | MERGED 2026-12-11: flicker fixes (retro pass averaging, snap without TAA jitter + `RetroLook.snapStrength`, whole-pixel low-res scale, GI probe stability, static dither); still-camera flicker 5% -> 3.5% (rest is rain). Not yet tried: moving-camera shadow swimming | idle |
 | `polishA` | MERGED 2026-12-11: CreatureMover (imported creatures walk with procedural legs; `crawl = true` walks walls/ceilings; `creature.go/stop/info/crawl`), FootIK on slopes, spawn by path in outside projects. Limits: crawler steering not navmesh; feet slip above 2.5x clip speed | idle |
 | `polishC` | Luau `ui.set`/`ui.on`, `items.def`, raycast ignoreSelf, Static→Dynamic at runtime, C++ modules for external projects, the "PedP" and tween-height bugs | running |
