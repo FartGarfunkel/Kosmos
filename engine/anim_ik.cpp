@@ -127,10 +127,16 @@ struct FootIKRt {
   u64 version = 0;
   struct Leg {
     int c = -1;
-    float offset = 0;            // ground height under the foot relative to the model's ground plane (m, smoothed)
+    float offset = 0;            // how far the foot moves along up to stand on the ground (m, smoothed)
     vec3 normal{0, 1, 0};        // model space, smoothed
     vec3 anim{0};                // this frame's animated position (model)
     quat animRot{1, 0, 0, 0};
+    float h0 = 0;                // the animation's foot height over the model's ground plane (m), before any tilt
+    // the last ground hit (reused while the foot stays put: terrain rays are not free)
+    dvec3 rayBase{1e30};
+    float rayOff = 0, rayAge = 1e9f;
+    vec3 rayN{0, 1, 0};
+    bool rayHit = false;
   };
   std::vector<Leg> legs;
   int pelvis = -1;
@@ -223,9 +229,19 @@ static void footIK(AnimInstance& in, FootIK& fk, Entity& e, const WorldXf& xf, d
   }
   u32 frame = 0;
   for (Entity* q = sc.get(e.parent); q; q = sc.get(q->parent)) frame = q->id;
+  for (auto& L : rt.legs) L.h0 = glm::dot(vec3(g[L.c][3]), upM) * s;
   // 1. body tilt toward the ground under the feet (last frame's estimate)
   if (fk.bodyTilt > 0 && rt.pelvis >= 0 && rt.init) {
+    // turn about the middle of the feet at pelvis height: front and back legs share the slope
     quat q = glm::slerp(quat(1, 0, 0, 0), limitRot(fromToQ(upM, rt.ground), 0.6f), std::clamp(fk.bodyTilt, 0.0f, 1.0f) * rt.w);
+    vec3 pp = vec3(g[rt.pelvis][3]), c(0);
+    for (auto& L : rt.legs) c += vec3(g[L.c][3]);
+    c /= (float)rt.legs.size();
+    c += upM * glm::dot(pp - c, upM);
+    vec3 np = c + q * (pp - c);
+    int par = sk.parent[rt.pelvis];
+    mat4 PG = par >= 0 ? g[par] : mat4(1);
+    p.t[rt.pelvis] = vec3(glm::inverse(PG) * vec4(np, 1));
     setGlobalRot(sk, p, g, rt.pelvis, q * rotOf(g[rt.pelvis]));
     regather(sk, p, g, rt.pelvis);
   }
@@ -236,27 +252,36 @@ static void footIK(AnimInstance& in, FootIK& fk, Entity& e, const WorldXf& xf, d
     vec3 pc = vec3(g[L.c][3]);
     L.anim = pc;
     L.animRot = rotOf(g[L.c]);
-    float h = glm::dot(pc, upM) * s;   // the foot's height over the model's ground plane (m)
+    float h = glm::dot(pc, upM) * s;   // the (tilted) foot's height over the model's ground plane (m)
     dvec3 Pw = xf.pos + xf.rot * dvec3(pc * s3);
     dvec3 base = Pw - W * (double)h;
     dvec3 o = base + W * (double)fk.rayUp, hit, n;
     double len = fk.rayUp + fk.rayDown;
     float off = 0;
     vec3 nm = upM;
-    bool got = animGroundRay(sc, frame, o, -W, len, hit, n);
-    if (got) {
-      off = std::clamp((float)glm::dot(hit - base, W), -fk.rayDown, fk.rayUp);
-      nm = glm::normalize(vec3(glm::inverse(xf.rot) * n));
-      if (glm::dot(nm, upM) < 0.2f) nm = upM;   // a wall: keep upright
+    L.rayAge += (float)dt;
+    bool got;
+    if (glm::length2(base - L.rayBase) < 4e-4 && L.rayAge < 0.25f) {   // the foot has not moved (2 cm): same ground
+      got = L.rayHit;
+      off = L.rayOff;
+      nm = L.rayN;
+    } else {
+      got = animGroundRay(sc, frame, o, -W, len, hit, n);
+      if (got) {
+        off = std::clamp((float)glm::dot(hit - base, W), -fk.rayDown, fk.rayUp);
+        nm = glm::normalize(vec3(glm::inverse(xf.rot) * n));
+        if (glm::dot(nm, upM) < 0.2f) nm = upM;   // a wall: keep upright
+      }
+      L.rayBase = base, L.rayHit = got, L.rayOff = off, L.rayN = nm, L.rayAge = 0;
+      if (fk.debug && got) in.dbg.push_back({hit, hit + n * 0.15, vec4(0.2f, 1, 0.3f, 1)});
     }
-    L.offset += (off - L.offset) * k;
+    // how far the foot must move along up: onto the ground plus the height the animation gives it
+    float need = got ? off + L.h0 - h : 0.0f;
+    L.offset += (need - L.offset) * k;
     L.normal = glm::normalize(glm::mix(L.normal, nm, k));
     lowest = std::min(lowest, L.offset);
     nsum += L.normal;
-    if (fk.debug) {
-      in.dbg.push_back({o, o - W * len, vec4(0.6f, 0.6f, 0.6f, 1)});
-      if (got) in.dbg.push_back({hit, hit + n * 0.15, vec4(0.2f, 1, 0.3f, 1)});
-    }
+    if (fk.debug) in.dbg.push_back({o, o - W * len, got ? vec4(0.6f, 0.6f, 0.6f, 1) : vec4(1, 0.2f, 0.2f, 1)});
   }
   if (glm::length2(nsum) > 1e-8f) rt.ground = glm::normalize(glm::mix(rt.ground, glm::normalize(nsum), k));
   // 3. pelvis down so the lowest foot reaches

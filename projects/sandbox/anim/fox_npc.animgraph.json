@@ -1,0 +1,155 @@
+{
+  "parameters": [
+    {
+      "name": "speed",
+      "type": "float",
+      "value": 0,
+      "source": "speed"
+    },
+    {
+      "name": "survey",
+      "type": "trigger"
+    },
+    {
+      "name": "headWeight",
+      "type": "float",
+      "value": 0
+    }
+  ],
+  "layers": [
+    {
+      "name": "Base",
+      "weight": 1,
+      "entry": "Locomotion",
+      "states": [
+        {
+          "name": "Locomotion",
+          "blend1d": {
+            "param": "speed",
+            "points": [
+              {
+                "clip": "Survey",
+                "x": 0
+              },
+              {
+                "clip": "Walk",
+                "x": 1.0
+              },
+              {
+                "clip": "Run",
+                "x": 3.5
+              }
+            ]
+          },
+          "pos": [
+            40,
+            50
+          ]
+        },
+        {
+          "name": "LookAround",
+          "clip": "Survey",
+          "loop": false,
+          "pos": [
+            260,
+            50
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "from": "Locomotion",
+          "to": "LookAround",
+          "duration": 0.3,
+          "conditions": [
+            {
+              "param": "survey",
+              "op": "true"
+            }
+          ]
+        },
+        {
+          "from": "LookAround",
+          "to": "Locomotion",
+          "duration": 0.3,
+          "exitTime": 0.95
+        }
+      ]
+    },
+    {
+      "name": "Head",
+      "weight": 1,
+      "weightParam": "headWeight",
+      "mask": [
+        "b_Neck_04"
+      ],
+      "entry": "Survey head",
+      "states": [
+        {
+          "name": "Survey head",
+          "clip": "Survey",
+          "pos": [
+            40,
+            50
+          ]
+        }
+      ],
+      "transitions": []
+    }
+  ],
+  "events": [
+    {
+      "clip": "Walk",
+      "time": 0.26,
+      "name": "footstep",
+      "data": "front_left"
+    },
+    {
+      "clip": "Walk",
+      "time": 0.272,
+      "name": "footstep",
+      "data": "hind_right"
+    },
+    {
+      "clip": "Walk",
+      "time": 0.562,
+      "name": "footstep",
+      "data": "front_right"
+    },
+    {
+      "clip": "Walk",
+      "time": 0.604,
+      "name": "footstep",
+      "data": "hind_left"
+    },
+    {
+      "clip": "Run",
+      "time": 0.054,
+      "name": "footstep",
+      "data": "hind_left"
+    },
+    {
+      "clip": "Run",
+      "time": 0.171,
+      "name": "footstep",
+      "data": "hind_right"
+    },
+    {
+      "clip": "Run",
+      "time": 0.552,
+      "name": "footstep",
+      "data": "front_right"
+    },
+    {
+      "clip": "Run",
+      "time": 0.619,
+      "name": "footstep",
+      "data": "front_left"
+    },
+    {
+      "clip": "Survey",
+      "time": 1.5,
+      "name": "sniff"
+    }
+  ]
+}
