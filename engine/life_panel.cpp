@@ -380,7 +380,19 @@ void lifeRegisterPanel() {
     return json{{"entity", e->id}, {"species", speciesJson(r.sp)}, {"pos", {e->pos.x, e->pos.y, e->pos.z}}, {"speed", r.speed}, {"turnRate", r.turnRate},
                 {"steer", steers[(int)r.steer]}, {"goal", {r.goal.x, r.goal.y, r.goal.z}}, {"goalSpeed", r.goalSpeed}, {"airVel", {r.airVel.x, r.airVel.y, r.airVel.z}},
                 {"medium", (int)c->medium}, {"eating", r.eating}, {"resting", r.resting}, {"dead", r.deadSeen}, {"lookWeight", r.lookWeight},
-                {"bank", r.bank}, {"lean", r.pose.lean}, {"springChains", r.pose.chains.size()}, {"state", c->state}};
+                {"bank", r.bank}, {"lean", r.pose.lean}, {"springChains", r.pose.chains.size()}, {"state", c->state},
+                {"avoids", r.avoids}, {"feelClear", r.feelClear}};
+  });
+  registerCommand("life.goto", "life.goto <flyer|swimmer entity> <x y z> [speed m/s]: steer it to a terrain-local point (tests; its Brain may change "
+                  "the goal again: ent.set <id> Brain.enabled false)", [](auto& a) {
+    Entity* e = a.size() > 4 ? kit::entityArg(a[1]) : nullptr;
+    Creature* c = e ? e->get<Creature>() : nullptr;
+    if (!c || (c->plan != BodyPlan::Flyer && c->plan != BodyPlan::Swimmer)) return fail("life.goto <flyer|swimmer> <x y z> [speed]");
+    CreatureRt& r = lifeCreatureRt(*c);
+    r.goal = dvec3(std::stod(a[2]), std::stod(a[3]), std::stod(a[4]));
+    r.steer = CreatureRt::Steer::Goto;
+    r.goalSpeed = a.size() > 5 ? std::stof(a[5]) : r.sp.walkSpeed * 3;
+    return json{{"entity", e->id}, {"goal", {r.goal.x, r.goal.y, r.goal.z}}, {"speed", r.goalSpeed}};
   });
   registerCommand("life.tame", "life.tame <entity> [owner]: tame a creature (it follows its owner, default player 1, and is kept in saves)", [](auto& a) {
     Scene& sc = engine().scene;

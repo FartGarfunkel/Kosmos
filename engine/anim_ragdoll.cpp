@@ -5,7 +5,12 @@
 //    the clips' range of motion (+ `limitMargin`) as limits (knees bend the way the animations bend them);
 //  - the starting pose is the pose on screen, and each part starts with the velocity it had (last two frames).
 // While active the pose comes from the bodies; turning it off blends back to the animation over `blendBack`.
+// Powered and partial ragdolls (and hit reactions, which are both for a moment): the parts are pulled toward the
+// animated pose by a velocity drive (Physics::ragdollDrive, strength per part), parts outside `simulate` follow the
+// animation exactly, and the local pose blends between the two, so IK and pose layers still run on top. They use the
+// Debris layer (they hit the world, not their own character capsule) and never move the entity.
 #include "anim_internal.h"
+#include "kits.h"
 
 #include <algorithm>
 
@@ -13,7 +18,19 @@ namespace kosmos {
 
 struct RagdollRt {
   enum class St : u8 { Off, Active, Blending };
+  enum class Mode : u8 { Full, Powered, Hit };
   St st = St::Off;
+  Mode mode = Mode::Full;
+  std::vector<float> strength;   // per part: how hard it follows the animation (0 limp .. 1 as animated)
+  std::vector<u8> simNode;       // per node: 1 = from physics, 0 = as animated (partial)
+  bool partial = false;
+  std::vector<mat4> animG;       // the animated pose's globals (model space) from the last late pass: drive targets
+  bool haveAnimG = false;
+  float hitT = 0, hitDur = 0.6f, w = 1;   // hit reactions: time in, length, physics' share of the pose
+  bool hitPending = false;
+  dvec3 hitPoint{0};
+  vec3 hitImpulse{0};
+  float hitSecs = -1;
   RagdollId id = NO_RAGDOLL;
   u32 gen = 0, frame = 0;
   float blendT = 0, blendDur = 0.6f;
@@ -137,7 +154,50 @@ static void sampleGlobals(const AnimSkeleton& sk, const Model& m, std::vector<st
   }
 }
 
-static bool activate(RagdollRt& rt, Ragdoll& rc, AnimInstance& in, Animator& an, const Model& m, Entity& e) {
+// per part: how hard it follows the animation, and which nodes come from physics (partial ragdolls)
+static void partStrengths(RagdollRt& rt, const Ragdoll& rc, const AnimSkeleton& sk, RagdollRt::Mode mode, int hitPart) {
+  size_t np = rt.parts.size();
+  rt.simNode.assign(sk.n, 1);
+  rt.partial = false;
+  if (!rc.simulate.empty()) {   // only these bones (and what hangs below them) simulate
+    std::vector<u8> mask(sk.n, 0);
+    std::string cur;
+    auto flush = [&] {
+      int b = cur.empty() ? -1 : sk.find(cur);
+      if (b >= 0)
+        for (int i = sk.pos[b]; i < sk.end[sk.pos[b]]; i++) mask[sk.order[i]] = 1;
+      cur.clear();
+    };
+    for (char c : rc.simulate + " ") {
+      if (c == ' ' || c == ',' || c == ';') flush();
+      else cur += c;
+    }
+    if (std::find(mask.begin(), mask.end(), 1) != mask.end()) rt.simNode = mask, rt.partial = true;
+  }
+  // hops between parts (hit reactions: the struck part gives way, its neighbours less, the rest holds)
+  std::vector<int> hops(np, 1000);
+  if (hitPart >= 0 && hitPart < (int)np) {
+    hops[hitPart] = 0;
+    for (int pass = 0; pass < 8; pass++)
+      for (size_t i = 0; i < np; i++) {
+        int p = rt.parts[i].parent;
+        if (p < 0) continue;
+        hops[i] = std::min(hops[i], hops[p] + 1);
+        hops[p] = std::min(hops[p], hops[i] + 1);
+      }
+  }
+  rt.strength.assign(np, 0.0f);
+  for (size_t i = 0; i < np; i++) {
+    bool sim = rt.simNode[rt.parts[i].node] != 0;
+    float s = 0;
+    if (mode == RagdollRt::Mode::Powered) s = i == 0 ? 1.0f : std::clamp(rc.strength, 0.0f, 1.0f);
+    else if (mode == RagdollRt::Mode::Hit) s = i == 0 ? 1.0f : hops[i] == 0 ? 0.03f : hops[i] == 1 ? 0.25f : hops[i] == 2 ? 0.55f : 0.85f;
+    if (!sim) s = 1;   // partial: outside the simulated bones the parts follow the animation
+    rt.strength[i] = s;
+  }
+}
+
+static bool activate(RagdollRt& rt, Ragdoll& rc, AnimInstance& in, Animator& an, const Model& m, Entity& e, RagdollRt::Mode mode, int* hitPart = nullptr) {
   Scene& sc = engine().scene;
   const AnimSkeleton& sk = in.sk;
   if (!sc.playing || !physics().ready()) {
@@ -151,7 +211,7 @@ static bool activate(RagdollRt& rt, Ragdoll& rc, AnimInstance& in, Animator& an,
     rt.warned = true;
     return false;
   }
-  {   // terrain colliders exist only near players and moving bodies: ask for them here and wait until they are in
+  if (mode != RagdollRt::Mode::Hit) {   // terrain colliders exist only near players and moving bodies: ask for them here and wait until they are in
     WorldXf fx0 = sc.world(frame), xf0 = sc.world(&e);
     dvec3 up = animUpAt(sc, e, xf0), hit, n;
     bool phys = false;
@@ -183,7 +243,16 @@ static bool activate(RagdollRt& rt, Ragdoll& rc, AnimInstance& in, Animator& an,
   d.density = rc.density;
   d.friction = rc.friction;
   d.user = e.id;
+  d.layer = mode == RagdollRt::Mode::Full ? PhysLayer::Dynamic : PhysLayer::Debris;   // powered / hit: not against its own character
+  auto capVolume = [](float r, float h) { return 3.14159f * r * r * (2 * h) + 4.18879f * r * r * r; };
+  if (rc.totalMass > 0) {   // a total mass: the density that gives it
+    float vol = 0;
+    for (auto& P : rt.parts) vol += capVolume(P.radius * P.js * s, P.half * P.js * s);
+    if (vol > 1e-9f) d.density = rc.totalMass / vol;
+  }
   float dtv = std::max(rt.lastDt, 1e-3f);
+  int nearest = -1;
+  double nearestD = 1e30;
   for (size_t i = 0; i < rt.parts.size(); i++) {
     RagdollRt::Part& P = rt.parts[i];
     RagdollPartDesc pd;
@@ -198,7 +267,8 @@ static bool activate(RagdollRt& rt, Ragdoll& rc, AnimInstance& in, Animator& an,
     dquat rw = xf.rot * dquat(rm);
     pd.pos = fx.toLocal(pw);
     pd.rot = glm::normalize(fri * rw);
-    P.mass = rc.density * (3.14159f * pd.radius * pd.radius * (2 * pd.halfHeight) + 4.18879f * pd.radius * pd.radius * pd.radius);
+    P.mass = d.density * capVolume(pd.radius, pd.halfHeight);
+    if (double dd = glm::distance(pw, rt.hitPoint); dd < nearestD) nearestD = dd, nearest = (int)i;
     if (rt.haveHist && rt.hist.size() == G.size()) {   // momentum: where this part was a frame earlier
       vec3 pm0;
       quat rm0;
@@ -271,17 +341,26 @@ static bool activate(RagdollRt& rt, Ragdoll& rc, AnimInstance& in, Animator& an,
   rt.frame = frame;
   rt.frozen = an.pose;
   rt.st = RagdollRt::St::Active;
+  rt.mode = mode;
   rt.warned = false;
+  rt.w = 1;
+  rt.haveAnimG = false;
+  if (hitPart) *hitPart = nearest;
+  partStrengths(rt, rc, sk, mode, mode == RagdollRt::Mode::Hit ? nearest : -1);
   u32 owner = 0;
-  if (Character* ch = characterOf(e, owner)) {
-    ch->setEnabled(false);
-    rt.charOwner = owner;
-  }
+  if (mode == RagdollRt::Mode::Full && !rt.partial)
+    if (Character* ch = characterOf(e, owner)) {   // limp: the controller lets go
+      ch->setEnabled(false);
+      rt.charOwner = owner;
+    }
   if (rt.impulsePending) physics().ragdollImpulse(rt.id, -1, rt.impulse);
   rt.impulsePending = false;
-  KLOG("ragdoll on %s: %d parts", e.name.c_str(), (int)rt.parts.size());
+  static const char* mn[] = {"", " (powered)", " (hit reaction)"};
+  if (mode != RagdollRt::Mode::Hit) KLOG("ragdoll on %s: %d parts%s%s", e.name.c_str(), (int)rt.parts.size(), mn[(int)mode], rt.partial ? " (partial)" : "");
   return true;
 }
+// a limp ragdoll that moves the entity (followRoot): what movers (NavAgents, root motion, controllers) give way to
+static bool limp(const RagdollRt& rt) { return rt.st == RagdollRt::St::Active && rt.mode == RagdollRt::Mode::Full && !rt.partial; }
 
 static void deactivate(RagdollRt& rt, Ragdoll& rc, AnimInstance& in, Animator& an, Entity& e) {
   const AnimSkeleton& sk = in.sk;
@@ -343,7 +422,41 @@ static void follow(RagdollRt& rt, AnimInstance& in, Entity& e) {
   e.rot = glm::normalize(glm::inverse(fx.rot) * rotW);
 }
 
-void ragdollFrame(Scene& sc) {
+// powered parts toward the animated pose (the last late pass's), frame space
+static void drive(RagdollRt& rt, Scene& sc, Entity& e, float dt) {
+  if (!rt.haveAnimG || rt.animG.empty() || dt <= 0) return;
+  WorldXf fx = sc.world(rt.frame), xf = sc.world(&e);
+  dquat fri = glm::inverse(fx.rot);
+  vec3 s3 = rt.scale;
+  std::vector<dvec3> pos(rt.parts.size());
+  std::vector<dquat> rot(rt.parts.size());
+  for (size_t i = 0; i < rt.parts.size(); i++) {
+    vec3 pm;
+    quat rm;
+    partXf(rt.parts[i], rt.animG[rt.parts[i].node], pm, rm);
+    pos[i] = fx.toLocal(xf.toWorld(dvec3(pm * s3)));
+    rot[i] = glm::normalize(fri * xf.rot * dquat(rm));
+  }
+  physics().ragdollDrive(rt.id, pos, rot, rt.strength, dt);
+}
+static int nearestPart(RagdollRt& rt, Scene& sc, dvec3 worldPoint) {
+  if (!physics().ragdollPose(rt.id, rt.bp, rt.br) || rt.bp.empty()) return 0;
+  WorldXf fx = sc.world(rt.frame);
+  int best = 0;
+  double bd = 1e30;
+  for (size_t i = 0; i < rt.bp.size(); i++)
+    if (double d = glm::distance(fx.toWorld(rt.bp[i]), worldPoint); d < bd) bd = d, best = (int)i;
+  return best;
+}
+
+// the struck part gets the hit's velocity (whatever it weighs)
+static void kick(RagdollRt& rt, int part) {
+  if (part < 0) return;
+  float m = physics().mass(physics().ragdollBody(rt.id, part));
+  physics().ragdollImpulse(rt.id, part, rt.hitImpulse * std::max(m, 0.01f));
+}
+
+void ragdollFrame(Scene& sc, double dt) {
   int active = 0;
   for (auto& [id, ep] : sc.entities()) {
     Entity& e = *ep;
@@ -361,17 +474,58 @@ void ragdollFrame(Scene& sc) {
     if (!an || !m || !e.enabled) continue;
     AnimInstance& in = animInstance(*an);
     if (in.sk.model != m || in.sk.version != m->version) continue;   // bound by the pass first
+    const Health* hp = e.get<Health>();
+    bool dead = hp && hp->dead;
+    RagdollRt::Mode want = rc->powered && !dead ? RagdollRt::Mode::Powered : RagdollRt::Mode::Full;   // the dead go limp
+    if (rc->active && rt.st == RagdollRt::St::Active && rt.mode != want) {   // a hit reaction (or power) turns into what is asked now
+      rt.mode = want;
+      partStrengths(rt, *rc, in.sk, want, -1);
+      rt.w = 1;
+      u32 owner = 0;
+      if (want == RagdollRt::Mode::Full && !rt.partial && !rt.charOwner)
+        if (Character* ch = characterOf(e, owner)) ch->setEnabled(false), rt.charOwner = owner;
+    }
     if (rc->active && rt.st != RagdollRt::St::Active) {
-      activate(rt, *rc, in, *an, *m, e);
-    } else if (!rc->active && rt.st == RagdollRt::St::Active) {
+      activate(rt, *rc, in, *an, *m, e, want);
+    } else if (!rc->active && rt.st == RagdollRt::St::Active && rt.mode != RagdollRt::Mode::Hit) {
       deactivate(rt, *rc, in, *an, e);
     }
+    if (rt.hitPending) {   // a hit reaction: start one, or push the ragdoll that is already there
+      rt.hitPending = false;
+      if (rt.st != RagdollRt::St::Active) {
+        int part = -1;
+        if (!dead && activate(rt, *rc, in, *an, *m, e, RagdollRt::Mode::Hit, &part)) {
+          rt.hitT = 0;
+          rt.hitDur = rt.hitSecs > 0 ? rt.hitSecs : std::max(0.1f, rc->hitTime);
+          kick(rt, part);
+        }
+      } else {
+        int part = nearestPart(rt, sc, rt.hitPoint);
+        if (rt.mode == RagdollRt::Mode::Hit) {   // hit again: the reaction goes on, now from this part
+          rt.hitT = std::min(rt.hitT, 0.1f * rt.hitDur);
+          partStrengths(rt, *rc, in.sk, RagdollRt::Mode::Hit, part);
+        }
+        kick(rt, part);
+      }
+    }
     if (rt.st == RagdollRt::St::Active) {
-      active++;
+      if (rt.mode == RagdollRt::Mode::Hit) {   // in fast, hold, out over the second half; then gone
+        rt.hitT += (float)dt;
+        rt.w = std::min(1.0f, rt.hitT / 0.05f) * (1 - glm::smoothstep(0.5f * rt.hitDur, rt.hitDur, rt.hitT));
+        if (rt.hitT >= rt.hitDur) {
+          physics().removeRagdoll(rt.id);
+          rt.id = NO_RAGDOLL;
+          rt.st = RagdollRt::St::Off;
+          rt.haveHist = false;
+          continue;
+        }
+      }
+      if (rt.mode != RagdollRt::Mode::Hit) active++;
       if (rt.frame == sc.activeFrame && physics().ragdollPose(rt.id, rt.bp, rt.br) && !rt.bp.empty())
         sc.physicsViewers.push_back({rt.frame, rt.bp[0]});   // terrain colliders round it while it is down
       if (rt.impulsePending) physics().ragdollImpulse(rt.id, -1, rt.impulse), rt.impulsePending = false;
-      if (rc->followRoot) follow(rt, in, e);
+      if (rt.mode != RagdollRt::Mode::Full || rt.partial) drive(rt, sc, e, (float)dt);
+      if (rc->followRoot && limp(rt)) follow(rt, in, e);
     }
     if (!rc->active) rt.warned = false;
   }
@@ -409,10 +563,14 @@ bool ragdollPose(AnimInstance& in, Animator& an, const Model&, Entity& e, const 
   std::vector<dvec3> bp;
   std::vector<dquat> br;
   if (!physics().ragdollPose(rt.id, bp, br) || bp.size() != rt.parts.size()) return false;
+  bool full = limp(rt);
+  Pose& p = in.final;   // (the animated pose here)
+  if (!full) animGlobals(sk, p, rt.animG), rt.haveAnimG = true;   // the drive's targets next frame
   WorldXf fx = engine().scene.world(rt.frame);
   dquat xri = glm::inverse(xf.rot);
   vec3 s3 = glm::max(glm::abs(rt.scale), vec3(1e-6f));
-  std::vector<mat4>& G = in.globals;
+  std::vector<mat4> tmpG;
+  std::vector<mat4>& G = full ? in.globals : tmpG;
   G.resize(sk.n);
   for (int nd : sk.order) {
     int pi = rt.partOf[nd];
@@ -424,12 +582,27 @@ bool ragdollPose(AnimInstance& in, Animator& an, const Model&, Entity& e, const 
       G[nd] = M * glm::translate(mat4(1), -P.offT);
     } else {
       int par = sk.parent[nd];
-      mat4 local = nd < (int)rt.frozen.t.size() ? trs(rt.frozen.t[nd], rt.frozen.r[nd], rt.frozen.s[nd]) : mat4(1);
+      const Pose& lp = full ? rt.frozen : p;
+      mat4 local = nd < (int)lp.t.size() ? trs(lp.t[nd], lp.r[nd], lp.s[nd]) : mat4(1);
       G[nd] = par >= 0 ? G[par] * local : local;
     }
   }
   rt.lastXf = xf;
-  return true;
+  if (full) return true;
+  // powered / partial / hit: the physics' local pose where it simulates, blended over the animation by w; IK and the
+  // pose layers then run on top (return false)
+  float w = std::clamp(rt.w, 0.0f, 1.0f);
+  for (int nd : sk.order) {
+    if (nd >= (int)rt.simNode.size() || !rt.simNode[nd]) continue;
+    int par = sk.parent[nd];
+    mat4 L = par >= 0 ? glm::inverse(G[par]) * G[nd] : G[nd];
+    vec3 t = vec3(L[3]);
+    quat r = rotOf(L);
+    if (glm::dot(r, p.r[nd]) < 0) r = -r;
+    p.r[nd] = glm::normalize(glm::slerp(p.r[nd], r, w));
+    if (par < 0 || rt.partOf[nd] == 0) p.t[nd] = glm::mix(p.t[nd], t, w);   // (joints keep their lengths below the root)
+  }
+  return false;
 }
 
 // ---- component glue and the API -------------------------------------------------------------------------------------
@@ -492,7 +665,34 @@ json animRagdollInfo(u32 entity) {
 bool animRagdollActive(u32 entity) {
   Entity* e = engine().scene.get(entity);
   Ragdoll* rc = e ? e->get<Ragdoll>() : nullptr;
-  return rc && rc->rt && rc->rt->st == RagdollRt::St::Active;
+  return rc && rc->rt && rc->rt->st == RagdollRt::St::Active && rc->rt->mode != RagdollRt::Mode::Hit;
+}
+bool animRagdollDown(u32 entity) {
+  Entity* e = engine().scene.get(entity);
+  Ragdoll* rc = e ? e->get<Ragdoll>() : nullptr;
+  return rc && rc->rt && limp(*rc->rt);
+}
+bool animRagdollHit(u32 entity, dvec3 worldPoint, vec3 velocity, float seconds) {
+  Scene& sc = engine().scene;
+  Entity* e = sc.get(entity);
+  if (!e || !e->get<Animator>() || !sc.playing) return false;
+  Ragdoll* rc = e->get<Ragdoll>();
+  if (!rc) rc = sc.add<Ragdoll>(e);
+  if (!rc) return false;
+  if (!rc->rt) rc->rt = std::make_shared<RagdollRt>();
+  RagdollRt& rt = *rc->rt;
+  vec3 fi = vec3(glm::inverse(sc.world(animFrameOf(sc, *e)).rot) * dvec3(velocity));   // physics works in the frame
+  if (rt.st == RagdollRt::St::Active && limp(rt)) {   // already down: just a push (spread over the parts by mass)
+    float total = 0;
+    for (auto& P : rt.parts) total += P.mass;
+    rt.impulse = fi * std::max(total, 1.0f) * 0.3f, rt.impulsePending = true;
+    return true;
+  }
+  rt.hitPending = true;
+  rt.hitPoint = worldPoint;
+  rt.hitImpulse = fi;
+  rt.hitSecs = seconds;
+  return true;
 }
 
 }  // namespace kosmos

@@ -137,12 +137,20 @@ bool animSetLayerWeight(u32 entity, int layer, float w);
 const std::vector<AnimEvent>& animEvents(u32 entity);        // fired this frame
 vec3 animRootVelocity(u32 entity);                           // root motion this frame, frame space (m/s)
 float animRootTurnRate(u32 entity);                          // root motion yaw (rad/s, + = left about up)
+// a controller's walk from root motion: the Animator on the entity (or its first child with one) in Velocity or Apply
+// mode with a graph. True and the horizontal velocity (frame space, m/s) when it has one; the Character uses it.
+bool animRootMotionMove(u32 entity, vec3& velocity, float* turnRate = nullptr);
 // IK goals from code (two-bone: the bone's parent and grandparent bend). Kept until cleared (weight 0 clears).
 bool animIKGoal(u32 entity, const std::string& endBone, dvec3 worldPos, float weight = 1, const dquat* worldRot = nullptr);
 bool animLookAt(u32 entity, dvec3 worldPoint, float weight = 1);   // overrides the LookAt target; weight 0 clears
 // ragdolls (play mode). impulse (frame space, N s) is spread over the parts; blendBack < 0 keeps the component's.
 bool animRagdoll(u32 entity, bool on, vec3 impulse = vec3(0), float blendBack = -1);
-bool animRagdollActive(u32 entity);
+bool animRagdollActive(u32 entity);          // simulating because the component is active (not a hit reaction)
+bool animRagdollDown(u32 entity);            // limp and moving the entity (not powered, not partial, not a hit): movers let go
+// a hit reaction: a powered, partial ragdoll for `seconds` (< 0: Ragdoll::hitTime): the part nearest the world point
+// goes limp and is kicked to `velocity` (m/s, world; any size of body), the parts further away hold the animation,
+// then it blends back. The entity keeps moving under its controller. Adds a Ragdoll if there is none. Play mode.
+bool animRagdollHit(u32 entity, dvec3 worldPoint, vec3 velocity, float seconds = -1);
 
 // ---- procedural pose layers ------------------------------------------------------------------------------------------
 // Code that adds motion clips can't (spring chains on tails and ears, a head that turns, a body leaning into turns):
@@ -171,11 +179,27 @@ struct FootIK : Component {
   float bodyTilt = 0;          // 0..1: the body pitches/rolls with the ground under the feet (four legs: ~0.8)
   float smoothing = 14;        // 1/s: how fast the pelvis, feet and tilt follow
   float lodDistance = 60;      // metres from the camera beyond which it stays off
+  // step planning: a foot the animation puts down stays where it landed (world, on the ground) until the animation
+  // lifts it, so blends of walk and run, speeds the clips don't match and turning on the spot don't slide it. A
+  // planted foot that lags its animated spot by more than stepStrain (share of the leg's length) steps there.
+  bool lockFeet = true;
+  float stepStrain = 0.3f;     // share of the leg's length
+  float stepTime = 0.22f;      // seconds per procedural step (for a 1 m leg; shorter legs step quicker)
+  float stepHeight = 0.12f;    // share of the leg's length a procedural step lifts the foot
   bool debug = false;          // draw rays, hits and targets
   std::shared_ptr<FootIKRt> rt;
   void onEdited(Scene&, const Field&) override { rt.reset(); }
 };
+// how much the drawn feet slide while on the ground (FootIK, anim.footik info): mean horizontal speed of feet within
+// a few cm of the ground over the last second (m/s), and of those the planted (locked) ones
+struct FootSlip {
+  float slip = 0, contact = 0;     // m/s; share of foot-time on the ground
+  int legs = 0, locked = 0, stepping = 0, steps = 0;
+};
+FootSlip animFootSlip(u32 entity);
 struct LookAtRt;
+enum class LookAxis : u8 { PosZ, NegZ, PosX, NegX, PosY, NegY };
+vec3 lookAxisVec(LookAxis a);
 struct LookAt : Component {
   static constexpr const char* TYPE = "LookAt";
   const char* typeName() const override { return TYPE; }
@@ -184,6 +208,7 @@ struct LookAt : Component {
   float weight = 1;
   double maxAngle = 1.3;       // radians off the body's forward it will turn (beyond: it fades out)
   float speed = 5;             // 1/s
+  LookAxis axis = LookAxis::PosZ;   // the way the model faces in its rest pose (glTF: +Z; procedural creatures: -Z)
   std::shared_ptr<LookAtRt> rt;
   void onEdited(Scene&, const Field&) override { rt.reset(); }
 };
@@ -209,6 +234,14 @@ struct Ragdoll : Component {
   float friction = 0.8f;
   float jointFriction = 0.5f;  // N m per kg of the part: stiff joints settle instead of jiggling
   bool followRoot = true;      // the entity follows the ragdoll's root (pelvis) while it is down
+  float totalMass = 0;         // kg of the whole body (0 = from density and the capsules)
+  // powered: while active the parts are pulled toward the animation (strength), so it stays up and reacts to pushes
+  // and hits; the entity and its controller keep moving it. Death (Health) always goes limp.
+  bool powered = false;
+  float strength = 0.6f;       // 0..1 how hard powered parts follow the animation
+  std::string simulate;        // partial: bones (each with everything under it) that simulate; the rest stays animated
+  bool hitReactions = true;    // hits (Health damage) make the struck part give way for a moment (animRagdollHit)
+  float hitTime = 0.6f;        // seconds a hit reaction lasts
   std::shared_ptr<RagdollRt> rt;
   void onEdited(Scene&, const Field&) override;
   void onRemove(Scene&) override;

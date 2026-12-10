@@ -7,6 +7,7 @@
 
 #include <algorithm>
 
+#include "anim.h"
 #include "app.h"
 #include "navmesh.h"
 
@@ -129,7 +130,9 @@ std::vector<dvec3> parsePatrol(std::string s) {
 
 void emit(NavAgent* a, NavEventKind k) {
   events().pending.push_back({a->entity->id, k, a->entity->pos});
-  if (k != NavEventKind::PatrolPoint && a->mode != NavMode::Wander)
+  // arrivals are events, not news: dozens of creatures arrive every second (nav.debug on logs them); a target that
+  // can't be reached is logged once per agent and target (unreachableSent)
+  if (k == NavEventKind::Unreachable || (k == NavEventKind::Arrived && (showAgents() || showPaths())))
     KLOG("nav: %s %s at %.1f %.1f %.1f", a->entity->name.c_str(), k == NavEventKind::Arrived ? "arrived" : "can't reach its target, stopped",
          a->entity->pos.x, a->entity->pos.y, a->entity->pos.z);
 }
@@ -452,6 +455,11 @@ void tick(Scene& sc, double dt) {
     if (engine().simulates && !engine().simulates(*e)) {   // another machine walks it: the network moves this copy
       leave(a);
       a->status = "simulated by another machine";
+      continue;
+    }
+    if (animRagdollDown(e->id)) {   // limp: the ragdoll moves the entity (a revive puts it back on the mesh)
+      leave(a);
+      a->status = "ragdoll";
       continue;
     }
     if (rt.frame != frame) leave(a);
