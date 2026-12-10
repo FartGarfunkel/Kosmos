@@ -21,6 +21,15 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-11 (10): platform follow-ups merged
+- The dedicated server quits at once (0.15 s). The cause was a console thread holding stdin's lock.
+- Quit timing is now in run_tests. The last geometry shader is gone, and a SPIR-V portability check covers all 80
+  shader variants (80 pass relaxed rules, 5 strict).
+- `docs/audit/G_backend_plan.md` sets the route: Vulkan through Diligent as the one backend for Windows, Linux, Deck,
+  Android and Apple; GL as the desktop fallback; WebGPU later.
+- Lead fix: run_tests started the options script while the previous engine was still freeing the port.
+- After the merge: run_tests full passes with 0 failures.
+
 ## 2026-12-11 (9): polish D bugs merged
 - Fixed bugs:
   - props are held at Play start until their ground is ready (21/60 sank without it, 0 with);

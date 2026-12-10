@@ -178,7 +178,9 @@ build/bin/kosmos --game                 # the game alone (what "Run in window" /
 - Portability (Windows builds with MinGW-w64; Wine tests): check absolute paths with `isAbsPath()`, never
   `p[0] == '/'`; use `os::` (core.h) for processes, environment and shell. `thread_local` must not cross module
   boundaries (the C++ runtime is static per module on Windows).
-- Regression suite: `tools/run_tests.sh <outdir> <port> [--quick] [--wine]` (baselines in tests/). Windows:
+- Regression suite: `tools/run_tests.sh <outdir> <port> [--quick] [--wine]` (baselines in tests/). It includes quit
+  timing (editor < 2 s, dedicated server) and a shader portability check (every variant compiled to SPIR-V by
+  `kosmos_shadercheck`): new shaders must stay portable. No geometry shaders. Backend plan: docs/audit/G_backend_plan.md. Windows:
   `cmake -S . -B build-win -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake && ninja -C build-win`; run with
   `tools/wine.sh` in your own WINEPREFIX. Exports: `kosmos --project P --export DIR [--target linux|windows]`.
 - The jetpack/zero-G suit is opt-in per project: `data/flight/suit.json` "jetpack": {"wear": true} in the project
