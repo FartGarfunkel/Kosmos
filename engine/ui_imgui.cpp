@@ -160,9 +160,9 @@ static void oskInput(Osk& k, const bool* down, vec2 stick, float lt, float rt, d
 static void drawOsk(const Osk& k, ImVec2 areaMin, ImVec2 areaMax, const std::string& preview) {
   ImDrawList* dl = ImGui::GetForegroundDrawList();
   float W = areaMax.x - areaMin.x, H = areaMax.y - areaMin.y;
-  float u = std::clamp(std::min(W / 900.0f, H / 600.0f), 0.45f, 1.6f);
-  float keyW = 64 * u, keyH = 54 * u, gap = 6 * u, pad = 16 * u;
-  float panelW = keyW * 10 + gap * 9 + pad * 2, panelH = keyH * 5 + gap * 4 + pad * 2 + 52 * u;
+  float u = std::clamp(std::min(W / 1500.0f, H / 900.0f), 0.4f, 1.2f);
+  float keyW = 64 * u, keyH = 50 * u, gap = 6 * u, pad = 16 * u;
+  float panelW = keyW * 10 + gap * 9 + pad * 2, panelH = keyH * 5 + gap * 4 + pad * 2 + 52 * u + 26 * u;
   ImVec2 p0(areaMin.x + (W - panelW) * 0.5f, areaMax.y - panelH - 14 * u);
   ImVec2 p1(p0.x + panelW, p0.y + panelH);
   const ImU32 bg = IM_COL32(14, 22, 34, 240), line = IM_COL32(95, 212, 255, 110), keyBg = IM_COL32(26, 38, 54, 255), keyHi = IM_COL32(29, 74, 99, 255),
@@ -194,9 +194,12 @@ static void drawOsk(const Osk& k, ImVec2 areaMin, ImVec2 areaMax, const std::str
     }
     y += keyH + gap;
   }
-  const char* hint = "A type   B erase   Y space   X shift   LT/RT page   LB/RB move   Start done";
-  ImVec2 hs = f->CalcTextSizeA(17 * u, FLT_MAX, 0, hint);
-  dl->AddText(f, 17 * u, ImVec2((p0.x + p1.x - hs.x) * 0.5f, p1.y - 22 * u), dim, hint);
+  PadStyle st = engine().input.padStyle(k.target == 1 && k.player < (int)engine().players.size() ? engine().players[k.player].pad : -1);
+  auto L = [&](int b) { return padButtonLabel(b, st); };
+  std::string hint = L(PAD_A) + " type   " + L(PAD_B) + " erase   " + L(PAD_Y) + " space   " + L(PAD_X) + " shift   " + bindingLabel("axis:LT", st) + "/" +
+                     bindingLabel("axis:RT", st) + " page   " + L(PAD_LB) + "/" + L(PAD_RB) + " move   " + L(PAD_START) + " done";
+  ImVec2 hs = f->CalcTextSizeA(17 * u, FLT_MAX, 0, hint.c_str());
+  dl->AddText(f, 17 * u, ImVec2((p0.x + p1.x - hs.x) * 0.5f, p1.y - 26 * u), dim, hint.c_str());
 }
 
 static bool playerArea(int player, ImVec2& mn, ImVec2& mx) {   // where a player's view is, in ImGui coordinates
@@ -227,6 +230,7 @@ void oskOpenRml(int player) {
   k.target = 1;
   k.player = player;
   for (bool& b : k.prev) b = true;   // the press that opened it is not a key press
+  sendKey(k, Rml::Input::KI_END);    // type after what is there
   if (!was) KLOG("ui: on-screen keyboard for player %d", player + 1);
 }
 void oskClose(int player) {

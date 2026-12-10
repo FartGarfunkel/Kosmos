@@ -25,6 +25,8 @@ struct ShellState {
   json shown[8];                 // the overlay model last pushed per player
   bool wantTitle = false;        // open the title once play has started (release builds, --title)
   int toTitle = 0;               // quit to title: 1 stopped, play again next frame
+  std::vector<int> leaving;      // split-screen players leaving (done next frame: their UI is mid-event now)
+  bool titleAsked = false;
   std::string loadMode[8];       // load.rml: "load" or "save"
   int saveIn = -1;               // a save waits for the menus to be gone from player 1's view (its thumbnail)
   std::string saveSlot;
@@ -377,8 +379,8 @@ static void shellAction(const ui::Event& ev) {
       SH().deleteArm.clear();
     } else SH().deleteArm = arg, SH().deleteAt = nowSeconds();
     refreshSlots();
-  } else if (a == "leave") leavePlayer(p);
-  else if (a == "totitle") quitToTitle();
+  } else if (a == "leave") SH().leaving.push_back(p);   // (next frame: this event comes from that player's own UI)
+  else if (a == "totitle") SH().titleAsked = true;
   else if (a == "host") {
     int port = options::get("net.port").is_number() ? options::get("net.port").get<int>() : NET_DEFAULT_PORT;
     bool upnp = options::get("net.upnp") == true && !getenv("KOSMOS_NO_UPNP");
@@ -447,6 +449,16 @@ namespace uii {
 void shellFrame() {
   Engine& e = en();
   takeNotices();
+  if (!SH().leaving.empty()) {
+    auto l = std::move(SH().leaving);
+    SH().leaving.clear();
+    std::sort(l.rbegin(), l.rend());
+    for (int p : l) leavePlayer(p);
+  }
+  if (SH().titleAsked) {
+    SH().titleAsked = false;
+    quitToTitle();
+  }
   if (SH().toTitle == 1 && !e.playing()) {   // quit to title: play again from the start scene, at the title
     SH().toTitle = 2;
     return;
@@ -517,7 +529,7 @@ void registerShell() {
     return h ? json{{"opened", shellPath(a[1])}, {"_deferFrames", 3}} : json{{"error", "could not open (is the game playing? see ui.list)"}};
   });
   registerCommand("shell.title", "quit to the title screen (the world starts again from the project's start scene)", [](auto&) {
-    quitToTitle();
+    SH().titleAsked = true;
     return json{{"title", true}, {"_deferFrames", 6}};
   });
   registerCommand("ui.caption", "ui.caption <text> [speaker] [seconds] [player]: a caption / subtitle line", [](auto& a) {

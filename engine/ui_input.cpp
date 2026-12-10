@@ -440,7 +440,7 @@ void inputHook() {
       continue;
     }
     for (auto& n : NAV) {
-      if (std::string(n[1]) == "back" && owner >= 0) continue;   // handled with the toggles (above)
+      if (std::string(n[1]) == "back" && (owner >= 0 || kbRoute)) continue;   // handled with the toggles (above; player 1's pads too)
       float v = actions().value(n[0], padIn, i);
       bool rep = std::string(n[1]) == "up" || std::string(n[1]) == "down" || std::string(n[1]) == "left" || std::string(n[1]) == "right";
       bool fire = rep ? repeatFire(i, (int)(&n - NAV), v > 0.5f, now) : actions().pressed(n[0], padIn, i);
