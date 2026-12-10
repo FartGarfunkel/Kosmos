@@ -1031,6 +1031,7 @@ void Engine::tick(double dtp) {
   scene.update(paused ? 0 : dtp);
   if (playing()) updatePlay(dtp);
   for (auto& [m, fn] : impl->updates) fn(dtp);
+  profiler::frameMark();   // the dedicated server's ticks are its frames (profile.* commands)
 }
 
 // ---- game UI (HUD + pause menu) -------------------------------------------------------------------------------------

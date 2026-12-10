@@ -196,12 +196,21 @@ static std::vector<std::pair<u32, ModelRef>>& pendingAnimators() {
   return v;
 }
 
+// "up" at a world point in a frame: away from a planet's centre, a flat world's own y (a Plane terrain), else world y
+static dvec3 upIn(u32 planet, dvec3 posW) {
+  Scene& sc = engine().scene;
+  Entity* pe = sc.get(planet);
+  if (!pe) return dvec3(0, 1, 0);
+  if (Terrain* t = pe->get<Terrain>(); t && t->p.shape == TerrainShape::Plane) return sc.world(pe).rot * dvec3(0, 1, 0);
+  return glm::normalize(posW - sc.world(pe).pos);
+}
+
 // a new entity at `posW` (world), standing up on the planet under it, facing the camera
 static Entity* spawnAt(const std::string& name, dvec3 posW, u32 planet) {
   Engine& en = engine();
   Scene& sc = en.scene;
   WorldXf pxf = sc.world(planet);
-  dvec3 up = planet ? glm::normalize(posW - pxf.pos) : dvec3(0, 1, 0);
+  dvec3 up = upIn(planet, posW);
   dvec3 toCam = activeCamera().pos - posW;
   toCam -= up * glm::dot(toCam, up);
   if (glm::length2(toCam) < 1e-9) toCam = glm::cross(up, std::abs(up.x) < 0.9 ? dvec3(1, 0, 0) : dvec3(0, 0, 1));
@@ -221,7 +230,7 @@ static dvec3 lookTarget(double ahead = 6) {
   if (en.raycastWorld(cam.pos, cam.forward(), 60, hit, n, ent)) return hit;
   dvec3 p = cam.pos + cam.forward() * ahead;
   u32 planet = en.focusPlanet();
-  dvec3 up = planet ? glm::normalize(p - en.scene.world(planet).pos) : dvec3(0, 1, 0);
+  dvec3 up = upIn(planet, p);
   if (en.raycastWorld(p + up * 30.0, -up, 200, hit, n, ent)) return hit;
   return p;
 }
@@ -238,7 +247,7 @@ static json spawnModel(const std::string& path, dvec3 posW, bool explicitPos, dv
   if (planet && glm::distance(sc.world(planet).pos, activeCamera().pos) > 20000) planet = 0;   // out in space
   if (explicitPos) {   // on a planet: dropped onto the ground under the given point (when there is ground nearby)
     posW = sc.world(planet).toWorld(local);
-    dvec3 up = planet ? glm::normalize(posW - sc.world(planet).pos) : dvec3(0, 1, 0), hit, n;
+    dvec3 up = upIn(planet, posW), hit, n;
     u32 ent;
     if (planet && en.raycastWorld(posW + up * 40.0, -up, 80, hit, n, ent)) posW = hit;
   }
@@ -279,7 +288,7 @@ static void registerCommands() {
     if (planet && glm::distance(sc.world(planet).pos, activeCamera().pos) > 20000) planet = 0;
     dvec3 c = lookTarget(20);
     WorldXf pxf = sc.world(planet);
-    dvec3 up = planet ? glm::normalize(c - pxf.pos) : dvec3(0, 1, 0);
+    dvec3 up = upIn(planet, c);
     dvec3 ax = glm::normalize(glm::cross(up, std::abs(up.y) < 0.9 ? dvec3(0, 1, 0) : dvec3(1, 0, 0))), ay = glm::cross(up, ax);
     int side = (int)std::ceil(std::sqrt((double)n));
     Entity* group = sc.create("Stress " + stem(a[1]), planet);
@@ -287,7 +296,8 @@ static void registerCommands() {
     for (int i = 0; i < n; i++) {
       dvec3 off = ax * ((i % side) - side * 0.5) * sp + ay * ((i / side) - side * 0.5) * sp;
       dvec3 p = c + off;
-      if (planet) p = pxf.pos + glm::normalize(p - pxf.pos) * glm::length(c - pxf.pos);   // follow the curve
+      bool curved = planet && glm::length(upIn(planet, c) - glm::normalize(c - pxf.pos)) < 1e-6;   // a planet, not flat land
+      if (curved) p = pxf.pos + glm::normalize(p - pxf.pos) * glm::length(c - pxf.pos);   // follow the curve
       Entity* e = spawnAt(stem(a[1]), p, planet);
       e->scale = vec3(scale);
       sc.setParent(e->id, group->id, true);
@@ -341,7 +351,7 @@ static void registerCommands() {
     u32 planet = en.focusPlanet();
     if (planet && glm::distance(sc.world(planet).pos, activeCamera().pos) > 20000) planet = 0;
     dvec3 t = lookTarget();
-    dvec3 up = planet ? glm::normalize(t - sc.world(planet).pos) : dvec3(0, 1, 0);
+    dvec3 up = upIn(planet, t);
     Entity* e = spawnAt(kind == "spot" ? "Spot light" : kind == "directional" ? "Directional light" : "Point light", t + up * 2.0, planet);
     Light* l = sc.add<Light>(e);
     l->type = kind == "spot" ? LightType::Spot : kind == "directional" ? LightType::Directional : LightType::Point;
@@ -370,7 +380,7 @@ static void registerCommands() {
     if (planet && glm::distance(sc.world(planet).pos, activeCamera().pos) > 20000) planet = 0;
     WorldXf pxf = sc.world(planet);
     dvec3 c = lookTarget(20);
-    dvec3 up = planet ? glm::normalize(c - pxf.pos) : dvec3(0, 1, 0);
+    dvec3 up = upIn(planet, c);
     dvec3 ax = glm::normalize(glm::cross(up, std::abs(up.y) < 0.9 ? dvec3(0, 1, 0) : dvec3(1, 0, 0))), ay = glm::cross(up, ax);
     Entity* group = sc.create("Light stress", planet);
     group->pos = pxf.toLocal(c);

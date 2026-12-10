@@ -7,6 +7,7 @@
   tools/kctl shot out.png [--window]      screenshot of the view (or the whole window with the UI)
   tools/kctl log [since-id]               log lines
   tools/kctl wait-ready [seconds]         wait until the engine answers and terrain jobs are done
+  tools/kctl batch file.json|- [--atomic] [--dry]   commands as ONE undo step (a JSON array of command lines)
 
 Options: --port N (default $KOSMOS_PORT or 7878). Only talks to 127.0.0.1. Standard library only.
 """
@@ -43,6 +44,21 @@ def main():
         for l in json.loads(get("/log?since=" + since)):
             print(f"{l['id']:6d} {l['text']}")
         return 0
+    if args[0] == "batch" and len(args) > 1:
+        src = sys.stdin.read() if args[1] == "-" else open(args[1]).read()
+        body = json.loads(src)
+        if isinstance(body, list):
+            body = {"commands": body}
+        if "--atomic" in args: body["atomic"] = True
+        if "--dry" in args: body["dryRun"] = True
+        req = urllib.request.Request(base + "/batch", data=json.dumps(body).encode(), method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                out = json.loads(r.read() or b"null")
+        except urllib.error.HTTPError as e:
+            out = json.loads(e.read() or b"null")
+        print(json.dumps(out, indent=2))
+        return 0 if out.get("ok") else 1
     if args[0] == "wait-ready":
         limit = float(args[1]) if len(args) > 1 else 60
         t0 = time.time(); calm = 0

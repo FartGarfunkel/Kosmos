@@ -431,6 +431,7 @@ static std::vector<u32> movable() {
   for (u32 id : selectionRoots()) {
     Entity* e = sc.get(id);
     if (Body* b = e->get<Body>(); b && b->onRails && sc.get(e->parent)) continue;   // moved by its orbit
+    if (e->get<Terrain>()) continue;   // the ground itself (a flat world's land is everything's frame): the inspector moves it
     r.push_back(id);
   }
   return r;

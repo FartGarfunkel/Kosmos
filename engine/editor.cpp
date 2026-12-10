@@ -245,6 +245,8 @@ static void loadState() {
   E.surfaceSnap = s.value("surfaceSnap", E.surfaceSnap);
   E.alignToNormal = s.value("alignToNormal", E.alignToNormal);
   E.camSpeedMul = s.value("camSpeed", E.camSpeedMul);
+  // the render settings as this machine's editor last had them (project.json's "render" stays the shipped defaults)
+  if (json r = settings().value("render:" + paths::projectName(), json()); r.is_object()) renderSettingsFromJson(engine().rs, r);
 }
 void editorSaveState() {
   json p = json::object();
@@ -263,6 +265,7 @@ void editorSaveState() {
   s["alignToNormal"] = E.alignToNormal;
   s["camSpeed"] = E.camSpeedMul;
   settings()[stateKey()] = s;
+  settings()["render:" + paths::projectName()] = renderSettingsToJson(engine().rs);
 }
 
 static bool g_editorActive = false;   // false in the game alone and the dedicated server
