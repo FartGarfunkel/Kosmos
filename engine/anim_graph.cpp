@@ -987,6 +987,8 @@ static void fireEvents(AnimInstance& in, const Model& m, size_t l, Entity& e) {
   LayerRt& L = in.layers[l];
   const StatePlay* sp = L.fading && L.fade < 0.5f && !L.frozen ? &L.prev : &L.cur;
   if (sp->state < 0 || sp->u == sp->prevU) return;
+  float lw = L.weight >= 0 ? L.weight : B.weightParam >= 0 ? in.values[B.weightParam] : B.weight;
+  if (l > 0 && lw <= 0.01f) return;   // a layer that is not showing fires nothing
   const BoundState& st = B.states[sp->state];
   animComputeWeights(in, st, in.wts);
   int best = -1;
@@ -1012,6 +1014,7 @@ static void fireEvents(AnimInstance& in, const Model& m, size_t l, Entity& e) {
     ev.layer = (int)l;
     ev.time = d.time;
     ev.weight = in.wts[best];
+    ev.late = backwards ? a - d.time : (b >= d.time ? b - d.time : b + dur - d.time);
     in.events.push_back(std::move(ev));
   };
   for (auto& be : bc.events) {
@@ -1138,10 +1141,11 @@ void animDispatchEvents(AnimInstance& in, Entity& e) {
 }
 
 // ---- the per-frame pass ---------------------------------------------------------------------------------------------
+bool g_animParallel = true;
 static void parallelFor(int n, const std::function<void(int)>& fn, bool& usedThreads) {
   int threads = jobs().threads();
   usedThreads = false;
-  if (n < 12 || threads < 1) {
+  if (n < 12 || threads < 1 || !g_animParallel) {
     for (int i = 0; i < n; i++) fn(i);
     return;
   }

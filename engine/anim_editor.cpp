@@ -134,7 +134,7 @@ static void registerAnimCommands() {
     if (!in) return fail("anim.events <entity with an Animator>");
     json r = json::array();
     for (auto& ev : in->history)
-      r.push_back({{"name", ev.name}, {"clip", ev.clip}, {"state", ev.state}, {"clipTime", ev.time}, {"at", ev.at}, {"data", ev.data}, {"weight", ev.weight}, {"layer", ev.layer}});
+      r.push_back({{"name", ev.name}, {"clip", ev.clip}, {"state", ev.state}, {"clipTime", ev.time}, {"late", ev.late}, {"at", ev.at}, {"data", ev.data}, {"weight", ev.weight}, {"layer", ev.layer}});
     if (a.size() > 2 && a[2] == "clear") in->history.clear();
     return r;
   });
@@ -244,6 +244,10 @@ static void registerAnimCommands() {
     W.height = a.size() > 3 ? std::stod(a[3]) : 1.0;
     W.angle = a.size() > 4 ? std::stod(a[4]) : 0.0;
     return json{{"watching", e->id}};
+  });
+  registerCommand("anim.parallel", "anim.parallel [on|off]: evaluate characters on the job system (default on; off = main thread only, for comparing)", [](auto& a) {
+    if (a.size() > 1) g_animParallel = a[1] != "off";
+    return json(g_animParallel);
   });
   registerCommand("anim.stats", "animation cost: animated characters, graphs, IK, ragdolls, ms per frame, CPU microseconds per character", [](auto&) {
     AnimStats s = animStats();

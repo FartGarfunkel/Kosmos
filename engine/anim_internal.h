@@ -180,7 +180,7 @@ dvec3 animUpAt(const Scene& sc, const Entity& e, const WorldXf& xf);    // gravi
 bool twoBoneIK(const AnimSkeleton& sk, Pose& p, std::vector<mat4>& g, int c, vec3 target, float w, const vec3* pole, const quat* endRot);
 void animApplyIK(AnimInstance& in, Animator& an, const Model& m, Entity& e, const WorldXf& xf, double dt);
 bool animGroundRay(const Scene& sc, u32 frame, dvec3 originW, dvec3 dirW, double maxDist, dvec3& hitW, dvec3& normalW, bool usePhysics = true);
-extern int g_ikGoalCount;
+extern bool g_animParallel;   // anim.parallel
 
 // ragdolls (anim_ragdoll.cpp)
 bool ragdollPose(AnimInstance& in, Animator& an, const Model& m, Entity& e, const WorldXf& xf, double dt);   // true: the pose is the ragdoll's

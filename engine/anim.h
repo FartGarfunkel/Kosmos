@@ -115,6 +115,7 @@ struct AnimEvent {
   float time = 0;              // clip time of the marker (s)
   float weight = 1;            // the clip's blend weight when it fired
   double at = 0;               // scene time it fired at (s)
+  float late = 0;              // how far (s of clip time) playback had passed the marker when it fired (< one frame)
 };
 // Every event of every entity (main thread). Lives as long as the module that registered it.
 void animOnEvent(std::function<void(const AnimEvent&)> fn);
