@@ -109,7 +109,7 @@ static std::unordered_map<std::string, TimelineRef>& cache() {
 static u64 g_tlVersion = 1;
 // a timeline path: project-relative ("timelines/intro.timeline.json"), or from the engine root ("projects/...", "data/...")
 static std::string tlFile(const std::string& p) {
-  if (p.empty() || p[0] == '/' || p.rfind("projects/", 0) == 0 || p.rfind("data/", 0) == 0 || paths::project().empty()) return assets().resolve(p);
+  if (p.empty() || isAbsPath(p) /* (platform) */ || p.rfind("projects/", 0) == 0 || p.rfind("data/", 0) == 0 || paths::project().empty()) return assets().resolve(p);
   return paths::projectFile(p);
 }
 static bool loadFile(TimelineDef& T) {
