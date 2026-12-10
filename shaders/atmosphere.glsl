@@ -312,7 +312,7 @@ void atmosphereApply(vec3 rd, float sceneT, vec2 uv, bool useAP, inout vec3 col)
     if (k < 1.0) {
       vec4 ap = aerialPerspective(uv, sceneT);
       vec3 c = col * (1.0 - ap.a) + ap.rgb;
-      float edge = smoothstep(0.85, 1.0, k);
+      float edge = smoothstep(0.6, 1.0, k);   // (a wide handover: the two never meet at a visible line)
       if (edge <= 0.0) {
         col = c;
         return;
