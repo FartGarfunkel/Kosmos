@@ -1,4 +1,4 @@
-// script_extras.cpp (parity1): Luau libraries added by parity1: `tween` (tween.h), `cursor` (cursor.h).
+// script_extras.cpp (parity1): Luau libraries added by parity1: `tween` (tween.h), `cursor` (cursor.h), `http` (http.h).
 //   tween.to(e, "Light.intensity", 5, 1.2, "outQuad"[, opts]) -> id     (value: number, vec3, quat or euler vec3, bool, string)
 //   tween.from(e, prop, startValue, secs[, ease[, opts]]) -> id           (from that value to the current one)
 //   tween.sequence({ {e, prop, value, secs[, ease], with=true?, relative=true?}, 0.5 (a wait), function() end, ... }[, opts]) -> id
@@ -7,6 +7,7 @@
 // Callbacks run as their script (budget, errors) and are skipped once the script's instance is gone.
 #include "script_internal.h"
 #include "cursor.h"
+#include "http.h"
 #include "tween.h"
 
 namespace kosmos::lua {
@@ -185,6 +186,110 @@ static int c_define(lua_State* L) {
   return 1;
 }
 
+// ---- http -----------------------------------------------------------------------------------------------------------
+static void pushResponse(lua_State* L, const http::Response& r) {
+  lua_createtable(L, 0, 7);
+  setNum(L, "status", r.status);
+  setNum(L, "seconds", r.seconds);
+  lua_pushboolean(L, r.ok());
+  lua_setfield(L, -2, "ok");
+  lua_pushlstring(L, r.body.data(), r.body.size());
+  lua_setfield(L, -2, "body");
+  lua_pushstring(L, r.error.c_str());
+  lua_setfield(L, -2, "error");
+  lua_createtable(L, 0, (int)r.headers.size());
+  for (auto& [k, v] : r.headers) {
+    std::string lk = k;
+    for (auto& c : lk) c = (char)tolower(c);   // lower-case names: res.headers["content-type"]
+    lua_pushstring(L, v.c_str());
+    lua_setfield(L, -2, lk.c_str());
+  }
+  lua_setfield(L, -2, "headers");
+  // res.json(): the body decoded (nil + error if it is not JSON)
+  lua_pushlstring(L, r.body.data(), r.body.size());
+  lua_pushcclosure(L, [](lua_State* L) -> int {
+    size_t n = 0;
+    const char* b = lua_tolstring(L, lua_upvalueindex(1), &n);
+    try {
+      pushJson(L, json::parse(std::string(b, n)));
+      return 1;
+    } catch (const std::exception& e) {
+      lua_pushnil(L);
+      lua_pushstring(L, e.what());
+      return 2;
+    }
+  }, "json", 1);
+  lua_setfield(L, -2, "json");
+}
+// the callback at idx (or none): runs as its script, skipped once that script's instance is gone
+static http::Callback httpCallback(lua_State* L, int idx) {
+  if (!lua_isfunction(L, idx)) return {};
+  auto h = holdFn(L, idx);
+  return [h](const http::Response& r) {
+    if (!pushHeld(*h)) return;
+    pushResponse(vm().L, r);
+    call(vm().L, 1, 0, h->file, h->owner, "http");
+  };
+}
+static void httpOptions(lua_State* L, int opts, http::Request& r) {
+  if (!lua_istable(L, opts)) return;
+  r.timeout = (float)optField(L, opts, "timeout", r.timeout);
+  r.contentType = optStr(L, opts, "contentType", r.contentType);
+  r.method = optStr(L, opts, "method", r.method);
+  lua_getfield(L, opts, "headers");
+  if (lua_istable(L, -1)) {
+    int t = lua_gettop(L);
+    lua_pushnil(L);
+    while (lua_next(L, t)) {
+      if (lua_isstring(L, -2) && lua_isstring(L, -1)) r.headers.push_back({lua_tostring(L, -2), lua_tostring(L, -1)});
+      lua_pop(L, 1);
+    }
+  }
+  lua_pop(L, 1);
+}
+static std::string httpBody(lua_State* L, int idx, http::Request& r) {
+  if (lua_istable(L, idx)) {   // a table goes as JSON
+    if (r.contentType.empty()) r.contentType = "application/json";
+    return toJson(L, idx).dump();
+  }
+  size_t n = 0;
+  const char* b = lua_tolstring(L, idx, &n);
+  return b ? std::string(b, n) : std::string();
+}
+static int h_get(lua_State* L) {   // http.get(url, fn[, opts])
+  http::Request r;
+  r.url = luaL_checkstring(L, 1);
+  httpOptions(L, 3, r);
+  lua_pushinteger(L, (int)http::request(std::move(r), httpCallback(L, 2)));
+  return 1;
+}
+static int h_post(lua_State* L) {   // http.post(url, body, fn[, opts])
+  http::Request r;
+  r.method = "POST";
+  r.url = luaL_checkstring(L, 1);
+  httpOptions(L, 4, r);
+  r.body = httpBody(L, 2, r);
+  if (r.contentType.empty()) r.contentType = "text/plain";
+  lua_pushinteger(L, (int)http::request(std::move(r), httpCallback(L, 3)));
+  return 1;
+}
+static int h_request(lua_State* L) {   // http.request({method, url, body, headers, timeout, contentType}, fn)
+  luaL_checktype(L, 1, LUA_TTABLE);
+  http::Request r;
+  r.url = optStr(L, 1, "url", "");
+  if (r.url.empty()) luaL_error(L, "http.request: no url");
+  httpOptions(L, 1, r);
+  lua_getfield(L, 1, "body");
+  if (!lua_isnil(L, -1)) r.body = httpBody(L, lua_gettop(L), r);
+  lua_pop(L, 1);
+  lua_pushinteger(L, (int)http::request(std::move(r), httpCallback(L, 2)));
+  return 1;
+}
+static int h_pending(lua_State* L) {
+  lua_pushinteger(L, http::pending());
+  return 1;
+}
+
 // ---- scene.tagged ---------------------------------------------------------------------------------------------------
 static int s_tagged(lua_State* L) {   // scene.tagged(tag) -> entities with it, by id
   auto ids = S().findTagged(luaL_checkstring(L, 1));
@@ -202,6 +307,9 @@ void registerExtraLibs(lua_State* L) {
     lua_pushcfunction(L, s_tagged, "tagged");
     lua_setfield(L, -2, "tagged");
   }
+  lua_pop(L, 1);
+  static const luaL_Reg web[] = {{"get", h_get}, {"post", h_post}, {"request", h_request}, {"pending", h_pending}, {nullptr, nullptr}};
+  luaL_register(L, "http", web);
   lua_pop(L, 1);
   static const luaL_Reg cur[] = {{"set", c_set}, {"define", c_define}, {nullptr, nullptr}};
   luaL_register(L, "cursor", cur);

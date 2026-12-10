@@ -62,6 +62,8 @@
 //   tween.to(e, "Light.intensity", 5, 1.2, "outQuad"[, {delay loops pingPong relative from onComplete onLoop onUpdate}])
 //     -> id, .from .sequence({ {e, prop, value, secs[, ease], with=}, secs, fn, ... }[, opts]) .cancel(id | e[, prop])
 //     .active(id) .pause(id[, on]) .ease(name, t) .count()   (parity1; tween.h)
+//   http.get(url, fn[, {headers timeout}]) .post(url, body, fn[, {contentType headers timeout}]) .request({method url
+//     body headers timeout}, fn) -> id; fn(res): res.status .ok .body .error .headers .seconds res.json()  (parity1; http.h)
 //   cursor.set(image[, hx, hy]) .define(name, image[, hx, hy])   (parity1; cursor.h; RCSS `cursor: name;`)
 //   events.on(name, fn) -> id, .off(id), .emit(name, ...); engine events: "play" "stop" "sceneLoaded"(path, name)
 //     "playerSpawned"(entity, index); listeners and timers made by an instance go away with it
