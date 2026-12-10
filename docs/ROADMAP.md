@@ -271,3 +271,11 @@ Assignment plan (2026-12-10 night; each agent stabilises its written work first,
 - [ ] Mods are checked between server and client but not downloaded from the server; the store has no "subscribed items" folder API yet (mods::addFolder is ready)
 - [ ] Draco-compressed glTF; Theora/stereo video; OBJ/FBX flat normals
 - [ ] #32 real-time GI (XL) is not assigned yet (after polishB's probes)
+
+**K. Asset packs and art style (owner, 2026-12-11: heyheythere's PSX bundle and Stylized low-poly kits; FBX/GLB/OBJ, 64-128 px textures)**
+- [ ] Import a whole pack folder in one step: a prefab per model (colliders, LODs, materials), folders kept, thumbnails, re-import keeps edits
+- [ ] Pixel-art textures: nearest filtering / no blur per material or per import (64-128 px PS1 textures)
+- [ ] LDR skyboxes: 6-face cubemaps and panoramas from PNG/JPG (the packs' skies), not only HDR/EXR
+- [ ] A retro PS1 look (per project or camera): vertex snapping, affine texture warp, colour depth + dithering, low internal resolution with crisp upscale, distance fog; and a flat/toon option for the stylized kits
+- [ ] Modular characters: clothing/hair/parts skinned to one skeleton, colour tint masks, blend-shape sliders, sockets for held items and tool heads; a character customiser kit (the parts themselves are game content)
+- [ ] Retargeting the packs' humanoid animation library onto our characters (uses #21) verified with a real pack
