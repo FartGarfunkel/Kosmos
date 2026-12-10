@@ -444,6 +444,10 @@ void Renderer::compileEverything() {
 void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc, const RenderSettings& rs) {
   if (!impl_) return;
   auto& I = *impl_;
+  // a view that was never sized (a player's view on the frame play starts, before the viewport lays it out, e.g. a
+  // client joining a game): give it a small target for this frame instead of making zero-size textures and drawing
+  // into framebuffer 0 (the GL errors "glTexStorage2D(width, height or depth < 1)")
+  if (!vtOut.fbo || vtOut.size.x < 1 || vtOut.size.y < 1) vtOut.resize(ivec2(64, 36));
   if (!I.everythingCompiled) {   // (once, on the first frame: every subsystem has registered its programs by then)
     I.everythingCompiled = true;
     compileEverything();
