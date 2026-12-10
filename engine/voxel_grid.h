@@ -15,8 +15,7 @@ namespace kosmos {
 
 struct GridRuntime {
   struct MChunk {
-    u32 mesh = 0;              // renderer mesh (grid-local positions)
-    vec3 bmin{0}, bmax{0};
+    bool mesh = false;         // has triangles in the grid's GPU mesh buffer (voxel_render.cpp)
     u32 tris = 0;
     ShapePtr shape;            // physics part (grid-local)
     u32 want = 1, built = 0;   // versions: re-mesh while built < want
@@ -41,8 +40,6 @@ struct GridRuntime {
   };
   std::unordered_map<u64, MChunk> chunks;    // mesh chunks
   std::shared_ptr<Shared> shared = std::make_shared<Shared>();
-  std::shared_ptr<const std::vector<GridChunkDraw>> draws;
-  bool drawsDirty = true;
   // what the chunks were built for (a change rebuilds them)
   float builtVoxel = -1;
   int builtStyle = -1, builtShape = -1;
@@ -55,6 +52,8 @@ struct GridRuntime {
   u64 savedHash = 0, savedRev = 0;           // skip re-loading an unchanged grid (undo, play/stop)
   double age = 0;                            // seconds in play (lifetime)
   vec3 spawnVelocity{0}, spawnAngular{0};    // a piece cut off a moving grid keeps its motion
+  dvec3 blastCenter{0};                      // the last explosion that carved this grid (world), for its pieces
+  float blast = 0;
   u32 waitFor = 0;                           // a new piece: no body until this grid's new shape is in (no overlap)
   // stats
   int pending = 0, tris = 0, lastBatch = 0;
@@ -77,6 +76,9 @@ bool voxelRaycast(const Scene& s, dvec3 origin, dvec3 dir, double maxDist, Voxel
 // a sphere of voxels set to `material` (0 = carve) in every grid it touches; destruction follows in play. Returns the
 // number of grids changed.
 int voxelSphere(Scene& s, dvec3 worldCenter, float radius, u8 material = 0);
+// an explosion: carves the sphere, pieces it cuts loose fly away from the centre (speed `blast` m/s at the centre,
+// falling off with distance) and dynamic bodies within 3 radii get an impulse. Returns the grids changed.
+int voxelExplode(Scene& s, dvec3 worldCenter, float radius, float blast);
 
 // ---- destruction (voxel_destruct.cpp) -------------------------------------------------------------------------------
 struct SplitResult {
@@ -107,6 +109,10 @@ void voxelGpuDestroy(u32 h);
 // keep the GPU copy in step: bricks of the dirty mesh chunks (ray marching) and the palette
 void voxelGpuSync(u32 h, const VoxelGrid& g, const std::vector<ivec3>& dirty, bool all, bool rayMarch);
 size_t voxelGpuBytes(u32 h);
+// one chunk's mesh (grid-local positions) into the grid's mesh buffer; null or empty removes it
+void voxelGpuSetChunk(u32 h, u64 key, const MeshData* m);
+void voxelGpuClearChunks(u32 h);
+int voxelGpuChunkCount(u32 h);
 bool voxelGpuAvailable();   // false without a renderer (dedicated server)
 
 void registerVoxelTools();  // voxel.* commands, the Voxels panel, the voxel update hook (app.cpp)

@@ -7,6 +7,7 @@
 //    walks them per pixel and writes depth; the same walk from the light draws the grid into sun and spot shadow maps.
 //  - Palettes (.vox colours): a 256-colour UBO per grid, read instead of the material table.
 #include <algorithm>
+#include <map>
 
 #include "assets.h"
 #include "render_impl.h"
@@ -15,7 +16,45 @@
 namespace kosmos {
 
 namespace {
+// first-fit range allocator (element units) with coalescing: chunk meshes come and go as the grid is edited
+struct RangeAlloc {
+  std::map<u32, u32> free;   // offset -> size
+  u32 cap = 0;
+  bool alloc(u32 n, u32& off) {
+    for (auto it = free.begin(); it != free.end(); ++it)
+      if (it->second >= n) {
+        off = it->first;
+        u32 rest = it->second - n;
+        free.erase(it);
+        if (rest) free[off + n] = rest;
+        return true;
+      }
+    return false;
+  }
+  void release(u32 off, u32 n) {
+    if (!n) return;
+    auto it = free.emplace(off, n).first;
+    auto nx = std::next(it);
+    if (nx != free.end() && it->first + it->second == nx->first) it->second += nx->second, free.erase(nx);
+    if (it != free.begin()) {
+      auto pv = std::prev(it);
+      if (pv->first + pv->second == it->first) pv->second += it->second, free.erase(it);
+    }
+  }
+  void grow(u32 newCap) {
+    release(cap, newCap - cap);
+    cap = newCap;
+  }
+};
+struct ChunkAlloc {
+  u32 v = 0, nv = 0, i = 0, ni = 0, solid = 0;
+  vec3 bmin{0}, bmax{0};
+};
 struct GridGpu {
+  // meshed chunks: one vertex and one index buffer per grid, drawn with one multi-draw per pass
+  GLuint vbo = 0, ibo = 0;
+  RangeAlloc va, ia;
+  std::unordered_map<u64, ChunkAlloc> chunks;
   GLuint palUbo = 0;
   u64 palHash = 0;
   bool hasPal = false;
@@ -30,7 +69,14 @@ struct GridGpu {
   std::vector<u32> dirtySlots;
   size_t bytes() const {
     size_t b = (size_t)cap * (512 + 16) + map.size() * 4 + map.size() / 64;
-    return b + (palUbo ? 4096 : 0);
+    return b + (palUbo ? 4096 : 0) + (size_t)va.cap * sizeof(VoxelVertex) + (size_t)ia.cap * 4;
+  }
+  void freeMeshes() {
+    GLuint b[2] = {vbo, ibo};
+    glDeleteBuffers(2, b);
+    vbo = ibo = 0;
+    va = RangeAlloc{}, ia = RangeAlloc{};
+    chunks.clear();
   }
   void freeVolume() {
     GLuint t[2] = {brickMap, regionMap}, b[2] = {pool, info};
@@ -57,6 +103,28 @@ struct VoxelRenderStats {
 } gStats;
 
 GridGpu* gpuOf(u32 h) { return h && h <= gGpu.size() ? gGpu[h - 1].get() : nullptr; }
+
+// a bigger buffer with the old contents (bytes)
+void growBuffer(GLuint& buf, size_t oldBytes, size_t newBytes) {
+  GLuint nb;
+  glCreateBuffers(1, &nb);
+  glNamedBufferStorage(nb, (GLsizeiptr)newBytes, nullptr, GL_DYNAMIC_STORAGE_BIT);
+  if (buf) {
+    if (oldBytes) glCopyNamedBufferSubData(buf, nb, 0, 0, (GLsizeiptr)oldBytes);
+    glDeleteBuffers(1, &buf);
+  }
+  buf = nb;
+}
+u32 allocIn(RangeAlloc& ra, GLuint& buf, u32 n, size_t elem) {
+  u32 off;
+  if (!ra.alloc(n, off)) {
+    u32 cap = std::max(ra.cap * 2, ra.cap + n + 16384);
+    growBuffer(buf, (size_t)ra.cap * elem, (size_t)cap * elem);
+    ra.grow(cap);
+    ra.alloc(n, off);
+  }
+  return off;
+}
 
 bool shaders() {
   if (!gCompiled) {
@@ -267,6 +335,27 @@ void rayUniforms(Shader& S, const GridGpu& G, const GridDraw& gd, const mat4& M,
   glBindTextureUnit(12, G.brickMap);
   glBindTextureUnit(13, G.regionMap);
 }
+// every chunk of a grid's mesh buffer that passes `keep` (grid-local bounds), in one call. Returns the chunk count.
+template <class Keep>
+int multiDraw(Renderer::Impl& I, GridGpu& G, Keep keep, size_t& tris) {
+  static std::vector<GLsizei> counts;
+  static std::vector<const void*> offs;
+  static std::vector<GLint> bases;
+  counts.clear(), offs.clear(), bases.clear();
+  for (auto& [k, c] : G.chunks) {
+    if (!keep(c.bmin, c.bmax)) continue;
+    counts.push_back((GLsizei)c.solid);
+    offs.push_back((const void*)(uintptr_t)((size_t)c.i * 4));
+    bases.push_back((GLint)c.v);
+    tris += c.solid / 3;
+  }
+  if (counts.empty()) return 0;
+  glBindVertexArray(I.vao);
+  glVertexArrayVertexBuffer(I.vao, 0, G.vbo, 0, sizeof(VoxelVertex));
+  glVertexArrayElementBuffer(I.vao, G.ibo);
+  glMultiDrawElementsBaseVertex(GL_TRIANGLES, counts.data(), GL_UNSIGNED_INT, offs.data(), (GLsizei)counts.size(), bases.data());
+  return (int)counts.size();
+}
 }  // namespace
 
 // ---- API (voxel_grid.h) ---------------------------------------------------------------------------------------------
@@ -289,10 +378,39 @@ void voxelGpuDestroy(u32 h) {
   if (!G) return;
   if (assetsGlAlive()) {
     G->freeVolume();
+    G->freeMeshes();
     if (G->palUbo) glDeleteBuffers(1, &G->palUbo);
   }
   gGpu[h - 1].reset();
   gFreeHandles.push_back(h);
+}
+void voxelGpuSetChunk(u32 h, u64 key, const MeshData* m) {
+  GridGpu* G = gpuOf(h);
+  if (!G) return;
+  auto it = G->chunks.find(key);
+  if (it != G->chunks.end()) {
+    G->va.release(it->second.v, it->second.nv);
+    G->ia.release(it->second.i, it->second.ni);
+    G->chunks.erase(it);
+  }
+  if (!m || m->indices.empty()) return;
+  ChunkAlloc a;
+  a.nv = (u32)m->verts.size();
+  a.ni = (u32)m->indices.size();
+  a.solid = m->solidIndexCount ? m->solidIndexCount : a.ni;
+  a.v = allocIn(G->va, G->vbo, a.nv, sizeof(VoxelVertex));
+  a.i = allocIn(G->ia, G->ibo, a.ni, 4);
+  a.bmin = m->bmin, a.bmax = m->bmax;
+  glNamedBufferSubData(G->vbo, (GLintptr)a.v * sizeof(VoxelVertex), (GLsizeiptr)a.nv * sizeof(VoxelVertex), m->verts.data());
+  glNamedBufferSubData(G->ibo, (GLintptr)a.i * 4, (GLsizeiptr)a.ni * 4, m->indices.data());
+  G->chunks[key] = a;
+}
+void voxelGpuClearChunks(u32 h) {
+  if (GridGpu* G = gpuOf(h)) G->freeMeshes();
+}
+int voxelGpuChunkCount(u32 h) {
+  GridGpu* G = gpuOf(h);
+  return G ? (int)G->chunks.size() : 0;
 }
 size_t voxelGpuBytes(u32 h) {
   GridGpu* G = gpuOf(h);
@@ -369,27 +487,20 @@ void voxelDrawGrids(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
       anyRay = true;
       continue;
     }
-    if (!gd.chunks || gd.chunks->empty()) continue;
+    GridGpu* G = gpuOf(gd.gpu);
+    if (!G || G->chunks.empty()) continue;
     mat4 M = gridModel(gd, cam);
     planetUniforms(S, f, gd.pos);
     S.set("uModel", M);
     S.set("uSelected", gd.entity && gd.entity == sc.selected ? 1.0f : 0.0f);
-    bindPalette(S, gpuOf(gd.gpu));
-    for (auto& c : *gd.chunks) {
-      if (!c.mesh || c.mesh >= I.meshes.size() || !I.meshes[c.mesh].live) continue;
-      vec3 center = vec3(M * vec4((c.bmin + c.bmax) * 0.5f, 1.0f));
-      if (!f.fr.sphere(center, glm::length(c.bmax - c.bmin) * 0.5f)) {
-        gStats.chunksCulled++;
-        continue;
-      }
-      GpuMesh& g = I.meshes[c.mesh];
-      glVertexArrayVertexBuffer(I.vao, 0, g.vbo, 0, sizeof(VoxelVertex));
-      glVertexArrayElementBuffer(I.vao, g.ibo);
-      glDrawElements(GL_TRIANGLES, g.solid, GL_UNSIGNED_INT, nullptr);
-      st.drawCalls++;
-      st.triangles += g.solid / 3;
-      gStats.chunksDrawn++;
-    }
+    bindPalette(S, G);
+    int n = multiDraw(I, *G, [&](vec3 lo, vec3 hi) {
+      bool in = f.fr.sphere(vec3(M * vec4((lo + hi) * 0.5f, 1.0f)), glm::length(hi - lo) * 0.5f);
+      if (!in) gStats.chunksCulled++;
+      return in;
+    }, st.triangles);
+    st.drawCalls += n > 0;
+    gStats.chunksDrawn += n;
   }
   S.set("uUsePalette", 0);
   S.set("uSelected", 0.0f);
@@ -450,19 +561,14 @@ void voxelDrawGridShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st, const
       anyRay = true;
       continue;
     }
-    if (!gd.chunks) continue;
+    GridGpu* G = gpuOf(gd.gpu);
+    if (!G || G->chunks.empty()) continue;
     mat4 M = gridModel(gd, cam);
     V.set("uModel", M);
-    for (auto& c : *gd.chunks) {
-      if (!c.mesh || c.mesh >= I.meshes.size() || !I.meshes[c.mesh].live) continue;
-      if (!keep(vec3(M * vec4((c.bmin + c.bmax) * 0.5f, 1.0f)), glm::length(c.bmax - c.bmin) * 0.5f)) continue;
-      GpuMesh& g = I.meshes[c.mesh];
-      glVertexArrayVertexBuffer(I.vao, 0, g.vbo, 0, sizeof(VoxelVertex));
-      glVertexArrayElementBuffer(I.vao, g.ibo);
-      glDrawElements(GL_TRIANGLES, g.solid, GL_UNSIGNED_INT, nullptr);
-      st.shadowDraws++;
-      gStats.shadowAcc++;
-    }
+    size_t tris = 0;
+    int n = multiDraw(I, *G, [&](vec3 lo, vec3 hi) { return keep(vec3(M * vec4((lo + hi) * 0.5f, 1.0f)), glm::length(hi - lo) * 0.5f); }, tris);
+    st.shadowDraws += n > 0;
+    gStats.shadowAcc += n;
   }
   if (!anyRay || !shaders()) return;
   u32 box = renderer().unitBox();

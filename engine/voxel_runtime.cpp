@@ -15,8 +15,6 @@ static bool autoRayMarch(const Grid& g) { return g.grid.voxel <= 0.051f && g.gri
 
 GridRuntime::~GridRuntime() {
   shared->alive = false;
-  for (auto& [k, c] : chunks)
-    if (c.mesh) renderer().destroyMesh(c.mesh);
   if (gpu) voxelGpuDestroy(gpu);
 }
 
@@ -134,19 +132,6 @@ void Grid::onRemove(Scene&) {
   rt.reset();
 }
 
-static void rebuildDraws(GridRuntime& R) {
-  std::vector<std::pair<u64, GridChunkDraw>> v;
-  R.tris = 0;
-  for (auto& [k, c] : R.chunks)
-    if (c.mesh) v.push_back({k, {c.mesh, c.bmin, c.bmax}}), R.tris += (int)c.tris;
-  std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.first < b.first; });
-  auto d = std::make_shared<std::vector<GridChunkDraw>>();
-  d->reserve(v.size());
-  for (auto& [k, c] : v) d->push_back(c);
-  R.draws = d;
-  R.drawsDirty = false;
-}
-
 static void applyResult(GridRuntime& R, GridRuntime::Result& r) {
   auto it = R.chunks.find(r.key);
   if (it == R.chunks.end()) return;
@@ -155,11 +140,10 @@ static void applyResult(GridRuntime& R, GridRuntime::Result& r) {
   if (r.version < c.built) return;   // an older job finished late
   c.built = r.version;
   if (r.meshed) {
-    if (c.mesh) renderer().destroyMesh(c.mesh);
-    c.mesh = renderer().createMesh(r.mesh);
-    c.bmin = r.mesh.bmin, c.bmax = r.mesh.bmax;
+    if (c.mesh || !r.mesh.empty()) voxelGpuSetChunk(R.gpu, r.key, &r.mesh);
+    R.tris += int(r.mesh.solidIndexCount / 3) - int(c.tris);
+    c.mesh = !r.mesh.empty();
     c.tris = r.mesh.solidIndexCount / 3;
-    R.drawsDirty = true;
   }
   if (R.shapeKind) {
     c.shape = r.shape;
@@ -178,10 +162,13 @@ void Grid::update(Scene& s, double dt) {
     grid.markDirty();
   }
   grid.trackRemovals = destructible && s.playing;
+  if (!R.gpu && voxelGpuAvailable()) R.gpu = voxelGpuCreate();
   if (s.playing && lifetime > 0) R.age += dt;
   bool ray = voxelGpuAvailable() && (renderMode == (u8)GridRender::RayMarch || (renderMode == (u8)GridRender::Auto && autoRayMarch(*this)));
+  // physics lives in the active frame (a planet, a flat world's terrain, or the root in space); bodies are placed by the
+  // entity's local transform, so the grid must be a direct child of that frame (like RigidBody)
   bool physWanted = s.playing && physics().ready() && physicsMode != GridPhysics::None && grid.count() > 0 && entity &&
-                    s.bodyOf(entity->id) == s.activeFrame;
+                    entity->parent == s.activeFrame;
   int kind = !physWanted ? 0 : (physicsMode == GridPhysics::Dynamic || grid.style == GridStyle::Cubes || ray) ? 1 : 2;
 
   // what changed: voxels (dirty chunks), how it is drawn, what physics needs
@@ -197,9 +184,11 @@ void Grid::update(Scene& s, double dt) {
     for (auto& [k, c] : R.chunks) every.push_back(VoxelGrid::unkey(k));
     for (ivec3 mc : every) R.chunks[VoxelGrid::key(mc)].want++;
     if (redoAll) dirty = every;
-    if (ray)   // ray marched: chunk meshes go away
-      for (auto& [k, c] : R.chunks)
-        if (c.mesh) renderer().destroyMesh(c.mesh), c.mesh = 0, R.drawsDirty = true;
+    if (ray) {   // ray marched: chunk meshes go away
+      voxelGpuClearChunks(R.gpu);
+      for (auto& [k, c] : R.chunks) c.mesh = false, c.tris = 0;
+      R.tris = 0;
+    }
     if (!kind)
       for (auto& [k, c] : R.chunks) c.shape.reset();
     R.partsVersion++;
@@ -208,10 +197,7 @@ void Grid::update(Scene& s, double dt) {
   if (!dirty.empty() || redoAll) {
     std::sort(dirty.begin(), dirty.end(), [](ivec3 a, ivec3 b) { return VoxelGrid::key(a) < VoxelGrid::key(b); });
     dirty.erase(std::unique(dirty.begin(), dirty.end()), dirty.end());
-    if (voxelGpuAvailable()) {
-      if (!R.gpu) R.gpu = voxelGpuCreate();
-      voxelGpuSync(R.gpu, grid, dirty, redoAll, ray);
-    }
+    if (R.gpu) voxelGpuSync(R.gpu, grid, dirty, redoAll, ray);
   } else if (R.gpu && !grid.palette.empty())
     voxelGpuSync(R.gpu, grid, {}, false, ray);   // palette edits
 
@@ -285,7 +271,6 @@ void Grid::update(Scene& s, double dt) {
     if (!c.queued && c.built >= c.want && !c.mesh && !c.shape) it = R.chunks.erase(it);
     else ++it;
   }
-  if (R.drawsDirty) rebuildDraws(R);
 
   // physics: one body, a compound of the chunk parts (built on a job when every part is ready)
   if (!physWanted) {
@@ -362,12 +347,11 @@ void Grid::update(Scene& s, double dt) {
 }
 
 void Grid::draw(const Scene&, const WorldXf& xf, FrameScene& fs) const {
-  if (!rt || (!rt->draws && !rt->rayMarch)) return;
+  if (!rt || !rt->gpu) return;
   GridDraw d;
   d.pos = xf.pos;
   d.rot = xf.rot;
   d.entity = entity ? entity->id : 0;
-  d.chunks = rt->draws;
   d.gpu = rt->gpu;
   d.rayMarch = rt->rayMarch && rt->gpu && grid.count() > 0;
   d.castShadows = castShadows;

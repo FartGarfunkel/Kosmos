@@ -78,6 +78,38 @@ int voxelSphere(Scene& s, dvec3 wc, float radius, u8 material) {
   return n;
 }
 
+int voxelExplode(Scene& s, dvec3 wc, float radius, float blast) {
+  // grids it touches remember it: the pieces their next split cuts loose fly away from it
+  for (auto& [id, e] : s.entities())
+    if (Grid* g = e->get<Grid>(); g && g->rt) {
+      vec3 c;
+      float r;
+      if (!gridBoundsSphere(*g, c, r) || glm::distance(vec3(s.world(e.get()).toLocal(wc)), c) > r + radius) continue;
+      g->rt->blastCenter = wc;
+      g->rt->blast = blast;
+    }
+  int n = voxelSphere(s, wc, radius, 0);
+  // and pushes what already moves (frame space: the physics world is the active frame)
+  if (physics().ready() && s.playing) {
+    WorldXf fxf = s.world(s.activeFrame);
+    dvec3 lc = fxf.toLocal(wc);
+    std::vector<RayHit> hits;
+    QueryFilter qf;
+    qf.layers = layerBit(PhysLayer::Dynamic) | layerBit(PhysLayer::Debris);
+    physics().overlapSphere(lc, radius * 3.0f, hits, qf);
+    for (auto& h : hits) {
+      dvec3 bp, d;
+      dquat br;
+      if (!physics().transform(h.body, bp, br)) continue;
+      d = bp - lc;
+      double dist = std::max(glm::length(d), 0.1);
+      float speed = blast / float(1.0 + dist / radius);
+      physics().addImpulse(h.body, vec3(d / dist) * speed * physics().mass(h.body));
+    }
+  }
+  return n;
+}
+
 // ---- per frame ------------------------------------------------------------------------------------------------------
 static SplitResult gLastSplit;
 static void voxelFrame(double) {
@@ -100,6 +132,7 @@ static void voxelFrame(double) {
     auto removed = g->grid.takeRemoved();
     if (removed.empty() || client) continue;
     SplitResult r = voxelSplit(s, *e, *g, splitSeeds(g->grid, removed));
+    if (g->rt) g->rt->blast = 0;   // an explosion's push is for the pieces of this edit only
     if (r.islands) {
       gLastSplit = r;
       KLOG("voxel: '%s' split: %d pieces, %d debris, %d dropped, %d voxels moved (%d searched, %.2f ms)", e->name.c_str(), r.pieces, r.debris,
@@ -237,7 +270,7 @@ static json gridStats(Entity& e, Grid& g, bool measure) {
   if (g.rt) {
     j["meshChunks"] = (int)g.rt->chunks.size();
     j["triangles"] = g.rt->tris;
-    j["drawChunks"] = g.rt->draws ? (int)g.rt->draws->size() : 0;
+    j["drawChunks"] = voxelGpuChunkCount(g.rt->gpu);
     j["rayMarch"] = g.rt->rayMarch;
     j["gpuBrickMB"] = voxelGpuBytes(g.rt->gpu) / 1048576.0;
     j["pendingJobs"] = g.rt->pending;
@@ -366,8 +399,9 @@ static json cmdCarve(const std::vector<std::string>& a) {
   } else return {{"error", "voxel.carve x y z radius [material] | voxel.carve look radius [material]"}};
   float r = a.size() > i ? (float)atof(a[i].c_str()) : 0.5f;
   u8 m = a.size() > i + 1 ? (u8)atoi(a[i + 1].c_str()) : 0;
+  float blast = a.size() > i + 2 ? (float)atof(a[i + 2].c_str()) : 0.0f;
   double t0 = nowSeconds();
-  int n = voxelSphere(s, c, r, m);
+  int n = m == 0 && blast > 0 ? voxelExplode(s, c, r, blast) : voxelSphere(s, c, r, m);
   return {{"grids", n}, {"at", {c.x, c.y, c.z}}, {"ms", (nowSeconds() - t0) * 1000}};
 }
 
@@ -454,7 +488,7 @@ static json cmdBench(const std::vector<std::string>& a) {
       meshGridCubes(block.data(), vx, vec3(mc * VoxelGrid::MC) * vx, md);
     }
     remesh += nowSeconds() - t1;
-    g->grid.markDirty();   // the runtime re-meshes for real
+    for (ivec3 mc : dirty) g->grid.touch(mc * VoxelGrid::MC, mc * VoxelGrid::MC + VoxelGrid::MC - 1);   // the runtime re-meshes for real
     done++;
   }
   return {{"edits", done},
@@ -533,9 +567,36 @@ static json cmdStats(const std::vector<std::string>& a) {
   return r;
 }
 
+// a picture from any camera, also while playing (the viewport then shows the player's camera)
+static json cmdShot(const std::vector<std::string>& a) {
+  if (a.size() < 2) return {{"error", "voxel.shot <file.png> [eyeX eyeY eyeZ lookX lookY lookZ] [width height]"}};
+  Engine& en = engine();
+  Camera cam = en.editorCam;
+  if (a.size() >= 8) {
+    dvec3 eye(atof(a[2].c_str()), atof(a[3].c_str()), atof(a[4].c_str())), at(atof(a[5].c_str()), atof(a[6].c_str()), atof(a[7].c_str()));
+    cam.pos = eye;
+    cam.rot = glm::quatLookAt(glm::normalize(at - eye), dvec3(0, 1, 0));
+  }
+  ivec2 size(1280, 720);
+  if (a.size() >= 10) size = glm::clamp(ivec2(atoi(a[8].c_str()), atoi(a[9].c_str())), ivec2(64), ivec2(4096));
+  static ViewTarget vt;
+  vt.resize(size);
+  FrameScene fs;
+  en.scene.buildFrame(fs);
+  RenderSettings rs = en.rs;
+  rs.autoExposure = false;   // a fresh view has not adapted: use what the main view settled on
+  rs.exposure = en.rs.exposure * renderer().stats.exposure;
+  RenderStats keep = renderer().stats;
+  renderer().render(vt, cam, fs, rs);
+  renderer().stats = keep;
+  bool ok = renderer().screenshot(vt, a[1]);
+  return ok ? json{{"ok", a[1]}} : json{{"error", "screenshot failed"}};
+}
+
 void registerVoxelTools() {
+  registerCommand("voxel.shot", "voxel.shot <file.png> [eye xyz look xyz] [w h]: render a camera (default the editor's) to a file, also in play", cmdShot);
   registerCommand("voxel.test", "voxel.test wall|tower|structure [voxel=0.025] [x z]: a destructible test grid on the ground (where the view looks)", cmdTest);
-  registerCommand("voxel.carve", "voxel.carve x y z radius [material] | voxel.carve look radius [material]: a sphere in every grid it touches (0 = carve)", cmdCarve);
+  registerCommand("voxel.carve", "voxel.carve x y z radius [material] [blast m/s] | voxel.carve look radius ...: a sphere in every grid it touches (0 = carve; blast: an explosion)", cmdCarve);
   registerCommand("voxel.box", "voxel.box <entity> x0 y0 z0 x1 y1 z1 [material]: fill/carve a box (grid voxels)", cmdBox);
   registerCommand("voxel.slab", "voxel.slab <entity> nx ny nz d thickness: cut along a plane (grid metres)", cmdSlab);
   registerCommand("voxel.ray", "voxel.ray [x y z dx dy dz]: voxel ray cast (default: the view); timing per ray", cmdRay);

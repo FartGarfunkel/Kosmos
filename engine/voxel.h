@@ -159,6 +159,7 @@ class VoxelGrid {
   const u8* chunkData(ivec3 c, u8& uniform) const; // null when uniform (all `uniform`; 0 = no chunk)
   void extract(ivec3 origin, ivec3 size, u8* out) const;   // dense copy, x fastest
   void compact();                                  // all-one-material chunks drop their arrays
+  void touch(ivec3 lo, ivec3 hi) { markMeshDirtyBox(lo, hi), rev_++, dirty_ = true; }   // re-mesh a box (inclusive)
   // voxels cleared since the last call (destruction seeds), when trackRemovals is on
   bool trackRemovals = false;
   std::vector<ivec3> takeRemoved() { return std::move(removed_); }

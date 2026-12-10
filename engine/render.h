@@ -76,16 +76,11 @@ struct MeshDraw {   // a grid or a prop
   vec4 tint{1};
   u64 entity = 0;
 };
-struct GridChunkDraw {   // one meshed chunk of a building grid (positions grid-local)
-  u32 mesh = 0;
-  vec3 bmin{0}, bmax{0};
-};
 struct GridDraw {        // a building grid: meshed chunks (culled one by one) or ray-marched bricks (voxel_render.cpp)
   dvec3 pos{0};
   dquat rot{1, 0, 0, 0};
   u64 entity = 0;
-  std::shared_ptr<const std::vector<GridChunkDraw>> chunks;
-  u32 gpu = 0;            // the grid's GPU data: bricks for ray marching, its colour palette
+  u32 gpu = 0;            // the grid's GPU data: chunk meshes (one buffer), bricks for ray marching, its palette
   bool rayMarch = false;
   bool castShadows = true;
   float voxel = 0.25f;

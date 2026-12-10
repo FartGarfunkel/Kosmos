@@ -319,6 +319,15 @@ SplitResult voxelSplit(Scene& s, Entity& e, Grid& g, std::vector<ivec3> seeds) {
       ng->grid.compact();
       if (!ng->rt) ng->rt = std::make_shared<GridRuntime>();
       ng->rt->spawnVelocity = vel;
+      if (g.rt && g.rt->blast > 0) {   // an explosion made this piece: away from its centre
+        WorldXf gw = s.world(&e);
+        dvec3 pc = gw.toWorld((dvec3(lo + hi) * 0.5 + 0.5) * (double)g.grid.voxel);
+        dvec3 d = pc - g.rt->blastCenter;
+        double dist = std::max(glm::length(d), 0.1);
+        WorldXf fw = s.world(e.parent);   // velocities are in the physics frame
+        vec3 dir = vec3(glm::inverse(fw.rot) * (d / dist));
+        ng->rt->spawnVelocity += dir * (g.rt->blast / float(1.0 + dist));
+      }
       ng->rt->spawnAngular = angVel;
       ng->rt->waitFor = e.id;
       res.spawned.push_back(pe->id);
@@ -329,6 +338,7 @@ SplitResult voxelSplit(Scene& s, Entity& e, Grid& g, std::vector<ivec3> seeds) {
     res.moved += (int)isl.voxels.size();
   }
   g.grid.trackRemovals = track;
+  if (g.rt) g.rt->blast = 0;
   res.ms = (nowSeconds() - t0) * 1000;
   if (g.rt) g.rt->lastSplitMs = res.ms;
   return res;
