@@ -1,0 +1,11 @@
+// The engine shell's data model defaults (engine/ui_shell.cpp and ui_options.cpp fill them while a screen is open); a
+// project's ui/model.json wins. Seeded so bindings have values before a screen first shows.
+{
+  "mp": {"name": "", "address": "", "password": "", "role": "off", "status": "", "progress": 0, "joining": false, "lan": [], "lanEmpty": true, "port": 25600, "failed": false},
+  "padsetup": {"step": 1, "total": 20, "pct": 0, "what": "", "hint": "", "pad": "", "result": ""},
+  "calib": {"phase": 0, "pad": "", "lx": 50, "ly": 50, "rx": 50, "ry": 50, "dz": 17, "text": ""},
+  "overlay": {"captions": [], "toasts": [], "size": "medium", "bg": "#00000099"},
+  "opt": {"pages": [], "page": "", "search": "", "rows": [], "tip": "", "capturing": false, "capText": "", "empty": false},
+  "saves": {"mode": "load", "list": [], "empty": true, "arm": ""},
+  "credits": {"sections": []}
+}

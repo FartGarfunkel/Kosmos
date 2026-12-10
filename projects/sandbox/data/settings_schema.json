@@ -1,0 +1,10 @@
+// The sandbox's own player settings, added to the engine's data/settings_schema.json (engine/options.h). Shows how a
+// game adds a page and settings with no code: "uiVar" copies the value into the game UI's data model (here the HUD's
+// hint line, ui/hud.rml: data-if="hud.showHint"); game code reads any of them with options::get("<id>").
+{
+  "pages": [{"id": "game", "label": "Sandbox"}],
+  "settings": [
+    {"id": "sandbox.showHint", "page": "game", "group": "HUD", "type": "bool", "default": true, "uiVar": "hud.showHint",
+     "label": "Show the key hints", "tip": "The line at the top of the screen that lists the demo's keys."}
+  ]
+}

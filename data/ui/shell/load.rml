@@ -1,0 +1,34 @@
+<rml>
+<head>
+  <title>Load / Save</title>
+  <link type="text/rcss" href="@ui/theme.rcss"/>
+  <link type="text/rcss" href="@ui/shell/shell.rcss"/>
+</head>
+<!-- Save slots with thumbnails (engine/savegame.h). saves.mode: "load" or "save" (a new slot first). Y / Delete deletes
+     (press twice). Model: saves.list = [{slot, title, when, play, thumb, auto, isnew}] (engine/ui_shell.cpp). -->
+<body data-model="game" capture="true" onback="close" controller="load">
+  <div class="shade-all"></div>
+  <div class="frame fade-in">
+    <div class="frame-head">
+      <div class="frame-title"><span data-if="saves.mode == 'save'">[[shell.save]]</span><span data-if="saves.mode != 'save'">[[shell.load]]</span></div>
+    </div>
+    <div class="frame-body">
+      <div class="mid" data-if="saves.empty">[[shell.no_saves]]</div>
+      <div class="slots">
+        <div class="slot-card" data-for="s : saves.list" data-attr-id="'slot_' + s.slot" data-class-armed="saves.arm == s.slot"
+             data-event-click="emit('shell', saves.mode, s.slot)" data-event-reset="emit('shell', 'delete', s.slot)">
+          <img data-if="s.thumb != ''" data-attr-src="s.thumb"/>
+          <div class="noimg" data-if="s.thumb == ''">+</div>
+          <span class="st">{{ s.title }}<span class="badge" data-if="s.auto">[[shell.autosave]]</span></span>
+          <span class="sm" data-if="!s.isnew">{{ s.when }} · {{ s.play }}</span>
+          <span class="sm" data-if="saves.arm == s.slot">[[shell.delete_again]]</span>
+        </div>
+      </div>
+    </div>
+    <div class="frame-foot">
+      <div class="tip"></div>
+      <div class="keys"><glyph action="ui_confirm"/> [[ui.select]] &nbsp; <glyph action="ui_reset" device="pad"/> [[shell.delete]] &nbsp; <glyph action="ui_back"/> [[ui.back]]</div>
+    </div>
+  </div>
+</body>
+</rml>

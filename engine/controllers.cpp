@@ -63,8 +63,7 @@ static void characterUpdate(Scene& sc, Entity& e, Script& s, double dt) {
   if (dt > 0 && !en.paused) {   // keyboard/mouse only when they belong to the game (gameInput), gamepads always
     bool kbm = en.gameInput;
     move = vec2(A.axis("move_left", "move_right", in, lp.pad, kbm), A.axis("move_back", "move_forward", in, lp.pad, kbm));
-    look = vec2(A.axis("look_left", "look_right", in, lp.pad, kbm), A.axis("look_up", "look_down", in, lp.pad, kbm)) * (float)dt * 2.6f;
-    if (lp.pad < 0 && kbm) look += glm::clamp(in.mouseDelta, vec2(-150), vec2(150)) * settings().value("mouseSensitivity", 0.12f) * 0.0174533f;
+    look = A.look(in, lp.pad, kbm, (float)dt);   // sticks + mouse with the player's sensitivity, curve and invert (Options)
     jump = A.pressed("jump", in, lp.pad, kbm);
     run = A.down("run", in, lp.pad, kbm);
     toggleView = A.pressed("toggle_view", in, lp.pad, kbm);

@@ -7,12 +7,102 @@
 #include <glad/gl.h>
 #include <stb_image.h>
 
+#include "options.h"
 #include "ui_internal.h"
 
 namespace kosmos::uii {
 
+// ---- button glyph icons drawn by code ("glyph:<name>", 64x64 white with alpha, tinted with image-color) ---------------
+static float segDist(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a, ba = b - a;
+  float h = std::clamp(glm::dot(pa, ba) / glm::dot(ba, ba), 0.0f, 1.0f);
+  return glm::length(pa - ba * h);
+}
+static float boxDist(vec2 p, vec2 c, vec2 half, float r = 0) {   // rounded box, < 0 inside
+  vec2 d = glm::abs(p - c) - half + vec2(r);
+  return glm::length(glm::max(d, vec2(0))) + std::min(std::max(d.x, d.y), 0.0f) - r;
+}
+static bool glyphImage(const std::string& name, std::vector<u8>& px, int n) {
+  px.assign((size_t)n * n * 4, 0);
+  const float T = 5.5f;   // stroke width
+  auto shade = [&](auto alphaAt) {
+    for (int y = 0; y < n; y++)
+      for (int x = 0; x < n; x++) {
+        float a = 0;
+        for (int s = 0; s < 4; s++) a += alphaAt(vec2(x + 0.25f + 0.5f * (s & 1), y + 0.25f + 0.5f * (s >> 1)));   // 4 samples
+        a = std::clamp(a * 0.25f, 0.0f, 1.0f);
+        u8 v = (u8)std::lround(a * 255);
+        u8* o = &px[((size_t)y * n + x) * 4];
+        o[0] = o[1] = o[2] = v;   // premultiplied white
+        o[3] = v;
+      }
+  };
+  auto cov = [](float d) { return std::clamp(0.5f - d, 0.0f, 1.0f); };
+  vec2 c(32, 32);
+  if (name == "cross") shade([&](vec2 p) { return cov(std::min(segDist(p, {18, 18}, {46, 46}), segDist(p, {18, 46}, {46, 18})) - T * 0.5f); });
+  else if (name == "circle") shade([&](vec2 p) { return cov(std::abs(glm::length(p - c) - 15) - T * 0.5f); });
+  else if (name == "square") shade([&](vec2 p) { return cov(std::abs(boxDist(p, c, {14, 14})) - T * 0.5f); });
+  else if (name == "triangle") {
+    vec2 a(32, 15), b(48, 44), d(16, 44);
+    shade([&](vec2 p) { return cov(std::min({segDist(p, a, b), segDist(p, b, d), segDist(p, d, a)}) - T * 0.5f); });
+  } else if (name.rfind("dpad-", 0) == 0) {
+    std::string dir = name.substr(5);
+    vec2 arm = dir == "up" ? vec2(32, 17) : dir == "down" ? vec2(32, 47) : dir == "left" ? vec2(17, 32) : vec2(47, 32);
+    vec2 armHalf = dir == "up" || dir == "down" ? vec2(8, 10) : vec2(10, 8);
+    shade([&](vec2 p) {
+      float plus = std::min(boxDist(p, c, {8, 25}, 3), boxDist(p, c, {25, 8}, 3));
+      return std::max(cov(plus) * 0.32f, cov(boxDist(p, arm, armHalf, 3)));
+    });
+  } else if (name.rfind("mouse-", 0) == 0) {
+    std::string b = name.substr(6);
+    shade([&](vec2 p) {
+      float body = boxDist(p, {32, 34}, {14, 21}, 13);
+      float a = cov(std::abs(body) - 2.2f);
+      bool top = p.y < 30 && body < 0;
+      bool fill = (b == "left" && top && p.x < 31) || (b == "right" && top && p.x > 33) || (b == "middle" && boxDist(p, {32, 22}, {3, 6}, 3) < 0) ||
+                  ((b == "x1" || b == "x2") && body < 0 && p.y > 38);
+      if (fill) a = std::max(a, 0.95f);
+      else if (top && std::abs(p.x - 32) < 1.2f) a = std::max(a, 0.8f);
+      return a;
+    });
+  } else if (name == "reset") {   // a circular arrow
+    shade([&](vec2 p) {
+      vec2 q = p - c;
+      float ang = std::atan2(q.y, q.x), d = std::abs(glm::length(q) - 15) - T * 0.45f;
+      if (ang > -0.5f && ang < 0.35f) d = 1e9f;   // the gap
+      vec2 tip = c + vec2(std::cos(-0.5f), std::sin(-0.5f)) * 15.0f;
+      float head = std::min(segDist(p, tip, tip + vec2(-9, -2)), segDist(p, tip, tip + vec2(1, -10))) - T * 0.45f;
+      return cov(std::min(d, head));
+    });
+  } else if (name.rfind("arrow-", 0) == 0) {
+    std::string dir = name.substr(6);
+    auto rot = [&](vec2 p) {   // draw "up", turned to the direction
+      vec2 q = p - c;
+      if (dir == "down") q = -q;
+      else if (dir == "left") q = vec2(-q.y, q.x);
+      else if (dir == "right") q = vec2(q.y, -q.x);
+      return q + c;
+    };
+    shade([&](vec2 p) {
+      vec2 q = rot(p);
+      float d = std::min({segDist(q, {32, 14}, {32, 50}), segDist(q, {32, 14}, {20, 26}), segDist(q, {32, 14}, {44, 26})});
+      return cov(d - T * 0.5f);
+    });
+  } else return false;
+  return true;
+}
+
 // ---- images: PNG/JPG/TGA/BMP through stb, premultiplied as RmlUi expects -------------------------------------------
 Rml::TextureHandle GlRenderer::LoadTexture(Rml::Vector2i& dims, const Rml::String& source) {
+  if (size_t g = source.find("glyph:"); g != std::string::npos) {
+    std::vector<u8> px;
+    if (!glyphImage(source.substr(g + 6), px, 64)) {
+      Rml::Log::Message(Rml::Log::LT_WARNING, "unknown glyph image %s", source.c_str());
+      return 0;
+    }
+    dims = Rml::Vector2i(64, 64);
+    return GenerateTexture({px.data(), px.size()}, dims);
+  }
   Rml::FileInterface* fi = Rml::GetFileInterface();
   Rml::FileHandle h = fi->Open(source);
   if (!h) {
@@ -282,9 +372,127 @@ void viewHook(ViewTarget& vt, const Camera& cam, LocalPlayer* p) {
   if (!p || !en.playing()) return;
   Surface* s = playerSurface(p->index, false);
   if (!s || !s->ctx) return;
+  if (en.mode == Mode::Game && (p->rect.z != vt.size.x || p->rect.w != vt.size.y)) return;   // a smaller view: drawn on the window (drawScaledUi)
   updateSurface(s, vt.size, dpRatio(vt.size));
   if (hasVisibleDoc(s)) renderSurface(s, vt.outFbo, vt.size);
 }
+
+// ---- the colour-blind filter (Options > Accessibility), on each player's view after its UI ------------------------
+struct FilterGl {
+  u32 prog = 0, vao = 0, tmp = 0;
+  ivec2 tmpSize{0};
+  i64 mtime = -1;
+  int uTex = -1, uKind = -1, uAmt = -1;
+};
+static FilterGl g_f;
+static int g_filterKind = 0;
+static float g_filterAmt = 1;
+static u64 g_filterFrame = ~0ull;
+
+static bool filterProgram() {
+  std::string file = paths::shader("colour_filter.glsl");
+  i64 m = fileMTime(file);
+  if (g_f.prog && m == g_f.mtime) return true;
+  if (m == g_f.mtime) return false;
+  g_f.mtime = m;
+  std::string src, log;
+  if (!readFile(file, src)) return false;
+  u32 vs = compileStage(GL_VERTEX_SHADER, "#version 450 core\n#define VERTEX\n" + src, log);
+  u32 fs = compileStage(GL_FRAGMENT_SHADER, "#version 450 core\n#define FRAGMENT\n" + src, log);
+  if (!vs || !fs) {
+    KERR("ui: colour_filter.glsl: %s", log.c_str());
+    if (vs) glDeleteShader(vs);
+    if (fs) glDeleteShader(fs);
+    return g_f.prog != 0;
+  }
+  u32 p = glCreateProgram();
+  glAttachShader(p, vs);
+  glAttachShader(p, fs);
+  glLinkProgram(p);
+  glDeleteShader(vs);
+  glDeleteShader(fs);
+  if (g_f.prog) glDeleteProgram(g_f.prog);
+  g_f.prog = p;
+  g_f.uTex = glGetUniformLocation(p, "uTex");
+  g_f.uKind = glGetUniformLocation(p, "uKind");
+  g_f.uAmt = glGetUniformLocation(p, "uAmt");
+  if (!g_f.vao) glCreateVertexArrays(1, &g_f.vao);
+  return true;
+}
+
+void colourFilterHook(ViewTarget& vt, const Camera&, LocalPlayer* p) {
+  Engine& en = engine();
+  if (!p || !en.playing() || !vt.outTex || !vt.outFbo) return;
+  if (g_filterFrame != en.frame) {   // the setting, once a frame
+    g_filterFrame = en.frame;
+    json k = options::get("access.colourFilter");
+    std::string s = k.is_string() ? k.get<std::string>() : "none";
+    g_filterKind = s == "protanopia" ? 1 : s == "deuteranopia" ? 2 : s == "tritanopia" ? 3 : 0;
+    json a = options::get("access.filterStrength");
+    g_filterAmt = a.is_number() ? a.get<float>() : 1.0f;
+  }
+  if (!g_filterKind || g_filterAmt <= 0.01f || !filterProgram()) return;
+  if (!g_f.tmp || g_f.tmpSize != vt.size) {
+    if (g_f.tmp) glDeleteTextures(1, &g_f.tmp);
+    glCreateTextures(GL_TEXTURE_2D, 1, &g_f.tmp);
+    glTextureStorage2D(g_f.tmp, 1, GL_RGBA8, vt.size.x, vt.size.y);
+    glTextureParameteri(g_f.tmp, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTextureParameteri(g_f.tmp, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    g_f.tmpSize = vt.size;
+  }
+  glCopyImageSubData(vt.outTex, GL_TEXTURE_2D, 0, 0, 0, 0, g_f.tmp, GL_TEXTURE_2D, 0, 0, 0, 0, vt.size.x, vt.size.y, 1);
+  GLint prevFbo = 0, prevProg = 0, prevVao = 0, vp[4];
+  GLboolean depth = glIsEnabled(GL_DEPTH_TEST), blend = glIsEnabled(GL_BLEND), scissor = glIsEnabled(GL_SCISSOR_TEST);
+  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prevFbo);
+  glGetIntegerv(GL_CURRENT_PROGRAM, &prevProg);
+  glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prevVao);
+  glGetIntegerv(GL_VIEWPORT, vp);
+  glBindFramebuffer(GL_FRAMEBUFFER, vt.outFbo);
+  glViewport(0, 0, vt.size.x, vt.size.y);
+  glDisable(GL_DEPTH_TEST);
+  glDisable(GL_BLEND);
+  glDisable(GL_SCISSOR_TEST);
+  glUseProgram(g_f.prog);
+  glBindVertexArray(g_f.vao);
+  glBindTextureUnit(0, g_f.tmp);
+  glUniform1i(g_f.uTex, 0);
+  glUniform1i(g_f.uKind, g_filterKind);
+  glUniform1f(g_f.uAmt, g_filterAmt);
+  glDrawArrays(GL_TRIANGLES, 0, 3);
+  glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
+  glViewport(vp[0], vp[1], vp[2], vp[3]);
+  glUseProgram((GLuint)prevProg);
+  glBindVertexArray((GLuint)prevVao);
+  if (depth) glEnable(GL_DEPTH_TEST);
+  if (blend) glEnable(GL_BLEND);
+  if (scissor) glEnable(GL_SCISSOR_TEST);
+}
+
+}  // namespace kosmos::uii
+
+namespace kosmos::ui {
+// game mode with a resolution scale below 1: the player's UI goes straight onto the window, crisp (app.cpp, after the
+// view is blitted); rect is where the view went (x, y from the bottom-left)
+void drawScaledUi(LocalPlayer& p, ivec4 rect) {
+  using namespace uii;
+  Engine& en = engine();
+  if (!S().ready || !en.playing() || (p.rect.z == p.view.size.x && p.rect.w == p.view.size.y)) return;
+  Surface* s = playerSurface(p.index, false);
+  if (!s || !s->ctx || !hasVisibleDoc(s)) return;
+  ivec2 size(rect.z, rect.w);
+  updateSurface(s, size, dpRatio(size));
+  GLint prev = 0;
+  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  s->gl->SetViewport(size.x, size.y, rect.x, rect.y);
+  s->gl->BeginFrame();
+  s->ctx->Render();
+  s->gl->EndFrame();
+  glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prev);
+}
+}  // namespace kosmos::ui
+
+namespace kosmos::uii {
 
 void releaseSurfaceGl(Surface* s) {
   if (s->fbo) glDeleteFramebuffers(1, &s->fbo);
@@ -304,6 +512,10 @@ void releaseRenderResources() {
   if (g_w.prog) glDeleteProgram(g_w.prog);
   if (g_w.vao) glDeleteVertexArrays(1, &g_w.vao);
   g_w = WorldGl();
+  if (g_f.prog) glDeleteProgram(g_f.prog);
+  if (g_f.vao) glDeleteVertexArrays(1, &g_f.vao);
+  if (g_f.tmp) glDeleteTextures(1, &g_f.tmp);
+  g_f = FilterGl();
 }
 
 }  // namespace kosmos::uii
