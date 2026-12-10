@@ -190,6 +190,7 @@ class JsonDef final : public Rml::VariableDefinition {
     const json& j = *(const json*)p;
     return j.is_array() || j.is_object() ? (int)j.size() : 0;
   }
+  Rml::StringList ReflectMemberNames() override { return {}; }   // members differ per value (the debugger asks)
   Rml::DataVariable Child(void* p, const Rml::DataAddressEntry& a) override {
     json& j = *(json*)p;
     if (a.index >= 0) {
