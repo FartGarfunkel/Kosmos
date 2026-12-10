@@ -53,6 +53,24 @@ struct PackedTerrainMesh {
 };
 void packTerrainMesh(const MeshData& m, float voxel, PackedTerrainMesh& out);   // any thread
 
+// LOD fades for any other path (scatter tiles, model LODs, impostors), the same rule as terrain (shaders/lod_fade.glsl):
+// once per frame call begin(), then presence(id, wanted) for every version you might draw; draw the ones with a
+// presence above 0. A version swapping for another: the coming one discards with lodFadeDiscard(c, p, 0), the going
+// one with lodFadeDiscard(c, 1, p_coming) (its coarser stand-in stays at 1 until the finer one is in).
+class LodFade {
+ public:
+  explicit LodFade(float seconds = 0.5f) : seconds_(seconds) {}
+  void begin(double now);                       // once per frame
+  float presence(u64 id, bool wanted);          // 0..1, rising while wanted, falling after
+  void setSeconds(float s) { seconds_ = s; }
+  size_t tracked() const { return p_.size(); }
+ private:
+  std::unordered_map<u64, std::pair<float, u64>> p_;   // presence, last frame asked
+  float seconds_, step_ = 1;
+  u64 frame_ = 0;
+  double last_ = 0;
+};
+
 // The arena (main thread). Handles are never 0; a freed handle's slot is reused.
 u32 terrainGpuUpload(const PackedTerrainMesh& p);
 void terrainGpuFree(u32 h);

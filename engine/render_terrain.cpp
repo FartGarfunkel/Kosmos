@@ -318,6 +318,27 @@ void bindDraws() {
 }
 }  // namespace
 
+// ---- LodFade (render_terrain.h) -------------------------------------------------------------------------------------
+void LodFade::begin(double now) {
+  step_ = seconds_ > 0 ? (float)(std::clamp(now - last_, 0.0, 0.25) / seconds_) : 1.0f;
+  last_ = now;
+  frame_++;
+  if (frame_ % 120 == 0)   // forget what nobody asked about for a while
+    for (auto it = p_.begin(); it != p_.end();) it = it->second.second + 120 < frame_ ? p_.erase(it) : std::next(it);
+}
+float LodFade::presence(u64 id, bool wanted) {
+  auto it = p_.find(id);
+  if (it == p_.end()) {
+    if (!wanted) return 0;
+    it = p_.emplace(id, std::make_pair(0.0f, frame_)).first;
+  }
+  auto& [p, seen] = it->second;
+  if (seen != frame_) p = std::clamp(p + (wanted ? step_ : -step_), 0.0f, 1.0f), seen = frame_;
+  float r = p;
+  if (!wanted && r <= 0) p_.erase(it);
+  return r;
+}
+
 // ---- arena API --------------------------------------------------------------------------------------------------------
 u32 terrainGpuUpload(const PackedTerrainMesh& p) {
   State& S = st();
