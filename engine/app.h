@@ -139,6 +139,7 @@ class Engine {
   void registerCommands();
 };
 Engine& engine();
+bool engineBinariesReady();   // the engine library and program are fully linked and not changing (restarts wait for it)
 
 // projects (project.cpp)
 std::vector<std::string> listProjects();

@@ -137,7 +137,8 @@ static const std::pair<const char*, bool EditorState::*> kPanels[] = {
     {"Universe", &EditorState::showUniverse},   {"Console", &EditorState::showConsole},     {"Stats", &EditorState::showStats},
     {"Render", &EditorState::showRender},       {"Files", &EditorState::showFiles},         {"Assets", &EditorState::showAssets},
     {"Code", &EditorState::showCode},           {"Profiler", &EditorState::showProfiler},   {"Project Settings", &EditorState::showProjectSettings},
-    {"Problems", &EditorState::showProblems}, {"History", &EditorState::showHistory}, {"Getting Started", &EditorState::showGettingStarted}};
+    {"Problems", &EditorState::showProblems}, {"History", &EditorState::showHistory}, {"Getting Started", &EditorState::showGettingStarted},
+    {"Help", &EditorState::showHelp}};
 bool* panelFlag(const std::string& name) {
   for (auto& [n, m] : kPanels)
     if (name == n) return &(E.*m);
@@ -275,12 +276,14 @@ void editorInit() {
   registerEditorCommands();
   registerProfilerCommands();
   registerCreateCommands();
+  registerHelpCommands();
   auto& args = engine().args;
   if (engine().server || std::find(args.begin(), args.end(), "--game") != args.end()) return;   // the game alone: no editor
   g_editorActive = true;
   loadState();
   scenesInit();
   problemsInit();
+  importInit();
   // first time on this machine, or a project made from a template: the checklist opens
   E.showGettingStarted = engine().project.value("showGettingStarted", false) || !settings().value("welcomeShown", false);
   settings()["welcomeShown"] = true;
@@ -310,6 +313,13 @@ static ImGuiID extDockFor(const std::string& name) {
   ImGuiID id = side ? g_dockSide : g_dockBottom;
   return id ? id : (side ? g_dockBottom : g_dockSide);
 }
+// a built-in panel newer than the saved layout: docked as a tab next to `nextTo` the first time, never floating
+void dockFirstTime(const char* name, const char* nextTo) {
+  ImGuiID d = dockOf(nextTo);
+  if (!d) d = extDockFor(name);
+  if (d) ImGui::SetNextWindowDockID(d, ImGuiCond_FirstUseEver);
+}
+
 static void defaultLayout(ImGuiID dock) {
   ImGui::DockBuilderRemoveNode(dock);
   ImGui::DockBuilderAddNode(dock, ImGuiDockNodeFlags_DockSpace);
@@ -336,6 +346,7 @@ static void defaultLayout(ImGuiID dock) {
   ImGui::DockBuilderDockWindow("Assets", bottom);
   ImGui::DockBuilderDockWindow("Profiler", bottom);
   ImGui::DockBuilderDockWindow("Problems", bottom);
+  ImGui::DockBuilderDockWindow("Help", bottom);
   g_dockSide = rightBottom;
   g_dockBottom = bottom;
   for (auto& p : extPanels()) ImGui::DockBuilderDockWindow(p.name.c_str(), extDockFor(p.name));   // subsystems' panels: tabs
@@ -366,6 +377,9 @@ static void menuBar() {
       ImGui::EndMenu();
     }
     menuRecent();
+    ImGui::Separator();
+    if (ImGui::MenuItem("Import...")) importDialog();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Copy models, pictures, sounds, scripts... into the project (or drag them onto the window)");
     ImGui::Separator();
     if (ImGui::MenuItem("Save scene", "Ctrl+S")) saveActiveScene();
     if (ImGui::MenuItem("Save scene as...")) openSaveAs = true;
@@ -555,6 +569,7 @@ static void menuBar() {
     if (ImGui::MenuItem("Reload game module")) en.reloadGameModule();
     ImGui::EndMenu();
   }
+  helpMenu();
   bool dirty = sceneDirty();
   ImGui::TextDisabled("   %s  |  %s%s  |  %s", en.project.value("name", paths::projectName()).c_str(), en.scene.name.c_str(), dirty ? " *" : "",
                       en.scene.path.empty() ? "(not saved yet)" : en.scene.path.c_str());
@@ -704,6 +719,7 @@ void editorFrame() {
     panelProblems();
     panelHistory();
     panelGettingStarted();
+    panelHelp();
     for (auto& p : extPanels())
       if (p.open) {
         if (ImGuiID d = extDockFor(p.name)) ImGui::SetNextWindowDockID(d, ImGuiCond_FirstUseEver);   // never floating on the view
@@ -718,6 +734,7 @@ void editorFrame() {
     toastsPollLog();
     toastsDraw();
     problemsFrame();
+    importFrame();
   }
   undoFrameEnd();     // the person's step closes once nothing is held
   undoWatchFrame();   // selection / scene / play changes -> the change feed

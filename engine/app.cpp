@@ -247,6 +247,15 @@ static bool elfComplete(const std::string& path) {
 #endif
 }
 
+// a restart may run the new build: the engine library and the program are linked completely and quiet for a moment
+bool engineBinariesReady() {
+  std::string lib = paths::exeDir() + "/" + sharedLibName("kosmos_engine"), exe = paths::exeDir() + "/kosmos";
+  i64 a = fileMTime(lib), b = fileMTime(exe);
+  if (!elfComplete(lib) || !elfComplete(exe)) return false;
+  std::this_thread::sleep_for(std::chrono::milliseconds(700));
+  return fileMTime(lib) == a && fileMTime(exe) == b && elfComplete(lib) && elfComplete(exe);
+}
+
 json Engine::sessionJson() {
   json j;
   j["scene"] = playing() ? impl->playSnapshot : scene.save();

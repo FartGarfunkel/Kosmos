@@ -479,6 +479,7 @@ static std::string entNames(const UndoStep& st) {
 
 void panelHistory() {
   if (!E.showHistory) return;
+  dockFirstTime("History", "Stats");
   if (ImGui::Begin("History", &E.showHistory)) {
     bool own = settings().value("undoOwnOnly", true);
     if (ImGui::Checkbox("Ctrl+Z undoes only my own steps", &own)) settings()["undoOwnOnly"] = own;

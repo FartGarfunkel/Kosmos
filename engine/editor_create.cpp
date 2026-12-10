@@ -410,7 +410,7 @@ void panelGettingStarted() {
     ImGui::SetNextWindowFocus();
     first = false;
   }
-  ImGui::SetNextWindowSize(ImVec2(430, 420), ImGuiCond_FirstUseEver);
+  dockFirstTime("Getting Started", "Inspector");
   if (ImGui::Begin("Getting Started", &E.showGettingStarted)) {
     json list = en.project.value("checklist", json::array());
     std::string key = "checklist:" + paths::projectName();

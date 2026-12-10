@@ -105,7 +105,7 @@ struct EditorState {
   // panels
   bool showHierarchy = true, showInspector = true, showConsole = true, showStats = true, showTools = true, showUniverse = true,
        showRender = true, showDemo = false, showOrbits = true, showFiles = true, showCode = true, showAssets = true,
-       showProfiler = false, showProjectSettings = false, showProblems = true, showHistory = false, showGettingStarted = false;
+       showProfiler = false, showProjectSettings = false, showProblems = true, showHistory = false, showGettingStarted = false, showHelp = false;
   std::string consoleInput;
   std::vector<std::string> history;
   int histPos = -1;
@@ -167,6 +167,7 @@ std::vector<ExtPanel>& extPanels();
 bool* panelFlag(const std::string& name);   // a built-in or added panel's open flag (null: none)
 std::vector<std::string> panelNames();
 void resetLayout();
+void dockFirstTime(const char* name, const char* nextTo);   // before Begin: a panel newer than the saved layout docks
 void editorSaveState();                     // panel flags, gizmo/snap options, bookmarks -> settings
 
 // editor_panels.cpp
@@ -275,6 +276,19 @@ void panelGettingStarted();
 void noteHelpOpened();
 void applyStartCamera();                    // a template project's first open: its start camera
 std::vector<json> projectTemplates();
+
+// editor_import.cpp (files from the computer: drops, File > Import...)
+void importInit();
+void importFrame();
+void importDialog();
+void importFiles(const std::vector<std::string>& files, bool placeThem);
+
+// editor_help.cpp
+void panelHelp();
+void helpMenu();                            // the Help menu in the menu bar
+void helpOpen(const std::string& what);     // a manual page, "reference", or "ref:<search>"
+void registerHelpCommands();
+json helpReference(const std::string& query);
 
 // editor_undo.cpp
 void undoFinalize();                        // close the open step now (before tab switches, undo, agent commands)

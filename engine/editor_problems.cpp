@@ -405,6 +405,7 @@ void problemsBadge() {   // in the Viewport's menu bar: "2 errors" (click: the P
 
 void panelProblems() {
   if (!E.showProblems) return;
+  dockFirstTime("Problems", "Console");
   if (ImGui::Begin("Problems", &E.showProblems)) {
     int counts[3] = {problemCount(0), problemCount(1), problemCount(2)};
     const char* names[3] = {"Notes", "Warnings", "Errors"};

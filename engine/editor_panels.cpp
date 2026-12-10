@@ -305,6 +305,9 @@ static void componentSection(Entity* e, Component* c, bool multi, Component*& re
   if (!g_iFilter.empty()) ImGui::SetNextItemOpen(true, ImGuiCond_Always);
   bool open = ImGui::CollapsingHeader(c->typeName(), ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
   if (t && !t->help.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s (%s)\n%s", t->name.c_str(), t->category.c_str(), t->help.c_str());
+  ImGui::SameLine(ImGui::GetContentRegionAvail().x - 34);
+  if (ImGui::SmallButton("?")) helpOpen(std::string("ref:") + c->typeName());
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Help: every setting of %s", c->typeName());
   ImGui::SameLine(ImGui::GetContentRegionAvail().x - 10);
   if (ImGui::SmallButton("x")) removeMe = c;
   if (ImGui::IsItemHovered()) ImGui::SetTooltip(multi ? "remove from every selected entity" : "remove");
@@ -336,7 +339,7 @@ static void componentSection(Entity* e, Component* c, bool multi, Component*& re
       }
       if (mixed) mixedMark();
       if (auto d = defs.find(f.name); d != defs.end() && !d->is_null() && fieldGet(c, f) != *d &&
-          resetButton("reset", ("Back to the default: " + d->dump()).c_str())) {
+          resetButton("reset", ("Back to the default: " + (d->is_number_float() ? strf("%.4g", d->get<double>()) : d->dump())).c_str())) {
         editorPushUndo(("reset " + f.name).c_str());
         json old = fieldGet(c, f);
         if (fieldSet(c, f, *d)) {
