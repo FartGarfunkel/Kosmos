@@ -62,9 +62,14 @@
 //     "playerSpawned"(entity, index); listeners and timers made by an instance go away with it
 //   require("name") (scripts/name.lua), json.encode(v[, pretty]) .decode(s), files.read/write/exists/list(projectPath),
 //   run(command) -> its JSON, print/log/warn, engine.dt .time .frame .fps .playing .paused .mode .project .server
+//   autoload(name) -> an autoload script's instance; editor.selection/select/toast/camera/undo/editing (tool scripts)
+// Scripts without an entity (script_tools.cpp): autoloads (project.json "autoload", scripts/autoload/*.lua) run while
+// playing; editor tool scripts (tools/*.lua) run from the Tools menu while editing. Types (script_types.cpp): the API as
+// Luau definitions (data/luau/kosmos.d.luau + generated component classes); scripts are type-checked when saved.
 // Commands: lua <code>, script.list, script.reload [path], script.errors, script.check [path], script.attach <e> <path>,
 // script.new <Name>, script.props <e> [key json], script.send <e> <method> [args], script.emit <event> [args],
-// script.budget [steps] [ms], script.bench [frames]. Editor panel: "Scripts".
+// script.budget [steps] [ms], script.bench [frames], script.types [path], script.defs, script.autoloads, script.tools,
+// script.tool <name> [stop], script.newtool <Name>. Editor panel: "Scripts"; menu: Tools.
 #pragma once
 #include "app.h"
 
@@ -84,6 +89,7 @@ json stats();               // what script.list prints
 // an optional `propInfo` table:  MyScript.propInfo = { speed = { min = 0, max = 10, tip = "how fast" },
 //                                                     target = { type = "entity" }, look = { type = "asset:model" } }
 std::vector<PropSpec> declaredProps(const std::string& path);
+void toolsMenu();           // the editor's Tools menu: tool scripts (tools/*.lua; script_tools.cpp)
 }  // namespace script
 
 }  // namespace kosmos

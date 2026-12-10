@@ -102,6 +102,7 @@ void flyCamera(double dt) {
   dvec3 up(0, 1, 0);
   double alt = altitudeOf(c.pos, &up);
   if (alt > 1e7) up = dvec3(0, 1, 0);
+  if (alt > 1e200) alt = 20;   // no planet or land in the scene (altitudeOf has nothing): a walking-scale speed
   if (E.viewportHovered && !E.looking && in.wheel != 0 && !(E.tool == Tool::Terrain && ImGui::GetIO().KeyCtrl)) E.camSpeedMul = std::clamp(E.camSpeedMul * std::pow(1.2f, in.wheel), 0.01f, 100.0f);
   static dvec3 vel(0);
   if (!E.looking) {
@@ -811,6 +812,7 @@ void panelViewport() {
     std::string s = strf("%s  |  %s%s", kToolNames[(int)E.tool], E.gizmoLocal ? "local" : "global", E.snap ? strf("  |  snap %.2f m %.0f deg", E.snapMove, E.snapRotate).c_str() : "");
     if (E.selection.size() > 1) s += strf("  |  %d selected", (int)E.selection.size());
     ImGui::GetWindowDrawList()->AddText(ImVec2(E.vpMin.x + 8, E.vpMin.y + avail.y - 22), IM_COL32(220, 225, 235, 170), s.c_str());
+    cameraPreviewDraw(E.vpMin, avail);   // the selected Camera's view
   }
   if (en.playing()) {
     if (E.viewportHovered && ImGui::IsMouseClicked(0) && !en.input.relativeMouse() && !ui::capturing(0)) en.input.setRelativeMouse(true);   // (not while a game menu has the cursor)

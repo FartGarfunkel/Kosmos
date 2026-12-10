@@ -19,8 +19,9 @@
 
 namespace kosmos {
 
-static void GLAPIENTRY glDebugCb(GLenum, GLenum type, GLuint id, GLenum severity, GLsizei, const GLchar* msg, const void*) {
+static void GLAPIENTRY glDebugCb(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei, const GLchar* msg, const void*) {
   if (severity == GL_DEBUG_SEVERITY_NOTIFICATION) return;
+  if (source == GL_DEBUG_SOURCE_SHADER_COMPILER) return;   // (the renderer reports those itself, at the file and line: render.cpp)
   if (type == GL_DEBUG_TYPE_ERROR) KERR("GL error %u: %s", id, msg);
   else if (severity == GL_DEBUG_SEVERITY_HIGH) KWARN("GL: %s", msg);
 }
@@ -114,7 +115,8 @@ void Window::setFullscreen(bool on) {
 static float g_rumbleScale = 1;
 
 void Gamepad::rumble(float low, float high, int ms) {
-  if (gc && g_rumbleScale > 0) SDL_GameControllerRumble(gc, (Uint16)(saturate(low * g_rumbleScale) * 65535), (Uint16)(saturate(high * g_rumbleScale) * 65535), ms);
+  float k = g_rumbleScale * rumbleScale;
+  if (gc && k > 0) SDL_GameControllerRumble(gc, (Uint16)(saturate(low * k) * 65535), (Uint16)(saturate(high * k) * 65535), ms);
 }
 
 static const char* kPadNames[] = {"A", "B", "X", "Y", "Back", "Guide", "Start", "LS", "RS", "LB", "RB", "Up", "Down", "Left", "Right"};
@@ -161,22 +163,33 @@ void Input::setRelativeMouse(bool on) {
   SDL_SetRelativeMouseMode(on ? SDL_TRUE : SDL_FALSE);
 }
 
+static void readInputConfig(json s, InputConfig& c) {
+  if (!s.is_object()) s = json::object();
+  InputConfig d;
+  c.stickDeadzone = std::clamp(s.value("deadzone", d.stickDeadzone), 0.0f, 0.6f);
+  c.triggerDeadzone = std::clamp(s.value("triggerDeadzone", d.triggerDeadzone), 0.0f, 0.5f);
+  c.swapFaceButtons = s.value("swapFaceButtons", d.swapFaceButtons);
+  c.labels = s.value("labels", d.labels);
+  c.rumble = std::clamp(s.value("rumble", d.rumble), 0.0f, 1.0f);
+  c.driftGuard = s.value("driftGuard", d.driftGuard);
+  c.padLookSpeed = std::clamp(s.value("padLookSpeed", d.padLookSpeed), 0.1f, 5.0f);
+  c.lookCurve = std::clamp(s.value("lookCurve", d.lookCurve), 1.0f, 3.0f);
+  c.invertMouseY = s.value("invertMouseY", d.invertMouseY);
+  c.invertPadY = s.value("invertPadY", d.invertPadY);
+}
+
 void Input::loadConfig() {
   json s = settings().value("input", json::object());
   if (!s.is_object()) s = json::object();
   InputConfig d;
-  cfg.stickDeadzone = std::clamp(s.value("deadzone", d.stickDeadzone), 0.0f, 0.6f);
-  cfg.triggerDeadzone = std::clamp(s.value("triggerDeadzone", d.triggerDeadzone), 0.0f, 0.5f);
-  cfg.swapFaceButtons = s.value("swapFaceButtons", d.swapFaceButtons);
-  cfg.labels = s.value("labels", d.labels);
-  cfg.rumble = std::clamp(s.value("rumble", d.rumble), 0.0f, 1.0f);
-  cfg.driftGuard = s.value("driftGuard", d.driftGuard);
-  cfg.padLookSpeed = std::clamp(s.value("padLookSpeed", d.padLookSpeed), 0.1f, 5.0f);
-  cfg.lookCurve = std::clamp(s.value("lookCurve", d.lookCurve), 1.0f, 3.0f);
-  cfg.invertMouseY = s.value("invertMouseY", d.invertMouseY);
-  cfg.invertPadY = s.value("invertPadY", d.invertPadY);
+  readInputConfig(s, cfg);
   cfg.mouseSensitivity = std::clamp(settings().value("mouseSensitivity", d.mouseSensitivity), 0.005f, 2.0f);
-  g_rumbleScale = cfg.rumble;
+  json lp = settings().value("localPlayers", json::object());   // split-screen players 2-4: their own, else the defaults
+  for (int i = 1; i < 4; i++) {
+    json o = lp.is_object() ? lp.value(std::to_string(i + 1), json::object()) : json::object();
+    readInputConfig(o.is_object() ? o.value("input", json::object()) : json::object(), playerCfg[i]);
+  }
+  g_rumbleScale = 1;   // (each pad scales by its player's setting: Gamepad::rumbleScale)
   json cal = s.value("calibration", json::object());
   for (auto& p : pads) {
     p.centre = vec4(0);
@@ -197,7 +210,8 @@ void Input::calibrate(int pad, vec4 centre) {
 }
 
 PadStyle Input::padStyle(int pad) const {
-  if (cfg.labels != "auto" && !cfg.labels.empty()) return padStyleByName(cfg.labels);
+  const InputConfig& c = pad >= 0 ? cfgOf(pad) : cfg;
+  if (c.labels != "auto" && !c.labels.empty()) return padStyleByName(c.labels);
   if (pad < 0) pad = sharedPad >= 0 ? sharedPad : lastPad;
   return pad >= 0 && pad < (int)pads.size() ? pads[pad].style : PadStyle::Xbox;
 }
@@ -207,7 +221,8 @@ void Input::releaseAll() {
   memset(mouse, 0, sizeof mouse);
 }
 
-void Input::readPad(Gamepad& p) {
+void Input::readPad(Gamepad& p, const InputConfig& c) {   // c: the preferences of the player the pad belongs to
+  p.rumbleScale = c.rumble;
   memcpy(p.prev, p.btn, sizeof p.btn);
   memcpy(p.axisPrev, p.axis, sizeof p.axis);
   if (!p.gc) {   // disconnected: everything let go
@@ -218,13 +233,13 @@ void Input::readPad(Gamepad& p) {
   bool b[PAD_BUTTONS] = {};
   for (int i = 0; i < SDL_CONTROLLER_BUTTON_MAX && i < PAD_BUTTONS; i++) b[i] = SDL_GameControllerGetButton(p.gc, (SDL_GameControllerButton)i);
   for (int a = 0; a < PAD_AXES; a++) p.raw[a] = SDL_GameControllerGetAxis(p.gc, (SDL_GameControllerAxis)a) / 32767.0f;
-  if (cfg.swapFaceButtons) std::swap(b[PAD_A], b[PAD_B]), std::swap(b[PAD_X], b[PAD_Y]);
+  if (c.swapFaceButtons) std::swap(b[PAD_A], b[PAD_B]), std::swap(b[PAD_X], b[PAD_Y]);
   // sticks: calibrated centre, drift guard, radial dead zone rescaled to 0..1
-  float dz = cfg.stickDeadzone;
+  float dz = c.stickDeadzone;
   auto stick = [&](int k, vec2 r) {
     r -= vec2(p.centre[k * 2], p.centre[k * 2 + 1]);
     float m = glm::length(r);
-    if (cfg.driftGuard) {
+    if (c.driftGuard) {
       if (m >= dz && m < 0.32f && glm::length(r - p.driftLast[k]) < 0.015f) {
         if ((p.driftT[k] += (float)dt) > 2.0f && !p.drifted[k]) {
           p.driftAt[k] = r;
@@ -241,7 +256,7 @@ void Input::readPad(Gamepad& p) {
   };
   vec2 l = stick(0, vec2(p.raw[PAD_LX], p.raw[PAD_LY])), r = stick(1, vec2(p.raw[PAD_RX], p.raw[PAD_RY]));
   float ax[PAD_AXES] = {l.x, l.y, r.x, r.y, 0, 0};
-  for (int t = PAD_LT; t <= PAD_RT; t++) ax[t] = std::clamp((p.raw[t] - cfg.triggerDeadzone) / std::max(1e-3f, 1 - cfg.triggerDeadzone), 0.0f, 1.0f);
+  for (int t = PAD_LT; t <= PAD_RT; t++) ax[t] = std::clamp((p.raw[t] - c.triggerDeadzone) / std::max(1e-3f, 1 - c.triggerDeadzone), 0.0f, 1.0f);
   if (!p.used) {   // a pad drives nothing until someone presses a button or pushes a stick well over
     bool go = false;
     for (int i = 0; i < PAD_BUTTONS; i++) go |= b[i];
@@ -270,7 +285,7 @@ void Input::beginFrame() {
   lastBegin_ = now;
   for (int i = 0; i < (int)pads.size(); i++) {
     Gamepad& p = pads[i];
-    readPad(p);
+    readPad(p, cfgOf(i));
     bool any = false;
     for (int b = 0; b < PAD_BUTTONS; b++) any |= p.pressed(b);
     if (any || glm::length(p.stick(0)) > 0.3f || glm::length(p.stick(1)) > 0.3f) lastPad = i, lastWasPad = true;
@@ -402,6 +417,21 @@ static json& userInput() {   // settings "input" (player bindings per project, m
   return s;
 }
 static std::string projectKey() { return paths::project().empty() ? std::string("_") : paths::projectName(); }
+// where a local player's own bindings and modes live: player 1 in "input", players 2-4 in "localPlayers"/"<n>"
+static json& playerInput(int player) {
+  if (player <= 0 || player > 3) return userInput();
+  json& lp = settings()["localPlayers"];
+  if (!lp.is_object()) lp = json::object();
+  json& p = lp[std::to_string(player + 1)];
+  if (!p.is_object()) p = json::object();
+  return p;
+}
+static json playerInputView(int player) {   // (read only: nothing is created)
+  if (player <= 0 || player > 3) return settings().value("input", json::object());
+  json lp = settings().value("localPlayers", json::object());
+  json p = lp.is_object() ? lp.value(std::to_string(player + 1), json::object()) : json::object();
+  return p.is_object() ? p : json::object();
+}
 
 void Actions::load() {
   map_ = json::object();
@@ -443,15 +473,35 @@ bool Actions::save() {
   std::string f = paths::projectFile(projectFile);
   if (!loadJson(f, j) || !j.is_object()) j = json::object();
   j["actions"] = map_;
+  // options (mode, hold time, dead zone... edited in the Input panel): the project keeps what differs from the engine's
+  json eng, engOpts = json::object();
+  if (loadJson(paths::data("input.json"), eng) && eng.is_object()) {
+    if (eng.contains("options") && eng["options"].is_object()) engOpts = eng["options"];
+    if (eng.contains("actions") && eng["actions"].is_object())
+      for (auto& [k, v] : eng["actions"].items())
+        if (v.is_object())
+          for (auto& [ok, ov] : v.items())
+            if (ok != "bind") engOpts[k][ok] = ov;
+  }
+  json po = json::object();
+  for (auto& [k, v] : opts_.items())
+    if (v.is_object())
+      for (auto& [ok, ov] : v.items())
+        if (!(engOpts.contains(k) && engOpts[k].is_object() && engOpts[k].contains(ok) && engOpts[k][ok] == ov)) po[k][ok] = ov;
+  if (!po.empty()) j["options"] = po;
+  else j.erase("options");
   return saveJson(f, j);
 }
 
 static Actions::Bind parseBind(const std::string& b, bool& ok);
 
 void Actions::compile() const {
-  comp_.clear();
-  json user = userInput().value("bindings", json::object()).value(projectKey(), json::object());
-  json modes = userInput().value("modes", json::object());
+  for (int pl = 0; pl < 4; pl++) {
+  comp_[pl].clear();
+  json pin = playerInputView(pl);
+  json user = pin.value("bindings", json::object());
+  user = user.is_object() ? user.value(projectKey(), json::object()) : json::object();
+  json modes = pin.value("modes", json::object());
   for (auto& [name, list] : map_.items()) {
     Compiled c;
     json o = opts_.value(name, json::object());
@@ -474,15 +524,17 @@ void Actions::compile() const {
           Bind bb = parseBind(b.get<std::string>(), ok);
           if (ok) c.binds.push_back(bb);
         }
-    comp_[name] = std::move(c);
+    comp_[pl][name] = std::move(c);
+  }
   }
   dirty_ = false;
 }
 
-const Actions::Compiled* Actions::find(const std::string& action) const {
+const Actions::Compiled* Actions::find(const std::string& action, int player) const {
   if (dirty_) compile();
-  auto it = comp_.find(action);
-  return it == comp_.end() ? nullptr : &it->second;
+  auto& m = comp_[player > 0 && player < 4 ? player : 0];
+  auto it = m.find(action);
+  return it == m.end() ? nullptr : &it->second;
 }
 
 static Actions::Bind parseBind(const std::string& b, bool& ok) {
@@ -580,20 +632,20 @@ const Actions::ModeState* Actions::modeValue(const std::string& action, const Co
 }
 
 float Actions::value(const std::string& action, const Input& in, int pad, bool kbm) const {
-  const Compiled* c = find(action);
+  const Compiled* c = find(action, in.playerOfPad(pad));
   if (!c || !setActive(c->info.set, pad)) return 0;
   if (c->mode == "press" || c->mode.empty()) return rawValue(*c, in, pad, false, kbm);
   return modeValue(action, *c, in, pad, kbm)->value;
 }
 bool Actions::pressed(const std::string& action, const Input& in, int pad, bool kbm) const {
-  const Compiled* c = find(action);
+  const Compiled* c = find(action, in.playerOfPad(pad));
   if (!c || !setActive(c->info.set, pad)) return false;
   if (c->mode == "press" || c->mode.empty()) return rawValue(*c, in, pad, false, kbm) > 0.5f && !(rawValue(*c, in, pad, true, kbm) > 0.5f);
   const ModeState* s = modeValue(action, *c, in, pad, kbm);
   return s->value > 0.5f && s->prevValue <= 0.5f;
 }
 bool Actions::released(const std::string& action, const Input& in, int pad, bool kbm) const {
-  const Compiled* c = find(action);
+  const Compiled* c = find(action, in.playerOfPad(pad));
   if (!c || !setActive(c->info.set, pad)) return false;
   if (c->mode == "press" || c->mode.empty()) return !(rawValue(*c, in, pad, false, kbm) > 0.5f) && rawValue(*c, in, pad, true, kbm) > 0.5f;
   const ModeState* s = modeValue(action, *c, in, pad, kbm);
@@ -604,9 +656,10 @@ vec2 Actions::look(const Input& in, int pad, bool kbm, float dt) const {
   vec2 s(axis("look_left", "look_right", in, pad, kbm), axis("look_up", "look_down", in, pad, kbm));
   float m = glm::length(s);
   if (m > 1) s /= m, m = 1;
-  if (m > 0 && in.cfg.lookCurve != 1) s *= std::pow(m, in.cfg.lookCurve - 1);   // radial response curve
-  vec2 r = s * dt * 2.6f * in.cfg.padLookSpeed;
-  if (in.cfg.invertPadY) r.y = -r.y;
+  const InputConfig& pc = pad >= 0 ? in.cfgOf(pad) : in.cfg;   // a split-screen player's own stick settings
+  if (m > 0 && pc.lookCurve != 1) s *= std::pow(m, pc.lookCurve - 1);   // radial response curve
+  vec2 r = s * dt * 2.6f * pc.padLookSpeed;
+  if (pc.invertPadY) r.y = -r.y;
   if (pad < 0 && kbm) {
     vec2 md = glm::clamp(in.mouseDelta, vec2(-150), vec2(150)) * in.cfg.mouseSensitivity * 0.0174533f;
     if (in.cfg.invertMouseY) md.y = -md.y;
@@ -634,46 +687,48 @@ std::vector<std::string> Actions::defaults(const std::string& action) const {
       if (b.is_string()) out.push_back(b.get<std::string>());
   return out;
 }
-bool Actions::customised(const std::string& action) const {
-  json u = userInput().value("bindings", json::object()).value(projectKey(), json::object());
+bool Actions::customised(const std::string& action, int player) const {
+  json u = playerInputView(player).value("bindings", json::object());
+  u = u.is_object() ? u.value(projectKey(), json::object()) : json::object();
   return u.is_object() && u.contains(action);
 }
-std::vector<std::string> Actions::bound(const std::string& action) const {
-  json u = userInput().value("bindings", json::object()).value(projectKey(), json::object());
+std::vector<std::string> Actions::bound(const std::string& action, int player) const {
+  json u = playerInputView(player).value("bindings", json::object());
+  u = u.is_object() ? u.value(projectKey(), json::object()) : json::object();
   if (!(u.is_object() && u.contains(action) && u[action].is_array())) return defaults(action);
   std::vector<std::string> out;
   for (auto& b : u[action])
     if (b.is_string()) out.push_back(b.get<std::string>());
   return out;
 }
-void Actions::rebind(const std::string& action, const std::vector<std::string>& binds) {
-  json& u = userInput()["bindings"][projectKey()];
+void Actions::rebind(const std::string& action, const std::vector<std::string>& binds, int player) {
+  json& u = playerInput(player)["bindings"][projectKey()];
   if (binds == defaults(action)) u.erase(action);
   else u[action] = binds;
   saveSettings();
   dirty_ = true;
   modeState_.clear();
 }
-void Actions::resetBindings(const std::string& action) {
-  json& b = userInput()["bindings"];
+void Actions::resetBindings(const std::string& action, int player) {
+  json& b = playerInput(player)["bindings"];
   if (action.empty()) b.erase(projectKey());
   else if (b.contains(projectKey())) b[projectKey()].erase(action);
   saveSettings();
   dirty_ = true;
 }
-std::string Actions::mode(const std::string& action) const {
-  const Compiled* c = find(action);
+std::string Actions::mode(const std::string& action, int player) const {
+  const Compiled* c = find(action, player);
   return c ? c->mode : "press";
 }
-void Actions::setMode(const std::string& action, const std::string& m) {
-  json& modes = userInput()["modes"];
+void Actions::setMode(const std::string& action, const std::string& m, int player) {
+  json& modes = playerInput(player)["modes"];
   if (m.empty() || m == info(action).mode) modes.erase(action);
   else modes[action] = m;
   saveSettings();
   dirty_ = true;
   modeState_.clear();
 }
-std::vector<std::string> Actions::clashes(const std::string& action, const std::string& bind) const {
+std::vector<std::string> Actions::clashes(const std::string& action, const std::string& bind, int player) const {
   std::vector<std::string> out;
   const ActionInfo& a = info(action);
   for (auto& n : names()) {
@@ -682,7 +737,7 @@ std::vector<std::string> Actions::clashes(const std::string& action, const std::
     if (!b.rebind && b.set != "always") continue;
     bool overlap = a.set == b.set || a.set == "always" || b.set == "always";
     if (!overlap) continue;
-    for (auto& x : bound(n))
+    for (auto& x : bound(n, player))
       if (x == bind) {
         out.push_back(n);
         break;

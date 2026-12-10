@@ -22,7 +22,7 @@ layout(std140, binding = 1) uniform FrameData {
   vec4 uSunRadiance;      // rgb (0 without a sun)
   vec4 uClusterParams;    // x cluster near, y log(far/near), z bias scale, w shadow distance
   ivec4 uClusterDims;     // x, y, z, w = directional light count
-  ivec4 uMisc;            // x debug view, y shadow resolution, z light count
+  ivec4 uMisc;            // x debug view, y shadow resolution, z light count, w 1 = orthographic camera (clusters)
   vec4 uScreen;           // w, h, 1/w, 1/h
   vec4 uShadowParams;     // x PCF radius (texels), y 1/res, z fade start, w filter (0 3x3 PCF, 1 Vogel disk)
   mat4 uSpotVP[8];        // camera-relative world -> spot light shadow clip space
@@ -135,8 +135,13 @@ float sunShadow(vec3 posRel, vec3 N, float NoL, out int cascade) {
 
 // ---- clustered lights -----------------------------------------------------------------------------------------------
 uvec2 clusterAt(vec2 fragCoord, vec3 posRel) {
-  float d = max(dot(posRel, uCamFwd.xyz), uClusterParams.x);
-  int z = int(log(d / uClusterParams.x) / uClusterParams.y * float(uClusterDims.z));
+  int z;
+  if (uMisc.w == 1) {   // orthographic (2D): linear slices from uClusterParams.x over uClusterParams.y metres
+    z = int((dot(posRel, uCamFwd.xyz) - uClusterParams.x) / uClusterParams.y * float(uClusterDims.z));
+  } else {
+    float d = max(dot(posRel, uCamFwd.xyz), uClusterParams.x);
+    z = int(log(d / uClusterParams.x) / uClusterParams.y * float(uClusterDims.z));
+  }
   z = clamp(z, 0, uClusterDims.z - 1);
   ivec2 t = clamp(ivec2(fragCoord * vec2(uClusterDims.xy) * uScreen.zw), ivec2(0), uClusterDims.xy - 1);
   return clusters[(z * uClusterDims.y + t.y) * uClusterDims.x + t.x];

@@ -17,9 +17,12 @@
 // (net_predict.cpp). It reads nothing but the command and the character's own state, so both sides agree.
 #include <SDL.h>
 
+#include "anim.h"
 #include "app.h"
 #include "audio.h"
 #include "camera_rig.h"
+#include "environment.h"
+#include "flight.h"
 #include "graphics.h"
 #include "kits.h"
 #include "net.h"
@@ -41,10 +44,41 @@ static dquat fromTo(dvec3 a, dvec3 b) {
   return glm::normalize(dquat(1 + d, c.x, c.y, c.z));
 }
 
-// the movement tuning from Script props (defaults: CharacterParams)
+// the suit's numbers (jetpack, zero-G thrusters, mag boots): data/flight/suit.json, the project's own if it has one
+static SuitParams suitDefaults() {
+  static SuitParams S;
+  static i64 stamp = -1;
+  std::string path = paths::project().empty() ? std::string() : paths::projectFile("data/flight/suit.json");
+  if (path.empty() || !fileExists(path)) path = paths::data("flight/suit.json");
+  i64 st = (i64)fileMTime(path) ^ (i64)hashString(path);
+  if (st == stamp) return S;
+  stamp = st;
+  S = SuitParams{};
+  json j;
+  if (!loadJson(path, j) || !j.is_object()) return S;
+  auto f = [](const json& o, const char* k, float& v) {
+    if (o.is_object() && o.contains(k) && o[k].is_number()) v = o[k].get<float>();
+  };
+  const json& J = j.value("jetpack", json::object());
+  f(J, "tank", S.tank), f(J, "minLight", S.minLight), f(J, "kickG", S.kickG), f(J, "kickTime", S.kickTime), f(J, "holdG", S.holdG);
+  f(J, "climb", S.climb), f(J, "airAccel", S.airAccel), f(J, "airTop", S.airTop), f(J, "sideBurn", S.sideBurn), f(J, "freeRange", S.freeRange);
+  f(J, "hoverBurn", S.hoverBurn), f(J, "refill", S.refill), f(J, "refillFloat", S.refillFloat), f(J, "airlessKick", S.airlessKick);
+  f(J, "airlessHold", S.airlessHold), f(J, "airlessAir", S.airlessAir);
+  const json& Z = j.value("zeroG", json::object());
+  f(Z, "accel", S.accel), f(Z, "top", S.top), f(Z, "boostAccel", S.boostAccel), f(Z, "boostTop", S.boostTop), f(Z, "brake", S.brake);
+  f(Z, "settle", S.settle), f(Z, "floor", S.floor), f(Z, "burn", S.burn), f(Z, "boostBurn", S.boostBurn), f(Z, "dampBurn", S.dampBurn);
+  f(Z, "rollRate", S.rollRate), f(Z, "zeroG", S.zeroG);
+  const json& M = j.value("magBoots", json::object());
+  f(M, "magReach", S.magReach), f(M, "magG", S.magG);
+  return S;
+}
+
+// the movement tuning from Script props (defaults: CharacterParams; the suit: data/flight/suit.json, prop "jetpack")
 CharacterParams characterParamsFrom(const json& p) {
   CharacterParams c;
+  c.suit = suitDefaults();
   if (!p.is_object()) return c;
+  if (auto it = p.find("jetpack"); it != p.end() && it->is_boolean()) c.suit.pack = it->get<bool>();
   auto f = [&](const char* k, float& v) {
     auto it = p.find(k);
     if (it != p.end() && it->is_number()) v = it->get<float>();
@@ -86,7 +120,8 @@ static void characterStep(Scene&, Entity& e, Script& s, const NetCmd& c, float d
   bool dead = hp && hp->dead;
   dvec3 up = dvec3(ch->up());
   dquat q = glm::normalize(c.view);
-  q = glm::normalize(fromTo(q * dvec3(0, 1, 0), up) * q);
+  const bool zeroG = ch->state().zeroG;   // floating: the view turns freely (roll too); else upright on the ground
+  if (!zeroG) q = glm::normalize(fromTo(q * dvec3(0, 1, 0), up) * q);
   e.rot = q;
   dvec3 fwd = q * dvec3(0, 0, -1), right = q * dvec3(1, 0, 0);
   vec2 move = c.move;
@@ -102,12 +137,44 @@ static void characterStep(Scene&, Entity& e, Script& s, const NetCmd& c, float d
   in.look = vec3(q * glm::angleAxis((double)c.pitch, dvec3(1, 0, 0)) * dvec3(0, 0, -1));
   if (!dead) {   // (the dead don't walk: they fall where they are)
     in.move = vec3((fwd * (double)move.y + right * (double)move.x) * speed * (double)speedK);
+    // (polishA) root motion: an Animator in Velocity (or Apply) mode on this character walks it at its clips' speed;
+    // the input then only steers the animation (graph parameters). Prediction replays see today's root velocity.
+    if (vec3 rv; animRootMotionMove(e.id, rv)) in.move = rv * speedK;
     in.jump = c.down("jump");
     in.jumpPressed = c.pressed("jump");
     in.crouch = c.down("crouch");
     in.crawl = c.pressed("crawl");
     in.swimUp = c.down("swim_up");
     in.swimDown = c.down("swim_down");
+    // the suit: zero-G thrust along the view (forward/back, sideways, jump up / crouch down), boost on run, the
+    // dampers and mag boots as the player set them; space frames have no air; the dampers stop you beside a ship
+    dvec3 upB = q * dvec3(0, 1, 0);
+    dvec3 fly = fwd * (double)move.y + right * (double)move.x + upB * (double)((c.down("jump") ? 1 : 0) - (c.down("crouch") ? 1 : 0));
+    if (glm::length(fly) > 1) fly = glm::normalize(fly);
+    in.fly = vec3(fly);
+    in.upWant = vec3(upB);
+    in.boost = c.down("run");
+    in.dampers = !c.down("damp_off");
+    in.magBoots = c.down("mag_on");
+    in.space = frames::kind(engine().scene, e.parent) == FrameKind::Space;
+    if (!in.space && frames::kind(engine().scene, e.parent) != FrameKind::None) {   // the wind, in the character's frame
+      WorldXf fx = engine().scene.world(e.parent);
+      in.wind = vec3(glm::inverse(fx.rot) * env::windAt(fx.toWorld(ch->position())));
+    }
+    if (in.space || zeroG) {
+      double best = 60;
+      for (auto& [id, se] : engine().scene.entities()) {
+        if (!se->get<Ship>() || se->parent != e.parent) continue;
+        double d = glm::distance(se->pos, ch->position());
+        BodyId b = shipBody(*se);
+        if (d < best && b != NO_BODY && ch->world() == &physics()) {
+          best = d;
+          vec3 w = physics().angularVelocity(b);
+          in.refVel = physics().velocity(b) + glm::cross(w, vec3(ch->position() - physics().centerOfMass(b)));
+          in.refAccel = glm::length(se->get<Ship>()->accel) < 200 ? se->get<Ship>()->accel : vec3(0);
+        }
+      }
+    }
   }
   ch->setInput(in);
   if (ch->manual) ch->simulate(dt);
@@ -139,6 +206,7 @@ static void characterUpdate(Scene& sc, Entity& e, Script& s, double dt) {
 
   // input
   vec2 move(0), look(0);
+  float roll = 0;
   bool toggleView = false;
   u32 held = 0;
   Input& in = en.input;
@@ -149,9 +217,14 @@ static void characterUpdate(Scene& sc, Entity& e, Script& s, double dt) {
     move = vec2(A.axis("move_left", "move_right", in, lp.pad, kbm), A.axis("move_back", "move_forward", in, lp.pad, kbm));
     look = A.look(in, lp.pad, kbm, (float)dt);   // sticks + mouse with the player's sensitivity, curve and invert (Options)
     for (const char* b : {"jump", "run", "crouch", "crawl", "swim_up", "swim_down"}) c.set(b, A.down(b, in, lp.pad, kbm) || A.pressed(b, in, lp.pad, kbm));
-    held = c.buttons;
     toggleView = A.pressed("toggle_view", in, lp.pad, kbm);
+    if (A.pressed("mag_boots", in, lp.pad, kbm)) s.props["mag"] = !s.props.value("mag", false);
+    if (A.pressed("dampers", in, lp.pad, kbm)) s.props["dampers"] = !s.props.value("dampers", true);
+    roll = A.axis("suit_roll_left", "suit_roll_right", in, lp.pad, kbm);
   }
+  c.set("mag_on", s.props.value("mag", false));
+  c.set("damp_off", !s.props.value("dampers", true));
+  held = c.buttons;
   if (toggleView) {
     const CameraRig* rig = e.get<CameraRig>();
     if (!rig || rig->canToggle) cameraToggle(local, false);
@@ -164,10 +237,23 @@ static void characterUpdate(Scene& sc, Entity& e, Script& s, double dt) {
     auto& a = s.props["q"];
     q = glm::normalize(dquat(a[0].get<double>(), a[1].get<double>(), a[2].get<double>(), a[3].get<double>()));
   }
-  q = glm::normalize(fromTo(q * dvec3(0, 1, 0), up) * q);
-  float spin = ch->state().platformYaw;
-  q = glm::normalize(glm::angleAxis(-(double)look.x + (double)spin * dt, up) * q);
-  double pitch = std::clamp(s.props.value("pitch", 0.0) - look.y, -1.5, 1.5);
+  double pitch = s.props.value("pitch", 0.0);
+  if (ch->state().zeroG && ch->enabled()) {
+    // floating: six ways free. The pitch folds into the body, the look turns it about its own axes, roll on its keys
+    float rr = ch->params().suit.rollRate;
+    q = glm::normalize(q * glm::angleAxis(pitch, dvec3(1, 0, 0)));
+    q = glm::normalize(q * glm::angleAxis(-(double)look.x, dvec3(0, 1, 0)) * glm::angleAxis(-(double)look.y, dvec3(1, 0, 0)) *
+                       glm::angleAxis(-(double)roll * rr * dt, dvec3(0, 0, 1)));
+    pitch = 0;
+  } else {
+    // back under gravity: the body comes upright over a moment (not at once), then follows "up" exactly
+    dquat upright = glm::normalize(fromTo(q * dvec3(0, 1, 0), up) * q);
+    double off = std::acos(std::clamp(glm::dot(q * dvec3(0, 1, 0), up), -1.0, 1.0));
+    q = off > 0.03 && dt > 0 ? glm::normalize(glm::slerp(q, upright, std::min(1.0, 6.0 * dt))) : upright;
+    float spin = ch->state().platformYaw;
+    q = glm::normalize(glm::angleAxis(-(double)look.x + (double)spin * dt, dvec3(q * dvec3(0, 1, 0))) * q);
+    pitch = std::clamp(pitch - look.y, -1.5, 1.5);
+  }
   s.props["pitch"] = pitch;
   s.props["q"] = {q.w, q.x, q.y, q.z};
   e.rot = q;
@@ -223,6 +309,17 @@ static void characterLate(Scene& sc, Entity& e, Script& s, double dt) {
     ev.surface = ch->groundSurface();
     feelEvent(ev);
   }
+  // the suit's thrusters: the jetpack's burn, zero-G pushes and the dampers' puffs
+  if (dt > 0 && (st.jetting || glm::length(st.thrust) > 0.3f)) {
+    PlayParams jp;
+    jp.spatial = true;
+    jp.entity = e.id;
+    jp.minDistance = 1;
+    jp.maxDistance = 60;
+    jp.volume = 0.45f;
+    float power = st.jetting ? (st.ignite > 0 ? 1.0f : 0.7f) : std::clamp(glm::length(st.thrust) / std::max(1.0f, P.suit.boostAccel), 0.1f, 0.8f);
+    audio::thrusterSound(strf("suit%u", e.id), power, 0.25f, jp);
+  }
   // footsteps: one per stride walked on the ground (ladders: per rung climbed)
   if (F.init && dt > 0) {
     dvec3 d = feetL - F.lastFeet;
@@ -276,6 +373,15 @@ static void characterLate(Scene& sc, Entity& e, Script& s, double dt) {
 
 static void characterStop(Scene&, Entity& e, Script&) { feel().erase(e.id); }
 
+void characterControl(Scene& sc, Entity& e, Script& s, double dt) { characterUpdate(sc, e, s, dt); }
+void characterCamera(Scene& sc, Entity& e, Script& s, double dt) { characterLate(sc, e, s, dt); }
+void registerCharacterMover(const std::string& behaviour) {
+  net::registerMover({behaviour, characterStep, [](Entity&, Script& s, NetCmd& c) {
+                        c.set("mag_on", s.props.value("mag", false));
+                        c.set("damp_off", !s.props.value("dampers", true));
+                      }});
+}
+
 // the water characters swim in: the kits' WaterVolume boxes and the frame's sea (kit::waterAt), in frame space
 static bool kitWater(dvec3 p, WaterSample& o) {
   Scene& sc = engine().scene;
@@ -295,6 +401,8 @@ static bool kitWater(dvec3 p, WaterSample& o) {
 
 void registerBuiltinBehaviours() {
   physics().waterQuery = kitWater;
+  for (const char* b : {"mag_on", "damp_off"})   // the suit's switches travel in the movement commands
+    if (net::buttonBit(b) < 0) net::commandButtons().push_back(b);
   Behaviour ch{"Character",
                "Built-in player: walk, run (Shift), crouch (Ctrl), crawl (C), jump, swim, ladders; V = camera view; gamepad. "
                "Works on planets and flat worlds. Tuning in props (see controllers.cpp).",
@@ -319,7 +427,7 @@ void registerBuiltinBehaviours() {
               tune("eye", 1.62, "eye height when standing (m)", 0.3f, 4), tune("mass", 80, "kg (pushing bodies)", 10, 1000),
               tune("strength", 400, "push force (N)", 0, 5000)};
   registerBehaviour(ch);
-  net::registerMover({"Character", characterStep, nullptr});   // predicted online, moved by the server from commands
+  registerCharacterMover("Character");   // predicted online, moved by the server from commands
   registerToolBehaviours();   // tool_behaviours.cpp: TerrainTool, BuildTool (sandbox tools any project can use)
 }
 

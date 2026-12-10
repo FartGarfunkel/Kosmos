@@ -229,6 +229,20 @@ SaveFor saveFor() { return g_saveFor; }
 SaveScope::SaveScope(SaveFor f) : prev(g_saveFor) { g_saveFor = f; }
 SaveScope::~SaveScope() { g_saveFor = prev; }
 
+// (polishA) save filters: entities that come back by themselves stay out of files and world stores
+static std::vector<std::function<bool(const Entity&)>>& saveFilters() {
+  static std::vector<std::function<bool(const Entity&)>> v;
+  return v;
+}
+void addSaveFilter(std::function<bool(const Entity&)> leaveOut) { saveFilters().push_back(std::move(leaveOut)); }
+bool savesEntity(const Scene& sc, const Entity& e) {
+  if (saveFor() != SaveFor::File && saveFor() != SaveFor::Store) return true;
+  for (const Entity* x = &e; x; x = x->parent ? sc.get(x->parent) : nullptr)
+    for (auto& f : saveFilters())
+      if (f(*x)) return false;
+  return true;
+}
+
 void Terrain::save(json& j) const {
   if (!rt) return void(j["edits"] = json::array());
   auto layer = rt->baked();
@@ -551,7 +565,7 @@ WorldXf Scene::world(const Entity* e) const {
   if (!e->parent) return {e->pos, e->rot};
   const Entity* p = get(e->parent);
   WorldXf pw = world(p);
-  if (e->get<Body>() && p && p->get<Body>()) return {pw.pos + e->pos, e->rot};   // orbits are inertial
+  if ((e->get<Body>() && p && p->get<Body>()) || e->get<SpaceFrame>()) return {pw.pos + e->pos, e->rot};   // orbits and space frames are inertial
   return {pw.pos + pw.rot * e->pos, pw.rot * e->rot};
 }
 
@@ -730,7 +744,8 @@ json Scene::save() const {
   std::vector<u32> ids;
   for (auto& [id, e] : ents_) ids.push_back(id);
   std::sort(ids.begin(), ids.end());
-  for (u32 id : ids) es.push_back(entityToJson(*get(id)));
+  for (u32 id : ids)
+    if (savesEntity(*this, *get(id))) es.push_back(entityToJson(*get(id)));
   j["entities"] = es;
   return j;
 }

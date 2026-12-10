@@ -3,10 +3,13 @@
 //  - a local player's screen UI straight into that player's view (the tonemapped RGBA8 output), so split-screen,
 //    the editor's play viewport, screenshots and Run in window all show it;
 //  - a world-space panel into its own texture (mipmapped), then onto a quad in every view, depth-tested against the
-//    view's scene depth (shaders/ui_world.glsl).
+//    view's scene depth (shaders/ui_world.glsl). Panels are lit like a matte card (UIDocument::emissive 0) or glow like
+//    a screen (1): the sun (the renderer's choice of sun, its dusk colour, a shadow ray), lamps (Light components, the
+//    renderer's falloff) on the CPU, the sky light (its SH, uniform block 2) and the view's exposure on the GPU.
 #include <glad/gl.h>
 #include <stb_image.h>
 
+#include "graphics.h"
 #include "options.h"
 #include "ui_internal.h"
 
@@ -198,6 +201,7 @@ struct WorldGl {
   i64 mtime = -1;
   std::string file;
   int uMVP = -1, uHalf = -1, uTex = -1, uBrightness = -1, uHover = -1;
+  int uNormal = -1, uLight = -1, uEmissive = -1, uExposure = -1, uAuto = -1;
   std::unordered_map<const ViewTarget*, u32> viewFbo;   // the view's output + its scene depth
 };
 static WorldGl g_w;
@@ -225,10 +229,19 @@ static bool worldProgram() {
   if (g_w.prog && m == g_w.mtime) return true;
   if (m == g_w.mtime) return false;   // failed before and unchanged
   g_w.mtime = m;
-  std::string src, log;
-  if (!readFile(g_w.file, src)) {
+  std::string raw, src, log;
+  if (!readFile(g_w.file, raw)) {
     KERR("ui: %s missing", g_w.file.c_str());
     return false;
+  }
+  for (size_t a = 0; a < raw.size();) {   // #include "x.glsl" (the sky light's SH)
+    size_t e = raw.find('\n', a);
+    std::string line = raw.substr(a, e == std::string::npos ? std::string::npos : e - a);
+    std::string inc;
+    if (line.rfind("#include", 0) == 0 && line.find('"') != std::string::npos && readFile(paths::shader(line.substr(line.find('"') + 1, line.rfind('"') - line.find('"') - 1)), inc)) src += inc + "\n";
+    else src += line + "\n";
+    if (e == std::string::npos) break;
+    a = e + 1;
   }
   u32 vs = compileStage(GL_VERTEX_SHADER, "#version 450 core\n#define VERTEX\n" + src, log);
   u32 fs = compileStage(GL_FRAGMENT_SHADER, "#version 450 core\n#define FRAGMENT\n" + src, log);
@@ -260,8 +273,100 @@ static bool worldProgram() {
   g_w.uTex = glGetUniformLocation(p, "uTex");
   g_w.uBrightness = glGetUniformLocation(p, "uBrightness");
   g_w.uHover = glGetUniformLocation(p, "uHover");
+  g_w.uNormal = glGetUniformLocation(p, "uNormal");
+  g_w.uLight = glGetUniformLocation(p, "uLight");
+  g_w.uEmissive = glGetUniformLocation(p, "uEmissive");
+  g_w.uExposure = glGetUniformLocation(p, "uExposure");
+  g_w.uAuto = glGetUniformLocation(p, "uAuto");
   if (!g_w.vao) glCreateVertexArrays(1, &g_w.vao);
   return true;
+}
+
+// ---- the light on a world panel (CPU): the sun as the renderer picks it, lamps ----------------------------------------
+namespace {
+struct SunNow {
+  bool has = false, star = false;
+  dvec3 pos{0};                 // a star's world position
+  vec3 toSun{0, 1, 0};          // a directional light's direction toward it
+  vec3 radiance{0};             // as the renderer's sunRadiance (colour * intensity * 0.05)
+  u32 entity = 0;
+};
+SunNow findSun(const Scene& sc) {
+  SunNow s;
+  for (auto& [id, e] : sc.entities())   // a star first (FrameScene::stars[0]), else a shadow-casting directional light
+    if (const Star* st = e->get<Star>(); st && e->enabled) {
+      s.has = s.star = true;
+      s.pos = sc.world(e.get()).pos;
+      s.radiance = blackbodyColor(st->temperature) * st->intensity * 0.05f;
+      s.entity = id;
+      return s;
+    }
+  for (auto& [id, e] : sc.entities())
+    if (const Light* l = e->get<Light>(); l && e->enabled && l->type == LightType::Directional && l->castShadows) {
+      s.has = true;
+      s.toSun = -vec3(glm::normalize(sc.world(e.get()).rot * dvec3(0, 0, -1)));
+      s.radiance = l->color * l->intensity;
+      s.entity = id;
+      return s;
+    }
+  return s;
+}
+dvec3 upAtPanel(const Scene& sc, u32 entity, dvec3 p) {   // the local "up": its planet's, its flat world's, else +Y
+  for (const Entity* e = sc.get(entity); e; e = sc.get(e->parent))
+    if (const Terrain* t = e->get<Terrain>()) {
+      WorldXf xf = sc.world(e);
+      return t->p.shape == TerrainShape::Plane ? xf.rot * dvec3(0, 1, 0) : glm::normalize(p - xf.pos);
+    }
+  return dvec3(0, 1, 0);
+}
+float smooth01(float a, float b, float x) {
+  float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f);
+  return t * t * (3 - 2 * t);
+}
+}  // namespace
+
+static void panelLight(Surface* s) {
+  Engine& en = engine();
+  if (s->lightAt >= 0 && std::abs(en.time - s->lightAt) < 0.12) return;
+  s->lightAt = en.time;
+  const Scene& sc = en.scene;
+  dvec3 n = s->rot * dvec3(0, 0, 1), p = s->pos;
+  vec3 N(n);
+  s->sunLight = vec3(0);
+  if (SunNow sun = findSun(sc); sun.has) {   // the sun: pbr.glsl's dusk fade and colour, a shadow ray instead of the cascades
+    vec3 L = sun.star ? vec3(glm::normalize(sun.pos - p)) : sun.toSun;
+    float sunUp = (float)glm::dot(upAtPanel(sc, s->entity, p), dvec3(L));
+    float day = smooth01(-0.12f, 0.08f, sunUp), NoL = glm::dot(N, L);
+    if (day > 0 && NoL > 0) {
+      dvec3 hit, hn;
+      u32 he = 0;
+      u32 self = s->entity;
+      bool shadow = en.raycastWorld(p + n * 0.05 + dvec3(L) * 0.02, dvec3(L), 1500, hit, hn, he, [self, &sun](u32 id) { return id == self || id == sun.entity; });
+      if (!shadow) s->sunLight = sun.radiance * glm::mix(vec3(1.0f, 0.45f, 0.2f), vec3(1.0f), smooth01(0.0f, 0.35f, sunUp)) * day * NoL;
+    }
+  }
+  vec3 local(0);   // lamps: lighting.glsl's windowed inverse square and spot cones
+  for (auto& [id, e] : sc.entities()) {
+    const Light* l = e->get<Light>();
+    if (!l || !e->enabled || l->intensity <= 0) continue;
+    WorldXf xf = sc.world(e.get());
+    if (l->type == LightType::Directional) {
+      if (l->castShadows) continue;   // (the sun, above)
+      local += l->color * l->intensity * std::max(0.0f, glm::dot(N, -vec3(glm::normalize(xf.rot * dvec3(0, 0, -1)))));
+      continue;
+    }
+    dvec3 dl = xf.pos - p;
+    float d = (float)glm::length(dl), range = std::max(l->range, 0.01f);
+    if (d >= range) continue;
+    vec3 L = d > 1e-4f ? vec3(dl / (double)d) : N;
+    float x = d / range, w = std::clamp(1.0f - x * x * x * x, 0.0f, 1.0f), att = w * w / (d * d + 0.01f);
+    if (l->type == LightType::Spot) {
+      float oc = (float)std::cos(std::clamp(l->outerCone, 0.01, 1.55)), ic = std::max((float)std::cos(std::clamp(l->innerCone, 0.0, l->outerCone)), oc + 1e-4f);
+      att *= smooth01(oc, ic, glm::dot(-L, vec3(glm::normalize(xf.rot * dvec3(0, 0, -1)))));
+    }
+    local += l->color * l->intensity * att * std::max(0.0f, glm::dot(N, L));
+  }
+  s->localLight = local;
 }
 
 static void drawWorld(ViewTarget& vt, const Camera& cam) {
@@ -307,7 +412,16 @@ static void drawWorld(ViewTarget& vt, const Camera& cam) {
   mat4 VP = cam.proj(vt.size.x / (float)std::max(1, vt.size.y)) * cam.view();
   glUniform1i(g_w.uTex, 0);
   glUniform1f(g_w.uBrightness, 1.0f);
+  const RenderSettings& rs = engine().rs;
+  if (vt.exposureBuf) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, vt.exposureBuf);   // the view's eye adaptation
+  glUniform1f(g_w.uExposure, rs.exposure);
+  glUniform1i(g_w.uAuto, rs.autoExposure && vt.exposureBuf ? 1 : 0);
   for (Surface* s : panels) {
+    panelLight(s);
+    vec3 n = vec3(s->rot * dvec3(0, 0, 1)), light = s->sunLight + s->localLight;
+    glUniform3f(g_w.uNormal, n.x, n.y, n.z);
+    glUniform3f(g_w.uLight, light.x, light.y, light.z);
+    glUniform1f(g_w.uEmissive, s->emissive);
     mat4 M = glm::translate(mat4(1), vec3(s->pos - cam.pos)) * mat4(glm::mat3_cast(quat(s->rot)));
     mat4 MVP = VP * M;
     glUniformMatrix4fv(g_w.uMVP, 1, GL_FALSE, &MVP[0][0]);
@@ -387,7 +501,6 @@ struct FilterGl {
 static FilterGl g_f;
 static int g_filterKind = 0;
 static float g_filterAmt = 1;
-static u64 g_filterFrame = ~0ull;
 
 static bool filterProgram() {
   std::string file = paths::shader("colour_filter.glsl");
@@ -422,14 +535,12 @@ static bool filterProgram() {
 
 // the filter over `size` pixels of framebuffer `fbo` at `origin` (a view's outFbo, or the window when the view was
 // drawn smaller than its rectangle and blitted up: then the UI is drawn on the window and the filter must follow it)
-static void colourFilterApply(u32 fbo, ivec2 origin, ivec2 size) {
-  Engine& en = engine();
-  if (g_filterFrame != en.frame) {   // the setting, once a frame
-    g_filterFrame = en.frame;
-    json k = options::get("access.colourFilter");
+static void colourFilterApply(u32 fbo, ivec2 origin, ivec2 size, int player) {
+  {   // the setting of the player whose view this is (split-screen players have their own)
+    json k = options::get("access.colourFilter", player);
     std::string s = k.is_string() ? k.get<std::string>() : "none";
     g_filterKind = s == "protanopia" ? 1 : s == "deuteranopia" ? 2 : s == "tritanopia" ? 3 : 0;
-    json a = options::get("access.filterStrength");
+    json a = options::get("access.filterStrength", player);
     g_filterAmt = a.is_number() ? a.get<float>() : 1.0f;
   }
   if (!g_filterKind || g_filterAmt <= 0.01f || size.x <= 0 || size.y <= 0 || !filterProgram()) return;
@@ -479,7 +590,7 @@ void colourFilterHook(ViewTarget& vt, const Camera&, LocalPlayer* p) {
   // a view drawn smaller than its window rectangle (Options resolution scale): its UI goes on the window after the blit
   // (drawScaledUi), and the filter goes over both there
   if (en.mode == Mode::Game && (p->rect.z != vt.size.x || p->rect.w != vt.size.y)) return;
-  colourFilterApply(vt.outFbo, ivec2(0), vt.size);
+  colourFilterApply(vt.outFbo, ivec2(0), vt.size, p->index);
 }
 
 }  // namespace kosmos::uii
@@ -504,7 +615,7 @@ void drawScaledUi(LocalPlayer& p, ivec4 rect) {
     s->gl->EndFrame();
     glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prev);
   }
-  if (en.mode == Mode::Game) colourFilterApply(0, ivec2(rect.x, rect.y), ivec2(rect.z, rect.w));   // (polish B: over the scaled view and its UI)
+  if (en.mode == Mode::Game) colourFilterApply(0, ivec2(rect.x, rect.y), ivec2(rect.z, rect.w), p.index);   // (polish B: over the scaled view and its UI)
 }
 }  // namespace kosmos::ui
 

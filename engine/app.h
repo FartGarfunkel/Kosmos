@@ -66,6 +66,8 @@ class Engine {
   u32 spawnPlayer(int local);      // a Player entity on spawnPlanet (else the planet in view), on land, in daylight
   u32 spawnPlanet = 0;
   Character* character(u32 entity, bool create = true);   // engine-owned, survives game-module reloads
+  void setCharacter(u32 entity, Character* c);   // swap in another (moved into a ship's world: flight.h); the old one goes
+  std::function<Physics*(const Entity&)> characterWorld;  // where new characters are made (null / nullptr: physics())
   std::function<bool(const Entity&)> simulates;   // multiplayer: false = another machine runs its behaviours (net.cpp)
 
   // projects: one game at a time (projects/<name>/); switching restarts into the other project
@@ -153,7 +155,13 @@ void buildEmptyWorld(Scene& sc);
 bool exportProject(const std::string& outDir, std::string& err);   // a standalone folder with play.sh
 // built-in behaviours (controllers.cpp): "Character" (walk/run/jump, first or third person, keyboard or pad)
 void registerBuiltinBehaviours();
+// the built-in Character's parts, for a game's own player that should move like it (walk, jetpack, zero-G, mag boots)
+void characterControl(Scene& sc, Entity& e, Script& s, double dt);   // input, facing, one step (offline) (update)
+void characterCamera(Scene& sc, Entity& e, Script& s, double dt);    // camera, footsteps, landings (lateUpdate)
+void registerCharacterMover(const std::string& behaviour);            // predicted online like the Character
 void registerToolBehaviours();   // tool_behaviours.cpp: "TerrainTool" (dig/add/flatten/smooth/paint), "BuildTool" (voxel grids)
+void registerSceneCamera();      // scene_camera.cpp: the "Camera" component (a view placed in the scene), cam.through/align
+bool sceneCameraActive(int player);   // while playing: that local player sees through a scene Camera
 class Engine;
 void registerVehicleBehaviours(Engine* en);   // vehicles.cpp: "Car" (drive any Vehicle), "Checkpoint" (trigger example)
 

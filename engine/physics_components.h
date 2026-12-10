@@ -49,6 +49,8 @@ struct Joint : Component {
   vec3 anchor{0};                               // this entity's local space
   vec3 otherAnchor{0};                          // Distance: the other end (other entity's space; world: this entity's)
   vec3 axis{0, 1, 0};                           // hinge / slider / cone axis, this entity's local space
+  float zeroAngle = 0;                          // (polishC) hinge: the angle the scene's pose reads (degrees; a door
+                                                // saved half open: 45); limits and position targets count from 0
   bool limits = false;
   float limitMin = -45, limitMax = 45;          // hinge, cone: degrees; slider, distance: metres
   float springFrequency = 0, springDamping = 0.5f;
@@ -135,6 +137,7 @@ struct Flyer : Component {   // a simple VTOL: holds its height by itself, tilts
   float in[4] = {0, 0, 0, 0};                   // runtime: forward (-1..1), turn (-1..1), lift (-1..1), brake
   double heading = 0;                           // runtime: yaw it holds (radians about up)
   bool headingSet = false;
+  float washT = 0;                              // runtime: seconds to the next downwash puff
   void onRemove(Scene&) override;
   void onEdited(Scene&, const Field&) override;
   void draw(const Scene&, const WorldXf& xf, FrameScene& fs) const override;

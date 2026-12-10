@@ -129,6 +129,13 @@ static void toHolders(u32 entity, int ch, const Writer& w, int except) {
 }
 
 // ---- sending ----------------------------------------------------------------------------------------------------------
+static void countRpc(bool out, const std::string& name, size_t bytes) {
+  auto& m = out ? S().rpcOut : S().rpcIn;
+  if (m.size() > 512 && !m.count(name)) return;   // (a flood of made-up names is not kept)
+  MsgCount& c = m[name];
+  c.msgs++;
+  c.bytes += bytes;
+}
 static bool send(int target, u8 kind, const std::string& name, u32 entity, const json* args, const std::vector<u8>* bin, bool reliable) {
   State& st = S();
   u32 h = rpcHash(name);
@@ -140,6 +147,7 @@ static bool send(int target, u8 kind, const std::string& name, u32 entity, const
     w.svar(target);
     writeBody(w, kind, h, name, entity, args, bin);
     toServer(ch, w);
+    countRpc(true, name, w.b.size());
     return true;
   }
   Writer w(S_RPC);
@@ -147,6 +155,7 @@ static bool send(int target, u8 kind, const std::string& name, u32 entity, const
   w.u8_(0);
   writeBody(w, kind, h, name, entity, args, bin);
   if (st.role == NetRole::Off) return true;
+  countRpc(true, name, w.b.size());
   if (kind == 1) toHolders(entity, ch, w, -1);
   else if (target > 0) {
     Peer* p = peerById(target);
@@ -205,6 +214,10 @@ void onRpc(Peer* from, Reader& r) {
   if (!readArgs(r, args, bin, from != nullptr) || !r.ok) {
     if (from) st.rejected++;
     return;
+  }
+  {
+    const RpcReg* rr = kind == 0 ? findRpc(h) : nullptr;
+    countRpc(false, kind == 1 ? "event:" + name : rr ? rr->name : strf("#%08x", h), (size_t)(r.e - r.p) + 8);
   }
   if (!from) {   // client: from the server (which checked the sender)
     if (kind == 1) deliverEvent(NetCall{name, sender, entity, args, bin});

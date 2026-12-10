@@ -272,6 +272,15 @@ void inputHook() {
   S().lastInputPad = in.lastWasPad;   // prompts follow the device used last (menus set it too, below)
   optionsFrame();                     // settings, wizard, calibration (ui_options.cpp)
   shellFrame();                       // the game shell, captions, notices (ui_shell.cpp)
+  for (auto& d : S().docs)            // focus back where it was after a reload (ui::reload): after the controllers chose theirs
+    if (d->restoreFrames > 0 && d->el && !d->dead) {
+      d->restoreFrames--;
+      Rml::Element* f = d->el->GetElementById(d->restoreFocus);
+      if (!f || !f->IsVisible(true)) continue;
+      if (d->visible && d->surf && d->surf->ctx && topCapturing(d->surf) == d.get()) {
+        if (d->surf->ctx->GetFocusElement() != f) f->Focus(true), f->ScrollIntoView(Rml::ScrollIntoViewOptions(Rml::ScrollAlignment::Nearest));
+      } else d->savedFocus = f->GetObserverPtr();   // a menu under another: its focus when that one closes
+    }
   playing = en.playing();             // (quit to title plays again)
   for (auto& s : S().surfaces)
     if (s->alive) updateBuiltinVars(s.get());
@@ -365,8 +374,10 @@ void inputHook() {
     } else if (!backHandled && top && top->el && top->el->HasAttribute("onmenu") && actions().pressed("menu", in, pad)) {
       runActions(top->el->GetAttribute<Rml::String>("onmenu", ""), top->el, nullptr, top);   // Start closes the pause menu too
       used = true;
-    } else if (!backHandled && !capBefore[p] && actions().pressed("menu", in, pad, !editor || pad >= 0)) {
-      used = ui::openShell("pause", p) != 0;   // the engine's pause menu (game mode: Escape / Start; editor Play: pads)
+    } else if (!backHandled && !capBefore[p] && actions().pressed("menu", in, pad, !editor || pad >= 0 || (en.playing() && in.relativeMouse()))) {
+      // the engine's pause menu: game mode Escape / Start; editor Play: pads, and Escape while the game has the mouse
+      // (the menu frees the cursor; Resume or Escape again gives it back to the game)
+      used = ui::openShell("pause", p) != 0;
     }
     if (used) (pad < 0 ? keyUsed : padUsed)[p] = true;
   }

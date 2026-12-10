@@ -197,6 +197,7 @@ void send(Scene& sc, const std::string& name, u32 entity, u32 other, const json&
     }
   luaSend(sc, ev);
   g_depth--;
+  kiti::netForward(sc, ev);   // the server: events about a client's player also reach its machine (kit_net.cpp)
 }
 
 // ---- entities ---------------------------------------------------------------------------------------------------------------
@@ -232,7 +233,9 @@ bool actorShape(const Scene& sc, const Entity& e, ActorShape& out) {
   if (Character* ch = engine().character(e.id, false)) {
     out.height = ch->height;
     out.radius = ch->radius;
-    out.base = fromFrame(sc, ch->position()) - out.up * (double)(ch->height * 0.5f);
+    WorldXf px = sc.world(e.parent);   // its own frame (a planet, space, or a ship's inside: flight.h), not the active one
+    out.up = glm::normalize(px.rot * dvec3(ch->up()));
+    out.base = px.toWorld(ch->position()) - out.up * (double)(ch->height * 0.5f);
     return true;
   }
   if (Script* s = e.get<Script>(); s && (s->behaviour == "Character" || s->behaviour == "Player")) {
@@ -309,29 +312,40 @@ static void drawFloats(LocalPlayer& p, ivec4 r) {
 }
 
 // ---- players: components from project.json "kits": {"player": {"Health": {...}, ...}} ------------------------------------------------
-static void setupPlayers(Scene& sc) {
-  static std::set<u32> done;
+void applyComponentJson(Scene& sc, Entity& e, const std::string& type, const json& cj, bool replace) {
+  const ComponentType* t = componentType(type);
+  if (!t) {
+    KWARN("kits: unknown component '%s'", type.c_str());
+    return;
+  }
+  Component* c = e.get(type);
+  if (c && !replace) return;   // (a loaded save already has it, with its own values)
+  if (!c) c = sc.addComponent(&e, type);
+  if (!c) return;
+  for (auto& f : t->fields)
+    if (cj.contains(f.name)) fieldSet(c, f, cj[f.name]);
+  c->load(sc, cj);
+  c->onEdited(sc, t->fields.empty() ? Field{} : t->fields[0]);
+}
+json componentJson(const Component& c) {
+  json j = json::object();
+  if (const ComponentType* t = componentType(c.typeName()))
+    for (auto& f : t->fields) j[f.name] = fieldGet(const_cast<Component*>(&c), f);
+  c.save(j);
+  return j;
+}
+void applyPlayerTemplate(Scene& sc, Entity& e) {
   const json& pj = engine().project;
   if (!pj.contains("kits") || !pj["kits"].contains("player") || !pj["kits"]["player"].is_object()) return;
-  const json& want = pj["kits"]["player"];
+  for (auto& [type, cj] : pj["kits"]["player"].items()) applyComponentJson(sc, e, type, cj, false);
+}
+static void setupPlayers(Scene& sc) {
+  static std::set<u32> done;
   for (auto& lp : engine().players) {
     Entity* e = sc.get(lp.entity);
     if (!e || done.count(e->id)) continue;
     done.insert(e->id);
-    for (auto& [type, cj] : want.items()) {
-      const ComponentType* t = componentType(type);
-      if (!t) {
-        KWARN("kits: project.json kits.player names an unknown component '%s'", type.c_str());
-        continue;
-      }
-      if (e->get(type)) continue;   // (a loaded save already has it, with its own values)
-      Component* c = sc.addComponent(e, type);
-      if (!c) continue;
-      for (auto& f : t->fields)
-        if (cj.contains(f.name)) fieldSet(c, f, cj[f.name]);
-      c->load(sc, cj);
-      c->onEdited(sc, t->fields.empty() ? Field{} : t->fields[0]);
-    }
+    applyPlayerTemplate(sc, *e);   // (a client's: the server's own template and record replace these: kit_net.cpp)
   }
   if (done.size() > 4096) done.clear();
 }
@@ -605,6 +619,26 @@ void registerKits() {
   kit::on("revived", [ragdollOf](Scene& sc, const kit::Event& ev) {
     if (Entity* e = sc.get(ev.entity))
       if (u32 r = ragdollOf(sc, *e); r && animRagdollActive(r)) animRagdoll(r, false);
+  });
+  // (polishA) hit reactions: a hurt actor whose Ragdoll has hitReactions gives way where it was struck for a moment
+  // (animRagdollHit: a powered partial ragdoll; the controller keeps moving it). Only where it is simulated.
+  kit::on("hurt", [ragdollOf](Scene& sc, const kit::Event& ev) {
+    Entity* e = sc.get(ev.entity);
+    if (!e || (engine().simulates && !engine().simulates(*e))) return;
+    if (const Health* h = e->get<Health>(); h && (h->dead || h->current <= 0)) return;   // (death goes limp instead)
+    u32 r = ragdollOf(sc, *e);
+    Entity* re = sc.get(r);
+    const Ragdoll* rc = re ? re->get<Ragdoll>() : nullptr;
+    if (!rc || !rc->hitReactions) return;
+    dvec3 c = kit::actorCenter(sc, *e);
+    dvec3 at = c;
+    if (auto pj = ev.args.find("point"); pj != ev.args.end() && pj->is_array() && pj->size() == 3) at = dvec3((*pj)[0].get<double>(), (*pj)[1].get<double>(), (*pj)[2].get<double>());
+    Entity* src = sc.get(ev.other);
+    dvec3 d = src ? at - kit::actorCenter(sc, *src) : at - c;
+    if (glm::length(d) < 1e-4) d = sc.world(e).rot * dvec3(0, 0, 1);
+    float amount = ev.args.value("amount", 10.0f), mx = std::max(1.0f, ev.args.value("max", 100.0f));
+    float speed = std::clamp(1.5f + 12.0f * amount / mx, 1.5f, 6.0f);   // m/s given to the struck part
+    animRagdollHit(r, at, vec3(glm::normalize(d)) * speed);
   });
   Engine& en = engine();
   en.addUpdateHook([](double dt) {

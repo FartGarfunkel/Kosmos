@@ -1,0 +1,39 @@
+{
+ "_about": "Personal flight (physics.h SuitParams), ported from the owner's DokuQuest data/space/flight.json: the jetpack where there is gravity (DokuQuest's pushes were over its 28 m/s^2 gravity, so kick and hold are gravity multiples here), and the zero-G thrusters (its suit_jet flight model; blocks were metres there). A project overrides it with projects/<p>/data/flight/suit.json.",
+ "jetpack": {
+  "tank": 2.75,
+  "minLight": 0.5,
+  "kickG": 2.0,
+  "kickTime": 0.4,
+  "holdG": 1.214,
+  "climb": 12.0,
+  "airAccel": 14.0,
+  "airTop": 6.0,
+  "sideBurn": 2.5,
+  "freeRange": 3.0,
+  "hoverBurn": 0.6,
+  "refill": 0.5,
+  "refillFloat": 2.5,
+  "airlessKick": 1.75,
+  "airlessHold": 1.33,
+  "airlessAir": 1.5
+ },
+ "zeroG": {
+  "accel": 6.0,
+  "top": 7.0,
+  "boostAccel": 11.0,
+  "boostTop": 11.0,
+  "brake": 11.0,
+  "settle": 0.15,
+  "floor": 2.0,
+  "burn": 0.3,
+  "boostBurn": 2.0,
+  "dampBurn": 0.5,
+  "rollRate": 1.6,
+  "zeroG": 0.6
+ },
+ "magBoots": {
+  "magReach": 0.6,
+  "magG": 9.81
+ }
+}

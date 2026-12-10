@@ -52,7 +52,7 @@ int g_hook = 0;
 u32 g_hookGen = 0;
 u32 g_nextGroup = 0x50000;
 
-Physics::Impl* P() { return physics().impl(); }
+Physics::Impl* P() { return physics().impl(); }   // (soft bodies live in the main physics world; ships' interiors have their own)
 SoftRt* rtOf(BodyId id) {
   auto it = g_soft.find(id);
   return it == g_soft.end() || it->second.gen != physics().generation() ? nullptr : &it->second;
@@ -91,7 +91,7 @@ void forces(SoftRt& r, JPH::Body& b, SoftBodyMotionProperties& mp, float h, std:
   RMat44 inv = com.InversedRotationTranslation();
   auto& vs = mp.GetVertices();
   // gravity at the centre (bodies the size of a car: one sample is plenty)
-  dvec3 g = gravityOf(&physics(), toD(com.GetTranslation())) * (double)r.gravityScale;
+  dvec3 g = gravityOf(&physics(), P()->toD(com.GetTranslation())) * (double)r.gravityScale;
   Vec3 gl = com.Multiply3x3Transposed(toJ(g)) * h;
   for (auto& v : vs)
     if (v.mInvMass > 0) v.mVelocity += gl;
@@ -129,7 +129,7 @@ void forces(SoftRt& r, JPH::Body& b, SoftBodyMotionProperties& mp, float h, std:
     if (vi < 0 || vi >= (int)vs.size()) continue;
     auto& v = vs[vi];
     if (v.mInvMass > 0) continue;
-    Vec3 t = Vec3(inv * toR(target));
+    Vec3 t = Vec3(inv * P()->toR(target));
     v.mVelocity = (t - v.mPosition) / h;
   }
   // two-way springs to rigid bodies: the particle's velocity is pulled toward the anchor's and the body gets the
@@ -176,7 +176,7 @@ void stepHook(float h) {
     if (!awake) continue;
     // where it is now (drawn poses interpolate from here to where this step leaves it)
     RVec3 c = b.GetCenterOfMassPosition();
-    r.prevCom = toD(c);
+    r.prevCom = P()->toD(c);
     r.prev.resize(mp.GetVertices().size());
     Mat44 rot = Mat44::sRotation(b.GetRotation());
     for (size_t i = 0; i < r.prev.size(); i++) r.prev[i] = rot * mp.GetVertices()[i].mPosition;
@@ -252,7 +252,7 @@ BodyId softBodyAdd(const SoftBodyDesc& d) {
   if (!s->mVolumeConstraints.empty()) s->CalculateVolumeConstraintVolumes();
   s->mVertexRadius = std::max(0.0f, d.vertexRadius);
   s->Optimize();
-  SoftBodyCreationSettings cs(s, toR(d.pos), toQ(d.rot), OL(d.layer == PhysLayer::Auto ? PhysLayer::Dynamic : d.layer));
+  SoftBodyCreationSettings cs(s, P()->toR(d.pos), toQ(d.rot), OL(d.layer == PhysLayer::Auto ? PhysLayer::Dynamic : d.layer));
   cs.mUserData = d.user;
   cs.mNumIterations = (uint32)std::clamp(d.iterations, 1, 64);
   cs.mLinearDamping = d.linearDamping;
@@ -302,7 +302,7 @@ bool softBodyPositions(BodyId id, std::vector<dvec3>& out, bool drawn) {
   bool lerp = drawn && physics().interpolate && r->prevStep + 1 == physics().stepCount() && r->prev.size() == vs.size();
   double a = physics().alpha();
   for (size_t i = 0; i < vs.size(); i++) {
-    dvec3 p = toD(com * vs[i].mPosition);
+    dvec3 p = P()->toD(com * vs[i].mPosition);
     if (lerp) p = glm::mix(r->prevCom + dvec3(toF(r->prev[i])), p, a);
     out[i] = p;
   }
@@ -361,7 +361,7 @@ void softBodySetWind(BodyId id, vec3 w) {
 void softBodyAddImpulse(BodyId id, dvec3 at, vec3 imp, float radius) {
   withSoft(id, [&](JPH::Body& b, SoftBodyMotionProperties& mp, SoftRt&) {
     RMat44 com = b.GetCenterOfMassTransform();
-    Vec3 lp = Vec3(com.InversedRotationTranslation() * toR(at));
+    Vec3 lp = Vec3(com.InversedRotationTranslation() * P()->toR(at));
     Vec3 li = com.Multiply3x3Transposed(toJ(imp));
     float mass = 0;
     std::vector<int> hit;
@@ -406,7 +406,7 @@ bool softBodyInfo(BodyId id, SoftBodyInfo& o) {
     for (size_t i = 0; i < r.rest0.size(); i++) sum += std::abs(r.s->mEdgeConstraints[i].mRestLength - r.rest0[i]) / std::max(1e-4f, r.rest0[i]);
     o.plastic = r.rest0.empty() ? 0.0f : (float)(sum / r.rest0.size());
     o.active = b.IsActive();
-    o.center = toD(b.GetCenterOfMassPosition());
+    o.center = P()->toD(b.GetCenterOfMassPosition());
   });
 }
 bool softBodyEdges(BodyId id, std::vector<u32>& pairs, std::vector<float>* rest, std::vector<float>* original, std::vector<u8>* state) {
@@ -440,7 +440,7 @@ void softBodyRestore(BodyId id, float amount, dvec3 center, float radius) {
   withSoft(id, [&](JPH::Body& b, SoftBodyMotionProperties& mp, SoftRt& r) {
     auto& es = r.s->mEdgeConstraints;
     RMat44 com = b.GetCenterOfMassTransform();
-    Vec3 lc = Vec3(com.InversedRotationTranslation() * toR(center));
+    Vec3 lc = Vec3(com.InversedRotationTranslation() * P()->toR(center));
     amount = std::clamp(amount, 0.0f, 1.0f);
     for (size_t i = 0; i < es.size(); i++) {
       auto& e = es[i];
@@ -638,8 +638,8 @@ bool bodyBounds(BodyId id, dvec3& mn, dvec3& mx) {
   BodyLockRead lk(I->sys.GetBodyLockInterface(), BodyID(id));
   if (!lk.Succeeded()) return false;
   AABox b = lk.GetBody().GetWorldSpaceBounds();
-  mn = dvec3(toF(b.mMin)) + g_physOrigin;
-  mx = dvec3(toF(b.mMax)) + g_physOrigin;
+  mn = dvec3(toF(b.mMin)) + P()->origin;
+  mx = dvec3(toF(b.mMax)) + P()->origin;
   return true;
 }
 
