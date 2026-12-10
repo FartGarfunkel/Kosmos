@@ -253,9 +253,10 @@ void editorInit() {
   problemsInit();
   importInit();
   // first time on this machine, or a project made from a template: the checklist opens
-  E.showGettingStarted = engine().project.value("showGettingStarted", false) || !settings().value("welcomeShown", false);
+  bool firstRun = !settings().value("welcomeShown", false);
+  E.showGettingStarted = engine().project.value("showGettingStarted", false) || firstRun;
   settings()["welcomeShown"] = true;
-  applyStartCamera();   // (once per project and machine)
+  applyStartCamera(firstRun);   // (once per project and machine)
   E.toastLogId = logLastId();
 }
 void editorShutdown() {
@@ -438,7 +439,9 @@ static void menuBar() {
     ImGui::Separator();
     ImGui::TextWrapped("%s", list[newTmpl].desc.c_str());
     ImGui::Spacing();
-    ImGui::TextDisabled("Makes projects/<name>/ with a scene, an assets folder and game code. It opens ready to Play.");
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
+    ImGui::TextWrapped("Makes projects/<name>/ with a scene, an assets folder and game code. It opens ready to Play.");
+    ImGui::PopStyleColor();
     ImGui::EndChild();
     if (ImGui::Button("Create and open", ImVec2(200, 0))) {
       std::string dir;

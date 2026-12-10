@@ -274,7 +274,7 @@ void createViewportMenu();                  // a quick right-click in the viewpo
 void registerCreateCommands();
 void panelGettingStarted();
 void noteHelpOpened();
-void applyStartCamera();                    // a template project's first open: its start camera
+void applyStartCamera(bool firstRun);       // a template project's first open (or a new user's first start): the camera
 std::vector<json> projectTemplates();
 
 // editor_import.cpp (files from the computer: drops, File > Import...)

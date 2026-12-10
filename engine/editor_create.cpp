@@ -471,11 +471,21 @@ void panelGettingStarted() {
 
 // the first time a template's project opens: the editor camera where the template says ("startCamera": {"from": [x,
 // height above the ground, z], "at": [x, z]}), looking at what matters (the car, the village)
-void applyStartCamera() {
+void applyStartCamera(bool firstRun) {
   Engine& en = engine();
   json sc = en.project.value("startCamera", json());
   std::string key = "startCameraDone:" + paths::projectName();
-  if (!sc.is_object() || settings().value(key, false)) return;
+  if (settings().value(key, false)) return;
+  if (!sc.is_object()) {   // no start camera: on a new user's very first start, show a planet (or the land), not deep space
+    if (!firstRun) return;
+    settings()[key] = true;
+    for (auto& [id, e] : en.scene.entities())
+      if (Terrain* t = e->get<Terrain>()) {
+        runCommand(t->p.shape == TerrainShape::Plane ? strf("cam.goto %u 25", id) : strf("cam.goto %u", id));
+        return;
+      }
+    return;
+  }
   settings()[key] = true;
   u32 land = 0;
   for (auto& [id, e] : en.scene.entities())
