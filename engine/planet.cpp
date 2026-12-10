@@ -348,7 +348,13 @@ struct PlanetTerrain::Chunk {
   ShapePtr shape;
   BodyId body = NO_BODY;
   i8 maySurface = -1;   // -1 unknown, 0 no (all air or all rock: never generated), 1 yes
-  double shownAt = -1, hiddenAt = -1;   // LOD fades: when it entered / left the draw set (-1: not)
+  // LOD fades (updateFades): presence 0..1, state 0 not drawn, 1 wanted (in drawSet_), 2 replaced by finer nodes still
+  // fading in (kept as it is until they are done), 3 leaving (presence falls); per octant: the presence of the finer
+  // nodes drawn under it (it draws where the dither is at or over that)
+  float fadeP = 0;
+  u8 fadeState = 0;
+  bool fadeFresh = false;
+  u8 fadeOct[8] = {}, fadeSet = 0;
 };
 
 struct PlanetTerrain::Shared {
@@ -796,73 +802,127 @@ void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vect
   stats_.edits = (int)edits_->v.size();
 }
 
-// LOD cross-fades. A node entering the draw set fades in while the nodes it replaces (its parent on a split, its
-// children on a merge) fade out over the same time from the same moment, so their dithers are exact complements
-// (lod_fade.glsl): no popping, no holes. Edits rebuild a node in place (same key): no fade. Fading-out nodes are kept
-// alive (not evicted) until they are gone from the screen.
+// LOD cross-fades, by presence. Every drawn node has a presence p (0..1) and, per octant, the presence q of the
+// finer nodes drawn inside it; it draws where the dither noise n is under p and at or over q (lod_fade.glsl). Along any
+// pixel's chain of nodes, coarse to fine, the coarsest has p = 1, so the intervals [q, p) always cover [0, 1): no
+// holes, whatever mix of splits and merges is under way, and no pattern flips (a presence only ever rises or falls).
+//  - split: the children enter rising from 0; the parent stays as it is (state 2) until all of them are at 1;
+//  - merge: the parent enters at 1 under its children, which fall to 0 (state 3) and go;
+//  - edits rebuild a node in place (same key): no fade. Nodes still fading are kept from eviction.
 void PlanetTerrain::updateFades() {
   double now = nowSeconds(), T = terrainGfx().lodFade;
+  float step = T > 0 ? (float)(std::clamp(now - fadeNow_, 0.0, 0.25) / T) : 1.0f;
   fadeNow_ = now;
   auto find = [&](u64 k) -> Chunk* {
     auto it = chunks_.find(k);
     return it == chunks_.end() ? nullptr : it->second.get();
   };
-  // entered: fade in (a node still fading out comes back from where it was)
+  auto tracked = [&](int level, ivec3 c) -> Chunk* {
+    Chunk* ch = level >= 0 && level <= rootLevel_ ? find(key(level, c)) : nullptr;
+    return ch && ch->c == c && ch->fadeState ? ch : nullptr;
+  };
+  // 1. the wanted set rises (a node new this frame starts at 0; a merge sets it to 1 in step 3)
   for (u64 k : drawSet_) {
     Chunk* ch = find(k);
-    if (!ch || ch->shownAt >= 0) continue;
-    double back = ch->hiddenAt >= 0 && T > 0 ? std::max(0.0, T - (now - ch->hiddenAt)) : 0.0;   // still visible share * T
-    ch->shownAt = T > 0 ? now - back : now - 1.0;
-    ch->hiddenAt = -1;
+    if (!ch) continue;
+    ch->fadeFresh = ch->fadeState == 0;
+    if (ch->fadeFresh) ch->fadeP = 0;
+    ch->fadeState = 1;
+    ch->fadeP = std::min(1.0f, ch->fadeP + step);
+    memset(ch->fadeOct, 0, sizeof ch->fadeOct);
+    ch->fadeSet = 0;
   }
-  // left: fade out (from where its own fade-in had got to)
-  std::vector<u64> gone;
-  std::set_difference(shown_.begin(), shown_.end(), drawSet_.begin(), drawSet_.end(), std::back_inserter(gone));
-  for (u64 k : gone) {
-    Chunk* ch = find(k);
-    if (!ch || ch->shownAt < 0) continue;
-    double in = T > 0 ? std::min(T, now - ch->shownAt) : 0.0;   // how far it had faded in, seconds
-    ch->shownAt = -1;
-    if (T <= 0 || !ch->ready || !ch->mesh) continue;
-    ch->hiddenAt = now - (T - in);
-    fadingOut_.push_back(k);
-  }
-  shown_ = drawSet_;
-  // drop the finished ones; keep the rest from eviction
+  // 2. the rest of last frame's drawn nodes
+  std::vector<u64> left;
+  std::set_difference(shown_.begin(), shown_.end(), drawSet_.begin(), drawSet_.end(), std::back_inserter(left));
+  // the presence of the nearest drawn nodes under (level, c) in one octant (min; 0 if none), up to 3 levels down
+  std::function<float(int, ivec3, bool&, bool&, int)> below = [&](int level, ivec3 c, bool& any, bool& done, int depth) -> float {
+    if (level < 0) return 2.0f;
+    if (Chunk* ch = tracked(level, c)) {
+      any = true;
+      done &= ch->fadeState == 1 && ch->fadeP >= 1.0f;
+      return ch->fadeP;
+    }
+    if (depth <= 1 || level == 0) return 2.0f;
+    float m = 2.0f;
+    for (int i = 0; i < 8; i++) m = std::min(m, below(level - 1, c * 2 + ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1), any, done, depth - 1));
+    return m;
+  };
   size_t n = 0;
-  for (u64 k : fadingOut_) {
+  for (u64 k : left) {
     Chunk* ch = find(k);
-    if (!ch || ch->hiddenAt < 0 || now - ch->hiddenAt >= T || !ch->ready || !ch->mesh) {
-      if (ch && ch->shownAt < 0) ch->hiddenAt = -1;
+    if (!ch || !ch->fadeState) continue;
+    if (!ch->ready || !ch->mesh || T <= 0) {
+      ch->fadeState = 0;
       continue;
     }
-    ch->lastUsed = frame_;
-    fadingOut_[n++] = k;
+    bool any = false, done = true;
+    for (int o = 0; o < 8; o++) {
+      float q = below(ch->level - 1, ch->c * 2 + ivec3(o & 1, (o >> 1) & 1, (o >> 2) & 1), any, done, 3);
+      ch->fadeOct[o] = q > 1.5f ? 0 : (u8)std::lround(std::clamp(q, 0.0f, 1.0f) * 255.0f);
+    }
+    if (any) {   // replaced by finer nodes: stays until they have all come in
+      if (done) {
+        ch->fadeState = 0;
+        continue;
+      }
+      ch->fadeState = 2;
+    } else {     // merged into a coarser node (or simply gone): falls
+      ch->fadeState = 3;
+      ch->fadeP -= step;
+      if (ch->fadeP <= 0) {
+        ch->fadeState = 0;
+        continue;
+      }
+    }
+    left[n++] = k;
   }
-  fadingOut_.resize(n);
-  std::sort(fadingOut_.begin(), fadingOut_.end());
-  fadingOut_.erase(std::unique(fadingOut_.begin(), fadingOut_.end()), fadingOut_.end());
+  left.resize(n);
+  // 3. leaving nodes tell the nearest drawn coarser node over them: a fresh one is a merge (it comes in at once,
+  //    under them), and in that octant it draws only where they no longer do
+  for (u64 k : left) {
+    Chunk* ch = find(k);
+    if (ch->fadeState != 3) continue;
+    ivec3 c = ch->c;
+    for (int l = ch->level + 1, up = 0; l <= rootLevel_ && up < 4; l++, up++) {
+      ivec3 pc = ivec3(glm::floor(dvec3(c) * 0.5));
+      Chunk* a = tracked(l, pc);
+      if (a) {
+        if (a->fadeState == 1) {
+          if (a->fadeFresh) a->fadeP = 1.0f;
+          ivec3 o = c - pc * 2;
+          int oi = o.x | o.y << 1 | o.z << 2;
+          u8 q = (u8)std::lround(std::clamp(ch->fadeP, 0.0f, 1.0f) * 255.0f);
+          a->fadeOct[oi] = (a->fadeSet >> oi & 1) ? std::min(a->fadeOct[oi], q) : q;
+          a->fadeSet |= u8(1 << oi);
+        }
+        break;
+      }
+      c = pc;
+    }
+  }
+  for (u64 k : left) find(k)->lastUsed = frame_;
+  fadingOut_ = left;
+  shown_.clear();
+  std::merge(drawSet_.begin(), drawSet_.end(), left.begin(), left.end(), std::back_inserter(shown_));
 }
 
 void PlanetTerrain::collect(std::vector<TerrainDraw>& out) const {
-  double T = terrainGfx().lodFade;
-  auto add = [&](const Chunk& ch, float in, float outF) {
+  auto add = [&](const Chunk& ch) {
     double S = c0_ * double(1 << ch.level);
-    out.push_back({ch.mesh, dvec3(ch.c) * S, params_.voxel * float(1 << ch.level), ch.level, ch.bmin, ch.bmax, in, outF});
+    TerrainDraw d{ch.mesh, dvec3(ch.c) * S, params_.voxel * float(1 << ch.level), ch.level, ch.bmin, ch.bmax};
+    d.fadeIn = ch.fadeState ? ch.fadeP : 1.0f;
+    d.caster = ch.fadeState <= 1;
+    memcpy(d.fadeOct, ch.fadeOct, sizeof d.fadeOct);
+    out.push_back(d);
   };
   for (u64 k : drawSet_) {
     auto it = chunks_.find(k);
-    if (it == chunks_.end() || !it->second->mesh) continue;
-    const Chunk& ch = *it->second;
-    float in = T > 0 && ch.shownAt >= 0 ? (float)std::clamp((fadeNow_ - ch.shownAt) / T, 0.0, 1.0) : 1.0f;
-    add(ch, in, 0.0f);
+    if (it != chunks_.end() && it->second->mesh) add(*it->second);
   }
   for (u64 k : fadingOut_) {
     auto it = chunks_.find(k);
-    if (it == chunks_.end() || !it->second->mesh || it->second->hiddenAt < 0) continue;
-    const Chunk& ch = *it->second;
-    float o = T > 0 ? (float)std::clamp((fadeNow_ - ch.hiddenAt) / T, 0.0, 1.0) : 1.0f;
-    if (o < 1.0f) add(ch, 1.0f, o);
+    if (it != chunks_.end() && it->second->mesh && it->second->fadeState >= 2) add(*it->second);
   }
 }
 

@@ -125,8 +125,8 @@ struct DrawCmd {   // glMultiDrawElementsIndirect
 struct DrawGpu {   // std430, shaders/voxel.glsl TerrainDraw
   vec4 origin;     // xyz camera-relative chunk origin, w voxel size
   vec4 local;      // xyz chunk origin in the terrain's frame (wrapped on flat worlds), w level
-  vec4 fade;       // x fade in (1 solid), y fade out (0 solid)
-  u32 pal[4];      // x, y: the 8 palette material ids (bytes)
+  vec4 fade;       // x presence (fade in; 1 solid)
+  u32 pal[4];      // x, y: the 8 palette material ids (bytes); z, w: per octant, the finer nodes' presence (bytes)
 };
 static_assert(sizeof(DrawGpu) == 64);
 
@@ -439,8 +439,10 @@ void terrainPrepare(Renderer::Impl&, FrameCtx& f, RenderStats& stats) {
       it.c = vec3(pd.terrainPos + pd.terrainRot * cL - cam.pos);
       it.r = r;
       it.dist = std::max(0.0f, glm::length(it.c) - r);
-      it.fading = t.fadeIn < 0.999f || t.fadeOut > 0.001f;
-      it.caster = t.fadeOut <= 0.001f;   // shadows: the chunks the octree wants now (no dither in shadow maps)
+      bool octs = false;
+      for (u8 q : t.fadeOct) octs |= q != 0;
+      it.fading = t.fadeIn < 0.999f || octs;
+      it.caster = t.caster;   // shadows: the chunks the octree wants now (no dither in shadow maps)
       it.sunHidden = pc.sphere && f.hasSun && glm::dot(cL, pc.sunL) < 0 &&
                      glm::length(cL - pc.sunL * glm::dot(cL, pc.sunL)) < pc.occ - r;
       bool inFrustum = f.fr.sphere(it.c, r);
@@ -457,10 +459,12 @@ void terrainPrepare(Renderer::Impl&, FrameCtx& f, RenderStats& stats) {
         lo = dvec3(w(lo.x), lo.y, w(lo.z));
       }
       d.local = vec4(vec3(lo), (float)t.level);
-      d.fade = vec4(t.fadeIn, t.fadeOut, 0, 0);
-      d.pal[0] = u32(g.pal[0]) | u32(g.pal[1]) << 8 | u32(g.pal[2]) << 16 | u32(g.pal[3]) << 24;
-      d.pal[1] = u32(g.pal[4]) | u32(g.pal[5]) << 8 | u32(g.pal[6]) << 16 | u32(g.pal[7]) << 24;
-      d.pal[2] = d.pal[3] = 0;
+      d.fade = vec4(t.fadeIn, 0, 0, 0);
+      auto pack4 = [](const u8* b) { return u32(b[0]) | u32(b[1]) << 8 | u32(b[2]) << 16 | u32(b[3]) << 24; };
+      d.pal[0] = pack4(g.pal);
+      d.pal[1] = pack4(g.pal + 4);
+      d.pal[2] = pack4(t.fadeOct);
+      d.pal[3] = pack4(t.fadeOct + 4);
       S.items.push_back(it);
       S.gpu.push_back(d);
       if (it.visible) {

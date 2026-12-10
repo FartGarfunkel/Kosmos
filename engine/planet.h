@@ -147,8 +147,9 @@ struct TerrainDraw {   // one chunk to draw: the renderer adds the planet's tran
   float voxel;
   int level;
   vec3 bmin, bmax;     // mesh bounds relative to origin
-  float fadeIn = 1;    // LOD cross-fade: drawn where the dither noise is under fadeIn and at or over fadeOut
-  float fadeOut = 0;   //   (a node that just appeared fades in; the one it replaced fades out alongside)
+  float fadeIn = 1;    // LOD cross-fade (PlanetTerrain::updateFades): drawn where the dither noise is under fadeIn
+  u8 fadeOct[8] = {};  //   and at or over fadeOct[octant] / 255 (the finer nodes drawn inside it)
+  bool caster = true;  // casts shadows (the nodes the octree wants now; not the ones on their way out)
 };
 
 class PlanetTerrain {

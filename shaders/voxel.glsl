@@ -49,8 +49,10 @@ out TV {
   float ao;
   vec4 w0, w1;          // palette slot weights: one-hot here, the triangle's blend after interpolation
   vec3 fl;              // x skirt, y sharp, z crease (interpolated flags: y = 1 when every corner is sharp)
+  vec3 cell;            // chunk-local position in voxels (the LOD fade's octant)
   flat uvec2 pal;
-  flat vec2 fade;
+  flat uvec2 oct;       // per-octant fade thresholds
+  flat float fade;
   flat int level;
 } vo;
 void main() {
@@ -65,8 +67,10 @@ void main() {
   vo.w0 = vec4(s == 0u, s == 1u, s == 2u, s == 3u);
   vo.w1 = vec4(s == 4u, s == 5u, s == 6u, s == 7u);
   vo.fl = vec3((aMat.z & 1u) != 0u, (aMat.z & 2u) != 0u, (aMat.z & 4u) != 0u);
+  vo.cell = aPosQ.xyz * (1.0 / 1024.0) - 4.0;
   vo.pal = d.pal.xy;
-  vo.fade = d.fade.xy;
+  vo.oct = d.pal.zw;
+  vo.fade = d.fade.x;
   vo.level = int(d.local.w);
   gl_Position = uViewProj * vec4(w, 1.0);
 }
@@ -155,8 +159,10 @@ in TV {
   float ao;
   vec4 w0, w1;
   vec3 fl;
+  vec3 cell;
   flat uvec2 pal;
-  flat vec2 fade;
+  flat uvec2 oct;
+  flat float fade;
   flat int level;
 } fi;
 #include "terrain_material.glsl"
@@ -206,7 +212,7 @@ vec3 materialColor(uint m, vec3 lp, float slope) {
 void main() {
 #ifdef TERRAIN
 #ifdef LODFADE
-  if (lodFadeDiscard(gl_FragCoord.xy, fi.fade.x, fi.fade.y)) discard;
+  if (lodFadeDiscard(gl_FragCoord.xy, fi.fade, terrainOctFade(fi.oct, fi.cell))) discard;
 #endif
   vec3 N = normalize(fi.normal);
   bool isSkirt = fi.fl.x > 0.0;
