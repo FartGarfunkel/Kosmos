@@ -21,6 +21,18 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-09 (night, 14): soft bodies and vehicle damage requested
+- Owner: driving games (Arctic Drive, The Long Drive, Drive Beyond Horizons) need soft-body damage BeamNG-style
+  (where you hit is what deforms), repair, and swapping parts. Engine support first; games later.
+- A "vdamage" agent started, working in new files beside the flight agent's physics/vehicle files:
+  - a soft-body core (Jolt SoftBody);
+  - mesh-dent damage (default) and node-beam damage with plastic and breaking beams;
+  - vehicle parts with condition, effects and fluids;
+  - detach, carry, bolt on, repair, and swap variants;
+  - saving and network replication; a Vehicle panel.
+- MagicaVoxel: free to use for any project (its site). Use it as a tool; Kosmos imports and exports `.vox`.
+  The lamp posts the owner saw are the CC0 Lantern glTF sample and the road generator's poles, not MagicaVoxel.
+
 ## 2026-12-09 (night, 13): editor ease of use merged; three new agents
 - Merged editor ease of use (§9w) with no conflicts. Checked after the merge:
   - 33/33 shaders compiled; no problems listed;
