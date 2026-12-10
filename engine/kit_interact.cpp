@@ -13,6 +13,7 @@ using namespace kiti;
 
 namespace {
 struct PState {
+  bool usingPad = false;         // player 1: the last thing touched was the gamepad (prompts show its buttons)
   u32 target = 0, holding = 0;
   float hold = 0;
   bool waitRelease = false;
@@ -151,9 +152,22 @@ void interactFrame(Scene& sc, double dt) {
   std::vector<u32> cands;
   for (auto& [id, e] : sc.entities())
     if (Interactable* it = e->get<Interactable>(); it && it->enabled && e->enabled) cands.push_back(id);
+  const Input& in = en.input;
   for (auto& pv : players) {
     if (pv.index < 0 || pv.index >= (int)g_ps.size()) continue;
     PState& st = g_ps[pv.index];
+    if (pv.pad < 0) {   // keyboard+mouse or its shared pad: whichever was used last
+      int sp = in.sharedPad;
+      if (sp >= 0 && sp < (int)in.pads.size()) {
+        const Gamepad& gp = in.pads[sp];
+        for (int b = 0; b < PAD_BUTTONS && !st.usingPad; b++) st.usingPad = gp.pressed(b);
+        for (int a = 0; a < PAD_AXES && !st.usingPad; a++) st.usingPad = std::abs(gp.axis[a]) > 0.4f;
+      }
+      bool kb = glm::length(in.mouseDelta) > 2.0f;
+      for (int k = 4; k < 512 && !kb; k++) kb = in.pressed(k);
+      for (int m = 0; m < 8 && !kb; m++) kb = in.mousePressed(m);
+      if (kb) st.usingPad = false;
+    } else st.usingPad = true;
     if (en.time > st.nextDocCheck) {   // the prompt document (re-opened if something closed it)
       st.nextDocCheck = en.time + 1.0;
       if (!en.server && !ui::isOpen(PROMPT_DOC, pv.index)) {
@@ -198,7 +212,7 @@ void interactFrame(Scene& sc, double dt) {
       continue;
     }
     json p = {{"show", true}, {"text", ui::tr(it->prompt)}, {"name", te->name}, {"key", bindingLabel(it->action, false)},
-              {"button", bindingLabel(it->action, true)}, {"pad", pv.pad >= 0}, {"hold", it->hold > 0},
+              {"button", bindingLabel(it->action, true)}, {"pad", st.usingPad}, {"hold", it->hold > 0},
               {"progress", (int)std::lround(kit::interactProgress(pv.index) * 100)}, {"blocked", blocked}, {"reason", reason}};
     sendPrompt(pv.index, p);
   }

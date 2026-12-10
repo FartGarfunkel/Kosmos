@@ -5,8 +5,9 @@
 //  - Items: data/items/demo.json, recipes: data/recipes/demo.json; a custom use kind "bomb" (kit::explode).
 //  - A C++ behaviour reacting to "interact": "Lever" toggles the lights it names (props.lights).
 //  - The HUD (ui/hud.rml) shows the player's Health; the inventory screen (ui/inventory.rml) is a real Inventory.
-//  - `kits.demo` builds the demo round player 1: guards that patrol, see you, chase, hit and flee when hurt; a chest,
-//    a workbench and a forge, pickups, a pool with a floating crate, a locked shed door (needs the key), a lever.
+//  - `kits.demo` builds the demo round player 1 (or round the spawn point in the editor; scenes/kits.json is one saved):
+//    guards that patrol, see you, chase, hit and flee when hurt; a chest, a workbench and a forge, pickups, a pool with
+//    a floating crate, a locked shed door (the key is on a guard), a lever that switches two lamps.
 #include "kits.h"
 #include "kosmos.h"
 
@@ -41,8 +42,12 @@ json buildDemo(Engine* en) {
   Entity* land = sc.get(sc.activeFrame);
   Terrain* t = land ? land->get<Terrain>() : nullptr;
   if (!t || !t->rt) return json{{"error", "no terrain to build on (play in a flat world)"}};
-  u32 pl = kit::playerEntity(0);
-  dvec3 c = pl ? sc.get(pl)->pos : dvec3(0);
+  u32 pl = kit::playerEntity(0);   // round player 1 while playing, else round the spawn point (the editor)
+  dvec3 c(0);
+  if (pl && sc.get(pl)) c = sc.get(pl)->pos;
+  else
+    for (auto& [id, e] : sc.entities())
+      if (e->get<SpawnPoint>() && e->parent == sc.activeFrame) c = e->pos;
   auto ground = [&](double x, double z) { return t->rt->groundBelow(c + dvec3(x, 40, z)); };
   auto make = [&](const std::string& name, double x, double z, double lift) {
     Entity* e = sc.create(name, sc.activeFrame);
@@ -264,8 +269,8 @@ void registerKitsDemo(Engine* en) {
     self.rot = glm::angleAxis(on ? 0.0 : 0.6, dvec3(1, 0, 0));
     audio::playAt("synth:click", sc.world(&self).pos, 0.8f);
   });
-  registerCommand("kits.demo", "kits.demo: build the gameplay-kit demo round player 1 (guards, chest, stations, pickups, pool, door, lever)", [en](auto&) {
-    if (!en->playing()) en->play();
+  registerCommand("kits.demo", "kits.demo: build the gameplay-kit demo round player 1 (or the spawn point in the editor): guards, chest, stations, pickups, pool, door, lever", [en](auto&) {
+    if (!en->playing()) editorPushUndo("kits.demo");
     return buildDemo(en);
   });
 }

@@ -14,11 +14,11 @@
   </style>
 </head>
 <!-- The interaction prompt (engine default; a project's ui/interact.rml replaces it). Bound to "interact": show, text,
-     name, key (keyboard), button (pad), pad (this player uses a pad), hold, progress (0..100), blocked, reason. -->
+     name, key (keyboard), button (pad), pad (this player last used a pad), hold, progress (0..100), blocked, reason. -->
 <body data-model="game">
   <div id="prompt" data-if="interact.show">
     <div id="box" data-class-blocked="interact.blocked">
-      <span class="key" data-if="interact.pad || ui.gamepad">{{ interact.button }}</span><span class="key" data-if="!(interact.pad || ui.gamepad)">{{ interact.key }}</span><span>{{ interact.text }}</span>
+      <span class="key" data-if="interact.pad">{{ interact.button }}</span><span class="key" data-if="!interact.pad">{{ interact.key }}</span><span>{{ interact.text }}</span>
       <div class="reason" data-if="interact.blocked">{{ interact.reason }}</div>
     </div>
     <div id="hold" data-if="interact.hold &amp;&amp; !interact.blocked"><div class="progress" data-style-width="interact.progress + '%'"></div></div>
