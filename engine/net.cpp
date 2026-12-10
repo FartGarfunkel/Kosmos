@@ -35,6 +35,7 @@
 #include <algorithm>
 
 #include "net_internal.h"
+#include "savegame.h"
 
 namespace kosmos {
 
@@ -1229,6 +1230,10 @@ void registerNetComponents() {
   registerComponentType(t);
   net::registerNetCommands();
   editorAddPanel("Network", net::drawPanel);
+  saves::addHook("netPlayers", [] {   // the server's player records travel with the world's save
+    net::savePlayerRecords();
+    return net::playerRecords();
+  }, [](const json& d, const std::string&) { net::setPlayerRecords(d); });
   Engine& en = engine();
   net::S().name = settings().value("playerName", std::string("Player"));
   for (size_t i = 1; i + 1 < en.args.size(); i++)

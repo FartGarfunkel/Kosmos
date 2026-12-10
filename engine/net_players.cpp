@@ -58,8 +58,11 @@ static std::string recordsFile() {
 }
 void loadPlayerRecords() {
   g_file = recordsFile();
-  json j;
-  g_records = loadJson(g_file, j) && j.is_object() ? j : json::object();
+  json j;   // (merged: records a loaded save brought stay)
+  if (!g_records.is_object()) g_records = json::object();
+  if (loadJson(g_file, j) && j.is_object())
+    for (auto& [k, v] : j.items())
+      if (!g_records.contains(k)) g_records[k] = v;
   g_savedAt = nowSeconds();
   if (!g_records.empty()) KLOG("net: %d player record(s) for this world (%s)", (int)g_records.size(), g_file.c_str());
 }

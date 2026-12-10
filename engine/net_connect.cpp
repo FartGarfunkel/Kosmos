@@ -382,10 +382,12 @@ static void portMapRun(std::shared_ptr<PortMapper::Shared> S, int port) {
         if (pin[k][0]) UPNP_UpdatePinhole(urls.controlURL_6FC, data.IPv6FC.servicetype, pin[k], "3600");
     }
   }
-  for (int k = 0; k < 2; k++)   // hosting stopped: taken back (on this thread: nobody waits for the router)
-    if (mapped[k]) UPNP_DeletePortMapping(urls.controlURL, data.first.servicetype, ps.c_str(), proto[k], nullptr);
+  int back = 0;   // hosting stopped: taken back (on this thread; PortMapper::stop waits a moment for it)
   for (int k = 0; k < 2; k++)
-    if (pin[k][0]) UPNP_DeletePinhole(urls.controlURL_6FC, data.IPv6FC.servicetype, pin[k]);
+    if (mapped[k]) back += UPNP_DeletePortMapping(urls.controlURL, data.first.servicetype, ps.c_str(), proto[k], nullptr) == UPNPCOMMAND_SUCCESS;
+  for (int k = 0; k < 2; k++)
+    if (pin[k][0]) back += UPNP_DeletePinhole(urls.controlURL_6FC, data.IPv6FC.servicetype, pin[k]) == UPNPCOMMAND_SUCCESS;
+  if (back) KLOG("net: the router's forwards for port %s were taken back (%d)", ps.c_str(), back);
   FreeUPNPUrls(&urls);
 }
 void PortMapper::start(int port) {

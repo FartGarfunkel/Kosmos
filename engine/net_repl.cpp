@@ -591,7 +591,6 @@ void sendWorld(Peer& p) {
   }
   for (auto& t : logMsgs) sendTo(p.peer, CH_WORLD, t);
   p.motdAt = nowSeconds() + 1.5;
-  if (p.resume) resumePlayer(p);
   p.state = 2;
   p.joinedAt = nowSeconds();
   p.sent.assign(SENT_RING, {});
@@ -605,6 +604,7 @@ void sendWorld(Peer& p) {
   else
     for (auto& [id, e] : sc().entities())
       if (e->get<SpawnPoint>()) p.viewHint = sc().world(e.get()).pos, p.hasViewHint = true;
+  if (p.resume) resumePlayer(p);   // (after the ghosts are reset: its spawn is queued)
   st.playersDirty = true;
   KLOG("net: %s is in: sent the world (%s, then %s of terrain changes)", p.name.c_str(), fmtBytes((double)blob.size()).c_str(), fmtBytes((double)logBytes).c_str());
 }
