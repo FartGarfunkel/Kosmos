@@ -171,5 +171,6 @@ inline void setNum(lua_State* L, const char* k, double v) {
 void pushContact(lua_State* L, const ContactEvent& ev);
 void flushDestroy();
 void apiFrame();                                       // per frame: engine events (play, stop, sceneLoaded, playerSpawned)
+void registerExtraLibs(lua_State* L);                  // (parity1) tween, cursor, http, scene.tagged (script_extras.cpp)
 
 }  // namespace kosmos::lua

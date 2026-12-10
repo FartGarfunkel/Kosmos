@@ -8,6 +8,7 @@
 #include "crash.h"
 #include "net.h"
 #include "physics_components.h"
+#include "tween.h"
 #include "graphics.h"
 #include "nav.h"
 #include "options.h"
@@ -160,6 +161,7 @@ bool Engine::init(int argc, char** argv) {
   registerAudioComponents();   // audio.h: the device and mixer, audio components, audio.* commands, the Audio panel
   registerNetComponents();     // net.h: sessions, replication, the Network panel
   registerPhysicsComponents();
+  registerTweens();               // tween.h (parity1): tween::to / Luau tween.* / tween.* commands
   registerGraphicsComponents();   // MeshRenderer, Light, Animator, model./light./anim. commands, Rendering panel
   registerVfx();                  // vfx.h: particles, weather, clouds, decals; vfx.* commands; Particles + Weather panels
   registerLighting();             // render.h: Look component (grade, fog), quality presets + first-run benchmark, Lighting panel

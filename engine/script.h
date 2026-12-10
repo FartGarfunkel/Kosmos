@@ -58,6 +58,9 @@
 //   terrain.dig/add/flatten/paint/smooth(pos, radius[, material[, {shape=, strength=, material=}]]) -> edit count,
 //     .ground(pos) -> point, up; .density(pos)
 //   timer.after(s, fn) .every(s, fn) -> id, .cancel(id), .now(); spawn(fn, ...) runs a coroutine; wait(s) inside it
+//   tween.to(e, "Light.intensity", 5, 1.2, "outQuad"[, {delay loops pingPong relative from onComplete onLoop onUpdate}])
+//     -> id, .from .sequence({ {e, prop, value, secs[, ease], with=}, secs, fn, ... }[, opts]) .cancel(id | e[, prop])
+//     .active(id) .pause(id[, on]) .ease(name, t) .count()   (parity1; tween.h)
 //   events.on(name, fn) -> id, .off(id), .emit(name, ...); engine events: "play" "stop" "sceneLoaded"(path, name)
 //     "playerSpawned"(entity, index); listeners and timers made by an instance go away with it
 //   require("name") (scripts/name.lua), json.encode(v[, pretty]) .decode(s), files.read/write/exists/list(projectPath),

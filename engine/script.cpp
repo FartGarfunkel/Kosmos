@@ -1253,6 +1253,7 @@ void registerScripting() {
   luaL_register(L, "events", events);
   lua_pop(L, 1);
   registerApi(L);
+  registerExtraLibs(L);   // (parity1) tween, cursor, http; scene.tagged (script_extras.cpp)
   luaL_sandbox(L);   // every library and the globals read-only from here on
   lua_State* T = lua_newthread(L);   // the console's environment
   luaL_sandboxthread(T);
