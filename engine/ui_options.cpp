@@ -221,6 +221,8 @@ static int busOf(const std::string& id) {   // "audio.volume.music" -> the bus
 
 static void apply(const std::string& id, const json& v, bool startup) {
   Engine& en = engine();
+  if (const json* s = options::find(id); s && s->contains("uiVar") && (*s)["uiVar"].is_string())   // a setting that drives the UI model
+    ui::setVar((*s)["uiVar"].get<std::string>(), v, -1);
   if (id == "language") {
     if (v.is_string() && v.get<std::string>() != ui::language()) S().pending.push_back({"lang", v.get<std::string>()});
   } else if (id == "graphics.preset") {

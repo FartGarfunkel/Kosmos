@@ -34,7 +34,7 @@ struct ShellState {
   double deleteAt = 0;
   bool mpOpen[8] = {};
   json mpShown[8];
-  std::string mpAddress = "127.0.0.1", mpError;
+  std::string mpAddress = "127.0.0.1", mpError, mpPassword;
   bool mpJoining = false;
   double mpJoinAt = 0;
 };
@@ -275,26 +275,25 @@ static json creditsModel() {
   return {{"sections", sections}};
 }
 
-// ---- multiplayer ----------------------------------------------------------------------------------------------------
+// ---- multiplayer (engine/net.h: HostOptions, JoinOptions, joinProgress, LAN games) -------------------------------------
 static json mpModel() {
   json lan = json::array();
   for (auto& g : net::lanGames())
     lan.push_back({{"name", g.name}, {"address", g.address + ":" + std::to_string(g.port)}, {"players", g.players}, {"max", g.maxPlayers}, {"host", g.host},
-                   {"dedicated", g.dedicated}});
+                   {"dedicated", g.dedicated}, {"locked", g.password}, {"motd", g.motd}});
   NetRole r = net::role();
-  json st = net::status();
-  std::string state = st.value("state", std::string());
+  JoinProgress jp = net::joinProgress();
   std::string status;
   int progress = 0;
-  if (r == NetRole::Host) status = ui::tr("shell.hosting", json{{"n", (int)net::players().size()}});
+  if (r == NetRole::Host) status = ui::tr("shell.hosting", json{{"n", (int)net::players().size()}, {"port", net::hostOptions().port}});
   else if (r == NetRole::Client) {
-    progress = state == "connecting" ? 15 : state == "hello" ? 35 : state == "loading" ? 65 : 100;
-    status = state == "in the world" ? ui::tr("shell.joined", json{{"addr", st.value("server", std::string())}}) : ui::tr("shell.joining", json{{"state", state}});
-  } else if (SH().mpJoining) status = ui::tr("shell.join_failed"), progress = 0;
-  else if (!SH().mpError.empty()) status = SH().mpError;
-  return {{"name", settings().value("playerName", std::string("Player"))}, {"address", SH().mpAddress}, {"role", r == NetRole::Host ? "host" : r == NetRole::Client ? "client" : "off"},
-          {"status", status}, {"progress", progress}, {"joining", r == NetRole::Client && state != "in the world"}, {"lan", lan}, {"lanEmpty", lan.empty()},
-          {"port", options::get("net.port")}};
+    progress = (int)std::lround(jp.fraction * 100);
+    status = jp.stage >= 4 ? ui::tr("shell.joined", json{{"addr", SH().mpAddress}}) : jp.text;
+  } else if (!SH().mpError.empty()) status = SH().mpError;
+  return {{"name", settings().value("playerName", std::string("Player"))}, {"address", SH().mpAddress}, {"password", SH().mpPassword},
+          {"role", r == NetRole::Host ? "host" : r == NetRole::Client ? "client" : "off"}, {"status", status}, {"progress", progress},
+          {"joining", r == NetRole::Client && jp.stage < 4}, {"lan", lan}, {"lanEmpty", lan.empty()}, {"port", options::get("net.port")},
+          {"failed", r == NetRole::Off && !SH().mpError.empty()}};
 }
 
 // ---- screens ------------------------------------------------------------------------------------------------------
@@ -382,17 +381,25 @@ static void shellAction(const ui::Event& ev) {
   } else if (a == "leave") SH().leaving.push_back(p);   // (next frame: this event comes from that player's own UI)
   else if (a == "totitle") SH().titleAsked = true;
   else if (a == "host") {
-    int port = options::get("net.port").is_number() ? options::get("net.port").get<int>() : NET_DEFAULT_PORT;
-    bool upnp = options::get("net.upnp") == true && !getenv("KOSMOS_NO_UPNP");
-    SH().mpError = net::host(port, upnp) ? "" : ui::tr("shell.host_failed");
-    if (SH().mpError.empty()) ui::notify(ui::tr("shell.hosting", json{{"n", 1}}), 3, p);
+    HostOptions o;
+    o.port = options::get("net.port").is_number() ? options::get("net.port").get<int>() : NET_DEFAULT_PORT;
+    o.upnp = options::get("net.upnp") == true;   // (net.cpp never asks the router in test runs: KOSMOS_NO_UPNP)
+    o.maxPlayers = options::get("net.maxPlayers").is_number() ? options::get("net.maxPlayers").get<int>() : 16;
+    o.password = SH().mpPassword;
+    o.motd = options::get("net.motd").is_string() ? options::get("net.motd").get<std::string>() : "";
+    bool ok = net::host(o);
+    SH().mpError = ok ? "" : net::status().value("lastError", ui::tr("shell.host_failed"));
+    if (ok) ui::notify(ui::tr("shell.hosting", json{{"n", 1}, {"port", net::hostOptions().port}}), 3, p);
   } else if (a == "join") {
-    std::string addr = arg.empty() ? SH().mpAddress : arg;
+    std::string addr = arg.empty() ? ui::getVar("mp.address", p).is_string() ? ui::getVar("mp.address", p).get<std::string>() : SH().mpAddress : arg;
     if (!addr.empty()) {
       SH().mpAddress = addr;
-      SH().mpJoining = net::join(addr);
+      JoinOptions o;
+      o.address = addr;
+      o.password = SH().mpPassword;
+      SH().mpJoining = net::join(o);
       SH().mpJoinAt = nowSeconds();
-      SH().mpError = SH().mpJoining ? "" : ui::tr("shell.join_failed");
+      SH().mpError = SH().mpJoining ? "" : net::status().value("lastError", ui::tr("shell.join_failed"));
     }
   } else if (a == "disconnect") {
     net::leave("left");
@@ -484,11 +491,14 @@ void shellFrame() {
       json m = mpModel();
       if (m != SH().mpShown[p]) SH().mpShown[p] = m, ui::setVar("mp", m, p);
     }
-  if (SH().mpJoining && net::role() == NetRole::Client && net::status().value("state", std::string()) == "in the world") {
+  if (SH().mpJoining && net::role() == NetRole::Client && net::joinProgress().stage >= 4) {   // in: the menus go
     SH().mpJoining = false;
     for (int q = 0; q < nPlayers(); q++) closeShellScreens(q);
   }
-  if (SH().mpJoining && net::role() == NetRole::Off && nowSeconds() - SH().mpJoinAt > 1) SH().mpError = ui::tr("shell.join_failed"), SH().mpJoining = false;
+  if (SH().mpJoining && net::role() == NetRole::Off) {   // refused, unreachable, timed out: say why
+    SH().mpError = net::status().value("lastError", ui::tr("shell.join_failed"));
+    SH().mpJoining = false;
+  }
   pushOverlay();
 }
 
@@ -520,6 +530,7 @@ void registerShell() {
     if (!ev.value.is_object()) return;
     std::string addr = ev.value.value("address", std::string());
     if (!addr.empty()) SH().mpAddress = addr;
+    SH().mpPassword = ev.value.value("password", std::string());
     std::string name = ev.value.value("name", std::string());
     if (!name.empty() && name != settings().value("playerName", std::string())) options::set("playerName", name);
   });

@@ -357,9 +357,10 @@ void inputHook() {
     if (handleToggles(p, pad, backHandled)) (pad < 0 ? keyUsed : padUsed)[p] = true;
     bool used = false;
     Doc* top = capBefore[p] ? topCapturing(playerSurface(p, false)) : nullptr;
-    if (!backHandled && capBefore[p] && actions().pressed("ui_back", in, pad)) {
-      if (oskIsOpen(p)) oskClose(p);
-      else if (!optionsBack(p)) back(top);
+    if (oskIsOpen(p)) {   // the on-screen keyboard has this player's pad (B erases there); Escape closes it
+      if (pad < 0 && in.pressed(SDL_SCANCODE_ESCAPE)) oskClose(p), used = true;
+    } else if (!backHandled && capBefore[p] && actions().pressed("ui_back", in, pad)) {
+      if (!optionsBack(p)) back(top);
       used = true;
     } else if (!backHandled && top && top->el && top->el->HasAttribute("onmenu") && actions().pressed("menu", in, pad)) {
       runActions(top->el->GetAttribute<Rml::String>("onmenu", ""), top->el, nullptr, top);   // Start closes the pause menu too

@@ -53,7 +53,7 @@
     "join": "Join",
     "lan": "Games on your network",
     "lan_none": "None found yet. Games hosted on this network show up here by themselves.",
-    "hosting": "Hosting: {n} player(s) in the game",
+    "hosting": "Hosting on port {port}: {n} player(s) in the game",
     "joined": "Playing on {addr}",
     "joining": "Joining... ({state})",
     "join_failed": "Could not join that game",
@@ -66,7 +66,9 @@
     "pad_removed": "Controller disconnected: {name}",
     "pad_lost_player": "Player {n}: your controller was disconnected. Connect it again to carry on.",
     "pad_unknown": "{name} is new to Kosmos: set it up in Options > Controls > Set up a controller",
-    "player_left": "Player {n} left the game"
+    "player_left": "Player {n} left the game",
+    "password": "Password",
+    "locked": "password"
   },
   "opt": {
     "page": {
@@ -190,7 +192,10 @@
     "reset_all": "Reset all options",
     "reset_all_tip": "Every option on every page back to its default.",
     "col_kb": "Keyboard and mouse",
-    "col_pad": "Controller"
+    "col_pad": "Controller",
+    "max_players": "Most players",
+    "motd": "Message for players",
+    "motd_tip": "Shown to players who find your game on the network."
   },
   "wiz": {
     "title": "Set up a controller",

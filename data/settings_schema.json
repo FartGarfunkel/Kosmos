@@ -13,6 +13,7 @@
 //   command run              a button: calibrate | padsetup | resetbinds | resetall | any console command
 //   bindings                 the rebinding list (every action with rebind true, grouped by category)
 //   modes                    "toggle instead of hold" for every toggleable action
+// "uiVar": "hud.showHint" copies the value into the game UI's data model (no code needed for HUD options).
 // "apply": "live" (default) or "restart" (the row says it applies after a restart). "preset" settings belong to the
 // graphics preset: changing one by hand makes the preset Custom.
 {
@@ -116,6 +117,10 @@
      "default": 25600, "label": "opt.port", "tip": "opt.port_tip"},
     {"id": "net.upnp", "page": "network", "group": "opt.grp.hosting", "type": "bool", "default": false,
      "label": "opt.upnp", "tip": "opt.upnp_tip"},
+    {"id": "net.maxPlayers", "page": "network", "group": "opt.grp.hosting", "type": "range", "min": 2, "max": 64, "step": 1, "format": "int",
+     "default": 16, "label": "opt.max_players"},
+    {"id": "net.motd", "page": "network", "group": "opt.grp.hosting", "type": "text", "maxLength": 80, "default": "",
+     "label": "opt.motd", "tip": "opt.motd_tip"},
 
     {"id": "options.resetall", "page": "general", "group": "opt.grp.reset", "type": "command", "run": "resetall",
      "label": "opt.reset_all", "tip": "opt.reset_all_tip"}

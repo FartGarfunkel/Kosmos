@@ -22,12 +22,14 @@
         <input type="text" id="mp_address" maxlength="64" data-value="mp.address"/>
         <button id="mp_join" class="inline" data-if="mp.role == 'off'" onclick="shell join">[[shell.join]]</button>
       </div>
-      <div class="status" data-if="mp.status != ''">{{ mp.status }}</div>
+      <div class="field-row"><span class="lbl">[[shell.password]]</span><input type="password" id="mp_password" maxlength="32" data-value="mp.password"/></div>
+      <div class="status" data-class-warn="mp.failed" data-if="mp.status != ''">{{ mp.status }}</div>
       <div class="progress-line" data-if="mp.joining"><div class="fill" data-style-width="mp.progress + '%'"></div></div>
       <h3>[[shell.lan]]</h3>
       <div class="mid" data-if="mp.lanEmpty">[[shell.lan_none]]</div>
       <button class="lan-row" data-for="g : mp.lan" data-event-click="emit('shell', 'join', g.address)">
-        <span class="n">{{ g.name }}</span><span class="m">{{ g.players }} / {{ g.max }} · {{ g.address }}</span>
+        <span class="n">{{ g.name }}<span class="m" data-if="g.locked"> · [[shell.locked]]</span><span class="m" data-if="g.motd != ''"> · {{ g.motd }}</span></span>
+        <span class="m">{{ g.players }} / {{ g.max }} · {{ g.address }}</span>
       </button>
     </div>
     <div class="frame-foot">
