@@ -148,8 +148,25 @@ const char* msgName(u8 t) {
     case S_TLOG: return "TLOG";
     case C_TBAKE: return "TBAKE";
     case S_TBAKED: return "TBAKED";
+    case C_VOP: case S_VOP: return "VOP";
+    case C_REBIND: case S_REBIND: return "REBIND";
   }
   return "?";
+}
+json msgStats() {
+  State& st = S();
+  json in = json::object(), out = json::object();
+  auto put = [](json& j, const char* dir, u8 t, const MsgCount& c) {
+    if (!c.msgs) return;
+    std::string k = strf("%s %s", t < 32 ? "C" : "S", msgName(t));
+    j[k] = {{"msgs", c.msgs}, {"bytes", c.bytes}};
+    (void)dir;
+  };
+  for (int t = 0; t < 256; t++) put(in, "in", (u8)t, st.typeIn[(size_t)t]), put(out, "out", (u8)t, st.typeOut[(size_t)t]);
+  json rin = json::object(), rout = json::object();
+  for (auto& [n, c] : st.rpcIn) rin[n] = {{"msgs", c.msgs}, {"bytes", c.bytes}};
+  for (auto& [n, c] : st.rpcOut) rout[n] = {{"msgs", c.msgs}, {"bytes", c.bytes}};
+  return json{{"in", in}, {"out", out}, {"rpcIn", rin}, {"rpcOut", rout}};
 }
 
 }  // namespace kosmos::net

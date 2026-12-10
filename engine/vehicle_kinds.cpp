@@ -8,6 +8,7 @@
 #include <algorithm>
 
 #include "app.h"
+#include "environment.h"
 #include "physics_components.h"
 
 namespace kosmos {
@@ -18,6 +19,13 @@ constexpr u32 kGround = (1u << (u32)PhysLayer::Static) | (1u << (u32)PhysLayer::
 
 dvec3 flatten(dvec3 v, dvec3 up) { return v - up * glm::dot(v, up); }
 dvec3 unitOr(dvec3 v, dvec3 fb) { return glm::length(v) > 1e-6 ? glm::normalize(v) : fb; }
+
+// the air's motion at a point of the active frame (frame space): the wind (environment.h)
+dvec3 windHere(dvec3 p) {
+  Scene& sc = engine().scene;
+  WorldXf fx = sc.activeFrame ? sc.world(sc.activeFrame) : WorldXf{};
+  return glm::inverse(fx.rot) * env::windAt(fx.toWorld(p));
+}
 
 // the craft's up from gravity (no gravity: its own up)
 dvec3 gravityUp(dvec3 p, dvec3 fallback, double& gl) {
@@ -71,7 +79,7 @@ void hoverForces(HoverCraft& H, float h) {
   dvec3 F = fwd * (double)(m * (th > 0 ? th * H.thrust : th * H.reverse));
   F -= fwd * (std::clamp(fwdSpeed * 2.0, -1.0, 1.0) * br * H.thrust * m);   // braking works against the motion
   F -= right * (glm::dot(vFlat, right) * m * H.grip * (touching ? 1.0 : 0.3));
-  F -= dvec3(v) * (double)(m * H.drag);
+  F -= (dvec3(v) - windHere(p)) * (double)(m * H.drag);   // drag against the air (the wind pushes it)
   if (th == 0 && br == 0) F -= vFlat * (double)(m * 0.25);
   if (hb > 0) F -= vFlat * (double)(m * 2.5 * hb);
   P.addForce(b, vec3(F));
@@ -110,7 +118,22 @@ void flyerForces(Flyer& Fl, float h) {
   if (Fl.in[3] > 0) vWant *= 1.0 - Fl.in[3];
   dvec3 a = (vWant - dvec3(v)) * (double)Fl.response;
   if (glm::length(a) > Fl.accel) a = glm::normalize(a) * (double)Fl.accel;
-  P.addForce(b, vec3((a - g) * (double)m));
+  dvec3 wind = windHere(p);
+  P.addForce(b, vec3((a - g + (wind - dvec3(v)) * 0.06) * (double)m));   // (the air drags it toward the wind: gusts push it about)
+  // rotor wash on the ground under it while it hovers low: grass, dust and cloth feel it
+  if (glm::length(dvec3(v)) < 15 && Fl.in[3] < 0.5f) {
+    RayHit hit;
+    QueryFilter f;
+    f.layers = kGround;
+    f.ignore = b;
+    if (P.raycast(p, vec3(-upG), 14, hit, f) && Fl.washT <= 0) {
+      Scene& sc = engine().scene;
+      WorldXf fx = sc.activeFrame ? sc.world(sc.activeFrame) : WorldXf{};
+      env::addWindSource(fx.toWorld(hit.pos), std::max(4.0f, glm::length(Fl.size) * 2.0f), (float)(10.0 * (1.0 - hit.dist / 14.0) + 3.0), 0.5f);
+      Fl.washT = 0.2f;
+    }
+  }
+  Fl.washT -= h;
   // attitude: level, tilted toward the push, nose on the heading
   dvec3 aH = flatten(a, upG);
   dvec3 upT = glm::normalize(upG + aH * (double)(Fl.tilt / std::max(1.0f, Fl.accel)));

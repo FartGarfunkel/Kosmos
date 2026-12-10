@@ -73,23 +73,62 @@ void ViewTarget::resize(ivec2 s) {
 }
 
 // ---- shaders --------------------------------------------------------------------------------------------------------
+// (polishC: #line directives give every file its own GLSL source-string number, deps[n - 1], and its own line numbers,
+// so compile errors point at the real file and line through #includes and the #version/#define preamble)
 static bool loadSource(const std::string& file, std::string& out, std::vector<std::string>& deps, int depth) {
   std::string src;
   if (depth > 8 || !readFile(file, src)) return false;
+  int idx = (int)deps.size() + 1;
   deps.push_back(file);
+  out += "#line 1 " + std::to_string(idx) + "\n";
   size_t pos = 0;
+  int ln = 0;
   while (pos < src.size()) {
     size_t e = src.find('\n', pos);
     if (e == std::string::npos) e = src.size();
     std::string line = src.substr(pos, e - pos);
+    ln++;
     if (line.rfind("#include", 0) == 0) {
       auto a = line.find('"'), b = line.rfind('"');
       std::string inc = line.substr(a + 1, b - a - 1);
       if (!loadSource(paths::shader(inc), out, deps, depth + 1)) return false;
-    } else out += line + "\n";
+      out += "#line " + std::to_string(ln + 1) + " " + std::to_string(idx) + "\n";   // back in this file, after the include
+    } else {
+      out += line + "\n";
+      // after a conditional: in again (a skipped block's lines, an include in it, are not counted the same way)
+      size_t h = line.find_first_not_of(" \t");
+      if (h != std::string::npos && line[h] == '#' && (line.find("endif", h) != std::string::npos || line.find("else", h) != std::string::npos || line.find("elif", h) != std::string::npos))
+        out += "#line " + std::to_string(ln + 1) + " " + std::to_string(idx) + "\n";
+    }
     pos = e + 1;
   }
   return true;
+}
+
+// a driver's compile log with "source:line" turned into "shaders/file.glsl:line:col: ..." (Mesa "2:14(7): error: ..",
+// NVIDIA "2(14) : error C1008: ..", AMD "ERROR: 2:14: ..")
+static std::string mapShaderLog(const std::string& log, const std::vector<std::string>& files) {
+  std::string out;
+  size_t p = 0;
+  while (p < log.size()) {
+    size_t e = log.find('\n', p);
+    if (e == std::string::npos) e = log.size();
+    std::string line = log.substr(p, e - p);
+    p = e + 1;
+    int n = -1, l = 0, c = 0, off = 0;
+    std::string kind;
+    if (sscanf(line.c_str(), "%d:%d(%d): %n", &n, &l, &c, &off) == 3 && off > 0) {}
+    else if (n = -1, off = 0; sscanf(line.c_str(), "%d(%d) : %n", &n, &l, &off) == 2 && off > 0) {}
+    else if (n = -1, off = 0; sscanf(line.c_str(), "ERROR: %d:%d: %n", &n, &l, &off) == 2 && off > 0) kind = "error: ";
+    else if (n = -1, off = 0; sscanf(line.c_str(), "WARNING: %d:%d: %n", &n, &l, &off) == 2 && off > 0) kind = "warning: ";
+    else n = -1;
+    if (n >= 1 && n <= (int)files.size()) {
+      std::string f = files[n - 1];
+      if (f.rfind(paths::root() + "/", 0) == 0) f = f.substr(paths::root().size() + 1);
+      out += f + ":" + std::to_string(l) + ":" + std::to_string(std::max(c, 1)) + ": " + kind + line.substr(off) + "\n";
+    } else out += line + "\n";
+  }
+  return out;
 }
 
 // one file, every stage (#ifdef VERTEX/GEOMETRY/FRAGMENT, or COMPUTE alone); sh.defs picks a variant
@@ -119,7 +158,7 @@ bool compileShader(Shader& sh, std::string& log) {
     if (!good) {
       char buf[4096];
       glGetShaderInfoLog(s, sizeof buf, nullptr, buf);
-      log += "shader " + label + " (" + def + "):\n" + buf;
+      log += "shader " + label + " (" + def + "):\n" + mapShaderLog(buf, deps);
       ok = false;
     }
     stages.push_back(s);
@@ -140,7 +179,7 @@ bool compileShader(Shader& sh, std::string& log) {
     if (!good) {
       char buf[4096];
       glGetProgramInfoLog(prog, sizeof buf, nullptr, buf);
-      log += "shader " + label + " link:\n" + buf;
+      log += "shader " + label + " link:\n" + mapShaderLog(buf, deps);
       glDeleteProgram(prog);
       prog = 0;
       ok = false;

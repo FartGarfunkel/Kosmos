@@ -1,5 +1,5 @@
 // net_server.cpp: the dedicated server. `kosmos --server [--scene file | --world name] [--port N] [--name text]
-// [--rate hz] [--noupnp] [--password p] [--motd text] [--max n] [--live-port P] [--userdir dir]` runs the scene with no window, GPU or UI: behaviours, physics
+// [--rate hz] [--noupnp] [--nolan] [--password p] [--motd text] [--max n] [--live-port P] [--userdir dir]` runs the scene with no window, GPU or UI: behaviours, physics
 // and terrain jobs at a fixed tick (30 Hz unless --rate), the network serviced between ticks (packets are handled as
 // they arrive, not once a tick), commands typed on stdin (any console command; results printed as JSON), and the live
 // API (127.0.0.1, port 7870 unless --live-port). Engine::init skips the window when --server is given; Engine::run
@@ -57,6 +57,7 @@ int runServer() {
   HostOptions o;
   o.port = port;
   o.upnp = !has("--noupnp");   // (the router is asked unless told not to)
+  o.lan = !has("--nolan");     // (announced on the local network unless told not to)
   o.dedicated = true;
   o.password = serverArg("--password", "");
   o.motd = serverArg("--motd", "");
@@ -66,8 +67,8 @@ int runServer() {
     return 2;
   }
   Entity* pe = en.scene.get(planet);
-  KLOG("server: '%s' on UDP %d at %.0f Hz, players start on %s; live API on %d. Type commands (help, net.status, quit).",
-       net::S().sessionName.c_str(), port, rate, pe ? pe->name.c_str() : "(no planet)", livePort());
+  KLOG("server: '%s' on UDP %d at %.0f Hz, players start on %s; live API on %d%s. Type commands (help, net.status, quit).",
+       net::S().sessionName.c_str(), net::S().port, rate, pe ? pe->name.c_str() : "(no planet)", livePort(), o.lan ? "" : "; not announced on the LAN");
 
   struct Console {   // stdin, read on its own thread (it may block forever: shared, never joined)
     std::mutex mu;

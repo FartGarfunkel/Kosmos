@@ -1,6 +1,7 @@
 // game.cpp: the game module (hot-reloaded: rebuild with `ninja -C build kosmos_game` while the editor runs and the
 // change is live in about a second). Everything here is gameplay; the engine stays generic.
-//   Player behaviour: walks round planets (gravity is radial), sprint, jump, jetpack; first-person camera.
+//   Player behaviour: moves like the engine's Character (walk, sprint, jump, crouch, swim; the suit's jetpack, zero-G
+//   flight and mag boots; network prediction) through characterControl/characterCamera, plus the tools below.
 //   Multitool: dig / add / flatten / paint the smooth terrain (Astroneer-style), collecting what it digs.
 //   Builder: cube grids at any voxel size (2.5 cm .. 1 m); P turns a grid into a physical body that can fall.
 //   Hands: push physical things; G drops a crate.
@@ -107,9 +108,10 @@ void playerStart(Scene& sc, Entity& e, Script& s) {
   vec3 up = vec3(glm::normalize(e.pos));
   if (!s.props.contains("q")) setQ(s.props, rotationBetween(dvec3(0, 1, 0), dvec3(up)));
   if (!s.props.contains("tool")) s.props["tool"] = (int)T_DIG;
-  if (!s.props.contains("radius")) s.props["radius"] = 1.4;
+  if (s.props.contains("radius") && !s.props.contains("toolRadius")) s.props["toolRadius"] = s.props["radius"];   // (older saves)
+  s.props.erase("radius");   // ("radius" is the body's: the engine character reads it)
+  if (!s.props.contains("toolRadius")) s.props["toolRadius"] = 1.4;
   if (!s.props.contains("gridSize")) s.props["gridSize"] = 3;
-  if (!s.props.contains("jet")) s.props["jet"] = 1.0;
   if (!s.props.contains("mat")) s.props["mat"] = std::max(1, materials().find("concrete"));
 }
 
@@ -119,43 +121,18 @@ void playerUpdate(Scene& sc, Entity& e, Script& s, double dt) {
   if (local >= (int)en.players.size()) return;
   LocalPlayer& lp = en.players[local];
   lp.entity = e.id;
-  Character* ch = en.character(e.id);
+  if (!s.props.contains("runSpeed")) s.props["runSpeed"] = 9.0;   // (this game's sprint)
+  // walking, the jetpack, floating in zero-G, mag boots, swimming: the engine's character (and its network prediction)
+  characterControl(sc, e, s, dt);
+  Character* ch = en.character(e.id, false);
   Entity* planet = sc.get(e.parent);
-  if (!ch || !planet) return;
+  if (!ch || !planet || !e.enabled) return;
   WorldXf pxf = sc.world(planet);
   dvec3 up = dvec3(ch->up());
   Controls c = dt > 0 ? readControls(en, lp) : Controls{};
-
-  // body orientation: carried round the planet by the smallest turn that keeps it upright
+  if (ch->state().zeroG && (c.toolDelta == 1 || c.toolDelta == -1) && lp.pad < 0) c.toolDelta = 0;   // (Q/E roll while floating)
   dquat q = getQ(s.props);
-  q = glm::normalize(rotationBetween(q * dvec3(0, 1, 0), up) * q);
-  q = glm::normalize(glm::angleAxis(-(double)c.look.x, up) * q);
-  double pitch = std::clamp(s.props.value("pitch", 0.0) - c.look.y, -1.5, 1.5);
-  s.props["pitch"] = pitch;
-  setQ(s.props, q);
-
-  // move
-  dvec3 fwd = q * dvec3(0, 0, -1), right = q * dvec3(1, 0, 0);
-  vec2 mv = c.move;
-  if (glm::length(mv) > 1) mv = glm::normalize(mv);
-  double speed = c.sprint ? 9.0 : 4.5;
-  dvec3 vel = (fwd * (double)mv.y + right * (double)mv.x) * speed;
-  double fuel = s.props.value("jet", 1.0);
-  bool jetting = c.jet && !ch->onGround() && fuel > 0.01 && !c.jump;
-  if (jetting) fuel = std::max(0.0, fuel - dt * 0.25);
-  else if (ch->onGround()) fuel = std::min(1.0, fuel + dt * 0.5);
-  s.props["jet"] = fuel;
-  ch->update((float)dt, vec3(vel), c.jump, jetting ? 16.0f : 0.0f);
-  e.pos = ch->position();
-  e.rot = q;
-
-  // camera (eye a little under the top of the capsule)
-  dvec3 eye = ch->position() + up * (ch->height * 0.5 - 0.15);
-  dquat camL = q * glm::angleAxis(pitch, dvec3(1, 0, 0));
-  lp.cam.pos = pxf.toWorld(eye);
-  lp.cam.rot = glm::normalize(pxf.rot * camL);
-  lp.cam.fovY = glm::radians(settings().value("fov", 75.0f));
-  lp.cam.nearZ = 0.03f;
+  dvec3 fwd = q * dvec3(0, 0, -1);
 
   // tool selection and sizes
   int tool = s.props.value("tool", 0);
@@ -166,8 +143,8 @@ void playerUpdate(Scene& sc, Entity& e, Script& s, double dt) {
     int gs = std::clamp(s.props.value("gridSize", 3) + c.sizeDelta, 0, 5);
     s.props["gridSize"] = gs;
   } else {
-    double r = std::clamp(s.props.value("radius", 1.4) * (c.sizeDelta > 0 ? 1.15 : c.sizeDelta < 0 ? 1 / 1.15 : 1.0), 0.3, 6.0);
-    s.props["radius"] = r;
+    double r = std::clamp(s.props.value("toolRadius", 1.4) * (c.sizeDelta > 0 ? 1.15 : c.sizeDelta < 0 ? 1 / 1.15 : 1.0), 0.3, 6.0);
+    s.props["toolRadius"] = r;
   }
   int mat = s.props.value("mat", 1);
   if (c.matDelta) mat = (mat - 1 + c.matDelta + materials().count() - 1) % (materials().count() - 1) + 1;
@@ -184,7 +161,7 @@ void playerUpdate(Scene& sc, Entity& e, Script& s, double dt) {
   bool tick = now - last > 0.07;
   Terrain* terr = he ? he->get<Terrain>() : nullptr;
   WorldXf hxf = he ? sc.world(he) : WorldXf{};
-  double radius = s.props.value("radius", 1.4);
+  double radius = s.props.value("toolRadius", 1.4);
 
   if ((tool == T_DIG || tool == T_FLATTEN || tool == T_PAINT) && terr && tick && (c.use || c.alt)) {
     dvec3 local = hxf.toLocal(hit);
@@ -268,11 +245,13 @@ void playerUpdate(Scene& sc, Entity& e, Script& s, double dt) {
   }
 }
 
+void playerLate(Scene& sc, Entity& e, Script& s, double dt) { characterCamera(sc, e, s, dt); }   // camera, footsteps
+
 void hud(LocalPlayer& lp, ivec4 r) {
   Engine& en = engine();
   Entity* e = en.scene.get(lp.entity);
   Script* s = e ? e->get<Script>() : nullptr;
-  if (!s) return;
+  if (!s || pilotedBy(en.scene, e->id)) return;   // (flying: the ship's HUD)
   ImDrawList* dl = ImGui::GetForegroundDrawList();
   ImVec2 c(r.x + r.z * 0.5f, r.y + r.w * 0.5f);
   ImU32 white = IM_COL32(235, 240, 255, 220), dim = IM_COL32(20, 24, 32, 150), accent = IM_COL32(90, 170, 255, 255);
@@ -295,11 +274,17 @@ void hud(LocalPlayer& lp, ivec4 r) {
   std::string info = kToolHint[tool];
   if (tool == T_BUILD) info += strf("   [voxel %s, %s]", kGridNames[s->props.value("gridSize", 3)], materials()[s->props.value("mat", 1)].name.c_str());
   else if (tool == T_PAINT) info += strf("   [%s]", materials()[s->props.value("mat", 1)].name.c_str());
-  else info += strf("   [size %.1f m]", s->props.value("radius", 1.4));
+  else info += strf("   [size %.1f m]", s->props.value("toolRadius", 1.4));
   ImVec2 ts = ImGui::CalcTextSize(info.c_str());
   dl->AddText(ImVec2(c.x - ts.x * 0.5f, y0 - 24), white, info.c_str());
-  // jetpack fuel
-  float fuel = (float)s->props.value("jet", 1.0);
+  // jetpack fuel, mag boots, dampers
+  Character* chr0 = en.character(e->id, false);
+  float fuel = chr0 ? std::clamp(chr0->state().fuel / std::max(0.1f, chr0->params().suit.tank), 0.0f, 1.0f) : 1.0f;
+  if (chr0 && (chr0->state().zeroG || s->props.value("mag", false) || !s->props.value("dampers", true))) {
+    std::string suit = strf("%s%s%s", chr0->state().zeroG ? "ZERO-G  " : "", s->props.value("mag", false) ? (chr0->state().mag ? "MAG BOOTS (holding)  " : "MAG BOOTS  ") : "",
+                            s->props.value("dampers", true) ? "" : "DAMPERS OFF");
+    dl->AddText(ImVec2(r.x + 24, r.y + r.w - 76), accent, suit.c_str());
+  }
   ImVec2 fa(r.x + 24, r.y + r.w - 40), fb(fa.x + 160, fa.y + 10);
   dl->AddRectFilled(fa, fb, dim, 4);
   dl->AddRectFilled(fa, ImVec2(fa.x + 160 * fuel, fb.y), IM_COL32(255, 170, 60, 230), 4);
@@ -307,8 +292,11 @@ void hud(LocalPlayer& lp, ivec4 r) {
   // where am I
   Entity* planet = en.scene.get(e->parent);
   Character* chr = en.character(e->id, false);
-  if (planet && chr) {
-    Body* b = planet->get<Body>();
+  if (planet && chr && planet->get<Ship>()) {   // aboard a ship
+    dl->AddText(ImVec2(r.x + 24, r.y + 18), white, strf("aboard %s", planet->name.c_str()).c_str());
+  } else if (planet && chr) {
+    Entity* be = en.scene.get(frames::bodyOf(en.scene, planet->id));
+    Body* b = be ? be->get<Body>() : nullptr;
     double alt = glm::length(chr->position()) - (b ? b->radius : 0);
     std::string where = strf("%s   alt %.0f m   %.1f m/s%s", planet->name.c_str(), alt, glm::length(chr->velocity()), chr->onGround() ? "" : "   (air)");
     dl->AddText(ImVec2(r.x + 24, r.y + 18), white, where.c_str());
@@ -331,7 +319,8 @@ void registerGameSounds(Engine* en);   // sounds.cpp
 KOSMOS_GAME_EXPORT int kosmos_game_api() { return KOSMOS_GAME_API; }
 
 KOSMOS_GAME_EXPORT void kosmos_game_load(Engine* en, bool reload) {
-  registerBehaviour({"Player", "A player: walks round planets, multitool, builder, hands, jetpack.", playerStart, nullptr, playerUpdate});
+  registerBehaviour({"Player", "A player: walks round planets, multitool, builder, hands; jetpack, zero-G, mag boots.", playerStart, nullptr, playerUpdate, nullptr, playerLate});
+  registerCharacterMover("Player");   // predicted online like the engine's Character
   en->addHud(hud);
   registerGameSounds(en);
   registerCommand("player.info", "where the first player is and what it is doing", [](auto&) {

@@ -11,7 +11,7 @@
   <div class="shade-all"></div>
   <div class="frame fade-in">
     <div class="frame-head">
-      <div class="frame-title">[[shell.options]]</div>
+      <div class="frame-title">[[shell.options]]<span class="who" data-if="opt.who != ''"> · {{ opt.who }}</span></div>
       <input type="text" id="opt_search" class="search" maxlength="40" data-attr-placeholder="'opt.search' | tr" data-value="opt.search"/>
     </div>
     <div class="tabs">

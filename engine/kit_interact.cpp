@@ -101,7 +101,13 @@ float interactProgress(int p) {
   return it && it->hold > 0 ? std::clamp(g_ps[p].hold / it->hold, 0.0f, 1.0f) : 0;
 }
 
-bool interact(Scene& sc, u32 user, u32 target, bool force, std::string* why) {
+bool interact(Scene& sc, u32 user, u32 target, bool force, std::string* why) { return kiti::interactWith(sc, user, target, force, 1.2, why); }
+}  // namespace kit
+
+namespace kiti {
+// slack: metres past the Interactable's range still in reach (the server adds more: it sees the player a moment late)
+bool interactWith(Scene& sc, u32 user, u32 target, bool force, double slack, std::string* why) {
+  using namespace kit;
   auto no = [&](const std::string& w) {
     if (why) *why = w;
     return false;
@@ -114,14 +120,13 @@ bool interact(Scene& sc, u32 user, u32 target, bool force, std::string* why) {
     if (engine().time - it->lastUsed < it->cooldown) return no("cooling down");
     if (Entity* u = sc.get(user)) {
       double reach = glm::distance(actorCenter(sc, *u), focusOf(sc, *t, *it));
-      if (reach > it->range + 1.2) return no(strf("out of range (%.1f m)", reach));
+      if (reach > it->range + slack) return no(strf("out of range (%.1f m)", reach));
     }
     if (!it->needs.empty() && items::count(sc, user, it->needs) <= 0)
       return no("needs " + (it->needs[0] == '#' ? it->needs.substr(1) : items::name(it->needs)));
   }
   int lp = localPlayerOf(user);
-  if (!ownsHere(sc, target)) {   // the server's object: it runs the interaction; screens open here
-    if (it && it->consume && !it->needs.empty()) items::take(sc, user, it->needs, 1);
+  if (!authority(sc, target)) {   // the server's object: it runs the interaction (and takes what it needs); screens open here
     if (it) it->lastUsed = engine().time;
     routeOp(sc, target, json{{"op", "interact"}, {"user", user}});
     if (t->get<CraftingStation>() && lp >= 0) items::openCrafting(lp, target);
@@ -129,7 +134,7 @@ bool interact(Scene& sc, u32 user, u32 target, bool force, std::string* why) {
     return true;
   }
   if (it) {
-    if (it->consume && !it->needs.empty() && ownsHere(sc, user)) items::take(sc, user, it->needs, 1);
+    if (it->consume && !it->needs.empty()) items::take(sc, user, it->needs, 1);   // (a client's own items: asked of the server)
     it->uses++;
     it->lastUsed = engine().time;
   }
@@ -142,9 +147,7 @@ bool interact(Scene& sc, u32 user, u32 target, bool force, std::string* why) {
   else if (t->get<Inventory>() && !t->get<Health>() && lp >= 0) items::openContainer(lp, target);
   return true;
 }
-}  // namespace kit
 
-namespace kiti {
 void interactFrame(Scene& sc, double dt) {
   Engine& en = engine();
   auto players = localPlayers();

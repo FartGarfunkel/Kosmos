@@ -78,9 +78,13 @@ ok "mapping saved" "$(grep -c 'a:b0,b:b1,x:b2,y:b3' "$SP/userdir/gamecontrollerd
 $K ui.close ui/shell/padsetup.rml >/dev/null
 
 echo "5 stick calibration (left stick resting at 0.12)"
+# The screen measures by time (1 s settle + 1.2 s average) while vpad holds count frames: hold the stick from BEFORE
+# the screen opens for far more frames than any frame rate needs, and read only once the screen reports it is done.
+$K input.vpad 0 axis LX 0.12 3000 >/dev/null &
+sleep 0.3; $K wait 5 >/dev/null
 $K ui.open ui/shell/calibrate.rml >/dev/null
-$K input.vpad 0 axis LX 0.12 200 >/dev/null &
-sleep 0.3; $K wait 20 >/dev/null; $K shot "$SP/5_calibrate.png" >/dev/null; $K wait 200 >/dev/null
+$K wait 20 >/dev/null; $K shot "$SP/5_calibrate.png" >/dev/null
+for i in $(seq 1 40); do [ "$(get calib.phase)" = "2" ] && break; $K wait 15 >/dev/null; done
 ok "rest measured" "$($K input.pads | python3 -c "import json,sys; print(round(json.load(sys.stdin)['pads'][0]['centre'][0],2))")" "0.12"
 $K ui.close ui/shell/calibrate.rml >/dev/null; $K wait 3 >/dev/null
 key Escape 6
@@ -104,7 +108,9 @@ key Escape 6
 ok "Escape: the engine's pause menu" "$(focus)" "pause.rml#resume"
 $K shot "$SP/7_pause.png" >/dev/null
 $K ui.click save >/dev/null; $K wait 6 >/dev/null; $K ui.click "slot_+new" >/dev/null; $K wait 30 >/dev/null
-ok "saved with a thumbnail" "$($K save.list | python3 -c "import json,sys; d=json.load(sys.stdin); print(len(d)>0 and d[0]['thumb']!='')")" "True"
+# (the thumbnail is written on a job after the pause menu's frame: under load it can take a few seconds)
+thumb=False; for i in $(seq 1 20); do thumb=$($K save.list | python3 -c "import json,sys; d=json.load(sys.stdin); print(len(d)>0 and d[0]['thumb']!='')"); [ "$thumb" = True ] && break; $K wait 30 >/dev/null; done
+ok "saved with a thumbnail" "$thumb" "True"
 key Escape 6
 $K ui.click load >/dev/null; $K wait 10 >/dev/null; $K shot "$SP/7b_load.png" >/dev/null; key Escape 6
 $K ui.click multiplayer >/dev/null; $K wait 5 >/dev/null

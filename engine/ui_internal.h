@@ -49,6 +49,10 @@ struct Surface {
   bool hovered = false;
   bool mouseDown = false;
   bool alive = true;
+  // world panels' light (ui_render.cpp): how much of a screen it is, and the sun and lamps on it (worked out ~8x a second)
+  float emissive = 0;
+  vec3 sunLight{0}, localLight{0};
+  double lightAt = -1;
 };
 
 struct Doc {
@@ -67,6 +71,8 @@ struct Doc {
   u64 raised = 0;                       // stacking: when it was last shown
   Rml::ObserverPtr<Rml::Element> savedFocus;   // focus to give back when a menu above it closes
   std::string controller;               // <body controller="...">
+  std::string restoreFocus;             // after a reload (a language switch): the element (id) that had the focus
+  int restoreFrames = 0;                // ...kept on it for these frames (controllers pick a first row meanwhile)
 };
 
 // a screen written in C++ (<body controller="name">): the options screen, setup wizard, calibration, shell screens
@@ -87,6 +93,7 @@ struct State {
   bool ready = false;                   // RmlUi initialised (not on a dedicated server)
   std::vector<std::unique_ptr<Surface>> surfaces;
   std::vector<std::unique_ptr<Doc>> docs;
+  bool reloading = false;                  // ui::reload() is showing documents again (no open/close sounds)
   int nextDocId = 1;
   u64 raiseCounter = 1;
   std::set<std::string> everyPlayerDocs;   // ui::open(doc, -1): also for players who join later
@@ -183,6 +190,11 @@ bool bindCaptureActive();
 void bindCaptureStart(int player, const std::string& action, bool pad);   // the editor's Input panel listens the same way
 std::string bindCaptureAction(bool* pad = nullptr);                       // the action listening now ("": none)
 void bindCaptureFrame(const bool* key, const bool* keyPrev, const bool* mouse, const bool* mousePrev, const Input& in);
+// ui_sounds.cpp: move/confirm/change/open/close/back/type/deny sounds (data/ui/sounds.json, sound-<kind> attributes)
+void uiSound(const std::string& kind, Rml::Element* el = nullptr);
+void uiSoundsQuiet(double seconds);     // no focus sounds for a moment (a menu picking its first control, a reload)
+void attachUiSounds(Surface* s);
+void registerUiSounds();
 void optionsFrame();                    // per frame: wizard / calibration / capture timers, refreshed rows
 bool optionsBack(int player);           // Back on the options screen while something listens: cancels it (true)
 

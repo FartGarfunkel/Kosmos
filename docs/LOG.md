@@ -21,6 +21,34 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-11 (1): polish C, polish D and the vehicle damage fixes merged
+- polishC: Camera component, auto-scaled imports, input modes, exact shader error lines, per-player options, de/fr/es,
+  UI sounds, lit world panels, Luau type checking + luau-lsp definitions, editor tool and autoload scripts.
+- polishD: server-owned kits (anti-cheat), the flat-world join spot, split-screen records, lag compensation through
+  moving parents, admin kit, bots, NAT rebinding, LAN switch; protocol 4.
+- vdamage: part damage follows local crush depth (a head-on crash damages the front), network part removal, the
+  Vehicle panel, the rope bridge.
+- Lead fixes:
+  - suit roll keys moved to their own action set (they clashed with interact on E);
+  - options_test made robust under load: waits for the save thumbnail, and holds the stick before calibration and
+    reads only when done.
+- After the merges, all of these passed:
+  - ui_test and options_test (3/3);
+  - Play in the sandbox, sandbox2d and kosmos projects (0 problems);
+  - feel.test; a 60 km/h crash (front only);
+  - test_kits_net (0 failures).
+
+## 2026-12-10 (7): flight merged; feature-parity audit
+- Merged flight (§9ad). Soft bodies and tyre grip now use their physics world's own floating origin.
+- Regression pass after the merge (all passed):
+  - feel.test; a car crash; the soft-body demo;
+  - editor Play/Stop twice in the sandbox; Play plus a shuttle in the kosmos project;
+  - no errors, no crash dirs.
+- Audit F: 289 capabilities checked against Godot, Unity, Unreal, Wicked and the other engines the owner listed:
+  - totals: 136 done, 37 partial, 116 missing; 68 MUST, 74 SHOULD, 11 SKIP;
+  - the MUST list is Known gaps group I;
+  - platform path: Windows on GL 4.5 first, then Diligent Engine as the single backend.
+
 ## 2026-12-10 (6): soft bodies and vehicle damage merged; agents paused for budget
 - Merged soft bodies and vehicle damage (§9ac).
 - Fixed: a segfault in `vehicleTelemetry` when the ground under a car was edited (a stale wheel contact triangle).

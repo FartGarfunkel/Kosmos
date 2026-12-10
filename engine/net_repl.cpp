@@ -9,6 +9,7 @@
 
 #include <algorithm>
 
+#include "flight.h"
 #include "net_internal.h"
 #include "streaming.h"
 #include "terrain_edits.h"
@@ -104,6 +105,31 @@ void rebase(Entity& e, Rep& rep) {
     if (auto* t = componentType(c->typeName())) rep.comps[t->name] = baseOf(c.get(), t);
 }
 
+// client: a server-owned component (net::serverOwned) changed on this machine (a script, the inspector, a cheat) is put
+// back to the server's last word, so what the player sees is what the server has
+static u64 g_restored = 0;
+static void restoreServerOwned(Component& c, const ComponentType& t, const CompBase& b) {
+  const Field* changed = nullptr;
+  for (size_t i = 0; i < t.fields.size() && i < b.fields.size(); i++) {
+    if (b.fields[i].empty()) continue;
+    Writer now;
+    putField(now, &c, t.fields[i]);
+    if (now.b == b.fields[i]) continue;
+    Reader rr(b.fields[i].data(), b.fields[i].size());
+    getField(rr, &c, t.fields[i]);
+    changed = &t.fields[i];
+  }
+  bool extra = false;
+  if (extrasTravel(t.name) && b.extra.is_object() && !b.extra.empty() && extrasOf(&c) != b.extra) {
+    c.load(sc(), b.extra);
+    extra = true;
+  }
+  if (changed || extra) {
+    if (changed) c.onEdited(sc(), *changed);
+    if (g_restored++ < 8) KLOG("net: %s's %s is the server's to change: put back to its values", c.entity ? c.entity->name.c_str() : "?", t.name.c_str());
+  }
+}
+
 // The entity's component changes since the baseline (which it then updates): [n] then per component
 // [type][op 0 change, 1 new, 2 removed][n fields][(index, value)...][has extra][msgpack merge patch]. False if none.
 static bool diffEntity(Entity& e, Rep& rep, Writer& out, const std::function<void(const std::string&, int)>& changed = nullptr) {
@@ -114,6 +140,10 @@ static bool diffEntity(Entity& e, Rep& rep, Writer& out, const std::function<voi
     const ComponentType* t = componentType(c->typeName());
     if (!t) continue;
     present.push_back(t->name);
+    if (isServerOwned(t->name)) {   // the server's to change (its patches keep this baseline): a change made here goes back
+      if (auto bit = rep.comps.find(t->name); bit != rep.comps.end()) restoreServerOwned(*c, *t, bit->second);
+      continue;
+    }
     bool fresh = !rep.comps.count(t->name);
     CompBase& b = rep.comps[t->name];
     b.fields.resize(t->fields.size());
@@ -148,7 +178,7 @@ static bool diffEntity(Entity& e, Rep& rep, Writer& out, const std::function<voi
     n++;
   }
   for (auto it = rep.comps.begin(); it != rep.comps.end();) {
-    if (std::find(present.begin(), present.end(), it->first) == present.end()) {
+    if (std::find(present.begin(), present.end(), it->first) == present.end() && !isServerOwned(it->first)) {
       body.str(it->first);
       body.u8_(2);
       n++;
@@ -174,9 +204,26 @@ bool applyPatch(Reader& r, Entity& e, Rep& rep, const std::function<bool(const s
       KWARN("net: unknown component '%s' (a different build of the game?)", type.c_str());
       return false;
     }
+    // skip(type, -2): the whole component is refused (a client's change to what it may not change): read past it
+    bool refuseAll = skip && skip(type, -2);
     if (op == 2) {
+      if (refuseAll) continue;
       if (Component* c = e.get(type)) s.removeComponent(&e, c);
       rep.comps.erase(type);
+      continue;
+    }
+    if (refuseAll) {
+      u64 nf = r.var();
+      for (u64 k = 0; k < nf && r.ok; k++) {
+        u8 idx = r.u8_();
+        if (idx >= t->fields.size()) return r.ok = false;
+        Field f = t->fields[idx];
+        alignas(16) u8 tmp[64] = {};
+        std::string str;
+        f.ptr = [&](void*) -> void* { return f.type == FieldType::String ? (void*)&str : (void*)tmp; };
+        getField(r, nullptr, f);
+      }
+      if (r.u8_()) r.blob();
       continue;
     }
     Component* c = e.get(type);
@@ -433,7 +480,10 @@ void replStart() {
   st.fieldVersion = 0;
   for (auto& [id, e] : sc().entities()) {
     st.known.insert(id);
-    if (isServer() && !e->get<NetObject>() && (e->get<RigidBody>() || e->get<Grid>() || e->get<Script>())) ensureNetObject(*e, 0);
+    // (kit entities too: an NPC with a Brain but no body or script was otherwise simulated again on every client)
+    if (isServer() && !e->get<NetObject>() &&
+        (e->get<RigidBody>() || e->get<Grid>() || e->get<Script>() || e->get("Brain") || e->get("Health") || e->get("NavAgent") || e->get("Inventory")))
+      ensureNetObject(*e, 0);
     if (e->get<NetObject>()) rebase(*e, st.reps[id]);
     if (Terrain* t = e->get<Terrain>(); t && t->rt) st.terrains[id].known = st.terrains[id].confirmed = t->rt->editCount();
   }
@@ -505,15 +555,19 @@ void entityFrame(Entity& e, double dt) {
   }
 }
 
-// a place on the ground a few metres round `around` (planet-local), the k-th of a ring
+// a place on the ground a few metres round `around` (terrain-local), the k-th of a ring. Planets and flat worlds alike:
+// "up" and the ground come from the terrain (a flat world's up is +Y; the old sphere-only maths put a joining player
+// on a flat world near its origin, ~1.2 km from a host who had walked away from it)
 static dvec3 spotNear(u32 planet, dvec3 around, int k) {
-  dvec3 up = glm::normalize(around);
+  Terrain* t = terrainOf(planet);
+  dvec3 up = t ? t->rt->upAt(around) : glm::length(around) > 1e-6 ? glm::normalize(around) : dvec3(0, 1, 0);
   dvec3 t1 = glm::normalize(glm::cross(up, std::abs(up.y) < 0.9 ? dvec3(0, 1, 0) : dvec3(1, 0, 0))), t2 = glm::cross(up, t1);
   double ang = k * 1.3, d = 2.5 + 0.6 * k;
   dvec3 p = around + (t1 * std::cos(ang) + t2 * std::sin(ang)) * d;
-  Terrain* t = terrainOf(planet);
-  double r = t ? t->rt->surfaceRadius(p) + 1.2 : glm::length(around);
-  return glm::normalize(p) * r;
+  if (!t) return p;
+  dvec3 g = t->rt->groundBelow(p + up * 4.0);   // (from a little above: the ground under the spot, or over it if it is buried)
+  if (!std::isfinite(g.x) || glm::distance(g, p) > 200) g = p;
+  return g + t->rt->upAt(g) * 1.2;
 }
 
 // ---- server -----------------------------------------------------------------------------------------------------------
@@ -547,10 +601,10 @@ void sendWorld(Peer& p) {
   w.u8_(st.dedicated);
   w.f32((float)st.tickRate);
   w.u8_(st.serverMove ? 1 : 0);
-  w.var(p.resume);
-  json rec = recordFor(p);
-  if (rec.is_object()) rec.erase("id");
-  w.blob(rec.is_object() ? json::to_msgpack(rec) : std::vector<u8>{});
+  w.var(p.resumes.size());   // its players we kept (a reconnect): [local][entity]
+  for (auto& [local, id] : p.resumes) w.u8_((u8)local), w.var(id);
+  json rec = recordFor(p);   // its players' records by split-screen index
+  w.blob(rec.empty() ? std::vector<u8>{} : json::to_msgpack(rec));
   sendTo(p.peer, CH_WORLD, w);
   // the world without the replicated entities (they come by scope, nearest first) and without the terrain edit logs
   // (they stream after it, so the player is in at once), in pieces: the client shows how much has come
@@ -614,7 +668,7 @@ void sendWorld(Peer& p) {
   else
     for (auto& [id, e] : sc().entities())
       if (e->get<SpawnPoint>()) p.viewHint = sc().world(e.get()).pos, p.hasViewHint = true;
-  if (p.resume) resumePlayer(p);   // (after the ghosts are reset: its spawn is queued)
+  if (!p.resumes.empty()) resumePlayer(p);   // (after the ghosts are reset: their spawns are queued)
   st.playersDirty = true;
   KLOG("net: %s is in: sent the world (%s, then %s of terrain changes)", p.name.c_str(), fmtBytes((double)blob.size()).c_str(), fmtBytes((double)logBytes).c_str());
 }
@@ -771,6 +825,53 @@ static std::vector<std::string> g_playerSpawnable = {"CameraRig", "Animator", "F
 std::vector<std::string>& playerSpawnable() { return g_playerSpawnable; }
 void setSpawnFilter(std::function<bool(int, const json&)> fn) { g_spawnFilter = std::move(fn); }
 void setPatchFilter(std::function<bool(int, const Entity&, const std::string&)> fn) { g_patchFilter = std::move(fn); }
+static std::vector<std::string> g_serverOwned;
+std::vector<std::string>& serverOwned() { return g_serverOwned; }
+bool isServerOwned(const std::string& c) { return std::find(g_serverOwned.begin(), g_serverOwned.end(), c) != g_serverOwned.end(); }
+struct ArriveHook {
+  PlayerArriveFn fn;
+  int module = 0;
+  std::weak_ptr<int> alive;
+};
+static std::map<std::string, ArriveHook> g_arrive;
+void onPlayerArrive(const std::string& name, PlayerArriveFn fn) {
+  ArriveHook h{std::move(fn), currentModule(), {}};
+  if (h.module) {   // dropped with its module (like RPCs: its update hook goes, and with it this token)
+    auto tok = std::make_shared<int>(0);
+    h.alive = tok;
+    engine().addUpdateHook([tok](double) {});
+  }
+  g_arrive[name] = std::move(h);
+}
+void place(u32 id) {
+  if (!isServer()) return;
+  Entity* e = sc().get(id);
+  auto* n = e ? e->get<NetObject>() : nullptr;
+  Peer* p = n && n->owner ? peerById(n->owner) : nullptr;
+  if (!p || p->state != 2) return;
+  Rep& rep = S().reps[id];
+  QState q = quantize(id, e->parent, e->pos, e->rot);
+  rep.raw = q;
+  rep.hasRaw = true;
+  // its clock when it hears this: the states it sent before then still say the old place
+  rep.rawClientT = nowSeconds() + p->clock.off + p->rtt * 0.0005;
+  rep.interp.reset();
+  rep.interpParent = e->parent;
+  Writer w(S_CORRECT);
+  w.var(id);
+  writeState(w, q);
+  sendTo(p->peer, CH_EVENT, w);
+}
+// server: a client's player is here (spawned or resumed): what the server owns on it comes from the server's hooks
+void playerArrived(Peer& p, Entity& e, bool resumed) {
+  int local = e.get<Script>() ? e.get<Script>()->props.value("local", 0) : 0;
+  json rec = recordForLocal(p, local);
+  std::vector<std::pair<std::string, ArriveHook>> hs(g_arrive.begin(), g_arrive.end());   // (hooks may register more)
+  for (auto& [n, h] : hs) {
+    if (h.module && h.alive.expired()) continue;
+    if (Entity* again = sc().get(e.id)) h.fn(p.id, local, *again, rec, resumed);
+  }
+}
 static constexpr int SPAWN_CAP = 512;   // live entities a client may have made
 
 static std::string spawnRefusal(Peer& p, const json& je, bool player) {
@@ -837,7 +938,9 @@ void onClientMessage(Peer& p, u8 type, Reader& r) {
         Rep& rep = st.reps[id];
         if (rep.hasRaw && ct <= rep.rawClientT) continue;   // older than what we have
         if (rep.hasRaw && rep.raw.parent == q.parent && st.maxSpeed > 0 && rep.rawClientT >= 0) {   // no faster than allowed
-          double dist = glm::distance(qPos(q), qPos(rep.raw)), allowed = st.maxSpeed * std::max(ct - rep.rawClientT, 0.05) + 3.0;
+          double vmax = st.maxSpeed;
+          if (const Ship* ship = e->get<Ship>()) vmax = std::max(vmax, (double)ship->pulseSpeed * 1.2);   // (a ship its pilot flies: flight.h)
+          double dist = glm::distance(qPos(q), qPos(rep.raw)), allowed = vmax * std::max(ct - rep.rawClientT, 0.05) + 3.0;
           if (dist > allowed) {
             p.violations++;
             st.rejected++;
@@ -888,6 +991,8 @@ void onClientMessage(Peer& p, u8 type, Reader& r) {
       if (!player) p.spawned++;
       int owner = player ? p.id : 0;   // players stay with their machine; anything else the server simulates
       je["components"]["NetObject"]["owner"] = owner;
+      if (player)   // what the server owns on a player (health, items...) is never the client's to say
+        for (auto& c : g_serverOwned) je["components"].erase(c);
       Entity* e = loadEntityJson(je);
       if (!e) return;
       st.known.insert(id);
@@ -896,6 +1001,7 @@ void onClientMessage(Peer& p, u8 type, Reader& r) {
       predictForget(id);
       ghostMade(p, id, owner != p.id);   // the maker has it (it hears it back if it lost the ownership); others by scope
       st.playersDirty |= player;
+      if (player) playerArrived(p, *e, false);   // (after the baseline: what the hooks set goes to its machine as patches)
       break;
     }
     case C_DESTROY: {
@@ -927,10 +1033,14 @@ void onClientMessage(Peer& p, u8 type, Reader& r) {
       int owner = n->owner;
       bool own = owner == p.id;
       Rep& rep = st.reps[id];
+      // what this machine changed since the last field tick is ours (writer 0), not the client's: a server-side change
+      // (its player picked something up) tagged with the client would never be sent back to it
+      if (n->fields) detectChanges(*e, rep, 0);
       Rep scratch;   // applied against a copy: the server's baseline still sees the change, tagged with its writer
       scratch.comps = rep.comps;
-      // not its own: only components the game lets it change (setPatchFilter); the rest is read past and dropped
-      auto deny = [&](const std::string& comp, int) { return !own && !(g_patchFilter && g_patchFilter(p.id, *e, comp)); };
+      // not its own: only components the game lets it change (setPatchFilter); the rest is read past and dropped.
+      // Server-owned components (health, items...) are never a client's to change, not even on its own player.
+      auto deny = [&](const std::string& comp, int) { return isServerOwned(comp) || (!own && !(g_patchFilter && g_patchFilter(p.id, *e, comp))); };
       bool refused = false;
       if (!applyPatch(r, *e, scratch, [&](const std::string& comp, int f) { bool d = deny(comp, f); refused |= d; return d; })) return;
       if (refused) st.rejected++;
@@ -1046,7 +1156,9 @@ bool loadWorld(Reader& r) {   // S_SCENE pieces: [total][offset][terrain log byt
   en.play();   // (it may pick another machine's player for us: ours are made below)
   for (size_t i = 0; i < en.players.size(); i++) {
     LocalPlayer& lp = en.players[i];
-    if (i == 0 && st.resumeEntity) {   // the server kept our player: it comes back as a spawn, and we take it then
+    bool kept = false;
+    for (auto& [id, local] : st.resumeEntities) kept |= local == (int)i;
+    if (kept) {   // the server kept this player of ours: it comes back as a spawn, and we take it then
       if (lp.entity && inRange(lp.entity, st.me) && sc().get(lp.entity)) sc().destroy(lp.entity);   // (play() made a new one)
       lp.entity = 0;
       continue;
@@ -1057,7 +1169,10 @@ bool loadWorld(Reader& r) {   // S_SCENE pieces: [total][offset][terrain log byt
     e->name = i ? strf("%s (%d)", st.name.c_str(), (int)i + 1) : st.name;
     if (st.hasSpawnPos && e->parent == st.spawnPlanet) e->pos = i ? spotNear(e->parent, st.spawnPos, (int)i + 4) : st.spawnPos;
     else e->pos = spotNear(e->parent, e->pos, st.me + (int)i * 8);
-    if (i == 0 && st.record.is_object()) applyRecordHere(*e, st.record);   // where we were last time, with what we had
+    if (st.records.contains(std::to_string(i))) {   // where we were last time (the server restores what we had)
+      applyRecordHere(*e, st.records[std::to_string(i)]);
+      st.recordApplied.insert(e->id);
+    }
     streaming::hold(lp.entity, "join");   // nobody falls before the ground (and its baked regions) under them is in
   }
   st.cstate = 3;
@@ -1085,6 +1200,11 @@ void clientTick(double now, bool fieldsDue) {
   for (u32 id : born) {
     Entity* e = s.get(id);
     ensureNetObject(*e, st.me)->owner = st.me;
+    if (isPlayer(*e) && !st.recordApplied.count(id)) {   // a split-screen player who joined later: its record too
+      std::string k = std::to_string(e->get<Script>()->props.value("local", 0));
+      if (st.records.is_object() && st.records.contains(k)) applyRecordHere(*e, st.records[k]);
+      st.recordApplied.insert(id);
+    }
     st.known.insert(id);
     rebase(*e, st.reps[id]);
     Writer w(C_SPAWN);
@@ -1152,13 +1272,15 @@ void onServerMessage(u8 type, Reader& r) {
       if (!e) return;
       st.known.insert(e->id);
       rebase(*e, st.reps[e->id]);
-      if (e->id == st.resumeEntity) {   // our own player, kept for us while we were away
-        st.resumeEntity = 0;
-        if (Script* scr = e->get<Script>()) scr->props["local"] = 0;
+      if (auto rit = st.resumeEntities.find(e->id); rit != st.resumeEntities.end()) {   // our own player, kept for us while we were away
+        int local = rit->second;
+        st.resumeEntities.erase(rit);
+        if (Script* scr = e->get<Script>()) scr->props["local"] = local;
         Engine& en = engine();
-        if (!en.players.empty()) en.players[0].entity = e->id;
+        if (local < (int)en.players.size()) en.players[(size_t)local].entity = e->id;
         if (Character* c = en.character(e->id, true)) c->setPosition(e->pos), c->setVelocity(vec3(0));
-        KLOG("net: we have our player back (%u)", e->id);
+        streaming::hold(e->id, "join");
+        KLOG("net: we have our player %d back (%u)", local + 1, e->id);
       }
       if (Terrain* t = e->get<Terrain>(); t && t->rt) {
         st.terrains[e->id].known = st.terrains[e->id].confirmed = t->rt->editCount();
@@ -1256,16 +1378,17 @@ void onServerMessage(u8 type, Reader& r) {
       applyCells(id, cells);
       break;
     }
-    case S_CORRECT: {   // the server would not take where we went: back to where it has us
+    case S_CORRECT: {   // the server would not take where we went (or moved us: net::place): back to where it has us
       u32 id = (u32)r.var();
       QState q = readState(r, id);
       Entity* e = s.get(id);
       if (!r.ok || !e) return;
+      if (q.parent != e->parent && s.get(q.parent)) s.setParent(id, q.parent, false);
       e->pos = qPos(q);
       e->rot = qRot(q);
       if (Character* c = engine().character(id, false)) c->setPosition(e->pos), c->setVelocity(vec3(0));
       st.corrections++;
-      KWARN("net: the server put %s back", e->name.c_str());
+      KLOG("net: the server placed %s at (%.1f %.1f %.1f)", e->name.c_str(), e->pos.x, e->pos.y, e->pos.z);
       break;
     }
   }

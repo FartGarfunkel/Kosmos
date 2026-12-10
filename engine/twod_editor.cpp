@@ -14,6 +14,7 @@
 #include <algorithm>
 
 #include "app.h"
+#include "editor_internal.h"
 #include "twod.h"
 
 namespace kosmos {
@@ -502,6 +503,8 @@ void setEditor2DMode(bool on) {
     c.pos.z = c.orthoHeight * 0.9 / std::tan(c.fovY * 0.5);
   }
   d.on = on;
+  if (on && engine().mode == Mode::Editor)   // the 2D tools' panel comes with the 2D view (subsystem panels start closed)
+    if (bool* f = panelFlag("Tile Palette")) *f = true;
   persist();
 }
 
@@ -698,6 +701,7 @@ void registerTwoDEditor() {
   });
   registerCommand("twod.show", "twod.show palette|tileset: bring a 2D editor panel to the front", [](auto& a) {
     std::string w = a.size() > 1 && a[1] == "tileset" ? "Tileset" : "Tile Palette";
+    if (bool* f = panelFlag(w)) *f = true;
     ImGui::SetWindowFocus(w.c_str());
     return json(w);
   });

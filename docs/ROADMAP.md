@@ -157,25 +157,25 @@ Collected from every agent's report. Tick when fixed AND verified. Groups match 
 - [ ] glTexStorage2D with a zero size (GL error seen in Problems)
 
 **C. Editor, UI, options, scripting, 2D** (`editor_*`, `ui*`, `script*`, `twod*`, `project.cpp`, `projects/kosmos`)
-- [ ] A Camera component (create menu item); imported models auto-scaled; Input panel hold/toggle/double-tap modes
-- [ ] Shader errors at exact lines (#line directives through includes)
-- [ ] Undo of Body/DayCycle transforms; right dock with too many tabs (layout)
-- [ ] Stats panel shows garbage altitude in 2D
-- [ ] Options per split-screen player; Escape opens the pause menu in editor Play
+- [x] A Camera component (create menu item); imported models auto-scaled; Input panel hold/toggle/double-tap modes
+- [x] Shader errors at exact lines (#line directives through includes)
+- [x] Undo of Body/DayCycle transforms; right dock with too many tabs (layout)
+- [x] Stats panel shows garbage altitude in 2D
+- [x] Options per split-screen player; Escape opens the pause menu in editor Play
 - [ ] `projects/kosmos` example game on input actions, look settings and CameraRig/drawPosition
-- [ ] Game shell and engine strings translated (de, fr, es at least); language switch keeps focus
-- [ ] World-space UI panels lit; HarfBuzz text shaping (complex scripts, RTL); UI sounds
-- [ ] Luau: type checking + a luau-lsp definitions file; editor tool scripts and autoload (entity-less) scripts; joint zero angle
-- [ ] 2D: light occluders/shadows; one-way platforms; networked tile edits; tilemap mipmaps; ortho clustered lights; missing-scene fallback for 2D projects
+- [x] Game shell and engine strings translated (de, fr, es at least); language switch keeps focus
+- [~] World-space UI panels lit; HarfBuzz text shaping (complex scripts, RTL); UI sounds
+- [x] Luau: type checking + a luau-lsp definitions file; editor tool scripts and autoload (entity-less) scripts; joint zero angle
+- [~] 2D: light occluders/shadows; one-way platforms; networked tile edits; tilemap mipmaps; ortho clustered lights; missing-scene fallback for 2D projects
 - [ ] The engine's hang after `quit` (seen once): find and fix
 - [ ] A Camera/arena template with weapons (needs the combat kit in D)
 
 **D. Networking, kits authority, voxels, persistence** (`net_*`, `kit_*` gameplay, `voxel_*`, `worldstore`, `terrain_*`)
-- [ ] Server-owned Health/Inventory/Stats/Equipment on client players (anti-cheat), clients request changes
-- [ ] Join spot on flat worlds (client spawned ~1.2 km from the host)
-- [ ] Player records and reconnect for split-screen players 2-4; lag compensation across frames
-- [ ] IPv6 UDP; per-message-type stats; bot clients for load tests; LAN announce switch; NAT rebinding; forwards left by a crashed dedicated server
-- [ ] Admin kit: ban/op lists, permissions, kick/ban by identity, token-protected remote console
+- [x] Server-owned Health/Inventory/Stats/Equipment on client players (anti-cheat), clients request changes
+- [x] Join spot on flat worlds (client spawned ~1.2 km from the host)
+- [x] Player records and reconnect for split-screen players 2-4; lag compensation across frames
+- [~] IPv6 UDP; per-message-type stats; bot clients for load tests; LAN announce switch; NAT rebinding; forwards left by a crashed dedicated server
+- [x] Admin kit: ban/op lists, permissions, kick/ban by identity, token-protected remote console
 - [ ] Voxel edits replicated as operations (spheres/boxes), not per-voxel cells
 - [ ] Voxel structural support (pieces that are barely attached fall); terrain islands fall
 - [ ] Sharp-style slivers; AO on meshed cube grids; ray-march precision past 8k voxels; spot-shadow LOD
@@ -195,6 +195,7 @@ Collected from every agent's report. Tick when fixed AND verified. Groups match 
 - [ ] `kit::waterAt` scans every entity per character per step (spatial index)
 - [ ] Per-voxel physics surfaces on building grids; a skid sound
 - [ ] Camera rig settings (bob, shake, FOV kick, landing dip) on the options screen
+- [ ] Flight leftovers: a client piloting (coded, untested); players in other frames freeze on the host; a lone spacewalker crossing a frame boundary online; a deployable ramp/door (a ladder stands in); landing checks only the slope and doesn't use streaming holds; interiors only for voxel-grid hulls; ships server-checked like cars
 - [ ] Seamless travel between star systems: fly out of one system and into the next without `Scene::clear()` (system
       frames, sphere-of-influence hysteresis, velocity carried over; the neighbour system streams in, the old one out)
 
@@ -220,9 +221,44 @@ Collected from every agent's report. Tick when fixed AND verified. Groups match 
 - [ ] More than one galaxy (a seed per galaxy), and asteroid belts/rings as places
 
 **H. Soft bodies and vehicle damage** (`softbody*`, `physics_softbody.cpp`, `vehicle_damage*`, `vehicle_parts.cpp`, `vehicle_nodebeam.cpp`, `vehicle_editor.cpp`)
-- [ ] A 60 km/h head-on `vehicle.crash` in the sandbox left rear wheels, rear suspension, trunk and doors at 0% (the agent's own test damaged only the front): find the extra hits and fix
-- [ ] A client removing/installing a part over the network (was blocked by the kit-player join bug, fixed on main)
-- [ ] The Vehicle panel opened and checked; a held part used up on the server for network clients
-- [ ] Crates slide off the rope bridge deck in `softbody.demo`
+- [x] A 60 km/h head-on `vehicle.crash` in the sandbox left rear wheels, rear suspension, trunk and doors at 0% (the agent's own test damaged only the front): find the extra hits and fix
+- [x] A client removing/installing a part over the network (was blocked by the kit-player join bug, fixed on main)
+- [x] The Vehicle panel opened and checked; a held part used up on the server for network clients
+- [x] Crates slide off the rope bridge deck in `softbody.demo`
 - [ ] glTF car bodies tested with a real model; dents on a dedicated server for glTF bodies
 - [ ] Free soft bodies (jelly) synced over the network; sharper crumples in node-beam mode
+
+**I. Engine feature parity** (from docs/audit/F_engine_parity.md: 68 MUST rows in 33 work items, ranked; sizes S-XL).
+WORK ORDER (owner): these go in, in rank order, before groups A-H's less important items. Bugs in existing features first.
+- [ ] 1 Colliders from models: mesh, convex, cylinder, continuous collision (M)
+- [ ] 2 Live prefabs: overrides, nesting, variants (L)
+- [ ] 3 Windows build, then multi-platform builds (L)
+- [ ] 4 Tweens (S); keyframes on any property, curve editor, cutscene timeline (L)
+- [ ] 5 Real release builds: packed, stripped, `--export`, Steam Deck check (M)
+- [ ] 6 FBX, OBJ, full glTF, per-asset import settings, stable asset IDs (M+M)
+- [ ] 7 Model LODs, impostors, occlusion culling (M+M)
+- [ ] 8 Camera component and render-to-texture (M)
+- [ ] 9 Entity tags/groups; autoload scripts (S)
+- [ ] 10 Point-light shadows (M) · 11 Blend shapes (M) · 12 Compressed textures (M)
+- [ ] 13 Material editor with custom shaders per material (L) · 14 Reflection probes and HDRI skies (M)
+- [ ] 15 Unit tests, a saved regression suite, CI (M)
+- [ ] 16 Dialogue with choices, and quests (L)
+- [ ] 17 Navigation: jump/ladder links, agent sizes, moving obstacles, 2D nav and A* (M-L)
+- [ ] 18 2D: polygon colliders, one-way platforms, 2D shadows (M)
+- [ ] 19 Text: translations, plurals, CJK fonts, IME, right-to-left (M)
+- [ ] 20 Depth of field and motion blur (M) · 21 Retargeting (M) · 22 Luau type checking and a script debugger (M)
+- [ ] 23 Add-on system and editor tool scripts (M) · 24 Steam behind a store-neutral API (M) · 25 Video playback (M)
+- [ ] 26 HTTP client, server authority, admin tools (S+M) · 27 Combat and weapons kit (L) · 28 Animation on servers (M)
+- [ ] 29 Custom cursors, sound variations, camera-shake options (S) · 30 Player mods (L) · 31 Manual and tutorials (M)
+- [ ] 32 Real-time global illumination (XL)
+- [ ] 33 Graphics backend: Windows on GL 4.5 first, keep shaders portable (SPIR-V check), then Diligent Engine (Apache-2.0) for Android, Apple (MoltenVK) and the web (XL)
+(Several overlap polish lists A-D: those agents tick them there.)
+Assignment plan (2026-12-10 night; each agent stabilises its written work first, then takes MUSTs in rank order):
+- parity1: #1 colliders, #4 tweens, #9 tags, then #6 asset import (FBX via ufbx, OBJ, full glTF, import settings, asset IDs)
+- platform: #3 Windows (MinGW + Wine tests), #5 release builds, #15 tests/CI
+- polishC: #2 live prefabs (overrides, nesting, variants), then #13 material editor, #22 script debugger, #23 add-ons
+- polishB: #7 LODs/impostors/occlusion culling, #8 render-to-texture, #10 point shadows, #12 compressed textures, #14 probes/HDRI, #20 DoF/motion blur
+- polishA: #4 keyframes/curve editor/cutscene timeline (after tweens merge), #11 blend shapes
+- polishD: #16 dialogue and quests, #27 combat/weapons kit
+- flight2: #17 navigation (links, agent sizes, moving obstacles, 2D A*)
+- later: #18-19, #24-25, #30-33

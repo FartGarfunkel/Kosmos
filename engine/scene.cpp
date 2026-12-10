@@ -565,7 +565,7 @@ WorldXf Scene::world(const Entity* e) const {
   if (!e->parent) return {e->pos, e->rot};
   const Entity* p = get(e->parent);
   WorldXf pw = world(p);
-  if (e->get<Body>() && p && p->get<Body>()) return {pw.pos + e->pos, e->rot};   // orbits are inertial
+  if ((e->get<Body>() && p && p->get<Body>()) || e->get<SpaceFrame>()) return {pw.pos + e->pos, e->rot};   // orbits and space frames are inertial
   return {pw.pos + pw.rot * e->pos, pw.rot * e->rot};
 }
 

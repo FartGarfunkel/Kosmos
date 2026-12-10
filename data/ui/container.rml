@@ -36,7 +36,7 @@
             </div>
           </div>
           <div class="info" data-for="item, i : container.items" data-if="i == container.selected &amp;&amp; item.count &gt; 0">{{ item.name }} x{{ item.count }}</div>
-          <div class="buttons"><button id="takeall" onclick="inv_takeall">Take all</button></div>
+          <div class="buttons"><button id="takeall" onclick="inv_takeall">[[kit.take_all]]</button></div>
         </div>
         <div class="side">
           <h3>{{ inventory.title }} ({{ inventory.weight }} kg)</h3>
@@ -52,8 +52,8 @@
         </div>
       </div>
       <div class="hints">
-        <span data-if="ui.gamepad"><span class="key">A</span>move the stack<span class="key">B</span>[[ui.close]]</span>
-        <span data-if="!ui.gamepad"><span class="key">Click</span>move the stack<span class="key">Esc</span>[[ui.close]]</span>
+        <span data-if="ui.gamepad"><span class="key">A</span>[[kit.move_stack]]<span class="key">B</span>[[ui.close]]</span>
+        <span data-if="!ui.gamepad"><span class="key">[[kit.click]]</span>[[kit.move_stack]]<span class="key">Esc</span>[[ui.close]]</span>
       </div>
     </div>
   </div>

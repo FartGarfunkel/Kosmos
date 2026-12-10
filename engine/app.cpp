@@ -161,6 +161,7 @@ bool Engine::init(int argc, char** argv) {
   registerNetComponents();     // net.h: sessions, replication, the Network panel
   registerPhysicsComponents();
   registerGraphicsComponents();   // MeshRenderer, Light, Animator, model./light./anim. commands, Rendering panel
+  registerSceneCamera();          // polishC: the Camera component (scene_camera.cpp)
   registerVfx();                  // vfx.h: particles, weather, clouds, decals; vfx.* commands; Particles + Weather panels
   registerLighting();             // render.h: Look component (grade, fog), quality presets + first-run benchmark, Lighting panel
   registerNavComponents();
@@ -493,9 +494,16 @@ Character* Engine::character(u32 entity, bool create) {
   if (!create || !physics().ready()) return nullptr;
   Entity* e = scene.get(entity);
   if (!e) return nullptr;
-  Character* c = physics().createCharacter(e->pos, 1.8f, 0.35f, entity);
+  Physics* w = characterWorld ? characterWorld(*e) : nullptr;   // inside a ship: its own world (flight.h)
+  Character* c = (w ? *w : physics()).createCharacter(e->pos, 1.8f, 0.35f, entity);
   impl->chars[entity] = c;
   return c;
+}
+void Engine::setCharacter(u32 entity, Character* c) {
+  auto it = impl->chars.find(entity);
+  if (it != impl->chars.end() && it->second != c) physics().destroyCharacter(it->second);   // (any world: it knows its own)
+  if (c) impl->chars[entity] = c;
+  else if (it != impl->chars.end()) impl->chars.erase(it);
 }
 
 u32 Engine::spawnPlayer(int local) {
@@ -562,7 +570,7 @@ u32 Engine::spawnPlayer(int local) {
 // the frame physics runs in for an entity: its planet, or the flat land it stands on (flat worlds have no Body)
 static u32 physicsFrameOf(const Scene& sc, u32 id) {
   for (const Entity* e = sc.get(id); e; e = sc.get(e->parent))
-    if (e->get<Body>() || e->get<Terrain>()) return e->id;
+    if (e->get<Body>() || e->get<Terrain>() || e->get<SpaceFrame>()) return e->id;
   return 0;
 }
 
@@ -644,6 +652,7 @@ void Engine::updatePlay(double dtp) {
   double step = paused ? 0.0 : dtp;
   Entity* frameE = scene.get(scene.activeFrame);
   Body* fb = frameE ? frameE->get<Body>() : nullptr;
+  if (Entity* pe = !fb && frameE && frameE->get<SpaceFrame>() ? scene.get(frameE->parent) : nullptr) fb = pe->get<Body>();   // space: its body pulls
   dvec3 g(0);   // where no planet pulls: the World component's gravity, else the project's default (Project Settings)
   if (auto pg = project.find("gravity"); pg != project.end() && pg->is_array() && pg->size() == 3)
     g = dvec3((*pg)[0].get<double>(), (*pg)[1].get<double>(), (*pg)[2].get<double>());
@@ -697,22 +706,24 @@ void Engine::updatePlay(double dtp) {
     return true;
   });
   for (auto& [id, c] : impl->chars) {
-    if (streaming::pinCharacter(id, *c)) {   // held until the ground under it is loaded (streaming.h)
-      if (Entity* e = scene.get(id)) e->pos = c->position();
+    Entity* ce = scene.get(id);
+    bool here = ce && ce->parent == scene.activeFrame && c->world() == &physics();   // (inside a ship: its own world)
+    if (here && streaming::pinCharacter(id, *c)) {   // held until the ground under it is loaded (streaming.h)
+      ce->pos = c->position();
       scene.physicsViewers.push_back({scene.activeFrame, c->position()});
       continue;
     }
     // safety net: a character more than half a metre inside solid ground (it tunnelled, or the ground's colliders
     // were not built yet while it fell fast) is lifted back onto the surface instead of falling to the core. Not on
     // ground whose baked chunks are still on their way (the generator there is not the real ground).
-    if (frameT && frameT->rt->groundKnown(c->position()) && frameT->rt->density(c->position()) < -0.5f) {
+    if (here && frameT && frameT->rt->groundKnown(c->position()) && frameT->rt->density(c->position()) < -0.5f) {
       dvec3 g = frameT->rt->groundBelow(c->position());
       c->setPosition(g + frameT->rt->upAt(g) * (double)(c->height * 0.5f + 0.1f));
       c->setVelocity(vec3(0));
       KWARN("character %u was inside the ground: put back on the surface", id);
     }
-    if (Entity* e = scene.get(id); e && !c->manual) e->pos = c->drawPosition();   // between steps: no judder at any refresh rate
-    scene.physicsViewers.push_back({scene.activeFrame, c->position()});
+    if (ce && !c->manual) ce->pos = c->drawPosition();   // between steps: no judder at any refresh rate
+    if (here) scene.physicsViewers.push_back({scene.activeFrame, c->position()});
   }
   for (auto& [id, e] : scene.entities()) {
     BodyId b = NO_BODY;

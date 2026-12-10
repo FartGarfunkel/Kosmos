@@ -50,6 +50,8 @@ struct UIDocument : Component {
   std::string toggleAction;           // input action that shows/hides it ("menu" for a pause menu, "inventory")
   bool interactive = true;            // world space: the crosshair / mouse can point and click
   float interactDistance = 5;         // world space: metres
+  float emissive = 0;                 // world space: 0 lit by the scene (sun and its shadows, sky, lamps) like a printed
+                                      // sign; 1 glows by itself like a screen (night or day); in between: a backlit sign
   void onRemove(Scene&) override;
 };
 

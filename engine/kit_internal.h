@@ -56,11 +56,26 @@ void registerPerception();
 void registerBrains();
 void registerKitLua();
 void registerKitNet();                                  // kit_net.cpp: the "kits.op" RPC
-// network sessions: changes are made by the machine that owns the entity (kit_net.cpp)
-bool ownsHere(Scene& sc, u32 entity);                   // offline: always
-bool routeOp(Scene& sc, u32 target, const json& op);    // true: sent to the owner (the caller stops there)
+// network sessions (kit_net.cpp): the server decides every entity's kit state (Health, Inventory, Equipment, Stats),
+// a client's own players too (anti-cheat); clients ask it with "kits.op" and get its values back as field patches.
+// Simulation (AI brains, perception, pickups' bodies) stays with the entity's owner (ownsHere).
+bool ownsHere(Scene& sc, u32 entity);                   // simulated here (offline: always)
+bool authority(Scene& sc, u32 entity);                  // its kit state is decided here (offline and server: always)
+bool routeOp(Scene& sc, u32 target, const json& op);    // true: a client sent it to the server (the caller stops there)
 bool toServer(const json& op);                          // true: a client sent a server-only op to the server
 json damageOp(const DamageInfo& d);
+void applyOp(Scene& sc, const json& op, int from);      // run an op here (from: the asking client, 0 = this machine)
+bool invOp(Scene& sc, u32 entity, json op);             // an inventory op on `entity`: here, or asked of the server
+void netForward(Scene& sc, const kit::Event& ev);       // server: an event about a client's player goes to its machine too
+// what a player sees and hears of a kit change (damage numbers, hurt sounds): here, and on the server to every client
+void fx(Scene& sc, dvec3 worldPos, const std::string& text, vec4 color, const std::string& sound, float volume, float rise = 0.8f);
+void pushRemote(Scene& sc, Entity& e, dvec3 worldDv);   // server: a client's player was pushed: its machine moves it
+void applyComponentJson(Scene& sc, Entity& e, const std::string& type, const json& cj, bool replace);   // kit_core.cpp
+json componentJson(const Component& c);                 // fields + extra data
+void applyPlayerTemplate(Scene& sc, Entity& e);         // project.json kits.player onto a player (missing components only)
+u32 dropNow(Scene& sc, u32 entity, int slot, int n, dvec3 worldDir);   // kit_items.cpp: items::drop here (-> the pickup)
+// kit::interact with `slack` metres past the range (kit_interact.cpp)
+bool interactWith(Scene& sc, u32 user, u32 target, bool force, double slack, std::string* why);
 void interactFrame(Scene& sc, double dt);
 void healthFrame(Scene& sc, double dt);
 void itemsFrame(Scene& sc, double dt);
