@@ -229,6 +229,20 @@ SaveFor saveFor() { return g_saveFor; }
 SaveScope::SaveScope(SaveFor f) : prev(g_saveFor) { g_saveFor = f; }
 SaveScope::~SaveScope() { g_saveFor = prev; }
 
+// (polishA) save filters: entities that come back by themselves stay out of files and world stores
+static std::vector<std::function<bool(const Entity&)>>& saveFilters() {
+  static std::vector<std::function<bool(const Entity&)>> v;
+  return v;
+}
+void addSaveFilter(std::function<bool(const Entity&)> leaveOut) { saveFilters().push_back(std::move(leaveOut)); }
+bool savesEntity(const Scene& sc, const Entity& e) {
+  if (saveFor() != SaveFor::File && saveFor() != SaveFor::Store) return true;
+  for (const Entity* x = &e; x; x = x->parent ? sc.get(x->parent) : nullptr)
+    for (auto& f : saveFilters())
+      if (f(*x)) return false;
+  return true;
+}
+
 void Terrain::save(json& j) const {
   if (!rt) return void(j["edits"] = json::array());
   auto layer = rt->baked();
@@ -407,15 +421,18 @@ void registerBuiltinComponents() {
     registerComponentType(t);
   }
   {
-    ComponentType t{"RigidBody", "Physics", "A physical prop (box, sphere, capsule).", {}, [] { return std::make_unique<RigidBody>(); }};
-    t.fields = {enumField(KFIELD(RigidBody, shape, FieldType::Enum), {"Box", "Sphere", "Capsule"}),
-                KFIELD(RigidBody, size, FieldType::Vec3, 0.01f, 50),
+    ComponentType t{"RigidBody", "Physics", "A physical prop (box, sphere, capsule, cylinder, or the model's mesh / convex hulls).", {}, [] { return std::make_unique<RigidBody>(); }};
+    t.fields = {enumField(KFIELD(RigidBody, shape, FieldType::Enum, 0, 0, "Mesh/Convex: from this entity's MeshRenderer model"), {"Box", "Sphere", "Capsule", "Cylinder", "Mesh", "Convex"}),
+                KFIELD(RigidBody, size, FieldType::Vec3, 0.01f, 50, "box half extents; x radius; capsule/cylinder (radius, half height)"),
+                KFIELD(RigidBody, hulls, FieldType::Int, 1, 32, "Convex: split the model into up to this many hulls"),
+                KFIELD(RigidBody, continuous, FieldType::Bool, 0, 0, "continuous collision: fast things do not tunnel through thin walls"),
                 enumField(KFIELD(RigidBody, motion, FieldType::Enum), kMotion),
                 KFIELD(RigidBody, density, FieldType::Float, 1, 20000, "kg/m3"),
                 KFIELD(RigidBody, friction, FieldType::Float, 0, 2), KFIELD(RigidBody, restitution, FieldType::Float, 0, 1),
                 KFIELD(RigidBody, color, FieldType::Color),
                 enumField(KFIELD(RigidBody, layer, FieldType::Enum), {"Auto", "Static", "Dynamic", "Character", "Vehicle", "Trigger", "Debris"}),
-                KFIELD(RigidBody, isSensor, FieldType::Bool, 0, 0, "trigger volume: reports overlaps, nothing collides")};
+                KFIELD(RigidBody, isSensor, FieldType::Bool, 0, 0, "trigger volume: reports overlaps, nothing collides"),
+                KFIELD(RigidBody, triggerTags, FieldType::String, 0, 0, "sensor: only entities with one of these tags (space-separated) trigger it; empty: all")};
     registerComponentType(t);
   }
   {
@@ -519,6 +536,25 @@ Entity* Scene::find(const std::string& nm) const {
   for (auto& [id, e] : ents_)
     if (e->name == nm) return e.get();
   return nullptr;
+}
+// (parity1) tags
+bool Entity::addTag(const std::string& t) {
+  if (t.empty() || hasTag(t)) return false;
+  tags.push_back(t);
+  return true;
+}
+bool Entity::removeTag(std::string_view t) {
+  auto it = std::find(tags.begin(), tags.end(), t);
+  if (it == tags.end()) return false;
+  tags.erase(it);
+  return true;
+}
+std::vector<u32> Scene::findTagged(std::string_view tag) const {
+  std::vector<u32> r;
+  for (auto& [id, e] : ents_)
+    if (e->hasTag(tag)) r.push_back(id);
+  std::sort(r.begin(), r.end());
+  return r;
 }
 std::vector<u32> Scene::roots() const {
   std::vector<u32> r;
@@ -670,12 +706,13 @@ void Scene::buildFrame(FrameScene& fs) const {
       }
       fs.planets.push_back(pd);
     }
-    if (RigidBody* rb = e->get<RigidBody>(); rb && !(rb->isSensor && playing)) {
+    // (Mesh/Convex bodies are drawn by their MeshRenderer)
+    if (RigidBody* rb = e->get<RigidBody>(); rb && !(rb->isSensor && playing) && rb->shape != PropShape::Mesh && rb->shape != PropShape::Convex) {
       MeshDraw md;
       md.mesh = rb->shape == PropShape::Box ? renderer().unitBox() : renderer().unitSphere();
       md.pos = xf.pos;
       md.rot = xf.rot;
-      md.scale = rb->shape == PropShape::Box ? rb->size : vec3(rb->size.x);
+      md.scale = rb->shape == PropShape::Box ? rb->size : rb->shape == PropShape::Cylinder ? vec3(rb->size.x, rb->size.y, rb->size.x) : vec3(rb->size.x);
       md.tint = vec4(rb->color, 1);
       md.entity = id;
       fs.meshes.push_back(md);
@@ -698,6 +735,7 @@ json entityToJson(const Entity& e) {
   j["rot"] = {e.rot.w, e.rot.x, e.rot.y, e.rot.z};
   j["scale"] = {e.scale.x, e.scale.y, e.scale.z};
   j["enabled"] = e.enabled;
+  if (!e.tags.empty()) j["tags"] = e.tags;   // (parity1)
   json cs = json::object();
   for (auto& c : e.comps) {
     json cj = json::object();
@@ -730,7 +768,8 @@ json Scene::save() const {
   std::vector<u32> ids;
   for (auto& [id, e] : ents_) ids.push_back(id);
   std::sort(ids.begin(), ids.end());
-  for (u32 id : ids) es.push_back(entityToJson(*get(id)));
+  for (u32 id : ids)
+    if (savesEntity(*this, *get(id))) es.push_back(entityToJson(*get(id)));
   j["entities"] = es;
   return j;
 }
@@ -756,6 +795,10 @@ void Scene::loadEntity(const json& je, const json* versions) {
   if (je.contains("rot")) e->rot = dquat(je["rot"][0].get<double>(), je["rot"][1].get<double>(), je["rot"][2].get<double>(), je["rot"][3].get<double>());
   if (je.contains("scale")) e->scale = vec3(je["scale"][0].get<float>(), je["scale"][1].get<float>(), je["scale"][2].get<float>());
   e->enabled = je.value("enabled", true);
+  e->tags.clear();   // (parity1)
+  if (auto it = je.find("tags"); it != je.end() && it->is_array())
+    for (auto& t : *it)
+      if (t.is_string()) e->addTag(t.get<std::string>());
   const json& cs = je.contains("components") ? je["components"] : json::object();
   // drop components not in the file
   for (size_t i = 0; i < e->comps.size();) {

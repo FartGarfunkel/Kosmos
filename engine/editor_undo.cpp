@@ -79,7 +79,7 @@ std::unordered_map<u32, json> snapshot() {
 std::vector<std::string> changedPaths(const json& a, const json& b) {
   std::vector<std::string> r;
   if (a.is_null() || b.is_null()) return r;
-  for (auto& k : {"name", "parent", "pos", "rot", "scale", "enabled"})
+  for (auto& k : {"name", "parent", "pos", "rot", "scale", "enabled", "tags"})   // (parity1: tags)
     if (a.value(k, json()) != b.value(k, json())) r.push_back(k);
   json ca = a.value("components", json::object()), cb = b.value("components", json::object());
   for (auto& [t, v] : ca.items()) {
@@ -164,7 +164,7 @@ void merge1(json& res, const std::string& key, const json& from, const json& to,
 json mergeEntity(const json& cur, const json& from, const json& to, Merge& m) {
   json res = cur;
   std::string nm = cur.value("name", std::string("?"));
-  for (auto& k : {"name", "parent", "pos", "rot", "scale", "enabled"})
+  for (auto& k : {"name", "parent", "pos", "rot", "scale", "enabled", "tags"})   // (parity1: tags)
     merge1(res, k, from.value(k, json()), to.value(k, json()), cur.value(k, json()), cur.contains(k), nm + "." + k, m);
   json fc = from.value("components", json::object()), tc = to.value("components", json::object());
   json& rc = res["components"];

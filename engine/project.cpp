@@ -138,7 +138,10 @@ bool createProject(const std::string& name, const std::string& tmplIn) {
   writeFile(dir + "/game/game.cpp", kGameTemplate);
   writeFile(dir + "/assets/.keep", "");
   Scene sc;
-  if (tmpl == "space") generateSystem(sc, engine().galaxy.homeStar());
+  if (tmpl == "space") {
+    generateSystem(sc, engine().galaxy.homeStar());
+    writeFile(dir + "/data/flight/suit.json", "{\n  \"jetpack\": {\"wear\": true}\n}\n");   // space games fly (controllers.cpp)
+  }
   else if (tmpl == "flat") buildFlatWorld(sc, kit.is_null() ? hashString(name) : kit.value("seed", hashString(name)));
   else if (tmpl == "2d") build2DWorld(sc, dir);   // twod_template.cpp: placeholder art + a level
   else buildEmptyWorld(sc);

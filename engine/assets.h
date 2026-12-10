@@ -56,10 +56,18 @@ struct Primitive {
   int material = -1;                 // -1: default material
   bool skinned = false;
   vec3 bmin{0}, bmax{0};             // mesh space
+  // (polishA) blend shapes: this primitive's morph target deltas in Model::morphBuf (vec4 units, -1 none): for target
+  // k and vertex v, base + (k * vertices + v) * 3 + 0 position, 1 normal, 2 tangent
+  int morphBase = -1, morphTargets = 0;
+  u32 morphVerts = 0;
+  int morphOffset = 0;               // its mesh's first weight in the model's weights
 };
 struct ModelMesh {
   std::string name;
   std::vector<Primitive> prims;
+  int morphOffset = 0, morphCount = 0;   // (blend shapes) the mesh's weights in the model's list
+  std::vector<float> morphDefault;       // glTF mesh.weights
+  std::vector<std::string> morphNames;   // extras.targetNames (else "<mesh> 0", ...)
 };
 struct ModelNode {
   std::string name;
@@ -79,10 +87,11 @@ struct Skin {
   std::vector<vec3> boundsMin, boundsMax;
   std::vector<int> boundsCount;      // 0 = no vertex follows this joint mostly
 };
-enum class AnimPath : u8 { Translation, Rotation, Scale };
+enum class AnimPath : u8 { Translation, Rotation, Scale, Weights };   // Weights: one blend-shape weight (AnimChannel::sub)
 enum class Interp : u8 { Linear, Step, Cubic };
 struct AnimChannel {
   int node = 0;
+  int sub = 0;                       // Weights: the model's blend-shape weight index (values .x)
   AnimPath path = AnimPath::Translation;
   Interp interp = Interp::Linear;
   std::vector<float> times;
@@ -109,6 +118,12 @@ struct Model {
   int jointCount = 0;
   std::vector<mat4> restJoints;      // joint matrices in the rest pose
   std::vector<AnimClip> clips;
+  // blend shapes (morph targets): every mesh's weights in one list (ModelMesh::morphOffset)
+  int morphCount = 0;
+  std::vector<float> morphDefault;
+  std::vector<std::string> morphNames;
+  u32 morphBuf = 0;                  // GL: the deltas of every primitive (Primitive::morphBase)
+  int morphIndex(const std::string& name) const;   // -1 if none (a number picks by index)
   vec3 bmin{0}, bmax{0};             // rest pose bounds, model space (skinned models are padded)
   bool skinned = false;
   size_t gpuBytes = 0;
@@ -125,6 +140,7 @@ using ModelRef = std::shared_ptr<Model>;
 struct Pose {
   std::vector<vec3> t, s;
   std::vector<quat> r;
+  std::vector<float> w;              // blend-shape weights (Model::morphCount)
 };
 void restPose(const Model& m, Pose& p);
 void sampleClip(const AnimClip& c, float time, Pose& p);           // writes the nodes the clip animates
@@ -156,10 +172,14 @@ struct ModelData {
   std::vector<int> drawNodes;        // nodes with a mesh
   std::vector<Skin> skins;           // joints + inverse binds (bounds are computed)
   std::vector<AnimClip> clips;
+  std::vector<vec4> morphDeltas;     // blend shapes (Primitive::morphBase, ModelMesh morph fields)
 };
 // return false (and say why in err) when the path names nothing; runs on worker threads
 using ModelProvider = std::function<bool(const std::string& path, ModelData& out, std::string& err)>;
 void assetsAddModelProvider(const std::string& scheme, ModelProvider fn);
+// any model's CPU data (a glTF file or a procedural path) built now on this thread: providers that build on other
+// models (retargeting, anim_retarget.cpp) read them with it. Node children are filled; materials keep texture handles.
+bool assetsBuildModelData(const std::string& path, ModelData& out, std::string& err);
 u32 packModelNormal(vec3 n);                 // ModelVertex::normal (w = 0)
 u32 packModelTangent(vec4 t);                // ModelVertex::tangent (w = handedness)
 

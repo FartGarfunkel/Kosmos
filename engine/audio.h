@@ -56,6 +56,8 @@ struct PlayParams {
   bool occlude = true;            // spatial: muffled behind walls (rays from the listener)
   int take = -1;                  // synth sounds: this take (-1: a random one, never the last one played)
   std::string fx;                 // the voice's own effects: "lowpass cutoff=800 | distortion drive=0.4" (audio.fx types)
+  // (parity1) variations: each play scales pitch and volume by 1 +- these (0.1 = up to 10% either way)
+  float pitchRandom = 0, volumeRandom = 0;
 };
 
 // a live engine (audio::engine): the firing pulses of `cylinders` at rpm through exhaust and intake resonances
@@ -98,7 +100,11 @@ struct AudioEnvironment {
 namespace audio {
 bool running();                   // the mixer is up (with a device or a null one)
 std::string deviceName();         // "" = null/offline
+// clip: a file (data/..., assets/...), synth:<name>, or (parity1) several to pick from at random, never the same one
+// twice in a row: "step1.wav|step2.wav|step3.wav", or a sound list file "*.sounds.json":
+//   {"clips": ["a.wav", "b.ogg", "synth:thud"], "pitch": [0.9, 1.1], "volume": [0.8, 1.0]}
 int play(const std::string& clip, const PlayParams& p = {});   // a handle (> 0), 0 if nothing will play
+std::string pickVariation(const std::string& clip, PlayParams& p);   // (parity1) the one clip a list plays now (p varied)
 int playAt(const std::string& clip, dvec3 worldPos, float volume = 1, AudioBus bus = AudioBus::Sfx);
 int playUi(const std::string& clip, float volume = 1);
 void stop(int handle, float fadeOut = 0.03f);
@@ -198,6 +204,7 @@ struct AudioSource : Component {
   const char* typeName() const override { return TYPE; }
   std::string clip = "synth:ship_computer_chatter";   // a file (data/..., assets/...) or synth:<name>
   float volume = 1, pitch = 1;
+  float pitchRandom = 0, volumeRandom = 0;   // (parity1) each play: 1 +- these (clip may list "a.wav|b.wav" or a .sounds.json)
   bool loop = true, spatial = true, autoplay = true, stream = false;
   float minDistance = 2, maxDistance = 60, rolloff = 1, doppler = 1, reverb = 0.15f;
   u8 bus = (u8)AudioBus::Sfx;

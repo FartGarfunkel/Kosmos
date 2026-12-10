@@ -558,6 +558,9 @@ void terrainDrawMain(Renderer::Impl& I, FrameCtx& f, RenderStats& stats) {
       glProgramUniform3fv(Sh.prog, Sh.loc("uPalette"), 5, &pd.palette[0].x);
       Sh.set("uBlocks", pd.terrain->params().style == TerrainStyle::Blocks ? 1 : 0);
       Sh.set("uTerrainRot", pc.R);
+      // motion vectors (TAA): every planet's own motion (a far one orbits and turns against the one under the camera)
+      Sh.set("uMotion", f.motion ? 1 : 0);
+      if (f.motion) Sh.set("uPrevXf", taaBodyReproj(f, pd.entity * 4 + 1, pd.terrainPos, pd.terrainRot));
       size_t off = pushCmds(S.cmds), first = 0;
       for (auto& [page, n] : runs) {
         int calls = issue(page, first, n, off + first * sizeof(DrawCmd));

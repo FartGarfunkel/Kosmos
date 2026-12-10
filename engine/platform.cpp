@@ -703,16 +703,19 @@ std::vector<std::string> Actions::bound(const std::string& action, int player) c
 }
 void Actions::rebind(const std::string& action, const std::vector<std::string>& binds, int player) {
   json& u = playerInput(player)["bindings"][projectKey()];
-  if (binds == defaults(action)) u.erase(action);
-  else u[action] = binds;
+  if (binds == defaults(action)) {   // back to the default: drop the override (none yet on a fresh profile: u is null)
+    if (u.is_object()) u.erase(action);
+  } else
+    u[action] = binds;
   saveSettings();
   dirty_ = true;
   modeState_.clear();
 }
 void Actions::resetBindings(const std::string& action, int player) {
   json& b = playerInput(player)["bindings"];
-  if (action.empty()) b.erase(projectKey());
-  else if (b.contains(projectKey())) b[projectKey()].erase(action);
+  if (!b.is_object()) {}   // (nothing rebound yet)
+  else if (action.empty()) b.erase(projectKey());
+  else if (b.contains(projectKey()) && b[projectKey()].is_object()) b[projectKey()].erase(action);
   saveSettings();
   dirty_ = true;
 }
@@ -722,8 +725,10 @@ std::string Actions::mode(const std::string& action, int player) const {
 }
 void Actions::setMode(const std::string& action, const std::string& m, int player) {
   json& modes = playerInput(player)["modes"];
-  if (m.empty() || m == info(action).mode) modes.erase(action);
-  else modes[action] = m;
+  if (m.empty() || m == info(action).mode) {
+    if (modes.is_object()) modes.erase(action);   // (null on a fresh profile)
+  } else
+    modes[action] = m;
   saveSettings();
   dirty_ = true;
   modeState_.clear();

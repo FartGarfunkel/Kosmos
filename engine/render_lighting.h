@@ -67,6 +67,9 @@ void taaSharpen(Renderer::Impl& I, FrameCtx& f);
 void taaUpscale(Renderer::Impl& I, FrameCtx& f, ViewTarget& out);   // EASU + RCAS into out.outTex (+ depth)
 vec2 taaJitterNdc(const FrameCtx& f);
 mat4 taaPrevViewProj(const FrameCtx& f);                   // previous camera-relative view-projection (unjittered)
+// a body moving on its own (a far planet: orbit, spin): camera-relative now -> last frame's camera-relative for points on
+// it (motion vectors; key: its entity). Call once per view per frame with its current world transform.
+mat4 taaBodyReproj(const FrameCtx& f, u64 key, dvec3 pos, dquat rot);
 
 // ---- render_ao.cpp: GTAO (+ bent normals) and contact shadows, applied to the opaque image -------------------------
 void aoInit(Renderer::Impl& I);
@@ -86,5 +89,7 @@ void spaceDrawSky(Renderer::Impl& I, FrameCtx& f, RenderStats& st);   // into th
 bool spaceBackdropOn(const FrameCtx& f);                   // the baked backdrop replaces post.glsl's procedural band
 // the terrain loop (render.cpp), per planet: true = skip its chunks, a painted globe stands in (far, or none loaded)
 bool spaceGlobeFor(FrameCtx& f, const PlanetDraw& pd, int chunks);
+void spaceDrawRings(Renderer::Impl& I, FrameCtx& f);              // planets' rings over hdrTex, after post.glsl
+void spaceRegister();                                              // the Rings component (registerLighting)
 
 }  // namespace kosmos

@@ -126,35 +126,37 @@ Status: `[x]` done · `[~]` started · `[ ]` to do. Keep items short; details go
 Collected from every agent's report. Tick when fixed AND verified. Groups match the polish agents' file ownership.
 
 **A. Life, animation, AI** (`life_*`, `anim_*`, `assets`, `agents.cpp`, `kit_ai/brain/perception`)
-- [ ] Creature feet slip when blending walk/run or turning on the spot: true step planning (planted feet locked until lift)
-- [ ] Serpent bodies follow the ground along their length
-- [ ] Flyers and swimmers avoid obstacles (not only the ground)
-- [ ] Killed creatures go ragdoll (test with generated skeletons); death clip as fallback
+- [~] Creature feet slip when blending walk/run or turning on the spot: true step planning (planted feet locked until lift)
+- [x] Serpent bodies follow the ground along their length
+- [~] Flyers and swimmers avoid obstacles (not only the ground)
+- [x] Killed creatures go ragdoll (test with generated skeletons); death clip as fallback
 - [ ] A herd appeared tipped over once in Play (find and fix)
-- [ ] Brain option to not add a NavAgent (flyers/swimmers); NavAgent "arrived" log flood
-- [ ] Untamed spawned creatures not written into saves; killed list pruned
-- [ ] Animation on a dedicated server (no GPU): skeletons and clips load CPU-side so graphs, events and root motion run
-- [ ] Anim graph triggers reliable over the network
-- [ ] Root motion Apply follows the ground; the Character consumes root-motion Velocity
-- [ ] Look-at axis configurable (not only +Z); ragdoll total-mass setting; partial/powered ragdolls for hit reactions
-- [ ] Animation retargeting between skeletons
-- [ ] Perception: spatial index + budget cap; hearing from footsteps, gunshots and explosions automatically
+- [x] Brain option to not add a NavAgent (flyers/swimmers); NavAgent "arrived" log flood
+- [x] Untamed spawned creatures not written into saves; killed list pruned
+- [x] Animation on a dedicated server (no GPU): skeletons and clips load CPU-side so graphs, events and root motion run
+- [x] Anim graph triggers reliable over the network
+- [x] Root motion Apply follows the ground; the Character consumes root-motion Velocity
+- [x] Look-at axis configurable (not only +Z); ragdoll total-mass setting; partial/powered ragdolls for hit reactions
+- [x] Animation retargeting between skeletons
+- [x] Perception: spatial index + budget cap; hearing from footsteps, gunshots and explosions automatically
 - [ ] Late joiners and bandwidth with many creatures tested
 
 **B. Rendering, lighting, water, VFX, terrain** (`render*`, shaders, `vfx_*`, `water_*`)
-- [ ] Planet fly-over frame spikes (LOD selection traversal up to ~14 ms): select only when the camera moved enough, child pointers
+- [x] Planet fly-over frame spikes (LOD selection traversal up to ~14 ms): select only when the camera moved enough, child pointers
 - [ ] Grass/rock borders seen from orbit follow coarse triangles (per-pixel material on far chunks)
 - [ ] Point-light shadows (atlas); GPU culling (frustum + Hi-Z)
 - [ ] Local reflection probes; clouds in the sky light; sky light must not light caves (sky visibility/occlusion)
-- [ ] Motion vectors for particles and far planets
-- [ ] Planet globes: rings, cloud shell, air rim
+- [~] Motion vectors for particles and far planets
+- [x] Planet globes: rings, cloud shell, air rim
 - [ ] Dynamic resolution and the first-run GPU benchmark verified under real load
-- [ ] UI and colour filter correct at render scale < 1; `kctl shot` in editor Play returns the play view
-- [ ] Water: river volumes (swim/float in rivers), settings saved + a Water panel, planet-sea cascade blending, ring jump at 1.5 km, whitecap shape
-- [ ] Particles: fog/haze under clouds and below the sea surface, hidden behind clouds; GPU sub-emitters; off-screen collisions
-- [ ] Decals: a "receive decals" mask (not on characters); normal-mapped decals
-- [ ] Lightning bolt geometry with a position (audio thunder uses it)
+- [x] UI and colour filter correct at render scale < 1; `kctl shot` in editor Play returns the play view
+- [~] Water: river volumes (swim/float in rivers), settings saved + a Water panel, planet-sea cascade blending, ring jump at 1.5 km, whitecap shape
+- [~] Particles: fog/haze under clouds and below the sea surface, hidden behind clouds; GPU sub-emitters; off-screen collisions
+- [~] Decals: a "receive decals" mask (not on characters); normal-mapped decals
+- [x] Lightning bolt geometry with a position (audio thunder uses it)
 - [ ] glTexStorage2D with a zero size (GL error seen in Problems)
+- [ ] VFX shaders compile on first use and are not in the startup "N/N shaders compiled" count (a broken particle shader went unnoticed): compile them at startup or in a check
+- [ ] Decals are invisible on snow-covered ground (the snow pass draws after decals)
 
 **C. Editor, UI, options, scripting, 2D** (`editor_*`, `ui*`, `script*`, `twod*`, `project.cpp`, `projects/kosmos`)
 - [x] A Camera component (create menu item); imported models auto-scaled; Input panel hold/toggle/double-tap modes
@@ -233,13 +235,13 @@ WORK ORDER (owner): these go in, in rank order, before groups A-H's less importa
 - [ ] 1 Colliders from models: mesh, convex, cylinder, continuous collision (M)
 - [ ] 2 Live prefabs: overrides, nesting, variants (L)
 - [ ] 3 Windows build, then multi-platform builds (L)
-- [ ] 4 Tweens (S); keyframes on any property, curve editor, cutscene timeline (L)
+- [~] 4 Tweens (S, parity1); keyframes on any property, curve editor, cutscene timeline (L) ✅
 - [ ] 5 Real release builds: packed, stripped, `--export`, Steam Deck check (M)
 - [ ] 6 FBX, OBJ, full glTF, per-asset import settings, stable asset IDs (M+M)
 - [ ] 7 Model LODs, impostors, occlusion culling (M+M)
 - [ ] 8 Camera component and render-to-texture (M)
 - [ ] 9 Entity tags/groups; autoload scripts (S)
-- [ ] 10 Point-light shadows (M) · 11 Blend shapes (M) · 12 Compressed textures (M)
+- [ ] 10 Point-light shadows (M) · 11 Blend shapes (M) ✅ · 12 Compressed textures (M)
 - [ ] 13 Material editor with custom shaders per material (L) · 14 Reflection probes and HDRI skies (M)
 - [ ] 15 Unit tests, a saved regression suite, CI (M)
 - [ ] 16 Dialogue with choices, and quests (L)
@@ -254,11 +256,11 @@ WORK ORDER (owner): these go in, in rank order, before groups A-H's less importa
 - [ ] 33 Graphics backend: Windows on GL 4.5 first, keep shaders portable (SPIR-V check), then Diligent Engine (Apache-2.0) for Android, Apple (MoltenVK) and the web (XL)
 (Several overlap polish lists A-D: those agents tick them there.)
 Assignment plan (2026-12-10 night; each agent stabilises its written work first, then takes MUSTs in rank order):
-- parity1: #1 colliders, #4 tweens, #9 tags, then #6 asset import (FBX via ufbx, OBJ, full glTF, import settings, asset IDs)
+- parity1: #1 colliders, #4 tweens, #9 tags, #29, #26 HTTP
 - platform: #3 Windows (MinGW + Wine tests), #5 release builds, #15 tests/CI
 - polishC: #2 live prefabs (overrides, nesting, variants), then #13 material editor, #22 script debugger, #23 add-ons
 - polishB: #7 LODs/impostors/occlusion culling, #8 render-to-texture, #10 point shadows, #12 compressed textures, #14 probes/HDRI, #20 DoF/motion blur
-- polishA: #4 keyframes/curve editor/cutscene timeline (after tweens merge), #11 blend shapes
+- polishA: #4 timeline ✅, #11 blend shapes ✅, then #6 asset import (FBX via ufbx, OBJ, full glTF, import settings, asset IDs), #25 video playback
 - polishD: #16 dialogue and quests, #27 combat/weapons kit
 - flight2: #17 navigation (links, agent sizes, moving obstacles, 2D A*)
 - later: #18-19, #24-25, #30-33

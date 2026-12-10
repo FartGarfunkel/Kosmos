@@ -17,6 +17,7 @@ struct MeshRenderer : Component {
   const char* typeName() const override { return TYPE; }
   std::string model;           // glTF path, relative to the project root
   bool castShadows = true;
+  int decals = 0;              // 0 auto (skinned models, i.e. characters and creatures, take none), 1 receive, 2 none
   vec3 tint{1};                // multiplies the base colour
   // material override for this instance (the model's materials stay as they are for every other one)
   bool overrideMaterial = false;   // use metallic/roughness below instead of the model's factors (textures still apply)
@@ -67,6 +68,20 @@ struct Animator : Component {
   bool valid = false;
   void update(Scene&, double dt) override;
 };
+
+// (polishA) blend shapes (morph targets) of the MeshRenderer's model: weights set by hand, timelines or scripts
+// (e:set("BlendShapes.w[0]", 0.5)), added to what the Animator's clips give (glTF weight channels), or replacing it.
+struct BlendShapes : Component {
+  static constexpr const char* TYPE = "BlendShapes";
+  const char* typeName() const override { return TYPE; }
+  float w[16] = {};            // the model's first 16 blend shapes, 0..1
+  bool replace = false;        // these replace the animation's weights (else they add)
+  std::string set;             // more by name: "smile=0.5 blink=1"
+  std::string names;           // read-only: the model's blend shapes ("0 smile, 1 blink, ...")
+  void update(Scene&, double dt) override;
+};
+// the weights a model is drawn with on this entity (animation + BlendShapes); empty: none / all zero
+void blendShapeWeights(const Entity& e, const Model& m, std::vector<float>& out);
 
 void registerGraphicsComponents();                 // components, model./light./anim. commands, Rendering panel
 // ray against the entity's model bounds (an oriented box; animated models are padded). Updates best/hit/normal.

@@ -94,12 +94,14 @@ struct ModelDraw {   // one MeshRenderer: draws of the same model are instanced 
   vec3 scale{1};
   vec4 tint{1};
   bool castShadows = true;
+  bool receiveDecals = true;      // false: decals skip it (characters, creatures; MeshRenderer.decals)
   vec2 metalRough{-1};            // per-instance material override (MeshRenderer): metallic, roughness (< 0: the model's)
   vec3 emissive{0};               // extra emission (linear HDR), added to the model's
   u32 material = 0;               // (polishC) a material asset with a surface shader (materials.h handle; 0: the model's)
   u64 entity = 0;
   const mat4* nodes = nullptr;    // animated pose: model-space matrix per node (null: rest pose)
   const mat4* joints = nullptr;   // animated pose: joint matrices, Model::jointCount (null: rest pose)
+  int morphBase = -1;             // (polishA) blend shapes: its weights in FrameScene::morphWeights (-1: none)
 };
 enum class LightType : u8 { Directional, Point, Spot };
 struct LightDraw {
@@ -119,6 +121,7 @@ struct FrameScene {
   std::vector<GridDraw> grids;
   std::vector<ModelDraw> models;
   std::vector<LightDraw> lights;
+  std::vector<float> morphWeights;  // (polishA) blend-shape weights of the models that have some (ModelDraw::morphBase)
   double time = 0;
   u64 selected = 0;              // entity to outline in the editor
 };

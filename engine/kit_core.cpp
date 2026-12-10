@@ -620,6 +620,26 @@ void registerKits() {
     if (Entity* e = sc.get(ev.entity))
       if (u32 r = ragdollOf(sc, *e); r && animRagdollActive(r)) animRagdoll(r, false);
   });
+  // (polishA) hit reactions: a hurt actor whose Ragdoll has hitReactions gives way where it was struck for a moment
+  // (animRagdollHit: a powered partial ragdoll; the controller keeps moving it). Only where it is simulated.
+  kit::on("hurt", [ragdollOf](Scene& sc, const kit::Event& ev) {
+    Entity* e = sc.get(ev.entity);
+    if (!e || (engine().simulates && !engine().simulates(*e))) return;
+    if (const Health* h = e->get<Health>(); h && (h->dead || h->current <= 0)) return;   // (death goes limp instead)
+    u32 r = ragdollOf(sc, *e);
+    Entity* re = sc.get(r);
+    const Ragdoll* rc = re ? re->get<Ragdoll>() : nullptr;
+    if (!rc || !rc->hitReactions) return;
+    dvec3 c = kit::actorCenter(sc, *e);
+    dvec3 at = c;
+    if (auto pj = ev.args.find("point"); pj != ev.args.end() && pj->is_array() && pj->size() == 3) at = dvec3((*pj)[0].get<double>(), (*pj)[1].get<double>(), (*pj)[2].get<double>());
+    Entity* src = sc.get(ev.other);
+    dvec3 d = src ? at - kit::actorCenter(sc, *src) : at - c;
+    if (glm::length(d) < 1e-4) d = sc.world(e).rot * dvec3(0, 0, 1);
+    float amount = ev.args.value("amount", 10.0f), mx = std::max(1.0f, ev.args.value("max", 100.0f));
+    float speed = std::clamp(1.5f + 12.0f * amount / mx, 1.5f, 6.0f);   // m/s given to the struck part
+    animRagdollHit(r, at, vec3(glm::normalize(d)) * speed);
+  });
   Engine& en = engine();
   en.addUpdateHook([](double dt) {
     Engine& E = engine();

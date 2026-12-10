@@ -17,6 +17,7 @@
 // (net_predict.cpp). It reads nothing but the command and the character's own state, so both sides agree.
 #include <SDL.h>
 
+#include "anim.h"
 #include "app.h"
 #include "audio.h"
 #include "camera_rig.h"
@@ -47,28 +48,33 @@ static dquat fromTo(dvec3 a, dvec3 b) {
 static SuitParams suitDefaults() {
   static SuitParams S;
   static i64 stamp = -1;
-  std::string path = paths::project().empty() ? std::string() : paths::projectFile("data/flight/suit.json");
-  if (path.empty() || !fileExists(path)) path = paths::data("flight/suit.json");
-  i64 st = (i64)fileMTime(path) ^ (i64)hashString(path);
+  // the engine's file, then the project's on top (it only needs the values it changes, e.g. {"jetpack": {"wear": true}})
+  std::string base = paths::data("flight/suit.json");
+  std::string proj = paths::project().empty() ? std::string() : paths::projectFile("data/flight/suit.json");
+  if (!proj.empty() && !fileExists(proj)) proj.clear();
+  i64 st = ((i64)fileMTime(base) ^ (i64)hashString(base)) * 31 + (proj.empty() ? 0 : ((i64)fileMTime(proj) ^ (i64)hashString(proj)));
   if (st == stamp) return S;
   stamp = st;
   S = SuitParams{};
-  json j;
-  if (!loadJson(path, j) || !j.is_object()) return S;
-  auto f = [](const json& o, const char* k, float& v) {
-    if (o.is_object() && o.contains(k) && o[k].is_number()) v = o[k].get<float>();
-  };
-  const json& J = j.value("jetpack", json::object());
-  f(J, "tank", S.tank), f(J, "minLight", S.minLight), f(J, "kickG", S.kickG), f(J, "kickTime", S.kickTime), f(J, "holdG", S.holdG);
-  f(J, "climb", S.climb), f(J, "airAccel", S.airAccel), f(J, "airTop", S.airTop), f(J, "sideBurn", S.sideBurn), f(J, "freeRange", S.freeRange);
-  f(J, "hoverBurn", S.hoverBurn), f(J, "refill", S.refill), f(J, "refillFloat", S.refillFloat), f(J, "airlessKick", S.airlessKick);
-  f(J, "airlessHold", S.airlessHold), f(J, "airlessAir", S.airlessAir);
-  const json& Z = j.value("zeroG", json::object());
-  f(Z, "accel", S.accel), f(Z, "top", S.top), f(Z, "boostAccel", S.boostAccel), f(Z, "boostTop", S.boostTop), f(Z, "brake", S.brake);
-  f(Z, "settle", S.settle), f(Z, "floor", S.floor), f(Z, "burn", S.burn), f(Z, "boostBurn", S.boostBurn), f(Z, "dampBurn", S.dampBurn);
-  f(Z, "rollRate", S.rollRate), f(Z, "zeroG", S.zeroG);
-  const json& M = j.value("magBoots", json::object());
-  f(M, "magReach", S.magReach), f(M, "magG", S.magG);
+  for (const std::string& path : {base, proj}) {
+    json j;
+    if (path.empty() || !loadJson(path, j) || !j.is_object()) continue;
+    auto f = [](const json& o, const char* k, float& v) {
+      if (o.is_object() && o.contains(k) && o[k].is_number()) v = o[k].get<float>();
+    };
+    const json& J = j.value("jetpack", json::object());
+    f(J, "tank", S.tank), f(J, "minLight", S.minLight), f(J, "kickG", S.kickG), f(J, "kickTime", S.kickTime), f(J, "holdG", S.holdG);
+    f(J, "climb", S.climb), f(J, "airAccel", S.airAccel), f(J, "airTop", S.airTop), f(J, "sideBurn", S.sideBurn), f(J, "freeRange", S.freeRange);
+    f(J, "hoverBurn", S.hoverBurn), f(J, "refill", S.refill), f(J, "refillFloat", S.refillFloat), f(J, "airlessKick", S.airlessKick);
+    f(J, "airlessHold", S.airlessHold), f(J, "airlessAir", S.airlessAir);
+    const json& Z = j.value("zeroG", json::object());
+    f(Z, "accel", S.accel), f(Z, "top", S.top), f(Z, "boostAccel", S.boostAccel), f(Z, "boostTop", S.boostTop), f(Z, "brake", S.brake);
+    f(Z, "settle", S.settle), f(Z, "floor", S.floor), f(Z, "burn", S.burn), f(Z, "boostBurn", S.boostBurn), f(Z, "dampBurn", S.dampBurn);
+    f(Z, "rollRate", S.rollRate), f(Z, "zeroG", S.zeroG);
+    const json& M = j.value("magBoots", json::object());
+    f(M, "magReach", S.magReach), f(M, "magG", S.magG);
+    if (J.is_object() && J.contains("wear") && J["wear"].is_boolean()) S.pack = J["wear"].get<bool>();
+  }
   return S;
 }
 
@@ -136,6 +142,9 @@ static void characterStep(Scene&, Entity& e, Script& s, const NetCmd& c, float d
   in.look = vec3(q * glm::angleAxis((double)c.pitch, dvec3(1, 0, 0)) * dvec3(0, 0, -1));
   if (!dead) {   // (the dead don't walk: they fall where they are)
     in.move = vec3((fwd * (double)move.y + right * (double)move.x) * speed * (double)speedK);
+    // (polishA) root motion: an Animator in Velocity (or Apply) mode on this character walks it at its clips' speed;
+    // the input then only steers the animation (graph parameters). Prediction replays see today's root velocity.
+    if (vec3 rv; animRootMotionMove(e.id, rv)) in.move = rv * speedK;
     in.jump = c.down("jump");
     in.jumpPressed = c.pressed("jump");
     in.crouch = c.down("crouch");

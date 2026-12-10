@@ -39,10 +39,10 @@
 //     (end of frame) :find(name) :child(i) :setParent(p[, keepWorld]) :impulse(v) :force(v) :drive(throttle, steer,
 //     brake, handbrake) :vehicle() :motor("off"|"velocity"|"position", target[, maxForce]) :jointValue() :send(method, ...)
 //     :play(clip[, opts]) :lookAt(point | entity[, up]) :translate(v[, ownAxes]) :rotate(axis, deg[, world]) :toWorld(p)
-//     :toLocal(p) :distance(p | entity) :isValid()
+//     :toLocal(p) :distance(p | entity) :isValid(); tags (parity1): e.tags (a copy; settable) :hasTag(t) :addTag(t) :removeTag(t)
 //   Component (e:component("Light")): .field read/write through reflection (onEdited runs), .entity .type .fields
 //   scene.find(name) .get(id|name) .create(name[, localPos[, parent]]) .spawn(prefab|model[, localPos[, parent[, rot]]])
-//     .destroy(e) .all([type]) .raycast(origin, dir[, max]) .player([i]) .selected() .frame(); scene.time .name .path .playing
+//     .destroy(e) .all([type]) .tagged(tag) .raycast(origin, dir[, max]) .player([i]) .selected() .frame(); scene.time .name .path .playing
 //     (new entities go under the active frame unless a parent is given: what physics simulates)
 //   input.down/pressed/value(action[, player]) .axis(neg, pos[, player]) .key(name) .keyPressed(name) .mouse([button])
 //     .mousePressed([button]) .mouseDelta() .enabled([player])   (game input only: not while typing in the editor)
@@ -50,7 +50,8 @@
 //     .overlapSphere(c, r[, f]) .overlapBox(c, half[, rot[, f]]) -> entities, .gravity([p]) .setLayersCollide(a, b, on)
 //     .impulse(e, v)
 //   audio.play(clip[, {volume pitch bus loop position entity spatial minDistance maxDistance rolloff reverb delay fadeIn
-//     occlude fx}]) -> handle; .stop(h[, fade]) .stopAll() .playing(h) .volume(h, v) .pitch(h, p)
+//     occlude fx pitchRandom volumeRandom}]) -> handle (clip: also {"a.wav", "b.wav"}, "a.wav|b.wav" or a .sounds.json:
+//     a random one, never the same twice; parity1); .stop(h[, fade]) .stopAll() .playing(h) .volume(h, v) .pitch(h, p)
 //     .music([mood[, fade[, seed[, "now"|"beat"|"bar"|"end"]]]]) .intensity([0..1]) .stinger(name[, "beat"|"bar"|"now"])
 //     .bed(preset[, l]) .ui(clip[, vol]) .say(text[, entity[, speaker]]) .line(clip, caption[, speaker[, entity]])
 //     .creature(entity, species[, kind[, size]]) .fx(bus, type[, {param=v}]) -> slot, .fxSet(bus, slot, param, v)
@@ -58,6 +59,12 @@
 //   terrain.dig/add/flatten/paint/smooth(pos, radius[, material[, {shape=, strength=, material=}]]) -> edit count,
 //     .ground(pos) -> point, up; .density(pos)
 //   timer.after(s, fn) .every(s, fn) -> id, .cancel(id), .now(); spawn(fn, ...) runs a coroutine; wait(s) inside it
+//   tween.to(e, "Light.intensity", 5, 1.2, "outQuad"[, {delay loops pingPong relative from onComplete onLoop onUpdate}])
+//     -> id, .from .sequence({ {e, prop, value, secs[, ease], with=}, secs, fn, ... }[, opts]) .cancel(id | e[, prop])
+//     .active(id) .pause(id[, on]) .ease(name, t) .count()   (parity1; tween.h)
+//   http.get(url, fn[, {headers timeout}]) .post(url, body, fn[, {contentType headers timeout}]) .request({method url
+//     body headers timeout}, fn) -> id; fn(res): res.status .ok .body .error .headers .seconds res.json()  (parity1; http.h)
+//   cursor.set(image[, hx, hy]) .define(name, image[, hx, hy])   (parity1; cursor.h; RCSS `cursor: name;`)
 //   events.on(name, fn) -> id, .off(id), .emit(name, ...); engine events: "play" "stop" "sceneLoaded"(path, name)
 //     "playerSpawned"(entity, index); listeners and timers made by an instance go away with it
 //   require("name") (scripts/name.lua), json.encode(v[, pretty]) .decode(s), files.read/write/exists/list(projectPath),

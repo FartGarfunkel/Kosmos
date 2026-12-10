@@ -20,7 +20,7 @@ enum Tag : int { TAG_ENTITY = 1, TAG_COMPONENT = 2, TAG_QUAT = 3 };
   X(get) X(set) X(has) X(add) X(remove) X(component) X(destroy) X(find) X(child) X(setParent) X(impulse) X(force)     \
   X(drive) X(motor) X(jointValue) X(vehicle) X(send) X(play) X(lookAt) X(translate) X(rotate) X(toWorld) X(toLocal)    \
   X(distance) X(entity) X(type) X(fields) X(w) X(x) X(y) X(z) X(inverse) X(slerp) X(euler) X(behaviour) X(isValid)    \
-  X(framePosition) X(grounded)
+  X(framePosition) X(grounded) X(tags) X(hasTag) X(addTag) X(removeTag) /* (parity1) tags */
 enum Atom : int16_t {
 #define KOSMOS_ATOM_ENUM(n) A_##n,
   KOSMOS_LUA_ATOMS(KOSMOS_ATOM_ENUM)
@@ -187,6 +187,7 @@ void pushContact(lua_State* L, const ContactEvent& ev);
 void flushDestroy();
 void apiFrame();                                       // per frame: engine events (play, stop, sceneLoaded, playerSpawned)
 void registerLuauComponents();                         // (polishC) add-ons' Luau components (script_components.cpp)
+void registerExtraLibs(lua_State* L);                  // (parity1) tween, cursor, http, scene.tagged (script_extras.cpp)
 
 }  // namespace kosmos::lua
 

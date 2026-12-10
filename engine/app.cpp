@@ -8,6 +8,9 @@
 #include "crash.h"
 #include "net.h"
 #include "physics_components.h"
+#include "tween.h"
+#include "cursor.h"
+#include "http.h"
 #include "graphics.h"
 #include "nav.h"
 #include "options.h"
@@ -161,6 +164,9 @@ bool Engine::init(int argc, char** argv) {
   registerAudioComponents();   // audio.h: the device and mixer, audio components, audio.* commands, the Audio panel
   registerNetComponents();     // net.h: sessions, replication, the Network panel
   registerPhysicsComponents();
+  registerTweens();               // tween.h (parity1): tween::to / Luau tween.* / tween.* commands
+  cursor::registerCursors();      // cursor.h (parity1): custom mouse cursors, cursor.* commands
+  http::registerHttp();           // http.h (parity1): async HTTP client, http.* commands
   registerGraphicsComponents();   // MeshRenderer, Light, Animator, model./light./anim. commands, Rendering panel
   registerSceneCamera();          // polishC: the Camera component (scene_camera.cpp)
   registerVfx();                  // vfx.h: particles, weather, clouds, decals; vfx.* commands; Particles + Weather panels
@@ -664,18 +670,8 @@ void Engine::updatePlay(double dtp) {
   for (auto& [id, e] : scene.entities()) {
     RigidBody* rb = e->get<RigidBody>();
     if (!rb || rb->body != NO_BODY || e->parent != scene.activeFrame) continue;
-    BodyDesc d;
-    d.shape = rb->shape == PropShape::Box ? makeBoxShape(rb->size) : rb->shape == PropShape::Sphere ? makeSphereShape(rb->size.x) : makeCapsuleShape(rb->size.y, rb->size.x);
-    d.pos = e->pos;
-    d.rot = e->rot;
-    d.motion = rb->motion;
-    d.density = rb->density;
-    d.friction = rb->friction;
-    d.restitution = rb->restitution;
-    d.layer = rb->layer;
-    d.sensor = rb->isSensor;
-    d.user = id;
-    rb->body = physics().add(d);
+    BodyDesc d = rigidBodyDesc(*e, *rb);   // (parity1) shapes from models, continuous collision
+    if (d.shape) rb->body = physics().add(d);   // (no shape yet: its model is still loading)
   }
   // behaviours (game module)
   std::vector<u32> ids;
@@ -1162,7 +1158,8 @@ void Engine::takeShots(ivec2 ws) {
       tmp.destroy();
     } else {
       const ViewTarget* vt = &editorView;
-      if (mode == Mode::Game || (mode == Mode::Editor && playing() && s.view >= 0)) {
+      // (editor Play draws the play view into players[0].view, not editorView: a default shot is the play view too)
+      if (mode == Mode::Game || (mode == Mode::Editor && playing())) {
         int i = std::clamp(s.view < 0 ? 0 : s.view, 0, std::max(0, (int)players.size() - 1));
         if (!players.empty()) vt = &players[i].view;
       }

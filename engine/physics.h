@@ -28,6 +28,13 @@ ShapePtr makeMeshShape(const MeshData& m);   // uses the solid part (no skirts).
 ShapePtr makeBoxShape(vec3 halfExtents);
 ShapePtr makeSphereShape(float radius);
 ShapePtr makeCapsuleShape(float halfHeight, float radius);
+ShapePtr makeCylinderShape(float halfHeight, float radius);   // round in XZ, along Y (physics_shapes.cpp)
+// triangle soup (static and kinematic bodies only; Jolt does not collide dynamic meshes with meshes). Thread-safe.
+ShapePtr makeTriangleShape(const std::vector<vec3>& verts, const std::vector<u32>& idx);
+ShapePtr makeConvexHullShape(const std::vector<vec3>& points);   // null if the points are flat or too few
+// convex decomposition: the triangles' connected pieces, then greedy plane cuts (the cut that most shrinks the hulls'
+// volume) until there are maxHulls or no cut helps; one hull returned as is, more as a compound. Thread-safe.
+ShapePtr makeConvexHullsShape(const std::vector<vec3>& verts, const std::vector<u32>& idx, int maxHulls, int* hullCount = nullptr);
 ShapePtr makeGridShape(const VoxelGrid& g, vec3* centerOfMass = nullptr);   // compound of the grid's greedy boxes
 ShapePtr makeBoxesShape(const std::vector<VoxelGrid::Box>& boxes, float voxel);   // boxes in voxel units. Thread-safe.
 // parts placed as they are (their own coordinates); one part is returned as is. Thread-safe.
@@ -56,6 +63,7 @@ struct BodyDesc {
                             // Static sensors are made kinematic so they also see sleeping bodies and characters.
   float gravityScale = 1;   // multiplies gravityAt for this body (0 = floats)
   float maxSpeed = 500;     // m/s Jolt holds it under (ships and things in space need far more: setMaxSpeed)
+  bool continuous = false;  // continuous collision (Jolt LinearCast): fast small bodies do not tunnel through thin walls
 };
 struct RayHit {             // also the result of shape casts and overlaps
   BodyId body = NO_BODY;
@@ -215,7 +223,9 @@ struct LadderSample {
 //     roll; floating, the tank never runs out (it refills faster than the thrusters burn);
 //   - mag boots: a surface under the feet within magReach becomes "down" (magG): walk on hulls, the ship carries you.
 struct SuitParams {
-  bool pack = true;                                  // wears a jetpack (zero-G thrusters come with it)
+  bool pack = false;   // wears a jetpack (zero-G thrusters come with it). Off unless the project turns it on
+                       // (data/flight/suit.json "jetpack": {"wear": true}: the space template and the kosmos project do;
+                       // or the Character's Script prop "jetpack"): holding jump in the air must not fly in other games
   float tank = 2.75f, minLight = 0.5f;               // seconds of burn; what lighting it needs
   float kickG = 2.0f, kickTime = 0.4f;               // ignition kick (x gravity, on top of the push) and how long
   float holdG = 1.21f, climb = 12;                   // the push while held (x gravity), the climb's top speed (m/s)
@@ -474,6 +484,9 @@ class Physics {
   bool ragdollExists(RagdollId r) const;
   bool ragdollPose(RagdollId r, std::vector<dvec3>& pos, std::vector<dquat>& rot) const;   // per part, frame space
   void ragdollImpulse(RagdollId r, int part, vec3 impulse);   // part < 0: spread over all parts (by mass)
+  // (polishA, powered ragdolls) pull each part toward a pose (frame space): its velocities move strength[i] (0..1) of
+  // the way to what reaches the target in dt; 1 = follows like a keyframed body, 0 = limp
+  void ragdollDrive(RagdollId r, const std::vector<dvec3>& pos, const std::vector<dquat>& rot, const std::vector<float>& strength, float dt);
   BodyId ragdollBody(RagdollId r, int part) const;
   int ragdollCount() const;
   // characters

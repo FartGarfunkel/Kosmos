@@ -58,6 +58,7 @@ static bool kindMatch(const std::string& file, const std::string& kind) {
   if (kind == "prefab") return ends({".prefab.json"});
   if (kind == "ui") return ends({".rml"});
   if (kind == "animgraph") return ends({".animgraph.json"});
+  if (kind == "timeline") return ends({".timeline.json"});   // (polishA: Director.timeline)
   if (kind == "tileset") return ends({".tileset.json"});
   if (kind == "material") return ends({".material.json"});
   if (kind == "scene") return file.ends_with(".json") && file.find("/scenes/") != std::string::npos;

@@ -18,6 +18,13 @@ layout(std430, binding = 5) readonly buffer JointBuf { mat4 joints[]; };
 layout(std430, binding = 24) readonly buffer PrevInstanceBuf { mat4 prevModel[]; };
 layout(std430, binding = 25) readonly buffer PrevJointBuf { mat4 prevJoints[]; };
 
+// (polishA) blend shapes: a model's morph target deltas (per primitive: base + (target * vertices + vertex) * 3 +
+// 0 position, 1 normal, 2 tangent) and this frame's weights (instance info.y bit 8, weights from info.y >> 8)
+layout(std430, binding = 30) readonly buffer MorphDeltaBuf { vec4 morphDelta[]; };
+layout(std430, binding = 31) readonly buffer MorphWeightBuf { float morphWeight[]; };
+uniform ivec4 uMorph;       // targets (0: none), delta base, vertices, the primitive's base vertex
+uniform int uMorphOffset;   // the mesh's first weight in the model's list
+
 uniform mat4 uViewProj;
 uniform int uInstanceBase;
 uniform vec4 uBaseColor;
@@ -60,6 +67,19 @@ void main() {
   Instance I = inst[uInstanceBase + gl_InstanceID];
   vec4 p = vec4(aPos, 1.0), pp = p;
   vec3 n = aNormal.xyz, t = aTangent.xyz;
+  if (uMorph.x > 0 && (I.info.y & 8u) != 0u) {   // (polishA) blend shapes, before skinning (glTF)
+    int v = gl_VertexID - uMorph.w;
+    uint wb = (I.info.y >> 8) + uint(uMorphOffset);
+    for (int k = 0; k < uMorph.x; k++) {
+      float wk = morphWeight[wb + uint(k)];
+      if (wk == 0.0) continue;
+      int i = uMorph.y + (k * uMorph.z + v) * 3;
+      p.xyz += wk * morphDelta[i].xyz;
+      n += wk * morphDelta[i + 1].xyz;
+      t += wk * morphDelta[i + 2].xyz;
+    }
+    pp = p;
+  }
   if (I.info.x != 0xffffffffu) {
     uint b = I.info.x;
     mat4 S = aWeights.x * joints[b + aJoints.x] + aWeights.y * joints[b + aJoints.y] + aWeights.z * joints[b + aJoints.z] +

@@ -21,15 +21,29 @@ namespace kosmos {
 
 static std::atomic<bool> gGlAlive{true};
 bool assetsGlAlive() { return gGlAlive.load(); }
+// a GL context with its functions loaded: not on a dedicated server (no window, no GPU). Without one, models still
+// load everything the CPU uses (nodes, skins, clips, bounds) so animation graphs, events and root motion run there;
+// buffers and textures are simply not made.
+static bool haveGL() { return gGlAlive.load() && glad_glCreateBuffers != nullptr; }
 
 Texture::~Texture() {
-  if (id && gGlAlive) glDeleteTextures(1, &id);
+  if (id && haveGL()) glDeleteTextures(1, &id);
 }
 Model::~Model() {
-  if (gGlAlive) {
+  if (haveGL()) {
+    if (morphBuf) glDeleteBuffers(1, &morphBuf);
     if (vbo) glDeleteBuffers(1, &vbo);
     if (ibo) glDeleteBuffers(1, &ibo);
   }
+}
+int Model::morphIndex(const std::string& name) const {
+  for (size_t i = 0; i < morphNames.size(); i++)
+    if (morphNames[i] == name) return (int)i;
+  if (!name.empty() && std::all_of(name.begin(), name.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+    int i = std::stoi(name);
+    return i < morphCount ? i : -1;
+  }
+  return -1;
 }
 int Model::clipIndex(const std::string& name) const {
   if (clips.empty()) return -1;
@@ -96,6 +110,11 @@ static void uploadTexture(Texture& t, const Image& img, float aniso) {
     t.state = AssetState::Failed;
     return;
   }
+  if (!haveGL()) {   // a server: the size is all anyone asks
+    t.size = ivec2(img.w, img.h);
+    t.state = AssetState::Ready;
+    return;
+  }
   GLuint id;
   glCreateTextures(GL_TEXTURE_2D, 1, &id);
   int levels = 1 + (int)std::floor(std::log2((float)std::max(img.w, img.h)));
@@ -160,6 +179,7 @@ struct ModelBuild {
   std::string error;
   std::vector<ModelImage> images;    // procedural models: pictures uploaded with the model
   std::vector<int> materialImage;
+  std::vector<vec4> morphDeltas;     // blend shapes (Primitive::morphBase)
 };
 
 static u32 packSnorm4(vec4 v) {
@@ -203,6 +223,7 @@ static void buildProcedural(const ModelProvider& fn, const std::string& path, Mo
   b.drawNodes = std::move(d.drawNodes);
   b.skins = std::move(d.skins);
   b.clips = std::move(d.clips);
+  b.morphDeltas = std::move(d.morphDeltas);
   for (auto& n : b.nodes) n.children.clear();
   for (size_t i = 0; i < b.nodes.size(); i++)
     if (b.nodes[i].parent >= 0 && b.nodes[i].parent < (int)b.nodes.size()) b.nodes[b.nodes[i].parent].children.push_back((int)i);
@@ -356,6 +377,27 @@ static void buildPrimitive(const cgltf_primitive& cp, ModelBuild& b, Primitive& 
     b.verts.push_back(v);
   }
   b.indices.insert(b.indices.end(), idx.begin(), idx.end());
+  // (polishA) blend shapes: each target's position, normal and tangent deltas, per vertex (Primitive::morphBase)
+  if (cp.targets_count > 0) {
+    out.morphBase = (int)b.morphDeltas.size();
+    out.morphTargets = (int)cp.targets_count;
+    out.morphVerts = (u32)n;
+    b.morphDeltas.resize(b.morphDeltas.size() + cp.targets_count * n * 3, vec4(0));
+    for (size_t k = 0; k < cp.targets_count; k++) {
+      const cgltf_morph_target& mt = cp.targets[k];
+      for (size_t a = 0; a < mt.attributes_count; a++) {
+        const cgltf_attribute& at = mt.attributes[a];
+        int slot = at.type == cgltf_attribute_type_position ? 0 : at.type == cgltf_attribute_type_normal ? 1 : at.type == cgltf_attribute_type_tangent ? 2 : -1;
+        if (slot < 0 || !at.data || at.data->count != n) continue;
+        auto f = unpack(at.data, 3);
+        for (size_t i = 0; i < n; i++) {
+          vec3 d(f[i * 3], f[i * 3 + 1], f[i * 3 + 2]);
+          b.morphDeltas[out.morphBase + (k * n + i) * 3 + slot] = vec4(d, 0);
+          if (slot == 0) out.bmin = glm::min(out.bmin, P[i] + d), out.bmax = glm::max(out.bmax, P[i] + d);
+        }
+      }
+    }
+  }
 }
 
 static void parseModel(const std::string& key, const std::string& file, ModelBuild& b) {
@@ -457,7 +499,18 @@ static void parseModel(const std::string& key, const std::string& file, ModelBui
       buildPrimitive(cp, b, pr);
       if (!pr.indexCount) continue;
       pr.material = cp.material ? (int)cgltf_material_index(data, cp.material) : -1;
+      mm.morphCount = std::max(mm.morphCount, pr.morphTargets);
       mm.prims.push_back(pr);
+    }
+    if (mm.morphCount > 0) {   // (blend shapes) the mesh's weights go after the meshes before it
+      int off = 0;
+      for (auto& o : b.meshes) off += o.morphCount;
+      mm.morphOffset = off;
+      for (auto& pr : mm.prims) pr.morphOffset = off;
+      mm.morphDefault.assign(mm.morphCount, 0.0f);
+      for (size_t w = 0; w < cm.weights_count && w < (size_t)mm.morphCount; w++) mm.morphDefault[w] = cm.weights[w];
+      for (int k = 0; k < mm.morphCount; k++)
+        mm.morphNames.push_back(k < (int)cm.target_names_count && cm.target_names[k] ? cm.target_names[k] : (mm.name.empty() ? "mesh" : mm.name) + " " + std::to_string(k));
     }
     b.meshes.push_back(std::move(mm));
   }
@@ -521,7 +574,31 @@ static void parseModel(const std::string& key, const std::string& file, ModelBui
       if (ch.target_path == cgltf_animation_path_type_translation) ac.path = AnimPath::Translation;
       else if (ch.target_path == cgltf_animation_path_type_rotation) ac.path = AnimPath::Rotation;
       else if (ch.target_path == cgltf_animation_path_type_scale) ac.path = AnimPath::Scale;
-      else continue;   // morph target weights: not supported
+      else if (ch.target_path == cgltf_animation_path_type_weights) {   // (blend shapes) one channel per target weight
+        const cgltf_mesh* tm = ch.target_node->mesh;
+        if (!tm) continue;
+        const ModelMesh& mm = b.meshes[cgltf_mesh_index(data, tm)];
+        int T = mm.morphCount;
+        if (T <= 0) continue;
+        AnimChannel wc;
+        wc.node = (int)cgltf_node_index(data, ch.target_node);
+        wc.path = AnimPath::Weights;
+        wc.interp = ch.sampler->interpolation == cgltf_interpolation_type_step ? Interp::Step
+                    : ch.sampler->interpolation == cgltf_interpolation_type_cubic_spline ? Interp::Cubic : Interp::Linear;
+        wc.times = unpack(ch.sampler->input, 1);
+        auto v = unpack(ch.sampler->output, 1);
+        size_t per = wc.interp == Interp::Cubic ? 3 : 1, keys = wc.times.size();
+        if (keys == 0 || v.size() < keys * per * T) continue;
+        for (int k = 0; k < T; k++) {   // glTF lays out [key][(in, value, out)][target]
+          AnimChannel c = wc;
+          c.sub = mm.morphOffset + k;
+          for (size_t i = 0; i < keys; i++)
+            for (size_t q = 0; q < per; q++) c.values.push_back(vec4(v[(i * per + q) * T + k], 0, 0, 0));
+          clip.duration = std::max(clip.duration, c.times.back());
+          clip.channels.push_back(std::move(c));
+        }
+        continue;
+      } else continue;
       ac.interp = ch.sampler->interpolation == cgltf_interpolation_type_step ? Interp::Step
                   : ch.sampler->interpolation == cgltf_interpolation_type_cubic_spline ? Interp::Cubic : Interp::Linear;
       ac.times = unpack(ch.sampler->input, 1);
@@ -548,10 +625,11 @@ static void finishModel(Model& m, ModelBuild& b) {
     if (m.state != AssetState::Ready) m.state = AssetState::Failed;   // a failed reload keeps the old version
     return;
   }
-  if (m.vbo) glDeleteBuffers(1, &m.vbo);
-  if (m.ibo) glDeleteBuffers(1, &m.ibo);
+  bool gl = haveGL();
+  if (gl && m.vbo) glDeleteBuffers(1, &m.vbo);
+  if (gl && m.ibo) glDeleteBuffers(1, &m.ibo);
   m.vbo = m.ibo = 0;
-  if (!b.verts.empty()) {
+  if (gl && !b.verts.empty()) {
     glCreateBuffers(1, &m.vbo);
     glNamedBufferStorage(m.vbo, b.verts.size() * sizeof(ModelVertex), b.verts.data(), 0);
     glCreateBuffers(1, &m.ibo);
@@ -575,6 +653,20 @@ static void finishModel(Model& m, ModelBuild& b) {
     for (size_t k = 0; k < b.materialImage.size() && k < m.materials.size(); k++)
       if (b.materialImage[k] == (int)i) m.materials[k].baseTex = t;
   }
+  if (gl && m.morphBuf) glDeleteBuffers(1, &m.morphBuf);
+  m.morphBuf = 0;
+  if (gl && !b.morphDeltas.empty()) {   // (blend shapes) the deltas, read by pbr.glsl
+    glCreateBuffers(1, &m.morphBuf);
+    glNamedBufferStorage(m.morphBuf, b.morphDeltas.size() * sizeof(vec4), b.morphDeltas.data(), 0);
+    m.gpuBytes += b.morphDeltas.size() * sizeof(vec4);
+  }
+  m.morphCount = 0, m.morphDefault.clear(), m.morphNames.clear();
+  for (auto& mm : m.meshes)
+    if (mm.morphCount > 0) {
+      m.morphCount = std::max(m.morphCount, mm.morphOffset + mm.morphCount);
+      m.morphDefault.resize(m.morphCount, 0.0f), m.morphNames.resize(m.morphCount);
+      for (int k = 0; k < mm.morphCount; k++) m.morphDefault[mm.morphOffset + k] = mm.morphDefault[k], m.morphNames[mm.morphOffset + k] = mm.morphNames[k];
+    }
   m.nodes = std::move(b.nodes);
   m.drawNodes = std::move(b.drawNodes);
   m.skins = std::move(b.skins);
@@ -647,6 +739,25 @@ static void finishModel(Model& m, ModelBuild& b) {
   m.state = AssetState::Ready;
   KLOG("model %s: %u verts, %u tris, %d materials, %d nodes, %d skins, %d clips", m.path.c_str(), m.vertexCount,
        m.triangleCount, (int)m.materials.size(), (int)m.nodes.size(), (int)m.skins.size(), (int)m.clips.size());
+}
+
+bool assetsBuildModelData(const std::string& path, ModelData& out, std::string& err) {
+  ModelBuild b;
+  if (ModelProvider prov = providerFor(path)) buildProcedural(prov, path, b);
+  else parseModel(path, assets().resolve(path), b);
+  if (!b.error.empty()) return err = b.error, false;
+  out.verts = std::move(b.verts);
+  out.indices = std::move(b.indices);
+  out.meshes = std::move(b.meshes);
+  out.materials = std::move(b.materials);
+  out.materialImage = std::move(b.materialImage);
+  out.images = std::move(b.images);
+  out.nodes = std::move(b.nodes);
+  out.drawNodes = std::move(b.drawNodes);
+  out.skins = std::move(b.skins);
+  out.clips = std::move(b.clips);
+  out.morphDeltas = std::move(b.morphDeltas);
+  return true;
 }
 
 static void loadModelAsync(ModelRef m, std::string file) {
@@ -744,7 +855,8 @@ void Assets::shutdown() {
         if (*tr && (*tr)->id) { glDeleteTextures(1, &(*tr)->id); (*tr)->id = 0; }
     if (m->vbo) glDeleteBuffers(1, &m->vbo);
     if (m->ibo) glDeleteBuffers(1, &m->ibo);
-    m->vbo = m->ibo = 0;
+    if (m->morphBuf) glDeleteBuffers(1, &m->morphBuf);
+    m->vbo = m->ibo = m->morphBuf = 0;
   }
   gGlAlive = false;
   I.textures.clear();
@@ -788,6 +900,7 @@ void restPose(const Model& m, Pose& p) {
   size_t n = m.nodes.size();
   p.t.resize(n), p.r.resize(n), p.s.resize(n);
   for (size_t i = 0; i < n; i++) p.t[i] = m.nodes[i].t, p.r[i] = m.nodes[i].r, p.s[i] = m.nodes[i].s;
+  p.w = m.morphDefault;
 }
 
 static vec4 sampleChannel(const AnimChannel& c, float time) {
@@ -821,7 +934,9 @@ void sampleClip(const AnimClip& c, float time, Pose& p) {
   for (auto& ch : c.channels) {
     if (ch.node < 0 || ch.node >= (int)p.t.size()) continue;
     vec4 v = sampleChannel(ch, time);
-    if (ch.path == AnimPath::Translation) p.t[ch.node] = vec3(v);
+    if (ch.path == AnimPath::Weights) {
+      if (ch.sub >= 0 && ch.sub < (int)p.w.size()) p.w[ch.sub] = v.x;
+    } else if (ch.path == AnimPath::Translation) p.t[ch.node] = vec3(v);
     else if (ch.path == AnimPath::Scale) p.s[ch.node] = vec3(v);
     else p.r[ch.node] = glm::normalize(quat(v.w, v.x, v.y, v.z));
   }
@@ -834,6 +949,7 @@ void blendPose(Pose& a, const Pose& b, float w) {
     a.s[i] = glm::mix(a.s[i], b.s[i], w);
     a.r[i] = glm::slerp(a.r[i], b.r[i], w);
   }
+  for (size_t i = 0; i < a.w.size() && i < b.w.size(); i++) a.w[i] += (b.w[i] - a.w[i]) * w;
 }
 
 void poseMatrices(const Model& m, const Pose& p, std::vector<mat4>& nodes, std::vector<mat4>& joints) {
