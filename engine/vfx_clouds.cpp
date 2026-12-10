@@ -279,8 +279,8 @@ void cloudsRender(Renderer::Impl& I, FrameCtx& f, VfxView& v) {
       M->set("uAtmoOn", atmo ? 1 : 0);
       if (atmo) {
         const PlanetDraw& p = *cs.pd;
-        if (p.flat) {
-          M->set("uAtmoC", vec3(cs.centerRel));
+        if (p.flat) {   // the sky's virtual planet, anchored near the camera like post.glsl's (exact far from the origin)
+          M->set("uAtmoC", vec3(flatAnchor(p, cam.pos) - cs.up * FLAT_R - cam.pos));
           M->set("uAtmoR", vec3((float)FLAT_R, (float)(FLAT_R + p.atmoRadius), p.atmoDensity));
         } else {
           M->set("uAtmoC", vec3(p.center - cam.pos));

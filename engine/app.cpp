@@ -11,6 +11,7 @@
 #include "twod.h"
 #include "ui.h"
 #include "vfx.h"
+#include "world.h"
 
 #include <SDL.h>
 #include <glad/gl.h>
@@ -148,6 +149,7 @@ bool Engine::init(int argc, char** argv) {
   registerScripting();            // script.h: Luau scripts ("lua:<path>" behaviours), lua/script.* commands, Scripts panel
   registerTwoD();                 // twod.h: sprites, tilemaps, 2D camera/lights/physics (Box2D), platformer, 2D editor
   registerUi();                   // ui.h: game UI (RmlUi documents: HUD, menus, world-space panels), UIDocument, ui.*, UI panel
+  registerWorldBuilding();        // world.h: Scatter, Spline, RoadGenerator, floating origin, terrain.heightmap
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));

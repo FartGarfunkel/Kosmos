@@ -79,12 +79,20 @@ static std::vector<ExtPanel>& extPanels() {
   static std::vector<ExtPanel> v;
   return v;
 }
+static std::vector<std::pair<int, std::function<bool(const ViewportInfo&)>>>& vpTools() {
+  static std::vector<std::pair<int, std::function<bool(const ViewportInfo&)>>> v;
+  return v;
+}
+void editorAddViewportTool(std::function<bool(const ViewportInfo&)> fn) { vpTools().push_back({currentModule(), std::move(fn)}); }
 void editorAddPanel(const std::string& name, std::function<void()> draw) {
   auto& v = extPanels();
   std::erase_if(v, [&](auto& p) { return p.name == name; });
   v.push_back({name, std::move(draw), true, currentModule()});
 }
-void editorDropModulePanels(int module) { std::erase_if(extPanels(), [&](auto& p) { return p.module == module; }); }
+void editorDropModulePanels(int module) {
+  std::erase_if(extPanels(), [&](auto& p) { return p.module == module; });
+  std::erase_if(vpTools(), [&](auto& t) { return t.first == module; });
+}
 
 void editorPushUndo(const char* what) {
   if (engine().playing()) return;   // play mode has its own restore
@@ -1201,7 +1209,11 @@ static void panelViewport() {
     if (editor2DMode()) editor2DTools(vec2(E.vpMin.x, E.vpMin.y), vec2(avail.x, avail.y), E.viewportHovered);
     else {
       gizmo();
-      viewportTools();
+      ViewportInfo vi{vec2(E.vpMin.x, E.vpMin.y), vec2(E.vpSize.x, E.vpSize.y), &en.editorCam, en.editorCam.view(),
+                      glm::perspective(en.editorCam.fovY, E.vpSize.x / std::max(1.0f, E.vpSize.y), 0.05f, 1e7f), E.viewportHovered};
+      bool used = false;
+      for (auto& [m, t] : vpTools()) used |= t(vi);   // subsystem tools (spline points...)
+      if (!used) viewportTools();
     }
   }
   ImGui::End();

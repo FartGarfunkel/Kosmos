@@ -263,6 +263,8 @@ void weatherOcclusion(Renderer::Impl& I, FrameCtx& f) {
   if (V.prog) {
     glUseProgram(V.prog);
     drawTerrainShadows(I, f, VP, dummy, keep);
+    worldShadows(I, f, VP, keep);   // trees, rocks, roads (render_world.cpp): rain stays off under them too
+    glUseProgram(V.prog);
     V.set("uLightVP", VP);
     glBindVertexArray(I.vao);
     for (auto& md : f.sc->meshes) {
