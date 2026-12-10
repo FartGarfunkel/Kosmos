@@ -224,6 +224,31 @@ void Engine::shutdown() {
 }
 
 // ---- sessions: restart into the same state ---------------------------------------------------------------------------
+// a whole ELF file: the section header table (written last by the linker) fits inside the file
+static i64 fileSize(const std::string& path) {
+  std::error_code ec;
+  auto n = std::filesystem::file_size(path, ec);
+  return ec ? 0 : (i64)n;
+}
+static bool binaryComplete(const std::string& path) {
+#ifdef _WIN32
+  return fileSize(path) > 0;
+#else
+  FILE* f = fopen(path.c_str(), "rb");
+  if (!f) return false;
+  unsigned char h[64] = {};
+  size_t n = fread(h, 1, sizeof h, f);
+  fclose(f);
+  if (n < 64 || h[0] != 0x7f || h[1] != 'E' || h[2] != 'L' || h[3] != 'F' || h[4] != 2) return false;   // 64-bit ELF
+  u64 shoff = 0;
+  u16 shentsize = 0, shnum = 0;
+  memcpy(&shoff, h + 0x28, 8);
+  memcpy(&shentsize, h + 0x3A, 2);
+  memcpy(&shnum, h + 0x3C, 2);
+  return shoff > 0 && (i64)(shoff + (u64)shentsize * shnum) <= fileSize(path);
+#endif
+}
+
 void Engine::requestRestart(const std::string& why) {
   json j;
   j["scene"] = playing() ? impl->playSnapshot : scene.save();
@@ -922,14 +947,17 @@ void Engine::frameOnce() {
     else if (!impl->game.loaded() && !building && fileExists(moduleFile())) loadGameModule();   // first build of a new project
     // the engine itself was rebuilt: restart into this session once the build has settled (all outputs quiet 1.5 s)
     if (mode == Mode::Editor && autoRestart) {
-      i64 e = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine")), x = fileMTime(paths::exeDir() + "/kosmos");
+      std::string ef = paths::exeDir() + "/" + sharedLibName("kosmos_engine"), xf = paths::exeDir() + "/kosmos";
+      i64 e = fileMTime(ef), x = fileMTime(xf);
       if ((e && e != impl->engineMTime) || (x && x != impl->exeMTime)) {
         if (impl->engineChangedAt == 0) KLOG("engine rebuilt: restarting when the build settles");
-        static i64 lastE = 0, lastX = 0, lastG = 0;
-        i64 g = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_game"));
-        if (e != lastE || x != lastX || g != lastG) impl->engineChangedAt = time;
-        lastE = e, lastX = x, lastG = g;
-        if (time - impl->engineChangedAt > 1.5) requestRestart("engine rebuilt");
+        // settled = no output changed (time or size) for 1.5 s, and both files are whole programs (the linker may
+        // still be writing on a busy machine: restarting into a half-written library crashed with "invalid ELF header")
+        static i64 lastE = 0, lastX = 0, lastG = 0, lastSize = 0;
+        i64 g = fileMTime(moduleFile()), size = fileSize(ef) + fileSize(xf);
+        if (e != lastE || x != lastX || g != lastG || size != lastSize) impl->engineChangedAt = time;
+        lastE = e, lastX = x, lastG = g, lastSize = size;
+        if (time - impl->engineChangedAt > 1.5 && binaryComplete(ef) && binaryComplete(xf)) requestRestart("engine rebuilt");
       }
     }
   }
