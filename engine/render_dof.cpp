@@ -17,6 +17,7 @@ struct DofState {
   struct Scratch { GLuint tex = 0; ivec2 size{0}; };
   std::unordered_map<const ViewTarget*, Scratch> scratch;
   PassTimer tMb{"motion blur"}, tDof{"depth of field"};
+  bool warm = false;
 };
 DofState* gD = nullptr;
 
@@ -26,6 +27,8 @@ GLuint scratchFor(const ViewTarget& vt) {
     if (s.tex) glDeleteTextures(1, &s.tex);
     glCreateTextures(GL_TEXTURE_2D, 1, &s.tex);
     glTextureStorage2D(s.tex, 1, GL_RGBA16F, vt.size.x, vt.size.y);
+    float z[4] = {0, 0, 0, 0};
+    glClearTexImage(s.tex, 0, GL_RGBA, GL_FLOAT, z);   // (its memory committed now, not at the first blur)
     s.size = vt.size;
   }
   return s.tex;
@@ -52,13 +55,38 @@ void dofShutdown(Renderer::Impl& I) {
   gD = nullptr;
 }
 
+// (polishB) both programs run once on an 8x8 target as soon as they exist, so a driver that compiles on first use does
+// it at load, not mid-game. (The 1-14 ms the "motion blur" timer showed on the first move was not the pass: timestamps
+// are not fenced, and a camera jump's heavy shadow/terrain work before it lands between them; measured with glFinish
+// the first real dispatch takes 0.18 ms.)
+static void warmUp(Renderer::Impl& I) {
+  if (gD->warm || !gD->mb.prog || !gD->dof.prog) return;
+  gD->warm = true;
+  GLuint t;
+  glCreateTextures(GL_TEXTURE_2D, 1, &t);
+  glTextureStorage2D(t, 1, GL_RGBA16F, 8, 8);
+  for (Shader* S : {&gD->mb, &gD->dof}) {
+    glUseProgram(S->prog);
+    glBindTextureUnit(0, I.whiteTex);
+    glBindTextureUnit(1, I.whiteTex);
+    glBindTextureUnit(2, I.whiteTex);
+    glBindImageTexture(0, t, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F);
+    glProgramUniform2i(S->prog, S->loc("uSize"), 8, 8);
+    glDispatchCompute(1, 1, 1);
+  }
+  glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+  glDeleteTextures(1, &t);
+}
+
 void dofMotionBlurRun(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   (void)I, (void)st;
   if (!gD) return;
+  warmUp(I);
   ViewTarget& vt = *f.vt;
   const RenderSettings& rs = *f.rs;
   const Camera& cam = *f.cam;
   if (rs.debugView != 0 || cam.ortho) return;
+  if (rs.motionBlur || rs.dof) scratchFor(vt);   // (made with the view, not mid-game the first time something moves)
   GLuint motion = taaMotionTex(f);
   float shutter = rs.motionBlurShutter * cam.motionBlur;
   // (nothing moved: no pass) the camera against last frame's, or a model that moved or animates
