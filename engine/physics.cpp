@@ -51,10 +51,16 @@ class PhysShape {
   RefConst<Shape> s;
 };
 
-static inline RVec3 toR(dvec3 v) { return RVec3(v.x, v.y, v.z); }
+// Floating origin (Physics::setOrigin): Jolt positions = frame positions - g_origin. Only toR/toD (positions) apply it;
+// directions, velocities and differences never do.
+static dvec3 g_origin{0};
+static inline RVec3 toR(dvec3 v) {
+  v -= g_origin;
+  return RVec3(v.x, v.y, v.z);
+}
 static inline Vec3 toJ(vec3 v) { return Vec3(v.x, v.y, v.z); }
 static inline Vec3 toJ(dvec3 v) { return Vec3((float)v.x, (float)v.y, (float)v.z); }
-static inline dvec3 toD(RVec3Arg v) { return dvec3(v.GetX(), v.GetY(), v.GetZ()); }
+static inline dvec3 toD(RVec3Arg v) { return dvec3(v.GetX(), v.GetY(), v.GetZ()) + g_origin; }
 static inline vec3 toF(Vec3Arg v) { return vec3(v.GetX(), v.GetY(), v.GetZ()); }
 static inline Quat toQ(dquat q) { return Quat((float)q.x, (float)q.y, (float)q.z, (float)q.w).Normalized(); }
 static inline dquat fromQ(QuatArg q) { return dquat(q.GetW(), q.GetX(), q.GetY(), q.GetZ()); }
@@ -434,6 +440,36 @@ void Physics::clear() {
   impl_->events.clear();
   impl_->dbgContacts.clear();
   gen_++;
+  g_origin = dvec3(0);   // an empty world starts at the frame's origin again
+}
+
+static std::vector<std::function<void(dvec3, dvec3)>>& rebaseListeners() {
+  static std::vector<std::function<void(dvec3, dvec3)>> v;
+  return v;
+}
+void Physics::addRebaseListener(std::function<void(dvec3, dvec3)> fn) { rebaseListeners().push_back(std::move(fn)); }
+dvec3 Physics::origin() const { return g_origin; }
+void Physics::setOrigin(dvec3 o) {
+  dvec3 from = g_origin;
+  if (o == from) return;
+  if (impl_) {   // move the simulated world by -(o - from): every body, character and world-anchored joint
+    dvec3 dd = o - from;
+    RVec3 d(dd.x, dd.y, dd.z);
+    BodyInterface& bi = impl_->bi();
+    BodyIDVector ids;
+    impl_->sys.GetBodies(ids);
+    for (auto& id : ids) bi.SetPosition(id, bi.GetPosition(id) - d, EActivation::DontActivate);
+    for (auto* c : impl_->chars) c->cv->SetPosition(c->cv->GetPosition() - d);
+    for (auto& [jid, j] : impl_->joints)
+      if (j.b.IsInvalid()) {   // anchored to the world: its anchor lives in Jolt's space
+        j.lbW -= d;
+        if (j.c) j.c->NotifyShapeChanged(BodyID(), Vec3((float)dd.x, (float)dd.y, (float)dd.z));
+      }
+    std::lock_guard lk(impl_->cmu);
+    impl_->dbgContacts.clear();
+  }
+  g_origin = o;
+  for (auto& fn : rebaseListeners()) fn(from, o);
 }
 
 void Physics::step(float dt) {
@@ -555,7 +591,7 @@ bool Physics::isActive(BodyId id) const { return impl_ && id != NO_BODY && impl_
 void Physics::wakeIn(dvec3 mn, dvec3 mx) {
   if (!impl_) return;
   ObjectLayer L = OL(PhysLayer::Dynamic);
-  impl_->bi().ActivateBodiesInAABox(AABox(toJ(mn), toJ(mx)), impl_->sys.GetDefaultBroadPhaseLayerFilter(L), impl_->sys.GetDefaultLayerFilter(L));
+  impl_->bi().ActivateBodiesInAABox(AABox(toJ(mn - g_origin), toJ(mx - g_origin)), impl_->sys.GetDefaultBroadPhaseLayerFilter(L), impl_->sys.GetDefaultLayerFilter(L));
 }
 void Physics::setLayer(BodyId id, PhysLayer l) {
   if (impl_ && id != NO_BODY && l != PhysLayer::Auto && l < PhysLayer::Count) impl_->bi().SetObjectLayer(BodyID(id), OL(l));
@@ -818,7 +854,8 @@ float Physics::jointValue(JointId id) const {
   const BodyInterface& bi = impl_->sys.GetBodyInterface();
   RVec3 wa = bi.GetWorldTransform(j.a) * j.la;
   RVec3 wb = j.b.IsInvalid() ? j.lbW : bi.GetWorldTransform(j.b) * j.lb;
-  return (float)glm::length(toD(wa - wb));
+  RVec3 dw = wa - wb;
+  return (float)glm::length(dvec3(dw.GetX(), dw.GetY(), dw.GetZ()));
 }
 void Physics::Impl::checkJoints(float h) {
   for (auto& [id, j] : joints) {
@@ -1180,7 +1217,7 @@ void Physics::debugDraw(const PhysicsDebug& o, const DebugLineFn& line) {
     ds.mDrawShapeColor = o.sleeping ? BodyManager::EShapeColor::SleepColor : BodyManager::EShapeColor::MotionTypeColor;
     ds.mDrawVelocity = o.velocities;
     NearFilter f;
-    f.c = toJ(o.center);
+    f.c = toJ(o.center - g_origin);
     f.r2 = (float)(o.radius * o.radius);
     f.terrain = o.terrain;
     impl_->sys.DrawBodies(ds, &r, &f);

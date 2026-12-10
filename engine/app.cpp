@@ -6,6 +6,7 @@
 #include "physics_components.h"
 #include "graphics.h"
 #include "nav.h"
+#include "world.h"
 
 #include <SDL.h>
 #include <glad/gl.h>
@@ -136,6 +137,7 @@ bool Engine::init(int argc, char** argv) {
   registerPhysicsComponents();
   registerGraphicsComponents();   // MeshRenderer, Light, Animator, model./light./anim. commands, Rendering panel
   registerNavComponents();
+  registerWorldBuilding();     // world.h: Scatter, Spline, RoadGenerator, floating origin, terrain.heightmap
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));

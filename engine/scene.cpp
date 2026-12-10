@@ -288,6 +288,13 @@ void registerBuiltinComponents() {
         inGroup(KFIELD(Terrain, p.rockColor, FieldType::Color), "Look"),
         inGroup(KFIELD(Terrain, p.sandColor, FieldType::Color), "Look"),
         inGroup(KFIELD(Terrain, p.snowColor, FieldType::Color), "Look"),
+        inGroup(KFIELD(Terrain, p.heightmap, FieldType::String, 0, 0, "flat terrains: 16-bit PNG/RAW base height (terrain.heightmap)"), "Heightmap"),
+        inGroup(KFIELD(Terrain, p.hmPixel, FieldType::Float, 0.1f, 200, "metres per pixel"), "Heightmap"),
+        inGroup(KFIELD(Terrain, p.hmHeight, FieldType::Float, 0, 8000, "metres for the full 16-bit range"), "Heightmap"),
+        inGroup(KFIELD(Terrain, p.hmOffset, FieldType::Float, -2000, 2000, "metres added"), "Heightmap"),
+        inGroup(KFIELD(Terrain, p.hmBlend, FieldType::Float, 0, 1, "0 generator .. 1 heightmap"), "Heightmap"),
+        inGroup(KFIELD(Terrain, p.hmTile, FieldType::Bool, 0, 0, "repeat the image"), "Heightmap"),
+        inGroup(KFIELD(Terrain, p.hmFade, FieldType::Float, 0, 5000, "metres it fades into the generator at its border"), "Heightmap"),
     };
     registerComponentType(t);
   }

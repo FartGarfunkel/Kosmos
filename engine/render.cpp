@@ -343,6 +343,12 @@ void Renderer::endFrame() {
 }
 
 // ---- rendering ------------------------------------------------------------------------------------------------------
+dvec3 flatAnchor(const PlanetDraw& pd, dvec3 camPos) {
+  dvec3 l = glm::inverse(pd.terrainRot) * (camPos - pd.terrainPos);
+  return pd.terrainPos + pd.terrainRot * dvec3(std::floor(l.x / FLAT_WRAP) * FLAT_WRAP, 0, std::floor(l.z / FLAT_WRAP) * FLAT_WRAP);
+}
+static dvec3 wrapFlat(dvec3 o) { return dvec3(o.x - std::floor(o.x / FLAT_WRAP) * FLAT_WRAP, o.y, o.z - std::floor(o.z / FLAT_WRAP) * FLAT_WRAP); }
+
 void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, const RenderSettings& rs) {
   if (!impl_) return;
   auto& I = *impl_;
@@ -383,6 +389,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   f.fr.from(VP);
   Frustum& fr = f.fr;
   pbrPrepare(I, f, stats);   // the sun, lights -> clusters, model instances
+  worldPrepare(I, f, stats); // scatter and spline batches (render_world.cpp)
   double cpu1 = nowSeconds();
   pbrShadows(I, f, stats);   // sun cascades
   stats.cpuPrepMs = (cpu1 - cpu0) * 1000, stats.cpuShadowMs = (nowSeconds() - cpu1) * 1000;
@@ -435,7 +442,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
     if (!pd.terrain) continue;
     dvec3 upW = pd.terrainRot * dvec3(0, 1, 0);
     // "up" in the shader comes from the planet's centre; a flat world uses a point far below its terrain
-    vec3 pc = pd.flat ? vec3(pd.terrainPos - upW * 1.0e7 - cam.pos) : vec3(pd.center - cam.pos);
+    vec3 pc = pd.flat ? vec3(flatAnchor(pd, cam.pos) - upW * 1.0e7 - cam.pos) : vec3(pd.center - cam.pos);
     vec3 sunDir = sun ? vec3(glm::normalize(sun->center - pd.center)) : vec3(0, 1, 0);
     S.set("uPlanetCenter", pc);
     S.set("uSunDir", sunDir);
@@ -456,7 +463,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
         continue;
       }
       S.set("uModel", M);
-      S.set("uLocalOrigin", vec3(t.origin));
+      S.set("uLocalOrigin", vec3(pd.flat ? wrapFlat(t.origin) : t.origin));   // texture noise stays exact far out
       S.set("uLevel", t.level);
       drawMesh(t.mesh, rs.skirts);
       stats.chunksDrawn++;
@@ -477,7 +484,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
       double d = pd.flat ? 0.0 : glm::distance(pd.center, md.pos) - pd.radius;
       if (d < best) best = d, near = &pd;
     }
-    vec3 pc = !near ? vec3(0, -1e6f, 0) : near->flat ? vec3(near->terrainPos - near->terrainRot * dvec3(0, 1e7, 0) - cam.pos) : vec3(near->center - cam.pos);
+    vec3 pc = !near ? vec3(0, -1e6f, 0) : near->flat ? vec3(flatAnchor(*near, cam.pos) - near->terrainRot * dvec3(0, 1e7, 0) - cam.pos) : vec3(near->center - cam.pos);
     S.set("uPlanetCenter", pc);
     S.set("uSunDir", sun ? vec3(glm::normalize(sun->center - md.pos)) : vec3(0, 1, 0));
     S.set("uSkyColor", (near && near->atmosphere ? near->rayleigh * 0.35f + vec3(0.05f) : vec3(0.03f)) * (sun ? sun->intensity * 0.05f : 0.0f));
@@ -490,6 +497,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
     drawMesh(md.mesh, false);
   }
   pbrDrawModels(I, f, stats, false);   // glTF models, opaque and alpha-tested
+  worldDraw(I, f, stats);              // foliage, rocks, roads, rivers (render_world.cpp)
   pbrDrawModels(I, f, stats, true);    // then alpha-blended, far to near
   if (rs.wireframe) glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 
@@ -553,7 +561,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   for (size_t i = 0; i < pl.size(); i++) {
     const PlanetDraw& p = *pl[i];
     if (p.flat) {   // see post.glsl: origin, atmosphere height, sea level, kind 2
-      A[i] = vec4(vec3(p.terrainPos - cam.pos), 0.0f);
+      A[i] = vec4(vec3(flatAnchor(p, cam.pos) - cam.pos), 0.0f);
       B[i] = vec4(p.atmosphere ? (float)p.atmoRadius : 0.f, (float)(p.seaRadius), 2.0f, p.atmoDensity);
       Rot[i] = mat3(glm::mat3_cast(p.terrainRot));
     } else {
