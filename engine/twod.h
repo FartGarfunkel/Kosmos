@@ -123,7 +123,7 @@ struct Sprite : Component {
 
 // the world quad a sprite draws: bottom-left corner and its two edges (flips and repeat applied); uv = frame origin +
 // size in texture space (flips are negative sizes). False while there is nothing to draw (texture loading).
-bool spriteQuad(const Scene& sc, const Entity& e, Sprite& s, dvec3& corner, vec3& ax, vec3& ay, vec4* uv = nullptr);
+bool spriteQuad(const Scene& sc, const Entity& e, Sprite& s, dvec3& corner, vec3& ax, vec3& ay, vec4* uv = nullptr, const WorldXf* xf = nullptr);
 u32 spawnSprite2D(const std::string& path, dvec3 world);   // a Sprite entity (+ SpriteAnimator for atlases), selected
 // an asset dropped on the viewport: a PNG or sprite atlas -> Sprite, a tileset JSON -> Tilemap; 0 if not a 2D asset
 u32 spawnAsset2D(const std::string& path, dvec3 world);

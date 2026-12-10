@@ -307,6 +307,16 @@ void panelPalette() {
   ImGui::Checkbox("Grid", &d.grid);
   ImGui::SameLine();
   ImGui::Checkbox("Colliders", &d.colliders);
+  ImGui::SameLine();
+  bool dbg = physics2d::debugDrawing();
+  if (ImGui::Checkbox("Physics debug (play)", &dbg)) physics2d::debugDraw(dbg);
+  if (ImGui::CollapsingHeader("2D stats")) {
+    const Render2DStats& r = render2DStats();
+    const Physics2DStats& p = physics2d::stats();
+    ImGui::Text("sprites %d (drawn %d)  tiles drawn %d  chunks %d/%d", r.sprites, r.spritesDrawn, r.tilesDrawn, r.chunksDrawn, r.chunks);
+    ImGui::Text("batches %d  lights %d  CPU %.2f ms  GPU %.3f ms", r.batches, r.lights, r.cpuMs, r.gpuMs);
+    ImGui::Text("bodies %d (awake %d)  shapes %d  tile shapes %d  joints %d  step %.2f ms", p.bodies, p.awake, p.shapes, p.tileShapes, p.joints, p.stepMs);
+  }
   if (!tm || !tm->ts) {
     ImGui::TextDisabled("Select a Tilemap with a tileset (Inspector: Tilemap.tileset).");
     return;
@@ -615,7 +625,66 @@ void editor2DTools(vec2 vpMin, vec2 vpSize, bool hovered) {
   }
 }
 
+// tests: a real mouse press at a world point of the 2D viewport, optionally dragged to a second point, as SDL events
+// (so ImGui and the engine's input both see it, exactly like a person's click)
+struct ClickScript {
+  int step = -1;
+  vec2 a{0}, b{0};
+  u8 button = SDL_BUTTON_LEFT;
+};
+ClickScript& clickScript() {
+  static ClickScript c;
+  return c;
+}
+vec2 worldToWindow(dvec2 w) {
+  Ed2D& d = D();
+  const Camera& c = engine().editorCam;
+  double h = c.orthoHeight, wd = h * d.vpSize.x / std::max(1.0f, d.vpSize.y);
+  return d.vpMin + vec2((float)((w.x - c.pos.x) / wd + 0.5), (float)(0.5 - (w.y - c.pos.y) / h)) * d.vpSize;
+}
+void pumpClick() {
+  ClickScript& cs = clickScript();
+  if (cs.step < 0) return;
+  SDL_Window* win = engine().window.sdl();
+  u32 wid = win ? SDL_GetWindowID(win) : 0;
+  const int DRAG = 8;
+  auto motion = [&](vec2 p, bool held) {
+    SDL_Event e{};
+    e.type = SDL_MOUSEMOTION;
+    e.motion.windowID = wid;
+    e.motion.x = (int)p.x, e.motion.y = (int)p.y;
+    e.motion.state = held ? SDL_BUTTON(cs.button) : 0;
+    SDL_PushEvent(&e);
+  };
+  auto press = [&](vec2 p, bool down) {
+    SDL_Event e{};
+    e.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+    e.button.windowID = wid;
+    e.button.button = cs.button;
+    e.button.state = down ? SDL_PRESSED : SDL_RELEASED;
+    e.button.clicks = 1;
+    e.button.x = (int)p.x, e.button.y = (int)p.y;
+    SDL_PushEvent(&e);
+  };
+  if (cs.step == 0) motion(cs.a, false);
+  else if (cs.step == 1) press(cs.a, true);
+  else if (cs.step < 2 + DRAG) motion(glm::mix(cs.a, cs.b, (cs.step - 1) / (float)DRAG), true);
+  else if (cs.step == 2 + DRAG) press(cs.b, false);
+  cs.step = cs.step >= 2 + DRAG ? -1 : cs.step + 1;
+}
+
 void registerTwoDEditor() {
+  engine().addUpdateHook([](double) { pumpClick(); });
+  registerCommand("editor2d.click", "editor2d.click wx wy [wx2 wy2] [left|middle|right]: press at a world point of the 2D viewport, drag, release (tests)", [](auto& a) {
+    if (a.size() < 3 || !editor2DMode()) return json{{"error", "editor2d.click wx wy [wx2 wy2] [button] (2D mode on)"}};
+    ClickScript& cs = clickScript();
+    cs.a = worldToWindow(dvec2(std::stod(a[1]), std::stod(a[2])));
+    cs.b = a.size() > 4 && a[3] != "left" && a[3] != "right" && a[3] != "middle" ? worldToWindow(dvec2(std::stod(a[3]), std::stod(a[4]))) : cs.a;
+    std::string btn = a.back();
+    cs.button = btn == "right" ? SDL_BUTTON_RIGHT : btn == "middle" ? SDL_BUTTON_MIDDLE : SDL_BUTTON_LEFT;
+    cs.step = 0;
+    return json{{"window", {cs.a.x, cs.a.y}}, {"to", {cs.b.x, cs.b.y}}, {"_deferFrames", 14}};
+  });
   editorAddPanel("Tile Palette", panelPalette);
   editorAddPanel("Tileset", panelTileset);
   engine().addUpdateHook([](double) {   // first frame: a 2D project (or one left in 2D) opens in 2D

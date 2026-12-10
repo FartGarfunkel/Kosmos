@@ -289,7 +289,7 @@ bool Sprite::frameRect(ivec4& rect, vec2& size, vec2& offset) const {
   return true;
 }
 
-bool spriteQuad(const Scene& sc, const Entity& e, Sprite& s, dvec3& corner, vec3& ax, vec3& ay, vec4* uvOut) {
+bool spriteQuad(const Scene& sc, const Entity& e, Sprite& s, dvec3& corner, vec3& ax, vec3& ay, vec4* uvOut, const WorldXf* known) {
   if (s.srcTex != s.texture || s.srcNrm != s.normalMap) s.resolve();
   ivec4 rect;
   vec2 size, offset;
@@ -301,7 +301,7 @@ bool spriteQuad(const Scene& sc, const Entity& e, Sprite& s, dvec3& corner, vec3
   float w = rect.z * rep.x, h = rect.w * rep.y;
   if (s.flipX) x0 = -(x0 + w);
   if (s.flipY) y0 = -(y0 + h);
-  WorldXf xf = sc.world(&e);
+  WorldXf xf = known ? *known : sc.world(&e);
   vec2 k = vec2(e.scale.x, e.scale.y) / s.pixelsPerUnit;
   corner = xf.toWorld(dvec3(x0 * k.x, y0 * k.y, 0));
   ax = vec3(xf.rot * dvec3(w * k.x, 0, 0));

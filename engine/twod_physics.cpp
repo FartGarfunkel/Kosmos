@@ -873,6 +873,16 @@ void platformerUpdate(Scene& sc, Entity& e, Script& s, double dt) {
   }
 }
 
+// contacts: remember the last landing (speed, what it landed on) for game code (sounds, fall damage)
+void platformerContact(Scene& sc, Entity& e, Script& s, const ContactEvent& ev) {
+  if (ev.kind != ContactKind::Hit && ev.kind != ContactKind::Begin) return;
+  if (ev.normal.y > -0.5f) return;   // normal points from self to the other: the other is below
+  if (ev.kind == ContactKind::Hit) s.props["lastLandingSpeed"] = ev.speed;
+  Entity* o = sc.get((u32)ev.userB);
+  s.props["lastGround"] = o ? o->name : std::string();
+  s.props["landings"] = s.props.value("landings", 0) + (ev.kind == ContactKind::Begin ? 1 : 0);
+}
+
 // the local player's aim point in the world (virtual cursor in its view; ortho cameras)
 bool cursorWorld(int local, dvec2& out) {
   Engine& en = engine();
@@ -1117,7 +1127,7 @@ void registerTwoDPhysics() {
                      "Built-in 2D player: run (A/D, stick; Shift runs), jump (Space / pad A) with coyote time, buffering and variable height. "
                      "Adds Body2D + capsule Collider2D if missing; flips the Sprite, plays SpriteAnimator clips idle/run/jump/fall. Props: speed, "
                      "jumpSpeed, accel, airAccel, coyoteTime, jumpBuffer, jumpCut, fallGravity, maxFall, airJumps, runMultiplier, local.",
-                     nullptr, nullptr, platformerUpdate});
+                     nullptr, nullptr, platformerUpdate, platformerContact});
   registerBehaviour({"TileDigger2D",
                      "Built-in tile tool: aim with the mouse (or the right stick), dig with use (left mouse / RT), place with alt_use (right "
                      "mouse / LT) within reach. Props: reach (m), tile (id to place; the last dug), rate (/s), tilemap (entity; 0 = first "
@@ -1154,6 +1164,13 @@ void registerTwoDPhysics() {
     vec2 v = physics2d::velocity(e->id);
     WorldXf xf = sc.world(e);
     return json{{"pos", {xf.pos.x, xf.pos.y}}, {"vel", {v.x, v.y}}, {"mass", physics2d::mass(e->id)}, {"grounded", physics2d::grounded(e->id, 0.08f)}};
+  });
+  registerCommand("physics2d.impulse", "physics2d.impulse <entity> ix iy: push a 2D body (N s)", [](auto& a) {
+    Scene& sc = engine().scene;
+    Entity* e = a.size() > 3 ? (std::all_of(a[1].begin(), a[1].end(), ::isdigit) ? sc.get((u32)std::stoul(a[1])) : sc.find(a[1])) : nullptr;
+    if (!e) return fail("physics2d.impulse <entity> ix iy");
+    physics2d::addImpulse(e->id, vec2(std::stof(a[2]), std::stof(a[3])));
+    return json("ok");
   });
   registerCommand("player2d.aim", "player2d.aim x y [player]: put a player's tile cursor on a world point (tests)", [](auto& a) {
     if (a.size() < 3) return fail("player2d.aim x y [player]");

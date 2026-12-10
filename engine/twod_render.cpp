@@ -237,7 +237,7 @@ void gather(R2D& r) {
     if (s) {
       r.stats.sprites++;
       GSprite g;
-      if (spriteQuad(sc, *e, *s, g.corner, g.ax, g.ay, &g.uv)) {
+      if (spriteQuad(sc, *e, *s, g.corner, g.ax, g.ay, &g.uv, &xf)) {
         const Texture* tex = s->atlas ? s->atlas->tex.get() : s->tex.get();
         g.color = vec4(srgbToLinear(s->color), s->alpha);
         g.params = vec4(s->lit ? 1.f : 0.f, s->emissive, std::max(s->repeatX, 0.001f), std::max(s->repeatY, 0.001f));
