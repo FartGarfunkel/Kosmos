@@ -502,6 +502,14 @@ static void gizmo() {
   dquat R = glm::normalize(Rnow * glm::inverse(g_axes0));
   if (op == ImGuizmo::TRANSLATE) R = dquat(1, 0, 0, 0), S = vec3(1);
   if (op != ImGuizmo::SCALE) S = vec3(1);
+  if (op == ImGuizmo::ROTATE && snapOn) {   // whole steps exactly (the gizmo's float matrix drifts a little per frame)
+    if (R.w < 0) R = -R;
+    dvec3 ax(R.x, R.y, R.z);
+    double len = glm::length(ax), step = glm::radians((double)E.snapRotate);
+    if (len > 1e-9 && step > 0) R = glm::angleAxis(std::round(2.0 * std::atan2(len, R.w) / step) * step, ax / len);
+  }
+  if (op == ImGuizmo::SCALE && snapOn && E.snapScale > 0)
+    for (int i = 0; i < 3; i++) S[i] = std::max(E.snapScale, std::round(S[i] / E.snapScale) * E.snapScale);
   if (E.surfaceSnap && op == ImGuizmo::TRANSLATE) {   // follow the mouse over the surfaces under it
     dvec3 o, d, hit, n;
     u32 hid = 0;
