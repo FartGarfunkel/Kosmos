@@ -21,6 +21,30 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-11 (2): polish A merged
+- Merged: creature ragdoll deaths (5 body plans), serpents on the ground (joints 7-11 cm over it), flyer avoidance,
+  animation on dedicated servers, graph triggers over the network (30/30), root motion on bumps (±1.4 cm),
+  retargeting (Godot port), and the perception budget with hearing.
+- Partly done: foot slide when turning (0.134 → 0.059 m/s). Still open: swimmers, the tipped herd, many-creature joins.
+- After the merge: Play in sandbox and kosmos (0 problems, no GL errors), feel.test and ui_test all pass.
+
+## 2026-12-11 (1): polish C, polish D and the vehicle damage fixes merged
+- polishC: Camera component, auto-scaled imports, input modes, exact shader error lines, per-player options, de/fr/es,
+  UI sounds, lit world panels, Luau type checking + luau-lsp definitions, editor tool and autoload scripts.
+- polishD: server-owned kits (anti-cheat), the flat-world join spot, split-screen records, lag compensation through
+  moving parents, admin kit, bots, NAT rebinding, LAN switch; protocol 4.
+- vdamage: part damage follows local crush depth (a head-on crash damages the front), network part removal, the
+  Vehicle panel, the rope bridge.
+- Lead fixes:
+  - suit roll keys moved to their own action set (they clashed with interact on E);
+  - options_test made robust under load: waits for the save thumbnail, and holds the stick before calibration and
+    reads only when done.
+- After the merges, all of these passed:
+  - ui_test and options_test (3/3);
+  - Play in the sandbox, sandbox2d and kosmos projects (0 problems);
+  - feel.test; a 60 km/h crash (front only);
+  - test_kits_net (0 failures).
+
 ## 2026-12-10 (7): flight merged; feature-parity audit
 - Merged flight (§9ad). Soft bodies and tyre grip now use their physics world's own floating origin.
 - Regression pass after the merge (all passed):

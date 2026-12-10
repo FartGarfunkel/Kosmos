@@ -151,11 +151,24 @@ static void registerAnimCommands() {
     if (a.size() > 2 && a[2] == "clear") in->history.clear();
     return r;
   });
-  registerCommand("anim.ragdoll", "anim.ragdoll <entity> [on|off|toggle|info] [ix iy iz] [blendBack s]: ragdoll (play mode); impulse in N s (frame space)", [](auto& a) {
+  registerCommand("anim.ragdoll", "anim.ragdoll <entity> [on|off|toggle|info] [ix iy iz] [blendBack s] | <entity> hit <bone> [ix iy iz] [seconds]: "
+                  "ragdoll (play mode); impulse in N s (frame space); hit = a hit reaction (the struck part gives way, then it recovers)", [](auto& a) {
     Entity* e = a.size() > 1 ? entityArg(a[1]) : nullptr;
     if (!e || !e->get<Animator>()) return fail("anim.ragdoll <entity with an Animator> [on|off|toggle] [ix iy iz]");
     std::string mode = a.size() > 2 ? a[2] : "toggle";
     if (mode == "info") return animRagdollInfo(e->id);
+    if (mode == "hit") {   // at a bone (as drawn now), else the entity's middle
+      Scene& sc = engine().scene;
+      WorldXf xf = sc.world(e);
+      dvec3 at = xf.pos;
+      Animator* an = e->get<Animator>();
+      if (a.size() > 3 && an && an->inst && an->valid)
+        if (int nd = an->inst->sk.find(a[3]); nd >= 0 && nd < (int)an->nodes.size()) at = xf.toWorld(dvec3(vec3(an->nodes[nd][3]) * e->scale));
+      WorldXf fx = sc.world(animFrameOf(sc, *e));
+      vec3 imp = a.size() > 6 ? vec3(fx.rot * dvec3(std::stod(a[4]), std::stod(a[5]), std::stod(a[6]))) : vec3(0);
+      bool ok = animRagdollHit(e->id, at, imp, a.size() > 7 ? std::stof(a[7]) : -1.0f);
+      return json{{"hit", ok}, {"at", {at.x, at.y, at.z}}};
+    }
     bool on = mode == "on" ? true : mode == "off" ? false : !animRagdollActive(e->id);
     vec3 imp(0);
     if (a.size() > 5) imp = vec3(std::stof(a[3]), std::stof(a[4]), std::stof(a[5]));
@@ -165,9 +178,15 @@ static void registerAnimCommands() {
     if (on && !engine().playing()) r["note"] = "ragdolls simulate in play mode (play)";
     return r;
   });
-  registerCommand("anim.footik", "anim.footik <entity> [on|off] [debug] [tilt 0..1]: foot IK (adds/removes a FootIK component)", [](auto& a) {
+  registerCommand("anim.footik", "anim.footik <entity> [on|off|info] [debug] [tilt 0..1] [lock on|off]: foot IK (adds/removes a FootIK component); "
+                  "info: how much the feet slide on the ground (m/s), planted and stepping legs", [](auto& a) {
     Entity* e = a.size() > 1 ? entityArg(a[1]) : nullptr;
-    if (!e) return fail("anim.footik <entity> [on|off] [debug] [tilt]");
+    if (!e) return fail("anim.footik <entity> [on|off|info] [debug] [tilt] [lock on|off]");
+    if (a.size() > 2 && a[2] == "info") {
+      FootSlip s = animFootSlip(e->id);
+      return json{{"slip", s.slip}, {"contact", s.contact}, {"legs", s.legs}, {"locked", s.locked}, {"stepping", s.stepping}, {"steps", s.steps},
+                  {"lockFeet", e->get<FootIK>() ? e->get<FootIK>()->lockFeet : false}};
+    }
     editorPushUndo("foot ik");
     Scene& sc = engine().scene;
     if (a.size() > 2 && a[2] == "off") {
@@ -179,13 +198,14 @@ static void registerAnimCommands() {
     for (size_t i = 2; i < a.size(); i++) {
       if (a[i] == "debug") f->debug = true;
       if (a[i] == "tilt" && i + 1 < a.size()) f->bodyTilt = std::stof(a[++i]);
+      if (a[i] == "lock" && i + 1 < a.size()) f->lockFeet = a[++i] != "off";
     }
     f->rt.reset();
-    return json{{"footIK", true}, {"debug", f->debug}, {"bodyTilt", f->bodyTilt}};
+    return json{{"footIK", true}, {"debug", f->debug}, {"bodyTilt", f->bodyTilt}, {"lockFeet", f->lockFeet}};
   });
-  registerCommand("anim.lookat", "anim.lookat <entity> <target entity|camera|off> [weight]: head/spine look-at (LookAt component)", [](auto& a) {
+  registerCommand("anim.lookat", "anim.lookat <entity> <target entity|camera|off> [weight] [axis +Z|-Z|+X|-X|+Y|-Y]: head/spine look-at (LookAt component; axis = the way the model faces)", [](auto& a) {
     Entity* e = a.size() > 2 ? entityArg(a[1]) : nullptr;
-    if (!e) return fail("anim.lookat <entity> <target|camera|off> [weight]");
+    if (!e) return fail("anim.lookat <entity> <target|camera|off> [weight] [axis]");
     Scene& sc = engine().scene;
     if (a[2] == "off") {
       if (LookAt* l = e->get<LookAt>()) sc.removeComponent(e, l);
@@ -196,7 +216,12 @@ static void registerAnimCommands() {
     if (!l) l = sc.add<LookAt>(e);
     l->target = a[2];
     if (a.size() > 3) l->weight = std::stof(a[3]);
-    return json{{"target", l->target}};
+    if (a.size() > 4) {
+      static const char* ax[] = {"+Z", "-Z", "+X", "-X", "+Y", "-Y"};
+      for (int i = 0; i < 6; i++)
+        if (a[4] == ax[i]) l->axis = (LookAxis)i;
+    }
+    return json{{"target", l->target}, {"axis", (int)l->axis}};
   });
   registerCommand("anim.ik", "anim.ik <entity> <end bone> <x y z|off> [weight]: pull a bone (hand, foot) to a point in the entity's parent frame (two-bone IK)", [](auto& a) {
     Entity* e = a.size() > 3 ? entityArg(a[1]) : nullptr;
@@ -206,6 +231,24 @@ static void registerAnimCommands() {
     Scene& sc = engine().scene;
     dvec3 p = sc.world(e->parent).toWorld(dvec3(std::stod(a[3]), std::stod(a[4]), std::stod(a[5])));
     return json(animIKGoal(e->id, a[2], p, a.size() > 6 ? std::stof(a[6]) : 1.0f));
+  });
+  registerCommand("anim.retarget", "anim.retarget <entity> <source model> [map=src:dst,...] [prefix=name] | <entity> off: play another skeleton's clips on this "
+                  "model (its MeshRenderer becomes retarget:<model>|<source>; bones pair by name); check <model>: the model onto itself must match", [](auto& a) {
+    if (a.size() > 2 && a[1] == "check") return animRetargetCheck(a[2]);   // (a model onto itself must agree)
+    Entity* e = a.size() > 2 ? entityArg(a[1]) : nullptr;
+    MeshRenderer* mr = e ? e->get<MeshRenderer>() : nullptr;
+    if (!mr) return fail("anim.retarget <entity with a model> <source model> [map=...] [prefix=...] | off | check <model>");
+    std::string base = mr->model;
+    if (base.rfind("retarget:", 0) == 0) base = base.substr(9, base.find('|') - 9);   // (retargeting again: from the original)
+    editorPushUndo("anim.retarget");
+    if (a[2] == "off") mr->model = base;
+    else {
+      std::string p = "retarget:" + base + "|" + a[2];
+      for (size_t i = 3; i < a.size(); i++) p += "|" + a[i];
+      mr->model = p;
+    }
+    mr->resolve();
+    return json{{"model", mr->model}};
   });
   registerCommand("anim.bones", "anim.bones <entity>: the model's nodes (parent, skin joint, rest height)", [](auto& a) {
     Entity* e = a.size() > 1 ? entityArg(a[1]) : nullptr;
@@ -966,7 +1009,12 @@ void registerAnimEditor() {
                 KFIELD(FootIK, footAlign, FieldType::Float, 0, 1, "feet turn to the slope"), KFIELD(FootIK, maxFootAngle, FieldType::Angle, 0, 80),
                 KFIELD(FootIK, bodyTilt, FieldType::Float, 0, 1, "the body pitches with the ground (four legs: ~0.8)"),
                 KFIELD(FootIK, smoothing, FieldType::Float, 1, 40, "1/s"), KFIELD(FootIK, lodDistance, FieldType::Float, 5, 500, "m from the camera"),
-                KFIELD(FootIK, debug, FieldType::Bool, 0, 0, "draw rays and targets")};
+                inGroup(KFIELD(FootIK, lockFeet, FieldType::Bool, 0, 0, "planted feet stay where they landed until the animation lifts them (no sliding)"), "Steps"),
+                inGroup(KFIELD(FootIK, lockMaxSpeed, FieldType::Float, 0, 20, "m/s: moving faster, the clips plant the feet (no locks)"), "Steps"),
+                inGroup(KFIELD(FootIK, stepStrain, FieldType::Float, 0.05f, 1, "share of the leg's length a planted foot may lag before it steps"), "Steps"),
+                inGroup(KFIELD(FootIK, stepTime, FieldType::Float, 0.05f, 1, "seconds per step (1 m leg)"), "Steps"),
+                inGroup(KFIELD(FootIK, stepHeight, FieldType::Float, 0, 0.5f, "share of the leg's length a step lifts"), "Steps"),
+                KFIELD(FootIK, debug, FieldType::Bool, 0, 0, "draw rays and targets (blue: planted, yellow: stepping)")};
     registerComponentType(t);
   }
   {
@@ -974,7 +1022,8 @@ void registerAnimEditor() {
     t.fields = {KFIELD(LookAt, target, FieldType::String, 0, 0, "entity name or id, or 'camera'"),
                 KFIELD(LookAt, bones, FieldType::String, 0, 0, "chain root first (spine neck head); empty = found by name"),
                 KFIELD(LookAt, weight, FieldType::Float, 0, 1), KFIELD(LookAt, maxAngle, FieldType::Angle, 10, 170, "beyond this off the body's forward it lets go"),
-                KFIELD(LookAt, speed, FieldType::Float, 0.5f, 30, "1/s")};
+                KFIELD(LookAt, speed, FieldType::Float, 0.5f, 30, "1/s"),
+                enumField(KFIELD(LookAt, axis, FieldType::Enum, 0, 0, "the way the model faces at rest (glTF +Z; procedural creatures -Z)"), {"+Z", "-Z", "+X", "-X", "+Y", "-Y"})};
     registerComponentType(t);
   }
   {
@@ -993,7 +1042,13 @@ void registerAnimEditor() {
                 KFIELD(Ragdoll, minBone, FieldType::Float, 0, 0.5f, "smaller bones (fraction of the height) join their parent"),
                 KFIELD(Ragdoll, limitMargin, FieldType::Angle, 0, 90, "added to the joint limits learned from the clips"),
                 KFIELD(Ragdoll, friction, FieldType::Float, 0, 2), KFIELD(Ragdoll, jointFriction, FieldType::Float, 0, 5, "N m per kg: stiffer joints"),
-                KFIELD(Ragdoll, followRoot, FieldType::Bool, 0, 0, "the entity follows the pelvis while down")};
+                KFIELD(Ragdoll, followRoot, FieldType::Bool, 0, 0, "the entity follows the pelvis while down"),
+                KFIELD(Ragdoll, totalMass, FieldType::Float, 0, 2000, "kg of the whole body (0 = from the density)"),
+                inGroup(KFIELD(Ragdoll, powered, FieldType::Bool, 0, 0, "while active the parts follow the animation (strength): it stays up and reacts"), "Powered"),
+                inGroup(KFIELD(Ragdoll, strength, FieldType::Float, 0, 1, "how hard powered parts follow the animation"), "Powered"),
+                inGroup(KFIELD(Ragdoll, simulate, FieldType::String, 0, 0, "partial: bones (with what hangs below) that simulate; empty = all"), "Powered"),
+                inGroup(KFIELD(Ragdoll, hitReactions, FieldType::Bool, 0, 0, "damage makes the struck part give way for a moment"), "Powered"),
+                inGroup(KFIELD(Ragdoll, hitTime, FieldType::Float, 0.1f, 3, "seconds a hit reaction lasts"), "Powered")};
     registerComponentType(t);
   }
   registerAnimCommands();

@@ -160,6 +160,9 @@ struct ModelData {
 // return false (and say why in err) when the path names nothing; runs on worker threads
 using ModelProvider = std::function<bool(const std::string& path, ModelData& out, std::string& err)>;
 void assetsAddModelProvider(const std::string& scheme, ModelProvider fn);
+// any model's CPU data (a glTF file or a procedural path) built now on this thread: providers that build on other
+// models (retargeting, anim_retarget.cpp) read them with it. Node children are filled; materials keep texture handles.
+bool assetsBuildModelData(const std::string& path, ModelData& out, std::string& err);
 u32 packModelNormal(vec3 n);                 // ModelVertex::normal (w = 0)
 u32 packModelTangent(vec4 t);                // ModelVertex::tangent (w = handedness)
 

@@ -53,7 +53,8 @@ void ViewTarget::resize(ivec2 s) {
   glCreateTextures(GL_TEXTURE_2D, 1, &color);
   glTextureStorage2D(color, 1, GL_RGBA16F, s.x, s.y);
   glCreateTextures(GL_TEXTURE_2D, 1, &depth);
-  glTextureStorage2D(depth, 1, GL_DEPTH_COMPONENT32F, s.x, s.y);
+  // depth + an 8-bit stencil: bit 0 marks pixels whose surface takes no decals (characters; MeshRenderer.decals)
+  glTextureStorage2D(depth, 1, GL_DEPTH32F_STENCIL8, s.x, s.y);
   for (GLuint t : {color, depth}) {
     glTextureParameteri(t, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTextureParameteri(t, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -62,7 +63,7 @@ void ViewTarget::resize(ivec2 s) {
   }
   glCreateFramebuffers(1, &fbo);
   glNamedFramebufferTexture(fbo, GL_COLOR_ATTACHMENT0, color, 0);
-  glNamedFramebufferTexture(fbo, GL_DEPTH_ATTACHMENT, depth, 0);
+  glNamedFramebufferTexture(fbo, GL_DEPTH_STENCIL_ATTACHMENT, depth, 0);
   glCreateTextures(GL_TEXTURE_2D, 1, &outTex);
   glTextureStorage2D(outTex, 1, GL_RGBA8, s.x, s.y);
   glTextureParameteri(outTex, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -73,23 +74,62 @@ void ViewTarget::resize(ivec2 s) {
 }
 
 // ---- shaders --------------------------------------------------------------------------------------------------------
+// (polishC: #line directives give every file its own GLSL source-string number, deps[n - 1], and its own line numbers,
+// so compile errors point at the real file and line through #includes and the #version/#define preamble)
 static bool loadSource(const std::string& file, std::string& out, std::vector<std::string>& deps, int depth) {
   std::string src;
   if (depth > 8 || !readFile(file, src)) return false;
+  int idx = (int)deps.size() + 1;
   deps.push_back(file);
+  out += "#line 1 " + std::to_string(idx) + "\n";
   size_t pos = 0;
+  int ln = 0;
   while (pos < src.size()) {
     size_t e = src.find('\n', pos);
     if (e == std::string::npos) e = src.size();
     std::string line = src.substr(pos, e - pos);
+    ln++;
     if (line.rfind("#include", 0) == 0) {
       auto a = line.find('"'), b = line.rfind('"');
       std::string inc = line.substr(a + 1, b - a - 1);
       if (!loadSource(paths::shader(inc), out, deps, depth + 1)) return false;
-    } else out += line + "\n";
+      out += "#line " + std::to_string(ln + 1) + " " + std::to_string(idx) + "\n";   // back in this file, after the include
+    } else {
+      out += line + "\n";
+      // after a conditional: in again (a skipped block's lines, an include in it, are not counted the same way)
+      size_t h = line.find_first_not_of(" \t");
+      if (h != std::string::npos && line[h] == '#' && (line.find("endif", h) != std::string::npos || line.find("else", h) != std::string::npos || line.find("elif", h) != std::string::npos))
+        out += "#line " + std::to_string(ln + 1) + " " + std::to_string(idx) + "\n";
+    }
     pos = e + 1;
   }
   return true;
+}
+
+// a driver's compile log with "source:line" turned into "shaders/file.glsl:line:col: ..." (Mesa "2:14(7): error: ..",
+// NVIDIA "2(14) : error C1008: ..", AMD "ERROR: 2:14: ..")
+static std::string mapShaderLog(const std::string& log, const std::vector<std::string>& files) {
+  std::string out;
+  size_t p = 0;
+  while (p < log.size()) {
+    size_t e = log.find('\n', p);
+    if (e == std::string::npos) e = log.size();
+    std::string line = log.substr(p, e - p);
+    p = e + 1;
+    int n = -1, l = 0, c = 0, off = 0;
+    std::string kind;
+    if (sscanf(line.c_str(), "%d:%d(%d): %n", &n, &l, &c, &off) == 3 && off > 0) {}
+    else if (n = -1, off = 0; sscanf(line.c_str(), "%d(%d) : %n", &n, &l, &off) == 2 && off > 0) {}
+    else if (n = -1, off = 0; sscanf(line.c_str(), "ERROR: %d:%d: %n", &n, &l, &off) == 2 && off > 0) kind = "error: ";
+    else if (n = -1, off = 0; sscanf(line.c_str(), "WARNING: %d:%d: %n", &n, &l, &off) == 2 && off > 0) kind = "warning: ";
+    else n = -1;
+    if (n >= 1 && n <= (int)files.size()) {
+      std::string f = files[n - 1];
+      if (f.rfind(paths::root() + "/", 0) == 0) f = f.substr(paths::root().size() + 1);
+      out += f + ":" + std::to_string(l) + ":" + std::to_string(std::max(c, 1)) + ": " + kind + line.substr(off) + "\n";
+    } else out += line + "\n";
+  }
+  return out;
 }
 
 // one file, every stage (#ifdef VERTEX/GEOMETRY/FRAGMENT, or COMPUTE alone); sh.defs picks a variant
@@ -119,7 +159,7 @@ bool compileShader(Shader& sh, std::string& log) {
     if (!good) {
       char buf[4096];
       glGetShaderInfoLog(s, sizeof buf, nullptr, buf);
-      log += "shader " + label + " (" + def + "):\n" + buf;
+      log += "shader " + label + " (" + def + "):\n" + mapShaderLog(buf, deps);
       ok = false;
     }
     stages.push_back(s);
@@ -140,7 +180,7 @@ bool compileShader(Shader& sh, std::string& log) {
     if (!good) {
       char buf[4096];
       glGetProgramInfoLog(prog, sizeof buf, nullptr, buf);
-      log += "shader " + label + " link:\n" + buf;
+      log += "shader " + label + " link:\n" + mapShaderLog(buf, deps);
       glDeleteProgram(prog);
       prog = 0;
       ok = false;
@@ -429,9 +469,9 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   stage(1);
   glBindFramebuffer(GL_FRAMEBUFFER, vt.fbo);
   glViewport(0, 0, vt.size.x, vt.size.y);
-  float clearC[4] = {0, 0, 0, 1}, clearD = 0.0f;
+  float clearC[4] = {0, 0, 0, 1};
   glClearNamedFramebufferfv(vt.fbo, GL_COLOR, 0, clearC);
-  glClearNamedFramebufferfv(vt.fbo, GL_DEPTH, 0, &clearD);
+  glClearNamedFramebufferfi(vt.fbo, GL_DEPTH_STENCIL, 0, 0.0f, 0);
   taaGeometryTargets(I, f);   // velocity + indirect-light targets (render_taa.cpp); their writes are masked per draw
   glEnable(GL_DEPTH_TEST);
   glDepthFunc(GL_GREATER);
@@ -468,9 +508,16 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
     }
   };
 
+  // the decal mask (stencil bit 0): every opaque surface writes 0 where it is drawn, models that take no decals 1
+  // (pbrDrawModels), so a decal never paints a character standing in its box (vfx_decals.cpp)
+  glEnable(GL_STENCIL_TEST);
+  glStencilFunc(GL_ALWAYS, 0, 1);
+  glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+  glStencilMask(1);
   // terrain: the arena, multi-drawn (render_terrain.cpp); then grids and props with the VoxelVertex program
-  lightingMrt(false, true);   // voxel.glsl writes its sky light for the AO pass (render_ao.cpp)
+  lightingMrt(f.motion, true);   // voxel.glsl writes its sky light for the AO pass (render_ao.cpp), terrain its motion
   terrainDrawMain(I, f, stats);
+  lightingMrt(false, true);
   glUseProgram(S.prog);
   glBindVertexArray(I.vao);
   S.set("uMode", 1);
@@ -500,6 +547,8 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   pbrDrawModels(I, f, stats, false);   // glTF models, opaque and alpha-tested
   lightingMrt(f.motion, true);         // (foliage writes its wind sway's motion)
   worldDraw(I, f, stats);              // foliage, rocks, roads, rivers (render_world.cpp)
+  glStencilMask(0xff);
+  glDisable(GL_STENCIL_TEST);          // (the decal mask is written)
   lightingMrt(false, false);           // (passes below write colour only)
   vfxAfterOpaque(I, f, stats);         // decals, wet ground / snow cover / cloud shadows, particle simulation
   aoRun(I, f, stats);                  // GTAO + contact shadows on the opaque image (render_ao.cpp)
@@ -554,6 +603,7 @@ void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc
   waterBindPost();             // the analytic sea's waves, underwater (render_water.cpp)
   glBindVertexArray(I.emptyVao);
   glDrawArrays(GL_TRIANGLES, 0, 3);
+  spaceDrawRings(I, f);                // planets' rings (render_space.cpp)
   vfxAfterPost(I, f, stats);           // clouds and weather haze, particles, rain and snow (into hdrTex)
   taaResolve(I, f, stats);             // temporal anti-aliasing of hdrTex (render_taa.cpp)
   postRun(I, f, stats);

@@ -150,6 +150,11 @@ bool craft(Scene& sc, u32 crafter, const std::string& id, int times, std::string
   const Recipe* r = recipe(id);
   if (!r) return no("no recipe '" + id + "'");
   times = std::clamp(times, 1, 999);
+  if (!kiti::authority(sc, crafter)) {   // a network client: the server crafts (it owns the items); it says why if it can't
+    std::map<std::string, int> miss;
+    if (!canCraft(sc, crafter, *r, &miss, times)) return no("missing ingredients or station");
+    return kiti::routeOp(sc, crafter, json{{"op", "craft"}, {"recipe", id}, {"times", times}});
+  }
   std::map<std::string, int> miss;
   if (!canCraft(sc, crafter, *r, &miss, times)) {
     std::string m;
@@ -202,7 +207,7 @@ void update(Scene& sc, double dt) {
   std::vector<std::pair<u32, std::string>> done;
   for (auto& [id, e] : sc.entities()) {
     Inventory* inv = e->get<Inventory>();
-    if (!inv || inv->crafting.empty() || !ownsHere(sc, id)) continue;
+    if (!inv || inv->crafting.empty() || !kiti::authority(sc, id)) continue;
     json& job = inv->crafting[0];
     float left = job.value("left", 0.0f) - (float)dt;
     if (left > 0) {

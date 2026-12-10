@@ -348,7 +348,10 @@ void lookShutdown(Renderer::Impl& I) {
   S.tTonemap.destroy();
 }
 
+void registerRenderTests();   // render_tests.cpp: terrain.fly and other measurements
 void registerLighting() {
+  spaceRegister();        // the Rings component (render_space.cpp)
+  registerRenderTests();
   ComponentType t{"Look", "Rendering",
                   "How this world looks: colour grade (white balance, contrast, saturation, lift/gamma/gain), exposure, "
                   "tonemapper and height fog. Put it on the planet / terrain entity (or anywhere for every world).",

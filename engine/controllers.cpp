@@ -17,6 +17,7 @@
 // (net_predict.cpp). It reads nothing but the command and the character's own state, so both sides agree.
 #include <SDL.h>
 
+#include "anim.h"
 #include "app.h"
 #include "audio.h"
 #include "camera_rig.h"
@@ -136,6 +137,9 @@ static void characterStep(Scene&, Entity& e, Script& s, const NetCmd& c, float d
   in.look = vec3(q * glm::angleAxis((double)c.pitch, dvec3(1, 0, 0)) * dvec3(0, 0, -1));
   if (!dead) {   // (the dead don't walk: they fall where they are)
     in.move = vec3((fwd * (double)move.y + right * (double)move.x) * speed * (double)speedK);
+    // (polishA) root motion: an Animator in Velocity (or Apply) mode on this character walks it at its clips' speed;
+    // the input then only steers the animation (graph parameters). Prediction replays see today's root velocity.
+    if (vec3 rv; animRootMotionMove(e.id, rv)) in.move = rv * speedK;
     in.jump = c.down("jump");
     in.jumpPressed = c.pressed("jump");
     in.crouch = c.down("crouch");

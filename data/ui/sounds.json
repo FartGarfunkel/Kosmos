@@ -1,0 +1,12 @@
+{
+  "_doc": "The game UI's sounds (engine/ui_sounds.cpp). A project's ui/sounds.json overrides any of them; an element (or an ancestor) with sound-<kind>=\"synth:name\" or \"none\" overrides it there. Clips: synth:<name> (data/audio/sfx.json names) or a file. volume: per kind, on the ui bus.",
+  "move": "synth:ship_ui_blip",
+  "confirm": "synth:ship_ui_select",
+  "change": "synth:ship_ui_switch",
+  "open": "synth:ship_ui_open",
+  "close": "synth:ship_ui_close",
+  "back": "synth:ship_ui_close",
+  "type": "synth:ship_ui_type",
+  "deny": "synth:ship_ui_deny",
+  "volume": {"move": 0.45, "confirm": 0.7, "change": 0.55, "open": 0.7, "close": 0.6, "back": 0.6, "type": 0.35, "deny": 0.7}
+}

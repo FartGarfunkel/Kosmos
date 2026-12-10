@@ -522,6 +522,7 @@ Surface* createSurface(SurfaceKind kind, const std::string& name, ivec2 size) {
   }
   updateBuiltinVars(raw);
   s->handle = s->model.GetModelHandle();
+  attachUiSounds(raw);   // focus, click, change, text: UI sounds (ui_sounds.cpp)
   S().surfaces.push_back(std::move(s));
   return raw;
 }
@@ -658,6 +659,7 @@ void showDoc(Doc* d, bool show) {
         for (auto& x : S().docs)
           if (x.get() != d && x->surf == d->surf && x->visible && x->el) z = std::max(z, x->el->GetProperty<int>("z-index") + 1);
       d->el->SetProperty("z-index", std::to_string(z));
+      if (d->capture && !S().reloading) uiSound("open", d->el), uiSoundsQuiet(0.2);   // (a menu: its sound, not its first control's)
       d->el->Show(Rml::ModalFlag::None, d->capture ? Rml::FocusFlag::Auto : Rml::FocusFlag::None);
       d->visible = true;
     }
@@ -665,6 +667,7 @@ void showDoc(Doc* d, bool show) {
     d->el->PullToFront();
     if (d->capture) focusFirstOf(d);
   } else if (d->visible) {
+    if (d->capture && !S().reloading && engine().playing()) uiSound("close", d->el), uiSoundsQuiet(0.2);
     d->el->Hide();
     d->visible = false;
     controllerCall(d, false);
@@ -711,6 +714,7 @@ void syncComponents() {
       s->dp = c->pixelsPerMetre / 600.0f;   // world documents are laid out at 600 dp per metre
       s->interactive = c->interactive;
       s->interactDistance = c->interactDistance;
+      s->emissive = std::clamp(c->emissive, 0.0f, 1.0f);
       Doc* d = nullptr;
       for (auto& x : S().docs)
         if (x->surf == s && !x->dead) d = x.get();
@@ -964,6 +968,8 @@ void toggle(const std::string& doc, int player) {
 
 void reload() {
   if (!S().ready) return;
+  uiSoundsQuiet(0.4);
+  S().reloading = true;   // (documents shown again here make no open/close sounds)
   Rml::Factory::ClearStyleSheetCache();
   Rml::Factory::ClearTemplateCache();
   std::vector<Doc*> list;
@@ -972,6 +978,14 @@ void reload() {
   for (Doc* d : list) {
     if (!d->surf || !d->surf->ctx) continue;
     bool vis = d->visible;
+    // the focused element (or the one a menu above will give back) by id: the same control has it after the reload, so
+    // switching the language on the Options screen leaves you on the language row (polishC)
+    std::string fid;
+    if (d->el) {
+      Rml::Element* f = d->surf->ctx->GetFocusElement();
+      if (!(f && f->GetOwnerDocument() == d->el)) f = d->savedFocus.get();
+      if (f && f->GetOwnerDocument() == d->el && f != d->el) fid = f->GetId();
+    }
     if (d->el) {
       d->el->Hide();
       d->el->Close();
@@ -992,7 +1006,9 @@ void reload() {
     d->el->Hide();
     attachController(d);
     if (vis) showDoc(d, true);
+    if (!fid.empty()) d->restoreFocus = fid, d->restoreFrames = 4;
   }
+  S().reloading = false;
   KLOG("ui: reloaded %d document(s)", (int)list.size());
 }
 
@@ -1120,6 +1136,7 @@ void registerUi() {
     registerGlyphs();
   }
   registerUiEditor();
+  registerUiSounds();   // ui.sounds, ui.sound (ui_sounds.cpp)
   registerOptions();   // options.h: settings schema, Options screen, rebinding, pad wizard (ui_options.cpp)
   if (!en.server) registerShell();   // the default game shell, captions, notices (ui_shell.cpp)
 }

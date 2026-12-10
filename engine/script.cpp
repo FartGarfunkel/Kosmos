@@ -472,6 +472,30 @@ static Instance* ensureInstance(Entity& e, Script& s, const std::string& path) {
   return instanceOf(id);
 }
 
+// an instance with no entity (autoload and tool scripts): ids from kToolIds up
+Instance* makeInstance(u32 id, const std::string& path, const json& props, bool start) {
+  VM& V = g_vm;
+  if (Instance* in = instanceOf(id)) return in;
+  ScriptFile* f = getFile(path);
+  if (!ensureLoaded(f) || f->disabled) return nullptr;
+  lua_State* L = V.L;
+  lua_newtable(L);
+  pushProps(f, props);
+  lua_setfield(L, -2, "props");
+  lua_getref(L, f->mt);
+  lua_setmetatable(L, -2);
+  Instance in;
+  in.entity = id;
+  in.file = f;
+  in.self = lua_ref(L, -1);
+  lua_pop(L, 1);
+  V.instances[id] = in;
+  instanceOf(id)->started = true;
+  if (start) runCallback(id, CB_START, 0);
+  return instanceOf(id);
+}
+void instanceCallback(u32 id, Callback cb, int nargs) { runCallback(id, cb, nargs); }
+
 // ---- the "lua:" behaviours (made on demand by findBehaviour; never freed, so pointers stay valid) --------------------
 static std::unordered_map<std::string, std::unique_ptr<Behaviour>> g_behs;
 static std::unordered_map<std::string, double> g_missing;   // names whose file is missing (re-checked each second)
@@ -561,6 +585,7 @@ static bool reloadFile(ScriptFile* f, std::vector<std::string>& done) {
     if (in.file == f) ids.push_back(id);
   for (u32 id : ids) runCallback(id, CB_RELOAD, 0);
   KLOG("[lua] reloaded %s%s", f->path.c_str(), kept ? strf(" (%d instance%s state)", kept, kept == 1 ? " kept its" : "s kept their").c_str() : "");
+  if (f->abs.rfind(paths::project() + "/", 0) == 0 && engine().mode == Mode::Editor) typeCheck(f->path, true);   // types (script_types.cpp)
   // scripts that required it hold the old module: reload them too
   std::vector<ScriptFile*> deps;
   for (auto& [p, g] : V.files)
@@ -885,6 +910,7 @@ static void frame(double dt) {
   if (++n % 8 == 0 || !en.playing()) {
     std::vector<std::pair<u32, bool>> gone;
     for (auto& [id, in] : V.instances) {
+      if (entityless(id)) continue;   // (autoloads and tools: script_tools.cpp keeps them)
       Entity* e = en.scene.get(id);
       Script* s = e ? e->get<Script>() : nullptr;
       bool ok = s && en.playing() && s->behaviour.size() > 4 && in.file->path == std::string_view(s->behaviour).substr(4);
@@ -915,6 +941,7 @@ static void frame(double dt) {
     script::reload(V.reloadWhat);
   }
   apiFrame();
+  autoloadFrame(dt);   // entity-less scripts: autoloads while playing, active tools while editing (script_tools.cpp)
   // timing
   V.msAvg = V.msAvg * 0.9 + V.msFrame * 0.1;
   V.msFrame = 0;
@@ -1086,6 +1113,8 @@ static void registerCommands() {
       if (!readFile(absPath(f), src)) { r[f] = "cannot read"; continue; }
       std::string bc = compileSource(src);
       r[f] = !bc.empty() && bc[0] == 0 ? json(f + bc.substr(1)) : json("ok");
+      if (r[f] == "ok")   // and its types against the engine's API (script_types.cpp)
+        if (json t = typeCheck(projectRel(f), true); !t.empty()) r["_types"][f] = t;
     }
     return r;
   });
@@ -1253,6 +1282,7 @@ void registerScripting() {
   luaL_register(L, "events", events);
   lua_pop(L, 1);
   registerApi(L);
+  registerToolGlobals(L);   // editor.*, autoload() (script_tools.cpp)
   registerExtraLibs(L);   // (parity1) tween, cursor, http; scene.tagged (script_extras.cpp)
   luaL_sandbox(L);   // every library and the globals read-only from here on
   lua_State* T = lua_newthread(L);   // the console's environment
@@ -1263,6 +1293,8 @@ void registerScripting() {
   setBehaviourResolver(resolveBehaviour);
   Script::syncProps = syncPropsHook;
   registerCommands();
+  registerToolCommands();   // script.autoloads, script.tools, script.tool (script_tools.cpp)
+  registerTypeCommands();   // script.defs, script.types (script_types.cpp)
   engine().addUpdateHook(frame);
   engine().addShutdownHook([] {
     VM& V = vm();

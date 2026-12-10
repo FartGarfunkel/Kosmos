@@ -171,10 +171,13 @@ struct Fauna : Component {           // on a terrain (or under one): creatures r
   bool flyers = true, swimmers = true;
   bool dayNight = true;              // nocturnal species come out at night, the others by day
   bool inEditor = false;             // spawn in the editor too (previews); otherwise only while playing
+  float regrowMinutes = 120;         // game minutes until a killed creature's slot fills again (0 = never)
+  int maxKilled = 4096;              // the killed list keeps the newest this many
   // read-only
   int alive = 0, cells = 0;
   double spawnMs = 0;
-  std::vector<u64> killed;           // saved: cells' creatures that died (they don't come back)
+  std::vector<u64> killed;           // saved: cells' creatures that died (they don't come back until regrowMinutes)
+  std::vector<double> killedAt;      // saved with them: the scene time each died
   std::shared_ptr<FaunaRt> rt;
   ~Fauna() override;
   void update(Scene&, double dt) override;   // registers it

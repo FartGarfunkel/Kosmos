@@ -235,7 +235,7 @@ VfxView& vfxView(FrameCtx& f) {
     if (v.particleFbo) glDeleteFramebuffers(1, &v.particleFbo);
     v.size = vt.size;
     glCreateTextures(GL_TEXTURE_2D, 1, &v.depthCopy);
-    glTextureStorage2D(v.depthCopy, 1, GL_DEPTH_COMPONENT32F, vt.size.x, vt.size.y);
+    glTextureStorage2D(v.depthCopy, 1, GL_DEPTH32F_STENCIL8, vt.size.x, vt.size.y);   // (the format of the view depth it copies)
     glTextureParameteri(v.depthCopy, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTextureParameteri(v.depthCopy, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTextureParameteri(v.depthCopy, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -348,6 +348,7 @@ void vfxAfterPost(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   g.tParticles.end();
   g.tTrails.begin();
   trailsDraw(I, f, v);
+  lightningDraw(I, f, v);   // (lightning bolts: vfx_lightning.cpp)
   g.tTrails.end();
   g.tWeather.begin();
   weatherDraw(I, f, v);
@@ -370,6 +371,7 @@ static void shutdownAll() {
   cloudsShutdown();
   decalsShutdown();
   trailsShutdown();
+  lightningShutdown();
   if (engine().server) return;
   for (auto& [vt, v] : g.views) {
     GLuint t[] = {v.depthCopy, v.cloudRaw, v.cloudRawD, v.cloudHist[0], v.cloudHist[1], v.cloudHistD[0], v.cloudHistD[1]};
@@ -397,6 +399,7 @@ void registerVfx() {
   cloudsRegister();
   decalsRegister();
   trailsRegister();
+  lightningRegister();
   vfxEditorRegister();
   engine().addUpdateHook([](double dt) {
     double c0 = nowSeconds();

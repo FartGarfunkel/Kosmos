@@ -101,6 +101,7 @@ void graphicsBuildFrame(const Scene& sc, FrameScene& fs) {
         d.scale = e->scale;
         d.tint = vec4(mr->tint, 1);
         d.castShadows = mr->castShadows;
+        d.receiveDecals = mr->decals == 1 || (mr->decals == 0 && d.model->jointCount == 0);
         if (mr->overrideMaterial) d.metalRough = vec2(mr->metallic, mr->roughness);
         if (mr->emissiveStrength > 0) d.emissive = mr->emissive * mr->emissiveStrength;
         d.entity = id;
@@ -564,6 +565,8 @@ void registerGraphicsComponents() {
                     [] { return std::make_unique<MeshRenderer>(); }};
     t.fields = {KFIELD(MeshRenderer, model, FieldType::String, 0, 0, "path relative to the project root, e.g. data/samples/Fox/Fox.gltf"),
                 KFIELD(MeshRenderer, castShadows, FieldType::Bool),
+                enumField(KFIELD(MeshRenderer, decals, FieldType::Enum, 0, 0, "decals projected onto it: Auto = not on skinned models (characters, creatures)"),
+                          {"Auto", "Receive", "None"}),
                 inGroup(KFIELD(MeshRenderer, tint, FieldType::Color, 0, 0, "base colour: multiplies the model's"), "Material override"),
                 inGroup(KFIELD(MeshRenderer, overrideMaterial, FieldType::Bool, 0, 0, "use the metallic/roughness below for this instance"), "Material override"),
                 inGroup(KFIELD(MeshRenderer, metallic, FieldType::Float, 0, 1), "Material override"),

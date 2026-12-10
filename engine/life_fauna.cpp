@@ -16,7 +16,7 @@
 #include <algorithm>
 #include <unordered_set>
 
-#include "anim.h"
+#include "anim_internal.h"
 #include "environment.h"
 #include "kits.h"
 #include "life_internal.h"
@@ -121,7 +121,80 @@ static void noteKilled(Scene& sc, u32 terrain, u64 key) {
   if (!key) return;
   Entity* te = sc.get(terrain);
   Fauna* f = te ? te->get<Fauna>() : nullptr;
-  if (f && std::find(f->killed.begin(), f->killed.end(), key) == f->killed.end()) f->killed.push_back(key);
+  if (!f) return;
+  f->killedAt.resize(f->killed.size(), sc.time);
+  auto it = std::find(f->killed.begin(), f->killed.end(), key);
+  if (it == f->killed.end()) f->killed.push_back(key), f->killedAt.push_back(sc.time);
+  else f->killedAt[it - f->killed.begin()] = sc.time;
+}
+// the killed list: slots whose time has come fill again (regrowMinutes), and only the newest maxKilled are kept
+static void pruneKilled(Fauna& f, double now) {
+  f.killedAt.resize(f.killed.size(), now);
+  size_t keep = 0;
+  for (size_t i = 0; i < f.killed.size(); i++) {
+    bool regrown = f.regrowMinutes > 0 && now - f.killedAt[i] > f.regrowMinutes * 60.0;
+    if (regrown) continue;
+    f.killed[keep] = f.killed[i], f.killedAt[keep] = f.killedAt[i], keep++;
+  }
+  f.killed.resize(keep), f.killedAt.resize(keep);
+  size_t cap = (size_t)std::max(0, f.maxKilled);
+  if (f.killed.size() > cap) {   // (in the order they died: the oldest go)
+    size_t drop = f.killed.size() - cap;
+    f.killed.erase(f.killed.begin(), f.killed.begin() + drop), f.killedAt.erase(f.killedAt.begin(), f.killedAt.begin() + drop);
+  }
+}
+
+// obstacle feelers for flyers and swimmers: a ray along the way they want to go (trees, rocks, buildings, cliffs and
+// overhangs: physics colliders, else the terrain's own field) a few times a second. A blocked way turns toward the
+// first clear one of a fan of turns (and climbs for flyers, rises or dives for swimmers), held for a moment.
+static bool feelRay(Scene& sc, const Frame& f, dvec3 from, vec3 dir, double len, double& dist) {
+  dvec3 ow = f.xf.toWorld(from), dw = f.xf.rot * dvec3(dir), hit, n;
+  if (animGroundRay(sc, f.te->id, ow, dw, len, hit, n, true)) {
+    dist = glm::distance(hit, ow);
+    return true;
+  }
+  dist = len;
+  return false;
+}
+static vec3 avoidObstacles(Scene& sc, CreatureRt& rt, const Frame& f, dvec3 centre, dvec3 up, vec3 dirWant, float speed, float body, double goalDist,
+                           bool flyer, float& slow) {
+  double now = gameClock();
+  slow = 1;
+  if (now >= rt.nextFeel) {
+    rt.nextFeel = now + 0.1 + 0.05 * ((u64)(uintptr_t)&rt % 7) / 7.0;
+    double look = std::max(2.5, speed * 1.8 + body * 2.0);
+    double reach = std::min(look, std::max(0.5, goalDist - body));   // (the goal itself may sit on the ground)
+    double d = 0;
+    bool blocked = feelRay(sc, f, centre, dirWant, reach, d);
+    rt.feelClear = (float)d;
+    if (blocked) {
+      vec3 u = vec3(up), best(0);
+      double bestD = -1;
+      static const float yaws[] = {0.45f, -0.45f, 0.9f, -0.9f, 1.4f, -1.4f, 2.1f, -2.1f};
+      const float pitches[] = {flyer ? 0.55f : 0.5f, 0.0f, flyer ? 1.0f : -0.5f};
+      bool clear = false;
+      for (float pi : pitches)
+        for (int yi = -1; yi < 8 && !clear; yi++) {
+          float yaw = yi < 0 ? 0.0f : yaws[yi];
+          if (yi < 0 && pi == 0) continue;   // (straight ahead was the blocked one)
+          vec3 dir = glm::angleAxis(yaw, u) * dirWant;
+          vec3 side = glm::cross(dir, u);
+          if (glm::length2(side) > 1e-8f) dir = glm::angleAxis(pi, glm::normalize(side)) * dir;
+          double dd = 0;
+          clear = !feelRay(sc, f, centre, glm::normalize(dir), look, dd);   // the first clear way (small turns first)
+          if (clear || dd > bestD) bestD = clear ? look : dd, best = glm::normalize(dir);
+        }
+      if (bestD > 0) {
+        rt.avoidDir = best;
+        rt.avoidUntil = now + 0.7;
+        rt.avoids++;
+      }
+    } else if (now > rt.avoidUntil)
+      rt.avoidDir = vec3(0);
+  }
+  if (glm::length2(rt.avoidDir) < 0.5f) return dirWant;
+  if (rt.feelClear < std::max(1.0f, speed * 0.6f)) slow = 0.4f;   // close: brake while turning
+  return rt.avoidDir;
 }
 
 // flyers and swimmers move themselves toward rt.goal
@@ -163,6 +236,13 @@ static void steer(Scene& sc, Creature& c, CreatureRt& rt, const Frame& f, double
   float sp0 = glm::length(v);
   vec3 dirNow = sp0 > 0.05f ? v / sp0 : (glm::length(desired) > 0 ? glm::normalize(desired) : vec3(-e.rot * dvec3(0, 0, 1)));
   vec3 dirWant = glm::length(desired) > 1e-4f ? glm::normalize(desired) : dirNow;
+  if (want > 0.05f) {   // obstacles on the way
+    float slow = 1;
+    double body = std::max(0.3, (double)sp.height * s);
+    dvec3 centre = flyer ? pos + up * (body * 0.5) : pos;
+    dirWant = avoidObstacles(sc, rt, f, centre, up, dirWant, std::max(sp0, want), std::max(sp.length * s, 0.3f), dist, flyer, slow);
+    want *= slow;
+  }
   float ang = std::acos(std::clamp(glm::dot(dirNow, dirWant), -1.0f, 1.0f));
   vec3 dirNew = dirWant;
   if (ang > maxTurn * dt && ang > 1e-4f) {
@@ -273,7 +353,7 @@ void Creature::update(Scene& sc, double dt) {
     if (rt.lastHealth >= 0 && h->current < rt.lastHealth - 0.01f && !dead) {
       rt.hurtAt = gameClock();
       rt.attacker = h->lastAttacker;
-      animTrigger(e.id, "hurt");
+      if (sim) animTrigger(e.id, "hurt");   // (copies on other machines get it through the Animator's trigger counters)
     }
     rt.lastHealth = h->current;
   }
@@ -816,6 +896,7 @@ u32 lifeSpawnCreature(Scene& sc, u32 terrain, dvec3 local, u64 seed, int planI, 
   Brain* b = sc.add<Brain>(e);
   b->tree = std::string("ai/life_") + temperamentName(s.temperament) + ".xml";
   b->tickRate = 5;
+  b->navAgent = walker(plan);   // flyers and swimmers steer themselves
   float reach = std::max(1.0f, s.length * scale * 0.6f);
   b->blackboard = {{"damage", std::round(s.damage * scale)}, {"reach", reach}, {"territory", std::clamp(s.sight * 0.6f, 8.0f, 25.0f)}, {"roam", c->homeRadius}};
   if (walker(plan)) {
@@ -842,6 +923,14 @@ u32 lifeSpawnCreature(Scene& sc, u32 terrain, dvec3 local, u64 seed, int planI, 
       fk->maxPelvisDrop = s.hipHeight * scale * 0.3f;
       fk->weight = 0;
     }
+  }
+  if (plan != BodyPlan::Swimmer) {   // killed: limp (the kits' death join); hits make the struck part give way. Swimmers (and
+    // anything whose ragdoll can't start: a server, another planet) play the Die clip instead
+    Ragdoll* rd = sc.add<Ragdoll>(e);
+    rd->totalMass = s.mass * scale * scale * scale;
+    rd->minBone = plan == BodyPlan::Serpent ? 0.02f : 0.05f;
+    rd->blendBack = 0.8f;
+    rd->hitTime = 0.45f;
   }
   if (!s.springs.empty()) {   // tails, ears, antennae: SpringBones (anim.h), in the environment's wind
     SpringBones* sb = sc.add<SpringBones>(e);
@@ -928,11 +1017,18 @@ void Fauna::onRemove(Scene& sc) {
         if (Entity* e = sc.get(id); e && e->get<Creature>() && !e->get<Creature>()->tamed) sc.destroy(id);
   rt.reset();
 }
-void Fauna::save(json& j) const { j["killed"] = killed; }
-void Fauna::load(Scene&, const json& j) {
-  killed.clear();
+void Fauna::save(json& j) const {   // [[key, scene time it died], ...]
+  json k = json::array();
+  for (size_t i = 0; i < killed.size(); i++) k.push_back(json::array({killed[i], i < killedAt.size() ? killedAt[i] : 0.0}));
+  j["killed"] = k;
+}
+void Fauna::load(Scene& sc, const json& j) {
+  killed.clear(), killedAt.clear();
   if (j.contains("killed") && j["killed"].is_array())
-    for (auto& k : j["killed"]) killed.push_back(k.get<u64>());
+    for (auto& k : j["killed"]) {
+      if (k.is_array() && k.size() >= 2 && k[0].is_number()) killed.push_back(k[0].get<u64>()), killedAt.push_back(k[1].is_number() ? k[1].get<double>() : sc.time);
+      else if (k.is_number()) killed.push_back(k.get<u64>()), killedAt.push_back(sc.time);   // (older saves: keys alone)
+    }
 }
 
 void Fauna::update(Scene&, double) { faunas().insert(this); }
@@ -961,6 +1057,7 @@ void Fauna::step(Scene& sc) {
   if (now < R.next) return;
   R.next = now + 0.5;
   double t0 = nowSeconds();
+  pruneKilled(*this, sc.time);
   if (!R.adopted) {   // creatures a save kept from earlier cells: they come back from their cells (only killed and tamed are state)
     R.adopted = true;
     std::vector<u32> old;
@@ -1145,9 +1242,12 @@ static void lifeFrame(double) {
     if (!c->entity) continue;
     n++;
     if (c->herd) H[c->herd].push_back(c);
-    // a Brain adds a NavAgent when it builds its tree (kit_brain.cpp); flyers and swimmers steer themselves
+    // flyers and swimmers steer themselves: their Brain adds no NavAgent (Brain::navAgent); one from an older save goes
     if (!walker(c->plan) && (!engine().simulates || engine().simulates(*c->entity)))
-      if (Component* na = c->entity->get(NavAgent::TYPE)) extraAgents.push_back({c->entity, na});
+      if (Component* na = c->entity->get(NavAgent::TYPE)) {
+        extraAgents.push_back({c->entity, na});
+        if (Brain* b = c->entity->get<Brain>()) b->navAgent = false;
+      }
   }
   for (auto& [e, na] : extraAgents) sc.removeComponent(e, na);
   std::erase_if(H, [](auto& kv) { return kv.second.empty(); });
@@ -1202,12 +1302,19 @@ void lifeRegisterFauna() {
       KFIELD(Fauna, swimmers, FieldType::Bool),
       KFIELD(Fauna, dayNight, FieldType::Bool, 0, 0, "nocturnal species by night, the rest by day"),
       KFIELD(Fauna, inEditor, FieldType::Bool, 0, 0, "spawn in the editor too (round the camera)"),
+      KFIELD(Fauna, regrowMinutes, FieldType::Float, 0, 10000, "game minutes until a killed creature's slot fills again (0 = never)"),
+      KFIELD(Fauna, maxKilled, FieldType::Int, 0, 100000, "the killed list keeps the newest this many"),
       inGroup(KFIELD(Fauna, alive, FieldType::Int, 0, 0, "read-only"), "Stats"),
       inGroup(KFIELD(Fauna, cells, FieldType::Int, 0, 0, "read-only"), "Stats"),
       inGroup(KFIELD(Fauna, spawnMs, FieldType::Double, 0, 0, "read-only"), "Stats"),
   };
   registerComponentType(f);
   registerNodes();
+  // untamed creatures a Fauna spawned come back from their cells: saves don't keep them (only kills and tames count)
+  addSaveFilter([](const Entity& e) {
+    const Creature* c = e.get<Creature>();
+    return c && c->spawnKey && !c->tamed;
+  });
   engine().addUpdateHook(lifeFrame);
   // taming: interact with a gentle creature
   kit::on("interact", [](Scene& sc, const kit::Event& ev) {

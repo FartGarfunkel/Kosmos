@@ -167,6 +167,7 @@ bool Engine::init(int argc, char** argv) {
   cursor::registerCursors();      // cursor.h (parity1): custom mouse cursors, cursor.* commands
   http::registerHttp();           // http.h (parity1): async HTTP client, http.* commands
   registerGraphicsComponents();   // MeshRenderer, Light, Animator, model./light./anim. commands, Rendering panel
+  registerSceneCamera();          // polishC: the Camera component (scene_camera.cpp)
   registerVfx();                  // vfx.h: particles, weather, clouds, decals; vfx.* commands; Particles + Weather panels
   registerLighting();             // render.h: Look component (grade, fog), quality presets + first-run benchmark, Lighting panel
   registerNavComponents();
@@ -1139,7 +1140,8 @@ void Engine::frameOnce() {
       tmp.destroy();
     } else {
       const ViewTarget* vt = &editorView;
-      if (mode == Mode::Game || (mode == Mode::Editor && playing() && s.view >= 0)) {
+      // (editor Play draws the play view into players[0].view, not editorView: a default shot is the play view too)
+      if (mode == Mode::Game || (mode == Mode::Editor && playing())) {
         int i = std::clamp(s.view < 0 ? 0 : s.view, 0, std::max(0, (int)players.size() - 1));
         if (!players.empty()) vt = &players[i].view;
       }

@@ -45,6 +45,11 @@ vec3 waterTriWeights(vec3 n) {
   vec3 w = pow(abs(n), vec3(8.0));
   return w / max(w.x + w.y + w.z, 1e-6);
 }
+// the weights for blending the projections' waves (zero-mean heights and slopes): scaled so the sum of squares is 1.
+// Two unrelated wave patterns averaged 50/50 lose 30% of their height (the blend zones read as calm, smeared bands
+// along the planet's diagonals); weighted this way the waves keep their height everywhere (variance-preserving blend).
+// water_sim.cpp triWeights does the same for physics.
+vec3 waterTriWaveWeights(vec3 w) { return w * inversesqrt(max(dot(w, w), 1e-6)); }
 // the lattice coordinates (m) of cascade-space projection k of planet-local point lp: x (y, z), y (z, x), z (x, y)
 vec2 waterProj(vec3 lp, int k) { return k == 0 ? lp.yz : k == 1 ? lp.zx : lp.xy; }
 mat2x3 waterProjAxes(int k) {   // the planet-local axes those coordinates run along
@@ -63,7 +68,7 @@ vec3 waterDispFlat(sampler2DArray tex, vec2 q, float cell, int c0) {
 }
 // planets: the displacement of planet-local sea point lp (local axes: horizontal part + height along n)
 vec3 waterDispSphere(sampler2DArray tex, vec3 lp, vec3 n, float cell) {
-  vec3 w = waterTriWeights(n), d = vec3(0.0);
+  vec3 w = waterTriWeights(n), wv = waterTriWaveWeights(w), d = vec3(0.0);
   float tn = float(textureSize(tex, 0).x);
   for (int k = 0; k < 3; k++) {
     if (w[k] < 0.01) continue;
@@ -75,7 +80,7 @@ vec3 waterDispSphere(sampler2DArray tex, vec3 lp, vec3 n, float cell) {
       s += textureLod(tex, vec3(q / wTile[c], float(c)), lod).xyz;
     }
     vec3 hor = ax[0] * s.x + ax[1] * s.z;
-    d += (hor - n * dot(hor, n) + n * s.y) * w[k];
+    d += (hor - n * dot(hor, n) + n * s.y) * wv[k];
   }
   return d;
 }
@@ -91,7 +96,7 @@ vec3 waterGradFlat(vec2 q, float strength) {
 }
 // planets: the wave normal (planet-local) and foam at sea point lp with sphere normal n
 vec4 waterNormalSphere(vec3 lp, vec3 n, float strength) {
-  vec3 w = waterTriWeights(n), gt = vec3(0.0);
+  vec3 w = waterTriWeights(n), wv = waterTriWaveWeights(w), gt = vec3(0.0);
   float foam = 0.0;
   for (int k = 0; k < 3; k++) {
     if (w[k] < 0.01) continue;
@@ -103,7 +108,7 @@ vec4 waterNormalSphere(vec3 lp, vec3 n, float strength) {
       g += vec3(s.xy * strength, s.w * (c == 2 ? 0.3 : 1.0));
     }
     vec3 gl = ax[0] * g.x + ax[1] * g.y;
-    gt += (gl - n * dot(gl, n)) * w[k];
+    gt += (gl - n * dot(gl, n)) * wv[k];
     foam += g.z * w[k];
   }
   return vec4(normalize(n - gt), foam);
@@ -167,6 +172,42 @@ float waterFoamLace(float cover, vec2 q, float t) {
   if (cover <= 0.01) return 0.0;
   float n = vnoise(vec3(q * 2.3, t * 0.15)) * 0.65 + vnoise(vec3(q * 7.1, t * 0.3 + 3.0)) * 0.35;
   return smoothstep(0.38, 0.7, cover * 1.2 - (1.0 - n) * 0.55) * min(cover * 3.0, 1.0) * 0.85;
+}
+
+// Whitecaps (polish B): a breaking crest is a solid white band with a ragged edge where the surface folds (`fresh`:
+// how far the big cascades' Jacobian dropped under the fold threshold), and the foam it leaves (`cover`, the maps'
+// decaying foam) trails downwind as long streaks with bubbly holes, thinning as it ages. `wind`: the wind's direction
+// on these lattice coordinates (unit, or 0 for none).
+float waterWhitecap(float cover, float fresh, vec2 q, vec2 wind, float t) {
+  if (cover <= 0.01 && fresh <= 0.01) return 0.0;
+  vec2 wd = dot(wind, wind) > 1e-4 ? normalize(wind) : vec2(1.0, 0.0);
+  vec2 a = vec2(dot(q, wd), dot(q, vec2(-wd.y, wd.x)));   // along the wind, across it
+  float streak = vnoise(vec3(a.x * 0.45, a.y * 3.2, t * 0.08));                       // long downwind streaks
+  float lace = vnoise(vec3(q * 6.3, t * 0.35 + 3.0)) * 0.6 + vnoise(vec3(q * 15.0, t * 0.5)) * 0.4;   // bubbles
+  float trail = smoothstep(0.45, 0.85, cover * 1.35 - (1.0 - streak) * 0.65 - (1.0 - lace) * 0.45) * min(cover * 3.0, 1.0) * 0.7;
+  float crest = smoothstep(0.3, 0.75, fresh * 1.4 - (1.0 - lace) * 0.85) * 0.85;
+  return max(trail, crest);
+}
+// how much the big cascades fold at a flat lattice point / a planet projection's point (0 none .. 1 breaking hard)
+float waterFoldFlatSphere(vec2 q) {
+  float j = min(texture(wNorm, vec3(q / wTile[0], 0.0)).z, texture(wNorm, vec3(q / wTile[1], 1.0)).z);
+  return clamp((0.55 - j) * 1.6, 0.0, 1.0);
+}
+float waterFoldFlat(vec2 q) {
+  float j = min(texture(wNorm, vec3(wOff[0].xy + q / wTile[0], 0.0)).z, texture(wNorm, vec3(wOff[1].xy + q / wTile[1], 1.0)).z);
+  return clamp((0.55 - j) * 1.6, 0.0, 1.0);
+}
+// planets: the whitecap at sea point lp (sphere normal n), every projection with its own lattice, blended by weight (one
+// projection's lace never ends at a seam where another starts)
+float waterWhitecapSphere(float cover, vec3 lp, vec3 n, vec2 wind, float t) {
+  vec3 w = waterTriWeights(n);
+  float f = 0.0;
+  for (int k = 0; k < 3; k++) {
+    if (w[k] < 0.01) continue;
+    vec2 q = waterProj(lp, k);
+    f += waterWhitecap(cover, waterFoldFlatSphere(q) * min(wAbsorb.w, 1.5), q, wind, t) * w[k];
+  }
+  return f;
 }
 
 // ---- rain rings: drops on a 0.6 m grid, each a ring spreading and fading over 0.9 s (normal tilt, xy) ----------------
@@ -270,7 +311,8 @@ vec3 waterShadeAbove(WaterSurf s, vec3 rd, vec3 under, vec3 refl, vec3 sunRad, v
   float sss = max(s.crest + 1.5, 0.0) * pow(max(dot(sunDir, rd), 0.0), 4.0) * pow(0.5 - 0.5 * dot(sunDir, s.N), 3.0);
   col += waterCol * vec3(0.9, 1.15, 0.85) * sunRad * (sss * 1.2 + 0.06 * NoV * NoV) * (1.0 - F);
   // foam: a rough white layer lit by the sun and the sky
-  vec3 foamCol = vec3(0.86, 0.9, 0.92) * (sunRad * max(dot(s.up, sunDir), 0.0) + skyIrradiance(s.up));
+  vec3 fn = normalize(mix(s.up, s.N, 0.7));   // (foam lies on the wave: lit by its slope, not flat white)
+  vec3 foamCol = vec3(0.86, 0.9, 0.92) * (sunRad * max(dot(fn, sunDir), 0.0) * 0.9 + skyIrradiance(fn));
   return mix(col, foamCol, clamp(s.foam, 0.0, 1.0));
 }
 

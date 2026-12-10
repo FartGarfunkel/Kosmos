@@ -1,6 +1,6 @@
 // editor_input.cpp: the editor's Input panel, where the game's default bindings (data/input.json and the project's
 // copy) are edited. Click a slot and press a key, mouse button or pad button. Esc cancels, Backspace clears.
-// Bindings that another action also uses show in red. Listening and the clash rules are the Options screen's own
+// Bindings that another action also uses show in red. Mode: how the action reacts (hold, toggle, double-tap, long press). Listening and the clash rules are the Options screen's own
 // press-to-bind (ui_options.cpp, after DokuQuest's options.cpp). That writes a *player's* rebinding, so this panel
 // then moves the result into the game's defaults and leaves the player's settings untouched. "Edit as text" is the
 // raw form (key:W, mouse:left, pad:A, axis:LX+...).
@@ -85,6 +85,47 @@ void slot(const std::string& a, bool pad, PadStyle st) {
   ImGui::PopID();
 }
 
+// how the action reacts to its binding: the game's default mode (input.json "options"); players can still choose
+// "toggle instead of hold" for toggleable actions in Accessibility
+const char* kModes[] = {"press", "toggle", "double", "long"};
+const char* kModeNames[] = {"Hold", "Toggle", "Double-tap", "Long press"};
+const char* kModeTips[] = {"On while held (pressed() fires on the press)", "Press once for on, again for off",
+                           "Two quick presses (within 0.3 s), on while the second is held", "On once held for the hold time"};
+void modeCell(const std::string& a) {
+  Actions& A = actions();
+  json o = A.options().contains(a) && A.options()[a].is_object() ? A.options()[a] : json::object();
+  bool changed = false;
+  std::string m = o.value("mode", std::string("press"));
+  int cur = 0;
+  for (int i = 0; i < 4; i++)
+    if (m == kModes[i]) cur = i;
+  float w = ImGui::GetContentRegionAvail().x;
+  ImGui::SetNextItemWidth(cur == 3 ? w * 0.58f : -1);
+  if (ImGui::BeginCombo("##mode", kModeNames[cur])) {
+    for (int i = 0; i < 4; i++) {
+      if (ImGui::Selectable(kModeNames[i], i == cur)) {
+        if (i == 0) o.erase("mode");
+        else o["mode"] = kModes[i];
+        changed = true;
+      }
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kModeTips[i]);
+    }
+    ImGui::EndCombo();
+  }
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kModeTips[cur]);
+  if (cur == 3) {
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-1);
+    float ht = o.value("holdTime", 0.45f);
+    if (ImGui::DragFloat("##hold", &ht, 0.01f, 0.1f, 3.0f, "%.2f s")) o["holdTime"] = ht, changed = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("How long it must be held");
+  }
+  if (!changed) return;
+  g_dirty = true;
+  if (o.empty()) A.editOptions().erase(a);
+  else A.editOptions()[a] = o;
+}
+
 void panelInput() {
   Actions& A = actions();
   if (!g_listening.empty() && uii::bindCaptureAction().empty()) moveToDefaults();   // the capture finished
@@ -107,10 +148,11 @@ void panelInput() {
   ImGui::TextDisabled("Click a slot and press the key or button. Red: another action uses it too. These are the game's defaults; players "
                       "change theirs in the game's Options.");
   json& m = A.bindings();
-  if (ImGui::BeginTable("acts", g_text ? 2 : 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY)) {
+  if (ImGui::BeginTable("acts", g_text ? 3 : 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY)) {
     ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch, 1);
     ImGui::TableSetupColumn(g_text ? "Bindings" : "Keyboard and mouse", ImGuiTableColumnFlags_WidthStretch, g_text ? 3.0f : 1.4f);
     if (!g_text) ImGui::TableSetupColumn("Gamepad", ImGuiTableColumnFlags_WidthStretch, 1.4f);
+    ImGui::TableSetupColumn("Mode", ImGuiTableColumnFlags_WidthStretch, 1.0f);
     ImGui::TableHeadersRow();
     for (auto& a : A.names()) {
       if (!filter.empty() && fuzzyScore(filter, a) < 0) continue;
@@ -145,6 +187,8 @@ void panelInput() {
         ImGui::TableNextColumn();
         slot(a, true, st);
       }
+      ImGui::TableNextColumn();
+      modeCell(a);
       ImGui::PopID();
     }
     ImGui::EndTable();

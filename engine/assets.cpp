@@ -21,12 +21,16 @@ namespace kosmos {
 
 static std::atomic<bool> gGlAlive{true};
 bool assetsGlAlive() { return gGlAlive.load(); }
+// a GL context with its functions loaded: not on a dedicated server (no window, no GPU). Without one, models still
+// load everything the CPU uses (nodes, skins, clips, bounds) so animation graphs, events and root motion run there;
+// buffers and textures are simply not made.
+static bool haveGL() { return gGlAlive.load() && glad_glCreateBuffers != nullptr; }
 
 Texture::~Texture() {
-  if (id && gGlAlive) glDeleteTextures(1, &id);
+  if (id && haveGL()) glDeleteTextures(1, &id);
 }
 Model::~Model() {
-  if (gGlAlive) {
+  if (haveGL()) {
     if (vbo) glDeleteBuffers(1, &vbo);
     if (ibo) glDeleteBuffers(1, &ibo);
   }
@@ -94,6 +98,11 @@ static void uploadTexture(Texture& t, const Image& img, float aniso) {
   if (!img.error.empty() || img.w <= 0) {
     KERR("texture %s", img.error.c_str());
     t.state = AssetState::Failed;
+    return;
+  }
+  if (!haveGL()) {   // a server: the size is all anyone asks
+    t.size = ivec2(img.w, img.h);
+    t.state = AssetState::Ready;
     return;
   }
   GLuint id;
@@ -548,10 +557,11 @@ static void finishModel(Model& m, ModelBuild& b) {
     if (m.state != AssetState::Ready) m.state = AssetState::Failed;   // a failed reload keeps the old version
     return;
   }
-  if (m.vbo) glDeleteBuffers(1, &m.vbo);
-  if (m.ibo) glDeleteBuffers(1, &m.ibo);
+  bool gl = haveGL();
+  if (gl && m.vbo) glDeleteBuffers(1, &m.vbo);
+  if (gl && m.ibo) glDeleteBuffers(1, &m.ibo);
   m.vbo = m.ibo = 0;
-  if (!b.verts.empty()) {
+  if (gl && !b.verts.empty()) {
     glCreateBuffers(1, &m.vbo);
     glNamedBufferStorage(m.vbo, b.verts.size() * sizeof(ModelVertex), b.verts.data(), 0);
     glCreateBuffers(1, &m.ibo);
@@ -647,6 +657,24 @@ static void finishModel(Model& m, ModelBuild& b) {
   m.state = AssetState::Ready;
   KLOG("model %s: %u verts, %u tris, %d materials, %d nodes, %d skins, %d clips", m.path.c_str(), m.vertexCount,
        m.triangleCount, (int)m.materials.size(), (int)m.nodes.size(), (int)m.skins.size(), (int)m.clips.size());
+}
+
+bool assetsBuildModelData(const std::string& path, ModelData& out, std::string& err) {
+  ModelBuild b;
+  if (ModelProvider prov = providerFor(path)) buildProcedural(prov, path, b);
+  else parseModel(path, assets().resolve(path), b);
+  if (!b.error.empty()) return err = b.error, false;
+  out.verts = std::move(b.verts);
+  out.indices = std::move(b.indices);
+  out.meshes = std::move(b.meshes);
+  out.materials = std::move(b.materials);
+  out.materialImage = std::move(b.materialImage);
+  out.images = std::move(b.images);
+  out.nodes = std::move(b.nodes);
+  out.drawNodes = std::move(b.drawNodes);
+  out.skins = std::move(b.skins);
+  out.clips = std::move(b.clips);
+  return true;
 }
 
 static void loadModelAsync(ModelRef m, std::string file) {

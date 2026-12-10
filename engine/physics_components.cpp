@@ -635,6 +635,7 @@ void physicsAfterStep(Scene& s, double dt) {
     d.motorMaxForce = j->motorMaxForce;
     d.breakForce = j->breakForce;
     d.breakTorque = j->breakTorque;
+    d.zero = j->type == JointType::Hinge ? glm::radians(j->zeroAngle) : 0.0f;   // (polishC: joint zero angle)
     d.user = id;
     j->id = P.addJoint(d);
     j->bodyA = a;
@@ -734,6 +735,7 @@ void registerPhysicsComponents() {
         KFIELD(Joint, anchor, FieldType::Vec3, -20, 20, "attachment point, this entity's local space"),
         KFIELD(Joint, otherAnchor, FieldType::Vec3, -20, 20, "Distance: the other end (other entity's space; world: this one's)"),
         KFIELD(Joint, axis, FieldType::Vec3, -1, 1, "hinge / slider / cone axis, local"),
+        KFIELD(Joint, zeroAngle, FieldType::Float, -180, 180, "hinge: the angle the pose in the scene reads (a door saved 45 deg open: 45); limits and motor positions count from 0"),
         inGroup(KFIELD(Joint, limits, FieldType::Bool), "Limits"),
         inGroup(KFIELD(Joint, limitMin, FieldType::Float, -180, 180, "hinge: degrees, slider/distance: metres"), "Limits"),
         inGroup(KFIELD(Joint, limitMax, FieldType::Float, -180, 180, "hinge/cone: degrees, slider/distance: metres"), "Limits"),

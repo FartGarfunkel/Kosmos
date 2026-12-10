@@ -114,6 +114,8 @@ struct JointDesc {
   float motorTarget = 0;             // velocity (rad/s or m/s) or position (rad or m)
   float motorMaxForce = 10000;       // N (slider) or N m (hinge)
   float breakForce = 0, breakTorque = 0;   // N, N m; 0 = unbreakable
+  float zero = 0;                    // (polishC) hinge: the angle the bodies' pose now reads (rad); angles, limits and
+                                     // position targets count from the pose at 0 (default: the pose now is 0)
   u64 user = 0;
 };
 
@@ -480,6 +482,9 @@ class Physics {
   bool ragdollExists(RagdollId r) const;
   bool ragdollPose(RagdollId r, std::vector<dvec3>& pos, std::vector<dquat>& rot) const;   // per part, frame space
   void ragdollImpulse(RagdollId r, int part, vec3 impulse);   // part < 0: spread over all parts (by mass)
+  // (polishA, powered ragdolls) pull each part toward a pose (frame space): its velocities move strength[i] (0..1) of
+  // the way to what reaches the target in dt; 1 = follows like a keyframed body, 0 = limp
+  void ragdollDrive(RagdollId r, const std::vector<dvec3>& pos, const std::vector<dquat>& rot, const std::vector<float>& strength, float dt);
   BodyId ragdollBody(RagdollId r, int part) const;
   int ragdollCount() const;
   // characters

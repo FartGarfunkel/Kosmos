@@ -94,6 +94,7 @@ struct ModelDraw {   // one MeshRenderer: draws of the same model are instanced 
   vec3 scale{1};
   vec4 tint{1};
   bool castShadows = true;
+  bool receiveDecals = true;      // false: decals skip it (characters, creatures; MeshRenderer.decals)
   vec2 metalRough{-1};            // per-instance material override (MeshRenderer): metallic, roughness (< 0: the model's)
   vec3 emissive{0};               // extra emission (linear HDR), added to the model's
   u64 entity = 0;
