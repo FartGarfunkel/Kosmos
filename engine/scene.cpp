@@ -163,6 +163,8 @@ void Terrain::update(Scene& s, double) {
   WorldXf xf = s.world(entity);
   std::vector<dvec3> lod, phys;
   for (auto& v : s.lodViewers) lod.push_back(xf.toLocal(v));
+  rt->streamViewers.clear();   // (anchors: detail requested round them, never drawn from them)
+  for (auto& v : s.streamViewers) rt->streamViewers.push_back(xf.toLocal(v));
   for (auto& [frame, local] : s.physicsViewers)
     if (frame == entity->id) phys.push_back(local);
   rt->update(lod, phys, s.playing && s.activeFrame == entity->id && physics().ready());

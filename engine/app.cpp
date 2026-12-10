@@ -1,6 +1,7 @@
 // app.cpp: the Engine: start-up, the main loop, game mode, play/stop, run-in-window, session restart, the game module,
 // engine commands.
 #include "app.h"
+#include "streaming.h"
 #include "worldstore.h"
 #include "anim.h"
 #include "audio.h"
@@ -160,6 +161,7 @@ bool Engine::init(int argc, char** argv) {
   registerVoxelTools();   // voxel_grid.h: voxel.* commands, the Voxels panel, destruction and debris each frame
   registerTerrainPersistCommands();   // terrain_bake.cpp: terrain.bake, terrain.upgrade, terrain.bench
   registerWorldStore();               // worldstore.h: continuous world saves, player records, world.* commands
+  registerStreaming();                // streaming.h: stream anchors, readiness holds, additive loads, stream.* commands
   registerCommands();
   autoRestart = settings().value("autoRestart", true);
   impl->engineMTime = fileMTime(paths::exeDir() + "/" + sharedLibName("kosmos_engine"));
@@ -543,6 +545,7 @@ void Engine::play() {
   if (!pl) pl = spawnPlayer(0);
   else if (u32 f = physicsFrameOf(scene, pl)) scene.activeFrame = f;
   players[0].entity = pl;
+  if (pl) streaming::hold(pl, "spawn");
   if (!findBehaviour("Player")) KWARN("play: no 'Player' behaviour (is the game module loaded? see Console)");
   KLOG("play");
 }
@@ -571,6 +574,8 @@ void Engine::assignPlayers() {
   }
   if (!players.empty() && players[0].entity)
     if (u32 f = physicsFrameOf(scene, players[0].entity)) scene.activeFrame = f;
+  for (auto& p : players)   // a loaded game: nobody falls before the ground under them is in (no loading screen)
+    if (p.entity) streaming::hold(p.entity, "load");
 }
 
 bool Engine::loadPlayState(const json& sj) {
@@ -653,9 +658,15 @@ void Engine::updatePlay(double dtp) {
     return true;
   });
   for (auto& [id, c] : impl->chars) {
+    if (streaming::pinCharacter(id, *c)) {   // held until the ground under it is loaded (streaming.h)
+      if (Entity* e = scene.get(id)) e->pos = c->position();
+      scene.physicsViewers.push_back({scene.activeFrame, c->position()});
+      continue;
+    }
     // safety net: a character more than half a metre inside solid ground (it tunnelled, or the ground's colliders
-    // were not built yet while it fell fast) is lifted back onto the surface instead of falling to the core
-    if (frameT && frameT->rt->density(c->position()) < -0.5f) {
+    // were not built yet while it fell fast) is lifted back onto the surface instead of falling to the core. Not on
+    // ground whose baked chunks are still on their way (the generator there is not the real ground).
+    if (frameT && frameT->rt->groundKnown(c->position()) && frameT->rt->density(c->position()) < -0.5f) {
       dvec3 g = frameT->rt->groundBelow(c->position());
       c->setPosition(g + frameT->rt->upAt(g) * (double)(c->height * 0.5f + 0.1f));
       c->setVelocity(vec3(0));

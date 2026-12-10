@@ -280,6 +280,7 @@ class Scene {
   u32 activeFrame = 0;              // the entity (a planet) physics simulates in
   u64 starId = 0;
   std::vector<dvec3> lodViewers;    // world positions that drive terrain detail this frame (cameras)
+  std::vector<dvec3> streamViewers; // more of them that are not cameras (stream anchors: streaming.h); requested, not drawn
   std::vector<std::pair<u32, dvec3>> physicsViewers;   // (frame entity, local pos): players and bodies near terrain
   u64 revision = 0;                 // bumps on any structural change (editor caches)
 

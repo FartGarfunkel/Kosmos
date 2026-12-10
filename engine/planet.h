@@ -183,6 +183,7 @@ class PlanetTerrain {
   TerrainField field() const { return {gen_, edits_}; }
   // Per frame: `lodViewers` drive detail (cameras), `physicsViewers` drive colliders (players, dynamic bodies).
   void update(const std::vector<dvec3>& lodViewers, const std::vector<dvec3>& physicsViewers, bool physics);
+  std::vector<dvec3> streamViewers;   // more places that want detail (stream anchors, streaming.h): requested, not drawn
   void collect(std::vector<TerrainDraw>& out) const;   // the chunk set to draw this frame (no holes during LOD changes)
   // queries (planet-local)
   float density(dvec3 p) const;
@@ -190,6 +191,10 @@ class PlanetTerrain {
   double surfaceRadius(dvec3 dir) const;         // radius of the ground along a direction (searches the real field)
   dvec3 upAt(dvec3 p) const { return params_.shape == TerrainShape::Plane ? dvec3(0, 1, 0) : glm::normalize(p); }
   dvec3 groundBelow(dvec3 p) const;              // the ground point under (or over) p, along "up"
+  // streaming (streaming.h): the level-0 ground round p is generated (and has colliders, when asked) and none of its
+  // baked chunks is still missing; groundKnown: the field at p is the real one (not a baked chunk still on its way)
+  bool readyAround(dvec3 p, double radius, bool colliders) const;
+  bool groundKnown(dvec3 p) const;
   // edits. Every edit gets the next sequence number; the log holds [editBase(), editCount()), the ones before were
   // baked into chunks (see bake). Edits are stored as 32-byte records (terrain_edits.h): edit() rounds e to them.
   void edit(const SdfEdit& e);

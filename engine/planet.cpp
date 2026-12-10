@@ -7,6 +7,7 @@
 
 #include "physics.h"
 #include "render.h"
+#include "streaming.h"
 #include "terrain_edits.h"
 
 namespace kosmos {
@@ -735,7 +736,7 @@ void PlanetTerrain::applyResults() {
       physics().wakeIn(o - 1.0, o + S + 1.0);
     }
     stats_.lastGenMs = stats_.lastGenMs * 0.95 + r.ms * 0.05;
-    if (nowSeconds() - t0 > 0.006) {   // upload budget: the rest next frame
+    if (nowSeconds() - t0 > streaming::budgets().terrainUploadMs * 0.001) {   // upload budget: the rest next frame
       i++;
       break;
     }
@@ -827,6 +828,12 @@ void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vect
       for (auto& r : rs) select(rootLevel_, r, lodViewers[v], want, 0);
       drawSet_ = keep;
     }
+  for (dvec3 v : streamViewers) {   // stream anchors: their detail is requested (cost-sorted with the rest), never drawn
+    std::vector<u64> keep = drawSet_;
+    roots(v, rs);
+    for (auto& r : rs) select(rootLevel_, r, v, want, 0);
+    drawSet_ = keep;
+  }
   // look-ahead: where a fast viewer (a car, an aircraft) will be in ~2.5 s gets its detail requested now, so the ground
   // ahead is ready when it arrives (requested, not drawn; cost-sorted with the rest)
   double now = nowSeconds(), dt = now - lookTime_;
@@ -940,6 +947,31 @@ bool PlanetTerrain::raycast(dvec3 o, dvec3 dir, double maxDist, dvec3& hit, dvec
     t += std::max((double)d * 0.6, 0.05 + t * 0.0004);
   }
   return false;
+}
+
+bool PlanetTerrain::readyAround(dvec3 p, double r, bool colliders) const {
+  ivec3 lo = ivec3(glm::floor((p - r) / c0_)), hi = ivec3(glm::floor((p + r) / c0_));
+  const BakedLayer* L = edits_->baked && edits_->baked->stubs ? edits_->baked.get() : nullptr;
+  for (int z = lo.z; z <= hi.z; z++)
+    for (int y = lo.y; y <= hi.y; y++)
+      for (int x = lo.x; x <= hi.x; x++) {
+        ivec3 c(x, y, z);
+        if (!shellHit(0, c)) continue;
+        if (L)
+          if (const BakedChunk* b = L->find(0, c); b && b->stub) return false;   // still on disk / on the server
+        auto it = chunks_.find(key(0, c));
+        if (it == chunks_.end() || it->second->c != c || it->second->maySurface < 0) return false;   // not even looked at yet
+        const Chunk& ch = *it->second;
+        if (!wanted(ch, 0)) continue;   // all air, or rock with no caves here
+        if (!ch.ready) return false;
+        if (colliders && ch.shape && ch.body == NO_BODY) return false;
+      }
+  return true;
+}
+bool PlanetTerrain::groundKnown(dvec3 p) const {
+  if (!edits_->baked || !edits_->baked->stubs) return true;
+  const BakedChunk* b = edits_->baked->find(0, ivec3(glm::floor(p / c0_)));
+  return !(b && b->stub);
 }
 
 double PlanetTerrain::surfaceRadius(dvec3 dir) const {
