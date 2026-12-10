@@ -188,6 +188,8 @@ struct RenderSettings {
   bool modelLods = true;         // models draw simplified levels by their size on screen (assets_lod.cpp), cross-faded
   float lodBias = 1.0f;          // > 1: simpler levels sooner (cheaper), < 1: later
   bool impostors = true;         // far models (a few pixels across) as octahedral impostor cards
+  bool reflectionProbes = true;  // ReflectionProbe boxes reflect their own surroundings (render_probes.cpp)
+  int probeRes = 128;            // their cubemaps' size
   bool occlusionCulling = true;  // skip models and terrain chunks hidden behind what earlier frames drew (render_occlusion.cpp)
 };
 // Low / Medium / High / Ultra: every quality field above (and shadows, bloom). Keeps the look fields (exposure, colour,
@@ -262,6 +264,7 @@ bool renderTargetDue(const std::string& name, double rateHz, double now);
 void renderTargetRender(const std::string& name, const Camera& cam, ivec2 size, bool mirror, const FrameScene& fs, const RenderSettings& rs);
 std::shared_ptr<Texture> renderTargetTexture(const std::string& name);   // null without a renderer
 json renderTargetStats();
+void reflectionProbesUpdate(const FrameScene& fs);   // render_probes.cpp: captures due this frame (before the views)
 void renderTargetsShutdown();
 
 }  // namespace kosmos

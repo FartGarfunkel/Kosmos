@@ -37,6 +37,47 @@ vec3 skySpecular(vec3 r, float rough) {
   float lod = uSkyParams.x * rough * (2.0 - rough);
   return textureLod(uSkySpec, r, lod).rgb * uSkyParams.y + uSkyFloor.rgb;
 }
+// reflection probes (engine/render_probes.cpp): boxes with their own prefiltered cubemaps, smallest first; a pixel in a
+// box takes its reflections from it (box-projected: the ray traced to the box's wall, then looked up from the capture
+// point), fading out over the probe's blend distance inside its walls; what is left comes from the sky light
+struct ReflProbe {
+  vec4 center;    // camera-relative box centre, w blend (m)
+  vec4 halfExt;   // xyz half size, w slot
+  vec4 ax, ay, az;   // box axes; ax.w 1 = box projection
+  vec4 origin;    // camera-relative capture point, w intensity
+};
+layout(std140, binding = 10) uniform ReflProbes { vec4 uProbeHead; ReflProbe reflProbes[16]; };   // x count, y mips - 1
+layout(binding = 17) uniform samplerCubeArray uProbeCubes;
+vec3 skySpecularAt(vec3 posRel, vec3 r, float rough) {
+  vec3 sky = skySpecular(r, rough);
+  int n = int(uProbeHead.x);
+  if (n == 0) return sky;
+  float lod = uProbeHead.y * rough * (2.0 - rough);
+  vec3 acc = vec3(0.0);
+  float wsum = 0.0;
+  for (int i = 0; i < n && wsum < 0.999; i++) {
+    ReflProbe p = reflProbes[i];
+    mat3 B = mat3(p.ax.xyz, p.ay.xyz, p.az.xyz);
+    vec3 l = (posRel - p.center.xyz) * B;   // (the box's frame: transpose(B) * v)
+    vec3 d = p.halfExt.xyz - abs(l);
+    float m = min(min(d.x, d.y), d.z);
+    if (m <= 0.0) continue;
+    float w = clamp(m / p.center.w, 0.0, 1.0);
+    vec3 dir = r;
+    if (p.ax.w > 0.5) {
+      vec3 rl = r * B;
+      rl = mix(rl, vec3(1e-6), lessThan(abs(rl), vec3(1e-6)));
+      vec3 tf = max((p.halfExt.xyz - l) / rl, (-p.halfExt.xyz - l) / rl);
+      float t = min(min(tf.x, tf.y), tf.z);
+      dir = posRel + r * t - p.origin.xyz;
+    }
+    vec3 c = textureLod(uProbeCubes, vec4(dir, p.halfExt.w), lod).rgb * p.origin.w;
+    float ww = w * (1.0 - wsum);
+    acc += c * ww;
+    wsum += ww;
+  }
+  return acc + sky * (1.0 - wsum);
+}
 // reflections that would come from under the surface are hidden by it (Filament's horizon occlusion)
 float specularHorizon(vec3 r, vec3 ng) {
   float h = min(1.0 + dot(r, ng), 1.0);

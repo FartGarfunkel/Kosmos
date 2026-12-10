@@ -91,6 +91,12 @@ bool occlusionHidden(const FrameCtx& f, vec3 centerRel, float radius);   // a ba
 void occlusionBuild(Renderer::Impl& I, FrameCtx& f);       // after the opaque pass: this frame's map, read back later
 json occlusionStats();
 
+// ---- render_probes.cpp: reflection probes (box-projected cubemaps; skylight.glsl skySpecularAt) ----------------------
+void probesInit(Renderer::Impl& I);
+void probesShutdown(Renderer::Impl& I);
+void probesPrepareView(Renderer::Impl& I, FrameCtx& f);   // this view's list (pbrPrepare)
+void probesBind();                                        // uniform block 10 + texture unit 17 (pbrBindFrame)
+
 // ---- render_impostor.cpp: octahedral impostor cards for far models -------------------------------------------------
 void impostorInit(Renderer::Impl& I);
 void impostorShutdown(Renderer::Impl& I);

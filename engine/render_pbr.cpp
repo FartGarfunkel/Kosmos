@@ -317,7 +317,11 @@ static void planLightShadows(Renderer::Impl& I, FrameCtx& f, std::vector<LsCandi
     g.extra.y = (float)L.firstTile;
     g.extra.z = 2.0f * std::tan(fov * 0.5f) / size[i];
   }
-  upload(I.lsTileBuf, I.lsTileCap, gpu.data(), gpu.size() * sizeof(GpuShadowTile));
+  if (!I.lsTileBuf) {
+    glCreateBuffers(1, &I.lsTileBuf);
+    glNamedBufferStorage(I.lsTileBuf, LS_MAX_TILES * sizeof(GpuShadowTile), nullptr, GL_DYNAMIC_STORAGE_BIT);
+  }
+  if (!gpu.empty()) glNamedBufferSubData(I.lsTileBuf, 0, std::min<size_t>(gpu.size(), LS_MAX_TILES) * sizeof(GpuShadowTile), gpu.data());
 }
 
 json lightShadowStats();
@@ -531,6 +535,7 @@ void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     pushItem(it, rot);
   }
   (void)fadeItems;
+  probesPrepareView(I, f);   // reflection probes round this camera (render_probes.cpp)
 }
 
 // instances of every (model, node) for the items that pass `keep`, appended to S.inst as batches
@@ -911,8 +916,9 @@ void pbrBindFrame(Renderer::Impl& I) {
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, I.clusterBuf);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, I.indexBuf);
   glBindTextureUnit(8, I.shadowTex);
+  probesBind();   // reflection probes (render_probes.cpp)
   glBindTextureUnit(9, I.lsAtlas);
-  glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 9, I.lsTileBuf);
+  if (I.lsTileBuf) glBindBufferBase(GL_UNIFORM_BUFFER, 9, I.lsTileBuf);
 }
 
 // ---- models ---------------------------------------------------------------------------------------------------------

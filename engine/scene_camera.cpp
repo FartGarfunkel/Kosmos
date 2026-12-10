@@ -141,6 +141,7 @@ void cameraPreviewDraw(ImVec2 vpMin, ImVec2 vpSize) {
 void sceneCamerasRenderTargets(const FrameScene& fs) {
   Engine& en = engine();
   if (!renderer().ready()) return;
+  reflectionProbesUpdate(fs);   // (polishB: reflection probes' captures, render_probes.cpp)
   double now = nowSeconds();
   for (auto& [id, e] : en.scene.entities()) {
     const ViewCamera* c = e->get<ViewCamera>();

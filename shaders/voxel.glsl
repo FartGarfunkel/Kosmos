@@ -283,7 +283,7 @@ void main() {
   vec3 ambient = albedo * skyIrradiance(N) * aoK;
   vec3 R = reflect(-V, N);   // (the ground is a rough dielectric: a faint sheen of sky at grazing angles)
   float rr = clamp(max(rough, 0.3), 0.0, 1.0);
-  ambient += skySpecular(R, rr) * envBRDF(vec3(0.04), rr, max(dot(N, V), 1e-4)) * specularHorizon(R, N) * aoK;
+  ambient += skySpecularAt(fi.worldRel, R, rr) * envBRDF(vec3(0.04), rr, max(dot(N, V), 1e-4)) * specularHorizon(R, N) * aoK;
   vec3 col = sunLight + ambient;
   col += albedo * emissive * 4.0;
   // point and spot lights of this pixel's cluster

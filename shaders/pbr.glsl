@@ -179,7 +179,7 @@ void main() {
   float NoV = max(dot(N, V), 1e-4);
   vec3 R = reflect(-V, N);
   vec3 ambient = dif * skyIrradiance(N) * ao;
-  ambient += skySpecular(R, rough) * envBRDF(f0, rough, NoV) * specularAO(NoV, ao, rough) * specularHorizon(R, Ng);
+  ambient += skySpecularAt(fi.worldRel, R, rough) * envBRDF(f0, rough, NoV) * specularAO(NoV, ao, rough) * specularHorizon(R, Ng);
   col += ambient;
 
   int count;

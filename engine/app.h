@@ -161,6 +161,7 @@ void characterCamera(Scene& sc, Entity& e, Script& s, double dt);    // camera, 
 void registerCharacterMover(const std::string& behaviour);            // predicted online like the Character
 void registerToolBehaviours();   // tool_behaviours.cpp: "TerrainTool" (dig/add/flatten/smooth/paint), "BuildTool" (voxel grids)
 void registerSceneCamera();
+void registerReflectionProbe();    // render_probes.cpp
 struct FrameScene;
 void sceneCamerasRenderTargets(const FrameScene& fs);   // scene_camera.cpp: Cameras with a target draw into rt:<name>      // scene_camera.cpp: the "Camera" component (a view placed in the scene), cam.through/align
 bool sceneCameraActive(int player);   // while playing: that local player sees through a scene Camera

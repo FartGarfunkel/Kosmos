@@ -80,6 +80,7 @@ constexpr int SHADOW_CASCADES = 4;
 // tile sizes from the light's size on screen and brightness, within the atlas; kept while nothing in range changes
 constexpr int LS_MIN_TILE = 128;
 constexpr int LS_MAX_LIGHTS = 32;
+constexpr int LS_MAX_TILES = 192;               // (lighting.glsl ShadowTiles, uniform block 9)
 struct LightShadowTile {
   mat4 VP;                         // camera-relative world -> this tile's clip space
   ivec4 rect;                      // pixels in the atlas: x, y, size, size
@@ -174,8 +175,7 @@ struct Renderer::Impl {
   size_t lightCap = 0, instCap = 0, jointCap = 0;
   GLuint shadowTex = 0, shadowFbo[SHADOW_CASCADES] = {};
   int shadowRes = 0;
-  GLuint lsAtlas = 0, lsFbo = 0, lsTileBuf = 0;   // point/spot light shadow atlas, its tiles (SSBO 9)
-  size_t lsTileCap = 0;
+  GLuint lsAtlas = 0, lsFbo = 0, lsTileBuf = 0;   // point/spot light shadow atlas, its tiles (uniform block 9)
   int lsAtlasSize = 0;
   GLuint whiteTex = 0, normalTex = 0;
   struct Batch;                    // render_pbr.cpp

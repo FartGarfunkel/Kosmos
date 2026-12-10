@@ -162,6 +162,7 @@ bool Engine::init(int argc, char** argv) {
   registerPhysicsComponents();
   registerGraphicsComponents();   // MeshRenderer, Light, Animator, model./light./anim. commands, Rendering panel
   registerSceneCamera();          // polishC: the Camera component (scene_camera.cpp)
+  registerReflectionProbe();      // polishB: the ReflectionProbe component (render_probes.cpp)
   registerVfx();                  // vfx.h: particles, weather, clouds, decals; vfx.* commands; Particles + Weather panels
   registerLighting();             // render.h: Look component (grade, fog), quality presets + first-run benchmark, Lighting panel
   registerNavComponents();

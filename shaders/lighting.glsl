@@ -51,7 +51,8 @@ struct ShadowTile {
   mat4 vp;                // camera-relative world -> the tile's clip space
   vec4 rect;              // xy corner, z size (atlas uv), w one texel
 };
-layout(std430, binding = 9) readonly buffer ShadowTileBuf { ShadowTile shadowTiles[]; };
+layout(std140, binding = 9) uniform ShadowTiles { ShadowTile shadowTiles[192]; };   // (a uniform block: compute shaders
+                                                                                     // that light things are at their SSBO limit)
 layout(binding = 9) uniform sampler2DShadow uLightShadowAtlas;
 
 // ---- BRDF -----------------------------------------------------------------------------------------------------------
