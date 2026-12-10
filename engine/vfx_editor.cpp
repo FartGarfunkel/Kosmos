@@ -665,8 +665,8 @@ static void drawGizmos() {
 void vfxEditorRegister() {
   registerCommands();
   engine().addUpdateHook([](double) { drawGizmos(); });
-  editorAddPanel("Particles", panelParticles);
-  editorAddPanel("Weather & Clouds", panelWeather);
+  editorAddPanel("Particles", panelParticles, "Rendering");
+  editorAddPanel("Weather & Clouds", panelWeather, "Rendering");
 }
 
 }  // namespace kosmos
