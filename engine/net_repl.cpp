@@ -887,6 +887,33 @@ void place(u32 id) {
   writeState(w, q);
   sendTo(p->peer, CH_EVENT, w);
 }
+void beforeWorldReplace() {
+  if (!isServer()) return;
+  savePlayerRecords();   // (what each client's players carry now)
+}
+void afterWorldReplace() {
+  if (!isServer()) return;
+  State& st = S();
+  std::vector<u32> stale;   // client players the save held (their machines make them again)
+  for (auto& [id, e] : sc().entities())
+    if (id >= (1u << ID_SHIFT) && isPlayer(*e)) stale.push_back(id);
+  for (u32 id : stale)
+    if (sc().get(id)) sc().destroy(id);
+  st.kept.clear();
+  replStart();   // (fresh replication state: everything in the new scene is known, nothing sent yet)
+  int n = 0;
+  for (auto& p : st.peers)
+    if (p.state == 2) {
+      p.state = 1;   // the world goes out again on the next tick (sendWorld)
+      p.resumes.clear();
+      p.spawned = 0;
+      p.regionAsks.clear();
+      n++;
+    }
+  st.playersDirty = true;
+  KLOG("net: the world was replaced (a save loaded): %d client(s) get it again", n);
+  connLog(strf("The host loaded a save: the world goes to %d player(s) again", n));
+}
 // server: a client's player is here (spawned or resumed): what the server owns on it comes from the server's hooks
 void playerArrived(Peer& p, Entity& e, bool resumed) {
   int local = e.get<Script>() ? e.get<Script>()->props.value("local", 0) : 0;

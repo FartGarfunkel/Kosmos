@@ -241,6 +241,12 @@ void onPlayerArrive(const std::string& name, PlayerArriveFn fn);
 // server: this machine moved a client's entity on purpose (a respawn, a teleport): its machine puts it there too, and
 // the movement checks start again from there (states it sent before it heard are ignored)
 void place(u32 entity);
+// server: the scene is about to be replaced (the host loads a save) / was replaced. Before: every client's players are
+// written to their records (players the save never saw keep what they carry). After: the save's copies of client players
+// go and every client gets the world again; its players come back from their records, which a save holding them put
+// back as they were then (no duplicating items by loading).
+void beforeWorldReplace();
+void afterWorldReplace();
 
 // ---- player records (server): each player's saved state, by name, tied to their install's identity key ----
 // Kept when they leave (and every 30 s), handed back when they come back: their machine spawns them where they were,
