@@ -98,17 +98,12 @@ void main() {
   vec2 uv = (vec2(px.xy) + 0.5) / 32.0;
   vec3 rdv = normalize(vec3((uv * 2.0 - 1.0) * aTan.xy, -1.0));
   vec3 rd = mat3(aCamRot) * rdv;
-  vec3 cam = atmoCamera();
+  // (the true camera, and froxels under the ground sphere kept on their own ray: integrateHaze in atmosphere.glsl.
+  // Snapping the camera onto the sphere and lifting such froxels onto it cut the haze off below the horizontal.)
   float slice = (float(px.z) + 0.5) / AP_SLICES;
   slice *= slice;
   float tMax = slice * aGround.w;
-  vec3 p = cam;
-  vec3 end = p + rd * tMax;
-  if (length(end) <= aRadii.x + PLANET_OFFSET) {   // under the ground: lift onto it (no dark froxels near the surface)
-    end = normalize(end) * (aRadii.x + PLANET_OFFSET + 0.001);
-    rd = normalize(end - p);
-    tMax = length(end - p);
-  }
+  vec3 p = atmoCameraTrue();
   float tLimit = tMax;
   if (length(p) >= aRadii.y) {
     vec3 prev = p;
@@ -123,7 +118,7 @@ void main() {
     }
     tLimit = max(0.0, tLimit - toAtmo);
   }
-  ScatterResult s = integrateScattering(p, rd, aSunDir.xyz, aSun.rgb, tLimit, max(1.0, float(px.z + 1) * 2.0), false, true, true, true, false);
+  ScatterResult s = integrateHaze(p, rd, tLimit, max(1.0, float(px.z + 1) * 2.0), false);
   float T = dot(s.transmittance, vec3(1.0 / 3.0));
   imageStore(uOut3, px, vec4(s.L, 1.0 - T));
 #endif

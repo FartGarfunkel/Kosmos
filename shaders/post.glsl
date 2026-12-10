@@ -137,7 +137,7 @@ void atmosphere(int i, vec3 C, float R, float Ra, vec3 ro, vec3 rd, float tMax, 
 // by the LUT atmosphere's air when it is that planet, else by the old dusk curve
 vec3 sunAt(int i, vec3 p, vec3 up, vec3 sunDir) {
   if (i == uLutPlanet && atmoActive()) {
-    vec3 pu = atmoCamera() + p / aRadii.z;
+    vec3 pu = atmoCameraTrue() + p / aRadii.z;
     return uSunColor * 0.05 * atmoTransmittanceTo(pu, sunDir);
   }
   float sunUp = dot(up, sunDir);
@@ -249,7 +249,9 @@ void captureGround(int i, vec3 ro, vec3 rd, inout float sceneT, inout vec3 col) 
     if (dn < -1e-4 && camH > 0.0) t = camH / -dn;
     else if (camH <= 0.0 && dn < 0.0) t = 0.5;   // (below the plane: the ground is right here)
   } else {
-    vec2 s = raySphere(ro, rd, uPlanet[i].xyz, uPlanet[i].w);
+    // (a camera in a basin below the planet's radius sees a horizon a little below it, not ground all round)
+    float Rg = min(uPlanet[i].w, length(ro - uPlanet[i].xyz) - 2.0);
+    vec2 s = raySphere(ro, rd, uPlanet[i].xyz, Rg);
     if (s.x < s.y && s.y > 0.0) t = max(s.x, 0.5);
   }
   if (t <= 0.0 || t > sceneT) return;
