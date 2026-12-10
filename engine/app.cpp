@@ -6,6 +6,7 @@
 #include "physics_components.h"
 #include "graphics.h"
 #include "nav.h"
+#include "vfx.h"
 
 #include <SDL.h>
 #include <glad/gl.h>
@@ -135,6 +136,7 @@ bool Engine::init(int argc, char** argv) {
   registerNetComponents();     // net.h: sessions, replication, the Network panel
   registerPhysicsComponents();
   registerGraphicsComponents();   // MeshRenderer, Light, Animator, model./light./anim. commands, Rendering panel
+  registerVfx();                  // vfx.h: particles, weather, clouds, decals; vfx.* commands; Particles + Weather panels
   registerNavComponents();
   registerCommands();
   autoRestart = settings().value("autoRestart", true);

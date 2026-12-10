@@ -490,6 +490,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
     drawMesh(md.mesh, false);
   }
   pbrDrawModels(I, f, stats, false);   // glTF models, opaque and alpha-tested
+  vfxAfterOpaque(I, f, stats);         // decals, wet ground / snow cover / cloud shadows, particle simulation
   pbrDrawModels(I, f, stats, true);    // then alpha-blended, far to near
   if (rs.wireframe) glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 
@@ -574,6 +575,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   }
   glBindVertexArray(I.emptyVao);
   glDrawArrays(GL_TRIANGLES, 0, 3);
+  vfxAfterPost(I, f, stats);           // clouds and weather haze, particles, rain and snow (into hdrTex)
   postRun(I, f, stats);
   stage(3);
   stats.cpuMs = (nowSeconds() - cpu0) * 1000;
