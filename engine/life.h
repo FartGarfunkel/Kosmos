@@ -14,8 +14,9 @@
 //    walk, run, fly, glide, swim, attack, eat, hurt, die). A creature is the model "life:creature/<seed>/<plan>" (an
 //    asset provider, assets.h), so MeshRenderer, Animator (data/life/creature.animgraph.json: speed and turn fill
 //    themselves from motion), FootIK and Ragdoll use it like any glTF model.
-//  - SpringChain (life_anim.cpp): tails, necks, ears and antennae that lag and swing (Godot's spring bone verlet),
-//    a procedural pose layer (anim.h); creatures also lean into turns and turn their heads toward what they watch.
+//  - The Creature pose layer (life_anim.cpp, anim.h pose layers): tails, ears and antennae lag and swing behind the
+//    motion (a small verlet chain per species: CreatureSpecies::springs), bodies lean into turns, heads turn toward
+//    what the creature watches. (A shared SpringBones component can take the chains over: the names are listed.)
 //  - Creature and Fauna (life_fauna.cpp): a Creature (species, temperament, herd) runs on the kits: Perception,
 //    Brain (data/ai/life_*.xml), Health, NavAgent for walkers, its own steering for flyers (circle, swoop, land) and
 //    swimmers (kit::waterAt). Fauna on a terrain spawns creatures round players from a deterministic grid of cells
@@ -120,7 +121,7 @@ struct CreatureSpecies {
   float cruiseHeight = 0;            // flyers: metres above ground they circle at
   // rig names the components need
   std::string feet;                  // FootIK legs ("leg0_foot leg1_foot ...")
-  std::string springs;               // SpringChain chains ("tail0 tail1 tail2; ear_l; ...")
+  std::string springs;               // swinging chains ("tail0 tail1 tail2; ear_l; ...", root first, ';' between)
   std::string head = "head";
   int bones = 0, triangles = 0;
   double genMs = 0;                  // how long the model took to build (filled by the provider)
@@ -130,20 +131,6 @@ bool lifeCreatureParsePath(const std::string& path, u64& seed, BodyPlan& plan);
 BodyPlan lifeCreaturePlanOf(u64 seed);                        // the plan a seed picks by itself
 CreatureSpecies lifeCreatureSpecies(u64 seed, BodyPlan plan);  // any thread, deterministic
 CreatureSpecies lifeCreatureSpecies(u64 seed);                 // with its own plan
-
-// tails, necks, ears and antennae that swing behind the motion (Godot's spring bones)
-struct SpringChainRt;
-struct SpringChain : Component {
-  static constexpr const char* TYPE = "SpringChain";
-  const char* typeName() const override { return TYPE; }
-  std::string chains;                // "a b c; d e": bones root first, chains separated by ';'
-  float stiffness = 3;               // pull back to the animated pose (1/s)
-  float drag = 0.35f;                // 0..1 of the velocity lost each step
-  float gravity = 0.4f;              // m/s2 of droop
-  float lodDistance = 70;            // metres from the camera beyond which it rests
-  std::shared_ptr<SpringChainRt> rt;
-  void onEdited(Scene&, const Field&) override { rt.reset(); }
-};
 
 struct CreatureRt;
 struct Creature : Component {

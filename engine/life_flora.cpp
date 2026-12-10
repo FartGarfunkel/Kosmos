@@ -14,7 +14,7 @@
 #include <mutex>
 
 #include "app.h"
-#include "life.h"
+#include "life_internal.h"
 
 namespace kosmos {
 
@@ -1279,9 +1279,7 @@ static const PlantMeshes& plantMeshes(const std::string& species, const Climate&
   lifeFloraMesh(s, false, hi);
   lifeFloraMesh(s, true, lo);
   pm.ms = (nowSeconds() - t0) * 1000;
-  LifeStats& st = lifeStatsMut();
-  st.floraGenMs = (st.floraGenMs * st.floraGenerated + pm.ms) / (st.floraGenerated + 1);
-  st.floraGenerated++;
+  lifeNoteGenerated(false, pm.ms);
   if (!engine().server) {
     pm.hi = wrCreateMesh(hi);
     pm.lo = lo.empty() ? pm.hi : wrCreateMesh(lo);
@@ -1410,12 +1408,7 @@ void lifeRegisterFlora() {
     double t0 = nowSeconds();
     FloraSpecies s = lifeFloraSpecies(species, lifeClimate(P));
     lifeFloraMesh(s, lo, out);
-    if (!lo) {
-      LifeStats& st = lifeStatsMut();
-      double ms = (nowSeconds() - t0) * 1000;
-      st.floraGenMs = (st.floraGenMs * st.floraGenerated + ms) / (st.floraGenerated + 1);
-      st.floraGenerated++;
-    }
+    if (!lo) lifeNoteGenerated(false, (nowSeconds() - t0) * 1000);
     return !out.empty();
   };
   // the niche test runs for every candidate on placement jobs: the species is rolled once per (species, world)

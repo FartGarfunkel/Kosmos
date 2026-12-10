@@ -72,5 +72,59 @@ struct CreatureBuild {
 CreatureBuild rollCreature(u64 seed, BodyPlan plan);                 // life_creature.cpp
 void bakeClips(const CreatureBuild& b, std::vector<AnimClip>& out);   // life_gait.cpp
 
+// spring chains, lean and look: the pose layer's own state (life_anim.cpp; written only by that entity's layer call)
+struct PoseState {
+  const Model* model = nullptr;
+  u64 version = 0;
+  std::string spec;                  // the chains it was built for
+  struct Chain {
+    std::vector<int> nodes;          // root first
+    std::vector<dvec3> cur, prev;    // world positions of each bone's tip
+    bool init = false;
+  };
+  std::vector<Chain> chains;
+  int head = -1, pelvis = -1, root = -1;
+  std::vector<int> neck;
+  float lean = 0;
+  vec2 look{0};                      // smoothed yaw, pitch (radians)
+};
+
 }  // namespace lifeimpl
+
+// a creature's runtime (not saved): what its update, behaviour nodes and pose layer share
+struct CreatureRt {
+  CreatureSpecies sp;
+  u64 key = 0;                       // species + plan it was made for
+  u32 terrain = 0;
+  // motion, measured every frame (terrain-local)
+  bool havePos = false;
+  dvec3 lastPos{0};
+  dquat lastRot{1, 0, 0, 0};
+  vec3 vel{0};
+  float speed = 0, turnRate = 0;     // m/s, rad/s (+ = left)
+  // steering for flyers and swimmers (walkers use their NavAgent)
+  enum class Steer : u8 { None, Goto, Circle, Land, Hover } steer = Steer::None;
+  dvec3 goal{0};                     // terrain-local
+  float goalSpeed = 0;
+  float circleAngle = 0;
+  double steerUntil = 0;
+  vec3 airVel{0};                    // terrain-local m/s
+  // animation inputs
+  bool eating = false, resting = false;
+  double eatUntil = 0;
+  float lastHealth = -1;
+  double hurtAt = -1e9;
+  u32 attacker = 0;
+  bool deadSeen = false;
+  // look and lean (pose layer reads these)
+  dvec3 lookAt{0};                   // world
+  float lookWeight = 0;
+  float bank = 0;                    // radians (flyers roll into turns)
+  lifeimpl::PoseState pose;
+  double nextThink = 0;
+};
+CreatureRt& lifeCreatureRt(Creature& c);   // made on first use (life_fauna.cpp)
+double lifeTakePoseMs();                   // pose layer time since the last call, all threads (life_anim.cpp)
+void lifeNoteGenerated(bool creature, double ms);   // generation timing (any thread)
+bool lifeIsNight(const Scene& sc, dvec3 worldPos);   // the sun under this point's horizon
 }  // namespace kosmos

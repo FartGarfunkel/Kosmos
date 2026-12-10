@@ -950,11 +950,7 @@ static bool provideCreature(const std::string& path, ModelData& out, std::string
   out.materialImage = {0, 0};
   bakeClips(B, out.clips);
   double ms = (nowSeconds() - t0) * 1000;
-  {
-    LifeStats& st = lifeStatsMut();   // (a counter; written from workers, read by the panel)
-    st.creatureGenMs = (st.creatureGenMs * st.creatureGenerated + ms) / (st.creatureGenerated + 1);
-    st.creatureGenerated++;
-  }
+  lifeNoteGenerated(true, ms);
   KLOG("life: creature %s (%s %s): %d bones, %zu triangles, %zu clips, %.1f ms", path.c_str(), B.sp.name.c_str(), bodyPlanName(plan), nb, out.indices.size() / 3,
        out.clips.size(), ms);
   return true;

@@ -1,0 +1,47 @@
+<?xml version="1.0"?>
+<!-- Procedural creatures (engine/life.h): a predator prowls round its home, hunts what it sees (prey creatures and players:
+     Perception hostileTo "player fauna_prey"), chases and bites; it fights back when hurt, runs when nearly dead, and
+     sleeps by day if nocturnal (else by night). Flyers swoop and swimmers chase in the water (the Life* nodes). -->
+<root BTCPP_format="4" main_tree_to_execute="LifePredatorTree">
+  <BehaviorTree ID="LifePredatorTree">
+    <ReactiveFallback>
+      <ReactiveSequence>
+        <LifeTamed/>
+        <LifeFollowOwner/>
+      </ReactiveSequence>
+      <ReactiveSequence>
+        <HealthBelow fraction="0.2"/>
+        <LifeHurt seconds="30"/>
+        <LifeFlee from="{attacker}" distance="35"/>
+      </ReactiveSequence>
+      <ReactiveSequence>
+        <Fallback>
+          <LifeHurt seconds="8"/>
+          <Inverter>
+            <LifeShouldRest/>
+          </Inverter>
+        </Fallback>
+        <Fallback>
+          <LifeHurt seconds="8"/>
+          <LifeThreat radius="60"/>
+        </Fallback>
+        <Fallback>
+          <Sequence>
+            <InRange target="{threat}" range="{reach}"/>
+            <SetAnimParam param="attack" value="trigger"/>
+            <Attack target="{threat}" damage="{damage}" range="{reach}" cooldown="1.2" knockback="5"/>
+          </Sequence>
+          <LifeChase target="{threat}" range="{reach}"/>
+        </Fallback>
+      </ReactiveSequence>
+      <ReactiveSequence>
+        <LifeShouldRest/>
+        <LifeRest/>
+      </ReactiveSequence>
+      <Sequence>
+        <LifeRoam radius="{roam}"/>
+        <Wait seconds="3"/>
+      </Sequence>
+    </ReactiveFallback>
+  </BehaviorTree>
+</root>
