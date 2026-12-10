@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <map>
 
 #include <stb_image.h>
 
@@ -79,6 +80,8 @@ bool importUfbx(const std::string& file, ModelData& out, std::vector<std::string
     if (out.nodes[i].parent >= 0) out.nodes[out.nodes[i].parent].children.push_back((int)i);
 
   // materials (textures: a file beside the model, or the picture inside the FBX)
+  std::map<u32, TextureRef> embedded;   // (by the FBX texture's element id: a picture shared by materials decodes once)
+  const std::string path = file.rfind(paths::root() + "/", 0) == 0 ? file.substr(paths::root().size() + 1) : file;
   auto texFile = [&](const ufbx_texture* t) -> std::string {
     if (!t) return "";
     for (ufbx_string s : {t->relative_filename, t->filename, t->absolute_filename}) {
@@ -110,17 +113,14 @@ bool importUfbx(const std::string& file, ModelData& out, std::vector<std::string
     // opacity (0 exactly: an exporter quirk, e.g. Blender's OBJ "d 0" with illum 9; nobody imports an invisible model)
     if (p.opacity.has_value && p.opacity.value_real < 0.999 && p.opacity.value_real > 0.001) pm.baseColor.a = (float)p.opacity.value_real, pm.alpha = AlphaMode::Blend;
     pm.baseTex = texRef(p.base_color.texture, true);
-    if (!pm.baseTex && p.base_color.texture && p.base_color.texture->content.size > 0) {   // embedded: decoded here, uploaded with the model
-      const ufbx_blob& b = p.base_color.texture->content;
-      int w, h, c;
-      if (u8* px = stbi_load_from_memory((const u8*)b.data, (int)b.size, &w, &h, &c, 4)) {
-        ModelImage im;
-        im.w = w, im.h = h, im.rgba.assign(px, px + (size_t)w * h * 4);
-        stbi_image_free(px);
-        out.materialImage.resize(out.materials.size() + 1, -1);
-        out.materialImage[out.materials.size()] = (int)out.images.size();
-        out.images.push_back(std::move(im));
+    if (!pm.baseTex && p.base_color.texture && p.base_color.texture->content.size > 0) {   // embedded: decoded (and block-compressed) on a worker
+      const ufbx_texture* t = p.base_color.texture;
+      auto it = embedded.find(t->element_id);
+      if (it == embedded.end()) {
+        auto bytes = std::make_shared<std::vector<u8>>((const u8*)t->content.data, (const u8*)t->content.data + t->content.size);
+        it = embedded.emplace(t->element_id, assets().embeddedTexture(path + "#tex" + std::to_string(t->element_id), bytes, true, (u8)TexKind::Color)).first;
       }
+      pm.baseTex = it->second;
     }
     if (!pm.baseTex && p.base_color.texture && !p.base_color.texture->content.size) {   // named but not found: a hint for import.pack
       const ufbx_texture* t = p.base_color.texture;

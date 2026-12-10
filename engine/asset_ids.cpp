@@ -237,7 +237,9 @@ void importPanel() {
 }
 }  // namespace
 
+void registerImportPack();   // import_pack.cpp
 void registerAssetIds() {
+  registerImportPack();
   // scenes: asset paths with their ids; a moved file found again
   AssetRefHooks::save = [](const Component& c, json& cj) {
     json ids = json::object();

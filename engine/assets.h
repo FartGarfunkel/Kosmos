@@ -227,6 +227,8 @@ class Assets {
   // (polishA) a model's picture (kind: TexKind) on a loading worker: block-compressed unless the model's import
   // settings say "compress": false (pixel art)
   TextureRef modelTexture(const std::string& path, bool srgb, u8 kind);
+  // (polishA) a picture inside a model file (its bytes; name: "<model>#<id>"): decoded and compressed like modelTexture
+  TextureRef embeddedTexture(const std::string& name, std::shared_ptr<std::vector<u8>> bytes, bool srgb, u8 kind);
   ModelRef model(const std::string& path);
   std::string resolve(const std::string& path) const;   // relative -> absolute (paths::root())
   void update();                     // main thread, every frame: hot-reload checks (spread over frames)

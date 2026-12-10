@@ -225,6 +225,14 @@ TextureRef Assets::texture(const std::string& path, bool srgb) { return textureW
 TextureRef Assets::modelTexture(const std::string& path, bool srgb, u8 kind) {   // (polishA)
   return textureWrap(*this, *impl_access(), path, srgb, GL_REPEAT, GL_REPEAT, (TexKind)kind);
 }
+TextureRef Assets::embeddedTexture(const std::string& name, std::shared_ptr<std::vector<u8>> bytes, bool srgb, u8 kind) {   // (polishA)
+  auto t = std::make_shared<Texture>();
+  t->path = name;
+  t->srgb = srgb;
+  t->kind = tl_plainTextures ? (u8)TexKind::Plain : kind;
+  loadTextureAsync(t, "", std::move(bytes), GL_REPEAT, GL_REPEAT);
+  return t;
+}
 
 // ---- model building (worker thread) ---------------------------------------------------------------------------------
 struct ModelBuild {

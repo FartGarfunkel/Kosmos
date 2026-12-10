@@ -533,6 +533,11 @@ static void menuBar() {
     ImGui::TextDisabled("Tip: right-click the ground in the view to add things there");
     ImGui::EndMenu();
   }
+  if (ImGui::BeginMenu("Assets")) {   // (polishA) Import Pack..., Restyle Pack... (import_pack.cpp)
+    void assetsMenu();
+    assetsMenu();
+    ImGui::EndMenu();
+  }
   if (ImGui::BeginMenu("View")) {
     static const char* groups[] = {"Scene", "Content", "Rendering", "Simulation", "2D", "Audio", "Online", "Game", "Diagnostics", "Project", "Help", "Other"};
     std::vector<std::string> names = panelNames();
