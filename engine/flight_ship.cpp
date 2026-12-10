@@ -333,6 +333,8 @@ void shipStep(Scene& sc, Entity& e, Ship& S, BodyId b, float h) {
   vec3 v = P.velocity(b), w = P.angularVelocity(b);
   float m = P.mass(b);
   if (m <= 0) return;
+  S.accel = (v - S.lastVel) / h;
+  S.lastVel = v;
   dvec3 fwd = q * dvec3(0, 0, -1), up = q * dvec3(0, 1, 0), right = q * dvec3(1, 0, 0);
   dvec3 g = P.gravityAt(com);
   double gl = glm::length(g);
@@ -354,7 +356,7 @@ void shipStep(Scene& sc, Entity& e, Ship& S, BodyId b, float h) {
   gf.ignore = b;
   RayHit gh;
   double hGround = P.raycast(com, vec3(-air.up), 400, gh, gf) ? gh.dist - belly : 1e9;
-  S.ground = (float)std::min(hGround, 1e9);
+  S.ground = (float)std::clamp(hGround, 0.0, 1e9);
   // gear: out while landing, landed or parked low; in when flying clear
   bool gearWanted = S.phase == ShipPhase::Landing || S.phase == ShipPhase::Landed || (S.phase == ShipPhase::Parked && hGround < 30) ||
                     (S.phase == ShipPhase::Flying && hGround < S.gear + 2 && glm::length(v) < 8);
@@ -741,7 +743,8 @@ u32 spawnShip(Scene& sc, u32 frame, dvec3 pos, dquat rot, const std::string& kin
           bool shell = y == 0 || y == Y1 || ax == hw || z == Z0 || z == Z1;
           if (!shell) continue;
           u8 m = (u8)(y == 0 ? dark : (y == Y1 && (ax + z) % 9 == 0) ? glow : (ax == hw && y == 6 && z % 4 == 0) ? white : metal);
-          if (z <= -22 && y >= 6 && y <= 8 && (ax == hw || z == Z0)) m = 0;   // the cockpit's window band (too low to climb through)
+          if (z <= -21 && y >= 5 && y <= 11 && (ax == hw || z == Z0)) m = 0;   // the cockpit's windows: the nose and its sides
+          if (z <= -24 && y == Y1 && ax <= hw - 2) m = 0;                       // and a skylight over the console
           if (z == Z1 && ax <= 5 && y >= 1 && y <= 10) m = 0;                    // the rear door
           g->grid.set({x, y, z}, m);
         }

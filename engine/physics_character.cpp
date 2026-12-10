@@ -460,11 +460,16 @@ void CharacterImpl::zeroGStep(float dt, dvec3 g) {
       if (!pushing && d >= u) vr = Vec3::sZero();   // (stopped: exactly)
     }
   }
+  const Vec3 gJ = toJ(g);
+  // the dampers also hold you with the reference: whatever pulls you apart from it (gravity it doesn't feel, its own
+  // thrust) is matched, so you float beside a hovering ship as you would beside one falling round the planet
+  Vec3 hold = in.dampers && S.pack ? toJ(in.refAccel) - gJ : Vec3::sZero();
+  if (hold.Length() > S.brake * 2) hold = hold.Normalized() * S.brake * 2;
+  fix += hold * dt;
   float used = S.burn * ((pushing ? amt * (boosting ? S.boostBurn : 1.0f) * dt : 0.0f) + S.dampBurn * fix.Length() / std::max(0.01f, S.brake));
   st.fuel = std::clamp(st.fuel - used + S.refillFloat * dt, 0.0f, S.tank);   // floating: it never runs out
   st.thrust = toF((push + fix) / std::max(dt, 1e-4f));
-  const Vec3 gJ = toJ(g);
-  cv->SetLinearVelocity(ref + vr + gJ * dt);
+  cv->SetLinearVelocity(ref + vr + (gJ + hold) * dt);
   CharacterVirtual::ExtendedUpdateSettings s;
   s.mStickToFloorStepDown = Vec3::sZero();
   s.mWalkStairsStepUp = Vec3::sZero();

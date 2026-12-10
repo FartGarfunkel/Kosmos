@@ -260,6 +260,7 @@ struct CharacterInput {     // one step of what the player wants
   bool boost = false;       // zero-G: boost (run held)
   bool dampers = true;      // zero-G: let go and the thrusters stop you (against refVel)
   vec3 refVel{0};           // zero-G: what the dampers stop you against (a ship alongside), frame m/s
+  vec3 refAccel{0};         // zero-G: how that reference speeds up (a ship's thrust and fall): the dampers follow it
   bool space = false;       // the frame is space (no air): off the ground is zero-G flight, the jetpack is airless
   bool magBoots = false;    // stick to the surface under the feet
 };

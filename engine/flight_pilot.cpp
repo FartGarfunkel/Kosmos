@@ -666,7 +666,7 @@ void registerFlightPilot() {
     g_auto[e->id] = A;
     return json{{"autopilot", t->name}};
   });
-  registerCommand("ship.place", "ship.place <x y z> [yawDeg] [ship]: put the first player at a point of the ship (its own space), facing its nose turned by yaw (tests)", [](auto& a) {
+  registerCommand("ship.place", "ship.place <x y z> [yawDeg] [ship]: put the first player's feet at a point of the ship (its own space), facing its nose turned by yaw (tests)", [](auto& a) {
     Engine& en = engine();
     Scene& sc = en.scene;
     if (a.size() < 4) return fail("ship.place <x y z> [yawDeg] [ship]");
@@ -677,7 +677,7 @@ void registerFlightPilot() {
         if (x->get<Ship>()) ship = x.get();
     Character* ch = pe ? en.character(pe->id, false) : nullptr;
     if (!pe || !ch || !ship || !pe->enabled) return fail("no player or ship");
-    dvec3 l(std::stod(a[1]), std::stod(a[2]), std::stod(a[3]));
+    dvec3 l(std::stod(a[1]), std::stod(a[2]) + ch->params().height * 0.5, std::stod(a[3]));   // (given: the feet)
     double yaw = a.size() > 4 ? glm::radians(std::stod(a[4])) : 0.0;
     dquat face = glm::angleAxis(yaw, dvec3(0, 1, 0));
     if (Entity* in = shipOf(sc, pe->id); in && in->id == ship->id && ch->world() != &physics()) {   // already inside
@@ -696,6 +696,26 @@ void registerFlightPilot() {
     dquat q = glm::normalize(glm::inverse(fx.rot) * sx.rot * face);
     if (Script* s = pe->get<Script>()) s->props["q"] = {q.w, q.x, q.y, q.z}, s->props["pitch"] = 0.0;
     return json{{"placed", v3(p)}};
+  });
+  registerCommand("suit.info", "suit.info: the first player's suit: jetpack fuel and burn, zero-G, mag boots, dampers, height over the ground, speed", [](auto&) {
+    Engine& en = engine();
+    Scene& sc = en.scene;
+    Entity* pe = en.players.empty() ? nullptr : sc.get(en.players[0].entity);
+    Character* ch = pe ? en.character(pe->id, false) : nullptr;
+    if (!pe || !ch) return fail("not playing");
+    const CharacterState& st = ch->state();
+    dvec3 p = ch->position();
+    vec3 v = ch->velocity(), up = ch->up();
+    RayHit h;
+    QueryFilter f;
+    f.ignore = ch->bodyId();
+    double hg = ch->world()->raycast(p, -up, 500, h, f) ? h.dist - ch->height * 0.5 : -1;
+    Script* s = pe->get<Script>();
+    return json{{"fuel", st.fuel}, {"tank", ch->params().suit.tank}, {"jetting", st.jetting}, {"zeroG", st.zeroG}, {"mag", st.mag},
+                {"magBoots", s ? s->props.value("mag", false) : false}, {"dampers", s ? s->props.value("dampers", true) : true},
+                {"onGround", ch->onGround()}, {"height", hg}, {"speed", glm::length(v)}, {"vUp", glm::dot(v, up)}, {"vel", v3(dvec3(v))},
+                {"thrust", v3(dvec3(st.thrust))}, {"frame", sc.get(pe->parent) ? sc.get(pe->parent)->name : ""},
+                {"inside", ch->world() != &physics()}, {"local", v3(p)}, {"up", v3(dvec3(up))}};
   });
   registerCommand("ship.handling", "ship.handling [name]: the flown ship's handling (fighter light heavy heavyHover corvette hover); no name: the list", [](auto& a) {
     Engine& en = engine();

@@ -139,6 +139,7 @@ struct Ship : Component {
   int gearDown = 0;                    // gear feet touching
   float ground = 1e9f;                 // height over the ground under it (m; 1e9: none in reach)
   bool autopilot = false;              // flown by ship.autopilot (no pilot needed)
+  vec3 accel{0}, lastVel{0};           // how its velocity changed over the last step (suit dampers alongside follow it)
   std::string say;                     // a word for the pilot ("Too fast to land")
   double sayT = -1e9;
   void onRemove(Scene&) override;

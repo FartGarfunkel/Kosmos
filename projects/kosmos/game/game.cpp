@@ -251,7 +251,7 @@ void hud(LocalPlayer& lp, ivec4 r) {
   Engine& en = engine();
   Entity* e = en.scene.get(lp.entity);
   Script* s = e ? e->get<Script>() : nullptr;
-  if (!s) return;
+  if (!s || pilotedBy(en.scene, e->id)) return;   // (flying: the ship's HUD)
   ImDrawList* dl = ImGui::GetForegroundDrawList();
   ImVec2 c(r.x + r.z * 0.5f, r.y + r.w * 0.5f);
   ImU32 white = IM_COL32(235, 240, 255, 220), dim = IM_COL32(20, 24, 32, 150), accent = IM_COL32(90, 170, 255, 255);

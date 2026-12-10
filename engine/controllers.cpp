@@ -162,6 +162,7 @@ static void characterStep(Scene&, Entity& e, Script& s, const NetCmd& c, float d
           best = d;
           vec3 w = physics().angularVelocity(b);
           in.refVel = physics().velocity(b) + glm::cross(w, vec3(ch->position() - physics().centerOfMass(b)));
+          in.refAccel = glm::length(se->get<Ship>()->accel) < 200 ? se->get<Ship>()->accel : vec3(0);
         }
       }
     }
