@@ -67,7 +67,8 @@ Read this first, then `AGENTS.md` (code map and rules), then `docs/ROADMAP.md` (
 | `polishB` | Flicker and line artefacts seen in Project-Kosmos (shadows far from the centre, PS1 vertex jitter, z-fighting, seams, atlas bleeding) | running |
 | `polishA` | Procedural gaits/foot planting for imported creatures, spiders crawling on walls/ceilings (+navigation), models spawned by path not loading | running |
 | `polishC` | Luau `ui.set`/`ui.on`, `items.def`, raycast ignoreSelf, Static→Dynamic at runtime, C++ modules for external projects, the "PedP" and tween-height bugs | running |
-| `polishD`, `platform`, `parity1b`, `parity2` | finished and merged; idle (resume for their areas) | idle |
+| `polishD` | Physical melee (blade sweeps), shields that block, dismemberment, tool actions by target (chop/mine/fight) | running |
+| `platform`, `parity1b`, `parity2` | finished and merged; idle (resume for their areas) | idle |
 Each worktree's own log/report is its last commit messages; unfinished work is on the branch, not in main.
 
 ## 5. Next, in order
