@@ -83,6 +83,11 @@ struct WBatch {
   float instanceRadius = 0, minShadowTexels = 0;
   bool twoSided = false;
   u64 entity = 0;                  // highlighted when selected in the editor
+  // water (spline rivers): not drawn with the opaque world; the water pass draws it with the water material
+  // (render_water.cpp through wrForEachWater): flow speed along +v (m/s), width (m), uv tiling (m per v), colour
+  bool water = false;
+  float waterFlow = 0, waterWidth = 1, waterTiling = 1;
+  vec4 waterColor{0.06f, 0.22f, 0.22f, 1.0f};   // rgb, a = clarity
 };
 // A source of batches, asked once per view (each render: editor viewport, every split-screen player). Sources pick by
 // distance themselves; the renderer culls by frustum and shadow boxes. Engine sources are registered once at init.
@@ -95,6 +100,9 @@ struct WorldRenderStats {
   double cpuMs = 0;
 };
 const WorldRenderStats& wrStats();   // of the last view rendered
+// the water batches of this view (rivers), for the water pass: the vertex array with the batch's mesh bound and its
+// index count (WVertex layout: location 0 pos, 1 normal, 2 uv)
+void wrForEachWater(const std::function<void(const WBatch& b, u32 vao, u32 indexCount)>& fn);
 
 // foliage wind settings (scatter.cpp: the Scatter panel / `scatter.wind`). With the environment's wind field (worlds
 // with air, environment.h) foliage follows the field; angle and strength are then the prevailing wind of worlds without

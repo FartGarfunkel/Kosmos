@@ -17,6 +17,7 @@
 #include <algorithm>
 
 #include "render_lighting.h"
+#include "render_water.h"
 
 namespace kosmos {
 
@@ -358,7 +359,7 @@ void skyPostUniforms(Renderer::Impl& I, const FrameCtx& f, Shader& Pp) {
   std::reverse(pl.begin(), pl.end());
   vec4 A[8], B[8], Ry[8], W[8], G[8];
   mat3 Rot[8];
-  int lutIndex = -1;
+  int lutIndex = -1, waterIndex = -1;
   const SkyView* v = gS ? gS->cur : nullptr;
   for (size_t i = 0; i < pl.size(); i++) {
     const PlanetDraw& p = *pl[i];
@@ -375,9 +376,11 @@ void skyPostUniforms(Renderer::Impl& I, const FrameCtx& f, Shader& Pp) {
     W[i] = vec4(p.waterColor, p.ocean ? 1.f : 0.f);
     G[i] = vec4(groundAlbedo(p), p.terrain ? 1.f : 0.f);
     if (v && v->lut && v->pd == &p) lutIndex = (int)i;
+    if (&p == waterSeaPlanet()) waterIndex = (int)i;
   }
   Pp.set("uPlanetCount", (int)pl.size());
   Pp.set("uLutPlanet", lutIndex);
+  Pp.set("uWaterPlanet", waterIndex);   // its sea has the FFT waves and a near-field mesh (render_water.cpp)
   vec4 fog(0);
   vec3 fogUp(0, 1, 0);
   if (!lookFog(f, fog, fogUp)) fog = vec4(0);

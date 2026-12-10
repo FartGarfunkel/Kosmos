@@ -471,6 +471,22 @@ Update this file when a design decision changes.
 - Agents: `tools/kosmos-mcp` (an MCP server: 389 tools from `help`, screenshots, resources) and `test.run`
   playtests (DokuQuest test_script).
 
+## 9x. Water (merged 2026-12-10)
+- Horizon haze seam fixed: a camera below the planet's reference radius (valleys, basins) used to stop haze rays at
+  the ground sphere. Haze toward geometry is now marched from the true camera position.
+- Ocean:
+  - three FFT cascades (233/60/15 m, one wind-driven spectrum from `env::windMeanAt`; GodotOceanWaves, MIT) with
+    choppy crests and foam, 0.07 ms;
+  - camera-centred rings bent onto planets, handing over to the analytic sea in post.glsl with the same material;
+  - reflections (sky cubemap + SSR), refraction with absorption, glints, subsurface glow, shoreline foam, caustics,
+    TAA motion vectors.
+- Physics follows the waves: the CPU runs the two big cascades (9 mm RMS from the GPU); `waterSurfaceAt`, buoyancy
+  and `kit::waterAt` use them.
+- Pools (WaterVolume tops) and spline rivers (flow along the spline, `Spline.flowSpeed`). Underwater fog, caustics,
+  Snell's window. Rain rings from `env::weatherAt`.
+- `waterField*` draws any heightfield with the water material (for the envsim shallow-water simulation).
+- ~0.24 ms GPU per view.
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular
