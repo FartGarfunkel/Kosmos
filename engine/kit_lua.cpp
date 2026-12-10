@@ -432,6 +432,63 @@ int k_float(lua_State* L) {
   kit::floatText(checkVec(L, 1), luaL_checkstring(L, 2), vec4(vec3(c), 1), (float)luaL_optnumber(L, 4, 1.5));
   return 0;
 }
+// ---- dialogue and quests: dialogue.start(asset, player?, node?, npc?) dialogue.choose(n, player?) dialogue.flag(player,
+// name [, value]) dialogue.action(name, fn(player, npc, args)) dialogue.condition(name, fn(player, npc, args) -> bool);
+// quests.start/progress/advance/complete/fail(player, id [, objective, n]) quests.state(player, id) quests.stage(..)
+int dlg_named(lua_State* L, bool condition) {
+  std::string name = luaL_checkstring(L, 1);
+  luaL_checktype(L, 2, LUA_TFUNCTION);
+  lua_pushvalue(L, 2);
+  int ref = lua_ref(L, -1);
+  lua_pop(L, 1);
+  ScriptFile* file = vm().currentFile;
+  auto callFn = [ref, file, name](u32 player, u32 npc, const json& a) -> bool {
+    lua_State* S = lua::L();
+    if (!S) return false;
+    int top = lua_gettop(S);
+    lua_getref(S, ref);
+    pushEntity(S, player);
+    pushEntity(S, npc);
+    pushJson(S, a);
+    bool r = call(S, 3, 1, file, npc ? npc : player, name.c_str()) && lua_toboolean(S, -1);
+    lua_settop(S, top);
+    return r;
+  };
+  if (condition) dialogue::onCondition(name, [callFn](Scene&, u32 p, u32 n, const json& c) { return callFn(p, n, c); });
+  else dialogue::onAction(name, [callFn](Scene&, u32 p, u32 n, const json& a) { callFn(p, n, a); });
+  return 0;
+}
+int dl_action(lua_State* L) { return dlg_named(L, false); }
+int dl_condition(lua_State* L) { return dlg_named(L, true); }
+u32 playerArg(lua_State* L, int i) { return lua_isnoneornil(L, i) ? kit::playerEntity(0) : ent(L, i); }
+int dl_start(lua_State* L) {
+  lua_pushboolean(L, dialogue::start(SC(), playerArg(L, 2), luaL_checkstring(L, 1), lua_isnoneornil(L, 4) ? 0 : ent(L, 4), luaL_optstring(L, 3, "")));
+  return 1;
+}
+int dl_choose(lua_State* L) {
+  lua_pushboolean(L, dialogue::choose(SC(), playerArg(L, 2), (int)luaL_checkinteger(L, 1)));
+  return 1;
+}
+int dl_flag(lua_State* L) {
+  u32 p = ent(L, 1);
+  std::string n = luaL_checkstring(L, 2);
+  if (lua_gettop(L) >= 3) dialogue::setFlag(SC(), p, n, toJson(L, 3));
+  pushJson(L, dialogue::flag(SC(), p, n));
+  return 1;
+}
+int q_start(lua_State* L) { return pushOk(L, quests::start(SC(), ent(L, 1), luaL_checkstring(L, 2))); }
+int q_progress(lua_State* L) { return pushOk(L, quests::progress(SC(), ent(L, 1), luaL_checkstring(L, 2), luaL_checkstring(L, 3), (int)luaL_optinteger(L, 4, 1))); }
+int q_advance(lua_State* L) { return pushOk(L, quests::advance(SC(), ent(L, 1), luaL_checkstring(L, 2))); }
+int q_complete(lua_State* L) { return pushOk(L, quests::complete(SC(), ent(L, 1), luaL_checkstring(L, 2))); }
+int q_fail(lua_State* L) { return pushOk(L, quests::fail(SC(), ent(L, 1), luaL_checkstring(L, 2))); }
+int q_state(lua_State* L) {
+  lua_pushstring(L, quests::state(SC(), ent(L, 1), luaL_checkstring(L, 2)).c_str());
+  return 1;
+}
+int q_stage(lua_State* L) {
+  lua_pushinteger(L, quests::stage(SC(), ent(L, 1), luaL_checkstring(L, 2)));
+  return 1;
+}
 }  // namespace
 
 namespace kiti {
@@ -471,6 +528,11 @@ void registerKitLua() {
   lib("water", waterL);
   lib("interact", interactL);
   lib("kit", kitL);
+  static const luaL_Reg dialogueL[] = {{"start", dl_start}, {"choose", dl_choose}, {"flag", dl_flag}, {"action", dl_action}, {"condition", dl_condition}, {nullptr, nullptr}};
+  static const luaL_Reg questsL[] = {{"start", q_start}, {"progress", q_progress}, {"advance", q_advance}, {"complete", q_complete}, {"fail", q_fail},
+                                     {"state", q_state}, {"stage", q_stage}, {nullptr, nullptr}};
+  lib("dialogue", dialogueL);
+  lib("quests", questsL);
   lua_pushvalue(L, LUA_GLOBALSINDEX);
   lua_setreadonly(L, -1, true);
   lua_pop(L, 1);
