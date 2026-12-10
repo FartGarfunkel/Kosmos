@@ -221,7 +221,8 @@ void perceptionFrame(Scene& sc, double dt) {
     Perception* p = e ? e->get<Perception>() : nullptr;
     if (!p) continue;
     g_looks++;
-    double last = p->nextTick;
+    double last = p->lastLook >= 0 ? p->lastLook : g_clock - 1.0;   // (noises since the last look; was: since this look fell due)
+    p->lastLook = g_clock;
     p->nextTick = g_clock + 1.0 / std::max(0.2f, p->tickRate) * (0.85 + 0.3 * ((id * 2654435761u) % 1000) / 1000.0);
     dvec3 eye = eyeOf(sc, *e, p);
     cand.clear();

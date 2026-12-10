@@ -445,6 +445,7 @@ struct Perception : Component {
   std::vector<Known> known;
   u32 target = 0;                   // the nearest visible (or remembered) hostile
   double nextTick = 0;
+  double lastLook = -1;              // perception clock of the last look (noises since then are heard)
   const Known* find(u32 e) const;
 };
 struct BrainRt;
