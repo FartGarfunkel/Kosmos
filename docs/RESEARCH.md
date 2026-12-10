@@ -1707,6 +1707,43 @@ OpenGL 4.5 (descriptor sets become bindings, push constants become uniforms or U
 - meshoptimizer and xatlas (MIT): mesh LOD/simplification and UV unwrapping for lightmaps. msdfgen (MIT): sharp text at
   any size, for world-space UI and 3D labels.
 
+### 28.3 Voxel and isosurface techniques (the owner's links, 2026-12-09)
+| Project | Licence | What it is | Use in Kosmos |
+|---|---|---|---|
+| Cubiquity (D. Williams, `cubiquity/src/library`) | public domain | Micro-voxel engine, successor of PolyVox. `storage.cpp`: Sparse Voxel DAG (a sub-cm voxelisation of a Quake level fits on a floppy). `voxelization.cpp`: meshes to voxels. `raytracing.cpp`: Laine–Karras efficient SVO ray casts. Instancing renderer with software occlusion culling; MagicaVoxel `.vox` export | Compressing 2.5 cm build grids in saves and over the network; importing models as voxels; fast voxel ray casts (bullets, picking); `.vox` import/export |
+| BinaryMeshFitting (Lin20, `binarymeshfitting/BinaryMeshFitting`) | MIT | C++/OpenGL massive-LOD smooth voxel terrain. Dual marching cubes and manifold dual contouring on an octree, then dual/primal mesh optimisation (Ohtake–Belyaev, Nielson) with a QEF to keep sharp edges. LOD stitching, threads, quads | A "sharp" meshing mode: terrain and grids with crisp walls and edges next to smooth ground; smooth surfaces from block data |
+| PushingVoxelsForward (Lin20) | MIT | SnapMC on a tetrahedral hierarchy, 18 LOD levels; ~40% fewer triangles than marching cubes in its benchmark | Triangle reduction reference |
+| VoxelHex (successor of Shocovox, D. Tóth) | MIT / Apache-2.0 | Rust/WGPU sparse voxel brick tree: leaves hold voxel bricks, resolutions can mix; GPU ray tracing | Design for a brick-map ray-marched renderer for micro-voxel objects |
+| Lepton (MountainLabs) | MIT | Rust/WGPU micro-voxel ray tracing with 64-ary ("contree") chunks | Same, a second design |
+| Qubatron (milgra) | GPL-3: ideas only | Ray-traced micro-voxel FPS. Point clouds packed into a sparse octree on the GPU, ray-traced shadows, animated point clouds re-inserted each frame by a compute shader | Ideas for the shooter: animated and destructible micro-voxel objects |
+| VoxyEnginePlus (KosmosisDire) | no licence: ideas only | C++/Vulkan (Daxa) voxel renderer | – |
+| Lin20 `isosurface`, `ClosestPointContouringTable` | no licence: ideas only | Uniform and adaptive dual contouring, dual marching squares; closest-point contouring table | – |
+
+Isosurface extraction, from the literature (the ScienceDirect topic page summarises the same papers):
+- **Marching cubes** (Lorensen & Cline 1987) and marching tetrahedra: simple, many triangles, ambiguous cases.
+- **Surface nets** (Gibson 1998), what Kosmos uses now: one vertex per cell, quads, smooth and cheap, but sharp edges
+  come out rounded.
+- **Dual contouring** (Ju, Losasso, Schaefer & Warren 2002): edge crossings plus normals ("Hermite data") solved per
+  cell with a QEF, which keeps sharp features and allows octree simplification. Manifold DC (Schaefer, Ju & Warren
+  2007) fixes non-manifold output. Occupancy-based DC (Hwang & Sung, SIGGRAPH Asia 2024) needs no gradients.
+- **Dual marching cubes** (Nielson 2004; Schaefer & Warren 2004) and **cubical marching squares** (Ho et al. 2005):
+  adaptive meshes that keep features.
+- **Transvoxel** (Lengyel 2010): transition cells that join LOD levels without cracks; godot_voxel implements it.
+  Kosmos hides cracks with skirts instead.
+- **SnapMC** (Raman & Wenger 2008): snaps vertices to grid corners to drop slivers.
+
+**Implications (voxels)**
+1. Keep surface nets as the default. Add a dual-contouring mode with QEF vertices, using SDF gradients we already have,
+   for sharp-edged building and carving. Port it from BinaryMeshFitting (MIT).
+2. Micro-voxels (2.5 cm):
+   - store them as bricks in a sparse tree (the VoxelHex design);
+   - compress them with an SVDAG for saves and the network (Cubiquity);
+   - draw dense objects by GPU ray marching of bricks instead of meshing them;
+   - give them physics from merged boxes at a coarser level.
+3. Destruction: when an edit leaves pieces unconnected, they fall as bodies (godot_voxel's `floating_chunks.cpp`).
+4. Tools: meshes → voxels (Cubiquity `voxelization.cpp`) and MagicaVoxel `.vox` import/export.
+5. Transvoxel replaces skirts only if skirts show artefacts.
+
 **Implications for Kosmos**
 1. Before building a subsystem, read the matching rows above. Port proven code instead of inventing it.
 2. Biggest wins:
