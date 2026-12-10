@@ -21,6 +21,41 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-09 (night, 11): lighting v3 merged
+- Merged lighting v3 (§9t). Fixed while merging:
+  - The voxel agent's ray-march shader predates the sky light: it now uses `skyIrradiance`/`skySpecular` and writes
+    the AO's sky-light target.
+  - Its brick maps were on texture units 12/13, the sky cubemap's and the aerial volume's: a GL error, and the
+    models drawn after grids would have sampled a brick map as the sky. Moved to 18/19.
+- Checked:
+  - a flat world with clouds, trees, grass, a ray-marched tower and the fox (29/29 shaders, no GL errors, ~3 ms GPU);
+  - a planet from 40 m and from orbit (stars, nebula, atmosphere glow).
+- Visible change for the owner: AgX tonemapping and new exposure metering (`render.opt tonemapper 0` brings back ACES).
+
+## 2026-12-09 (night, 10): options, controllers and the game shell merged
+- Merged the player layer (§9s).
+- Checked after the merge:
+  - `tools/options_test.sh` passes all checks (title, controls, clashes, wizard, calibration, on-screen keyboard,
+    load, credits, pause, colour filter, captions, text scale, glyph styles, toggle, player 2's pause and leave);
+  - `tools/ui_test.sh` passes after one fix: the kits' inventory selected only on click, so the details now follow
+    the D-pad focus.
+
+## 2026-12-09 (night, 9): gameplay kits merged
+- Merged the kits (§9r) with no conflicts. The demo scene runs after the merge (guards patrol and attack).
+- Joins added by the lead:
+  - death → ragdoll and revive → blend back (tested on the fox);
+  - PlayAnim/SetAnimParam drive anim graphs;
+  - the navmesh ignores bodies not standing in the world (props carried by guards made them jump about).
+- The kits agent fixed an engine crash at Play start in game mode (`play()` now resets the play world).
+- During the kits agent's testing, two early crashes showed "kosmos crashed" notifications on the owner's desktop.
+- Hooks the kits need in controllers/vehicles/physics went to the "feel" agent:
+  - swimming inside the predicted character step;
+  - Stats speed and jump;
+  - no input while dead; a landed event;
+  - "Drive" through an Interactable;
+  - `addImpulseAt`.
+- Open: client-owned players are authoritative over their own health and inventory; water has no surface rendering.
+
 ## 2026-12-09 (night, 8): voxels v2 merged
 - Merged voxels v2 (§9q) with no conflicts. Checked after the merge: `voxel.selftest` (round trips, 300/300 ray casts)
   and a 5 cm tower drawn with a shadow.

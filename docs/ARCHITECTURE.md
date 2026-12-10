@@ -347,6 +347,72 @@ Update this file when a design decision changes.
 - 20×20×5 m at 2.5 cm (25M voxels): 7.9 MB RAM, 75 KB on disk; an edit shows the next frame.
 - Grid physics bodies exist only for grids that are direct children of the active frame.
 
+## 9r. Gameplay kits (merged 2026-12-09)
+- Everything the kits do is an event (`kit::send`) delivered to C++ (`kit::on`, `onBehaviour`), to the entity's Luau
+  script as a method, and to Luau listeners.
+- Interaction: the best target per local player by look or proximity, a prompt document that shows the bound
+  key or pad button, press or hold.
+- Health: a damage pipeline (invulnerability → hooks → attacker → resistances → armour → hit zone → knockback)
+  from DokuQuest `combat.cpp`; `explode`, `hitscan`, floating numbers. Death with a Ragdoll present goes limp (the
+  anim kit join); a revive blends back.
+- Items from JSON (hot reload); Inventory/Equipment/pickups/containers; recipes, including shaped patterns and timed
+  crafts. Ported from DokuQuest itemstack/inventory/inv_ops/crafting; bound to the game UI.
+- Stats with sourced modifiers; status effects as data (no hunger); seeded dice (`4d6kh3`, `1d20adv`).
+- Water volumes: buoyancy and drag for bodies; characters float and dive (the controller hook comes with "feel").
+- AI: Perception (sight cone with line of sight, hearing, memory, factions) and Brains on BehaviorTree.CPP 4.11.1.
+  - Game-time Delay/Sleep (patched), a shared tick budget.
+  - Kosmos nodes (MoveTo through NavAgent, Attack, Flee, PlayAnim / SetAnimParam for anim graphs, Say...).
+  - Luau nodes.
+- Multiplayer: changes run on the entity's owner, and other machines ask through the `kits.op` RPC. A client is
+  still authoritative over its own player's health and inventory (to tighten later).
+
+## 9s. Player layer: options, controllers, game shell (merged 2026-12-09)
+- Input v2 (platform.*), keeping the Actions API:
+  - per-action dead zones (Godot's rule), curves and modes (toggle, double-tap, long-press); action sets;
+  - `Actions::look()` with sensitivity, invert and curve;
+  - pads: positional face buttons with Xbox/PlayStation/Nintendo labels, a drift guard, calibration, the
+    SDL_GameControllerDB mappings plus the wizard's; pads drive nothing until touched; slots stay through
+    unplugging.
+- A settings schema (engine + per project) drives the Options screen: pages, search, live apply and reset, and
+  press-to-bind (keyboard/mouse and pad separately) with clash warnings. Values are kept in `settings.json`;
+  rebinding is per project.
+- Controller everywhere:
+  - one pad feeder for ImGui menus;
+  - an on-screen keyboard for RmlUi and ImGui text;
+  - glyph prompts drawn by code;
+  - a pause menu per split-screen player, and players 2-4 can leave.
+- Game shell (RmlUi, overridable per project): title (Continue, New, Load with thumbnails, Multiplayer, Options,
+  Credits from VERSIONS/NOTICES), pause, multiplayer (host, join, LAN, progress). `--release` starts at the title.
+- Accessibility: colour-blind filters (a view hook), text size, captions, toggle instead of hold.
+
+## 9t. Lighting v3 (merged 2026-12-09)
+- Sky light:
+  - the sky (atmosphere, sunlit ground below the horizon, stars, planets) is captured into a 128² cube when the sun
+    or camera moves;
+  - a GGX-prefiltered mip chain gives reflections and SH9 gives diffuse light (Filament);
+  - used by models, terrain, foliage, grids (meshed and ray-marched), particles, clouds and the sea.
+  Opaque shaders also write their sky-light share to an extra target, so AO darkens only sky light.
+- Atmosphere: Hillaire LUT atmosphere (Wicked port) for the planet round the camera and the flat world's virtual
+  planet. The aerial-perspective volume hazes terrain, sea, particles and clouds; far planets stay analytic with the
+  same density model.
+- Image quality:
+  - TAA (16-sample jitter; motion vectors from previous instance/joint matrices, foliage wind and the planet frame)
+    + RCAS sharpening;
+  - FSR1 upscaling with an optional GPU-time-driven dynamic resolution;
+  - FXAA when TAA is off.
+- GTAO at half resolution (Filament) + contact shadows.
+- Space: the 3,000 brightest real Galaxy stars within 160 ly as points, a nebula/galaxy backdrop baked one face per
+  frame, and painted planet globes that cross-fade to terrain at 40-80 px (DokuQuest).
+- Look:
+  - AgX by default (ACES as an option);
+  - a `Look` component with a 32³ grade LUT and height fog that fades into the sky;
+  - sun rays, lens flare, vignette;
+  - Low/Medium/High/Ultra presets picked by a GPU benchmark on first run;
+  - exposure metering counts the sky.
+- ~3 ms GPU for a full flat-world frame with foliage, clouds, grids and models (High).
+- Possible seam where the aerial-perspective volume hands over to per-pixel marching on dense-atmosphere planets:
+  seen once, not reproduced.
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular

@@ -11,6 +11,7 @@
 #include "app.h"
 #include "assets.h"
 #include "graphics.h"
+#include "render_lighting.h"
 #include "vfx_internal.h"
 
 namespace kosmos {
@@ -919,6 +920,8 @@ void particlesDraw(Renderer::Impl& I, FrameCtx& f, VfxView& v) {
   draw->set("uPlanetCenter", f.planetCenter);
   draw->set("uNear", f.cam->nearZ);
   draw->set("uCurveRows", (float)(MAX_SLOTS * 2));
+  draw->set("uInvScreen", 1.0f / vec2(f.vt->size));
+  skySetEffectUniforms(*draw, f);   // aerial perspective: far smoke fades into the haze (render_sky.cpp)
   glBindTextureUnit(0, g.texArray);
   glBindTextureUnit(1, v.depthCopy);
   glBindTextureUnit(2, s.curves);

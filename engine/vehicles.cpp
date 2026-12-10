@@ -88,8 +88,7 @@ DriveInput readDrive(Engine& en, const LocalPlayer& lp) {
   d.steer = A.axis("steer_left", "steer_right", in, pad, kbm);
   d.handbrake = A.value("handbrake", in, pad, kbm);
   d.toggle = A.pressed("vehicle_toggle", in, pad, kbm);
-  d.look = vec2(A.axis("look_left", "look_right", in, pad, kbm), A.axis("look_up", "look_down", in, pad, kbm)) * (float)en.dt * 2.6f;
-  if (pad < 0 && kbm) d.look += in.mouseDelta * settings().value("mouseSensitivity", 0.12f) * 0.0174533f;
+  d.look = A.look(in, pad, kbm, (float)en.dt);   // the player's look settings (Options)
   return d;
 }
 

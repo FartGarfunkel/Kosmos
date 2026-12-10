@@ -4,6 +4,14 @@
 // BRDF is multiplied by PI), so a sunlit white wall is about 1.0 before exposure.
 #ifndef KOSMOS_LIGHTING
 #define KOSMOS_LIGHTING
+#include "skylight.glsl"   // the sky light: skyIrradiance(n), skySpecular(r, rough) (render_sky.cpp)
+
+// Extra outputs of opaque lit shaders drawn into the view (render_taa.cpp, render_ao.cpp); declare the ones you write:
+//   layout(location = 1) out vec4 outVelocity;   rg: uv motion to last frame (only shaders that know their motion)
+//   layout(location = 2) out vec4 outIndirect;   rgb: the sky light added to outColor, a: the sun's share of outColor
+// Pixels that never write them get the camera's motion (planet frame) and no ambient occlusion.
+float lumaOf(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+vec4 indirectOut(vec3 ambient, vec3 sunLight, vec3 total) { return vec4(ambient, clamp(lumaOf(sunLight) / max(lumaOf(total), 1e-5), 0.0, 1.0)); }
 
 layout(std140, binding = 1) uniform FrameData {
   mat4 uShadowVP[4];      // camera-relative world -> cascade clip space
@@ -18,7 +26,15 @@ layout(std140, binding = 1) uniform FrameData {
   vec4 uScreen;           // w, h, 1/w, 1/h
   vec4 uShadowParams;     // x PCF radius (texels), y 1/res, z fade start, w filter (0 3x3 PCF, 1 Vogel disk)
   mat4 uSpotVP[8];        // camera-relative world -> spot light shadow clip space
+  mat4 uPrevViewProj;     // motion vectors (render_taa.cpp): previous camera-relative world -> previous clip
+  mat4 uViewProjNoJitter; // this frame's, without the TAA jitter
+  mat4 uFrameReproj;      // camera-relative now -> last frame's camera-relative, for things still on the ground
+  vec4 uJitter;           // xy jitter (ndc), z 1 = write motion vectors, w scene seconds since last frame
 };
+// motion to last frame in uv (prev - now), from both un-jittered clip positions
+vec2 motionUv(vec4 curClip, vec4 prevClip) {
+  return (prevClip.xy / max(prevClip.w, 1e-6) - curClip.xy / max(curClip.w, 1e-6)) * 0.5;
+}
 
 struct Light {
   vec4 posRange;          // camera-relative position, range

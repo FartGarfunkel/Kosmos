@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<!-- A tree using nodes written in Luau (scripts/kits_example.lua registers Taunt and HasCoins): taunt every 2 s while
+     carrying coins, else wander. -->
+<root BTCPP_format="4" main_tree_to_execute="Taunter">
+  <BehaviorTree ID="Taunter">
+    <ReactiveFallback>
+      <Sequence>
+        <HasCoins/>
+        <Taunt text="Come and get my coins!"/>
+        <Wait seconds="2"/>
+      </Sequence>
+      <Wander radius="6"/>
+    </ReactiveFallback>
+  </BehaviorTree>
+</root>

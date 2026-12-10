@@ -1,6 +1,12 @@
 // Engine default input actions. A project overrides any of them in projects/<p>/data/input.json (the editor's Input
-// panel writes that file). Bindings: key:<SDL key name>, mouse:left|right|middle, pad:<button>, axis:<LX+|LX-|LY+|LY-|RX+|RX-|RY+|RY-|LT|RT>.
-// ui_*: game UI navigation on gamepads (menus); the keyboard player's arrows/Enter/Tab go to the UI directly.
+// panel writes that file); players rebind them in Options > Controls (saved in their settings, per project).
+// Bindings: key:<SDL key name>, mouse:left|right|middle|x1|x2, pad:<A B X Y Back Guide Start LS RS LB RB Up Down Left Right>,
+// axis:<LX+|LX-|LY+|LY-|RX+|RX-|RY+|RY-|LT|RT>. Pad buttons are positions: A is the bottom face button on every pad.
+// "options" (per action, all optional): label, category (Controls page groups), set (gameplay | vehicle | menu |
+// always | a game's own; a game switches sets with actions().setActiveSets), deadzone + curve (axis bindings),
+// mode (press | toggle | double | long) + holdTime, rebind (false: not on the Controls page), toggleable (players may
+// make it a toggle in Accessibility). An action may also be written {"bind": [...], <options>}.
+// ui_*: game UI navigation (menus, set "menu"); the keyboard player's arrows/Enter/Tab go to the UI directly.
 {
   "actions": {
     "move_forward": ["key:W", "key:Up", "axis:LY-"],
@@ -36,6 +42,46 @@
     "ui_confirm":   ["pad:A"],
     "ui_back":      ["key:Escape", "pad:B"],
     "ui_next":      ["pad:RB"],
-    "ui_prev":      ["pad:LB"]
+    "ui_prev":      ["pad:LB"],
+    "ui_reset":     ["pad:Y"],
+    "ui_text":      ["pad:X"]
+  },
+  "options": {
+    "move_forward": {"label": "Move forward", "category": "Movement"},
+    "move_back":    {"label": "Move back", "category": "Movement"},
+    "move_left":    {"label": "Move left", "category": "Movement"},
+    "move_right":   {"label": "Move right", "category": "Movement"},
+    "jump":         {"label": "Jump", "category": "Movement"},
+    "run":          {"label": "Run", "category": "Movement", "toggleable": true},
+    "crouch":       {"label": "Crouch", "category": "Movement", "toggleable": true},
+    "look_left":    {"label": "Look left", "category": "Camera"},
+    "look_right":   {"label": "Look right", "category": "Camera"},
+    "look_up":      {"label": "Look up", "category": "Camera"},
+    "look_down":    {"label": "Look down", "category": "Camera"},
+    "toggle_view":  {"label": "Change view", "category": "Camera"},
+    "use":          {"label": "Use / fire", "category": "Actions", "deadzone": 0.1},
+    "alt_use":      {"label": "Alternate use / aim", "category": "Actions", "deadzone": 0.1, "toggleable": true},
+    "interact":     {"label": "Interact", "category": "Actions"},
+    "next_tool":    {"label": "Next tool", "category": "Actions"},
+    "prev_tool":    {"label": "Previous tool", "category": "Actions"},
+    "throttle":     {"label": "Accelerate", "category": "Vehicle", "set": "vehicle"},
+    "brake":        {"label": "Brake / reverse", "category": "Vehicle", "set": "vehicle"},
+    "steer_left":   {"label": "Steer left", "category": "Vehicle", "set": "vehicle"},
+    "steer_right":  {"label": "Steer right", "category": "Vehicle", "set": "vehicle"},
+    "handbrake":    {"label": "Handbrake", "category": "Vehicle", "set": "vehicle"},
+    "vehicle_toggle": {"label": "Enter / leave vehicle", "category": "Vehicle", "set": "always"},
+    "menu":         {"label": "Pause menu", "category": "System", "set": "always"},
+    "quick_save":   {"label": "Quick save", "category": "System", "set": "always"},
+    "quick_load":   {"label": "Quick load", "category": "System", "set": "always"},
+    "ui_up":        {"label": "Menu up", "category": "Menus"},
+    "ui_down":      {"label": "Menu down", "category": "Menus"},
+    "ui_left":      {"label": "Menu left", "category": "Menus"},
+    "ui_right":     {"label": "Menu right", "category": "Menus"},
+    "ui_confirm":   {"label": "Menu select", "category": "Menus"},
+    "ui_back":      {"label": "Menu back", "category": "Menus"},
+    "ui_next":      {"label": "Next page", "category": "Menus"},
+    "ui_prev":      {"label": "Previous page", "category": "Menus"},
+    "ui_reset":     {"label": "Reset setting", "category": "Menus"},
+    "ui_text":      {"label": "On-screen keyboard", "category": "Menus"}
   }
 }

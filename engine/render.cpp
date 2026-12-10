@@ -7,6 +7,7 @@
 #include "planet.h"
 #include "render_impl.h"
 #include "render_terrain.h"
+#include "render_lighting.h"
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb_image_write.h>
 
@@ -240,6 +241,7 @@ bool Renderer::init() {
   for (auto& s : I.stamps) glCreateQueries(GL_TIME_ELAPSED, 3, s);
   pbrInit(I);
   postInit(I);
+  lightingInit(I);   // sky light, LUT atmosphere, TAA, AO, look, space sky (render_lighting.h)
   terrainRenderInit(I);   // render_terrain.cpp: the chunk arena, multi-draw, terrain.* render commands
   reloadShaders();
   terrainTexInit(I);      // render_terrain_tex.cpp: material texture arrays (made by a compute shader)
@@ -258,6 +260,7 @@ void Renderer::shutdown() {
   shadowCacheShutdown(*impl_);
   pbrShutdown(*impl_);
   postShutdown(*impl_);
+  lightingShutdown(*impl_);
   assets().shutdown();   // models and textures still referenced by the scene must not touch GL after this
   delete impl_;
   impl_ = nullptr;
@@ -269,6 +272,7 @@ void Renderer::reloadShaders() {
   std::string log;
   int ok = 0;
   auto all = I.shaders();
+  all.insert(all.end(), I.extraShaders.begin(), I.extraShaders.end());   // lighting passes (render_lighting.h)
   for (Shader* s : all) ok += compileShader(*s, log);
   shaderLog_ = log;
   if (!log.empty()) KERR("%s", log.c_str());
@@ -281,7 +285,9 @@ void Renderer::pollShaderChanges() {
   double t = nowSeconds();
   if (t < I.nextPoll) return;
   I.nextPoll = t + 0.3;
-  for (Shader* s : I.shaders())
+  auto all = I.shaders();
+  all.insert(all.end(), I.extraShaders.begin(), I.extraShaders.end());
+  for (Shader* s : all)
     for (size_t i = 0; i < s->files.size(); i++)
       if (fileMTime(s->files[i]) != s->mtimes[i]) {
         std::string log;
@@ -357,6 +363,7 @@ void Renderer::polyline(const std::vector<dvec3>& pts, vec4 c, bool closed) {
 void Renderer::endFrame() {
   if (impl_) impl_->dlines.clear();
   terrainUploadFrameReset();   // the chunk upload budget is per frame (render_terrain.h)
+  if (impl_) impl_->frameNo++;
 }
 
 // ---- rendering ------------------------------------------------------------------------------------------------------
@@ -366,9 +373,11 @@ dvec3 flatAnchor(const PlanetDraw& pd, dvec3 camPos) {
   return pd.terrainPos + pd.terrainRot * dvec3(snap(l.x), 0, snap(l.z));
 }
 
-void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, const RenderSettings& rs) {
+void Renderer::render(ViewTarget& vtOut, const Camera& cam, const FrameScene& sc, const RenderSettings& rs) {
   if (!impl_) return;
   auto& I = *impl_;
+  // render scale / dynamic resolution: the 3D image goes into a smaller internal view, upscaled at the end (render_taa.cpp)
+  ViewTarget& vt = taaRenderTarget(I, vtOut, rs, stats.gpuMs);
   if (materials().version() != I.matVersion) uploadMaterials(I);
   RenderStats last = stats;
   stats = RenderStats{};
@@ -398,7 +407,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   stage(0);
   double cpu0 = nowSeconds();
 
-  float aspect = vt.size.x / float(std::max(vt.size.y, 1));
+  float aspect = vtOut.size.x / float(std::max(vtOut.size.y, 1));
   mat4 P = cam.proj(aspect), V = cam.view(), VP = P * V;
   FrameCtx f;
   f.cam = &cam, f.sc = &sc, f.rs = &rs, f.vt = &vt;
@@ -407,6 +416,10 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   pbrPrepare(I, f, stats);   // the sun, lights -> clusters, model instances
   terrainPrepare(I, f, stats);   // terrain chunks: collected and culled once for the view and its shadow maps
   worldPrepare(I, f, stats); // scatter and spline batches (render_world.cpp)
+  skyPrepare(I, f, stats);   // LUT atmosphere + sky light capture, bound for every lit shader (render_sky.cpp)
+  taaBeginView(I, f);        // TAA: sub-pixel jitter in f.P / f.VP (render_taa.cpp); VP below follows it
+  const mat4 VPview = VP;    // un-jittered (the 2D/UI view passes)
+  VP = f.VP;
   double cpu1 = nowSeconds();
   pbrShadows(I, f, stats);   // sun cascades
   stats.cpuPrepMs = (cpu1 - cpu0) * 1000, stats.cpuShadowMs = (nowSeconds() - cpu1) * 1000;
@@ -416,6 +429,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   float clearC[4] = {0, 0, 0, 1}, clearD = 0.0f;
   glClearNamedFramebufferfv(vt.fbo, GL_COLOR, 0, clearC);
   glClearNamedFramebufferfv(vt.fbo, GL_DEPTH, 0, &clearD);
+  taaGeometryTargets(I, f);   // velocity + indirect-light targets (render_taa.cpp); their writes are masked per draw
   glEnable(GL_DEPTH_TEST);
   glDepthFunc(GL_GREATER);
   glDepthMask(GL_TRUE);
@@ -452,6 +466,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   };
 
   // terrain: the arena, multi-drawn (render_terrain.cpp); then grids and props with the VoxelVertex program
+  lightingMrt(false, true);   // voxel.glsl writes its sky light for the AO pass (render_ao.cpp)
   terrainDrawMain(I, f, stats);
   glUseProgram(S.prog);
   glBindVertexArray(I.vao);
@@ -478,9 +493,14 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
     drawMesh(md.mesh, false);
   }
   voxelDrawGrids(I, f, stats);         // building grids (voxel_render.cpp)
+  lightingMrt(f.motion, true);         // models also write their motion (TAA)
   pbrDrawModels(I, f, stats, false);   // glTF models, opaque and alpha-tested
+  lightingMrt(f.motion, true);         // (foliage writes its wind sway's motion)
   worldDraw(I, f, stats);              // foliage, rocks, roads, rivers (render_world.cpp)
+  lightingMrt(false, false);           // (passes below write colour only)
   vfxAfterOpaque(I, f, stats);         // decals, wet ground / snow cover / cloud shadows, particle simulation
+  aoRun(I, f, stats);                  // GTAO + contact shadows on the opaque image (render_ao.cpp)
+  spaceDrawSky(I, f, stats);           // real stars + nebula backdrop into the empty sky (render_space.cpp)
   pbrDrawModels(I, f, stats, true);    // then alpha-blended, far to near
   if (rs.wireframe) glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 
@@ -511,6 +531,7 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
   }
+  lightingMrt(true, true);   // (GL default again)
 
   stage(2);
   // post: sky, oceans, atmospheres -> hdrTex; then bloom, eye adaptation, tonemap, FXAA -> outTex (render_post.cpp)
@@ -525,49 +546,15 @@ void Renderer::render(ViewTarget& vt, const Camera& cam, const FrameScene& sc, c
   float th = std::tan(cam.fovY * 0.5f);
   Pp.set("uTan", vec2(th * aspect, th));
   Pp.set("uNear", cam.nearZ);
-  Pp.set("uExposure", rs.exposure);
-  Pp.set("uHdrOut", 1);
-  Pp.set("uStars", rs.stars ? 1 : 0);
-  Pp.set("uAtmos", rs.atmosphere ? 1 : 0);
-  Pp.set("uTime", (float)std::fmod(sc.time, 10000.0));
-  Pp.set("uSunPos", sun ? vec3(sun->center - cam.pos) : vec3(0, 1e9f, 0));
-  Pp.set("uSunRadius", sun ? (float)sun->radius : 1.0f);
-  Pp.set("uSunColor", sunCol);
-  // planets far to near (the shader composites in this order), at most 8
-  std::vector<const PlanetDraw*> pl;
-  for (auto& p : sc.planets) pl.push_back(&p);
-  std::sort(pl.begin(), pl.end(), [&](auto a, auto b) { return glm::distance2(a->center, cam.pos) < glm::distance2(b->center, cam.pos); });
-  if (pl.size() > 8) pl.resize(8);
-  std::reverse(pl.begin(), pl.end());
-  vec4 A[8], B[8], Ry[8], W[8];
-  mat3 Rot[8];
-  for (size_t i = 0; i < pl.size(); i++) {
-    const PlanetDraw& p = *pl[i];
-    if (p.flat) {   // see post.glsl: origin, atmosphere height, sea level, kind 2
-      A[i] = vec4(vec3(flatAnchor(p, cam.pos) - cam.pos), 0.0f);
-      B[i] = vec4(p.atmosphere ? (float)p.atmoRadius : 0.f, (float)(p.seaRadius), 2.0f, p.atmoDensity);
-      Rot[i] = mat3(glm::mat3_cast(p.terrainRot));
-    } else {
-      A[i] = vec4(vec3(p.center - cam.pos), (float)p.radius);
-      B[i] = vec4(p.atmosphere ? (float)p.atmoRadius : 0.f, p.ocean ? (float)p.seaRadius : 0.f, p.gasGiant ? 1.f : 0.f, p.atmoDensity);
-      Rot[i] = mat3(glm::mat3_cast(p.rot));
-    }
-    Ry[i] = vec4(p.rayleigh, p.mie);
-    W[i] = vec4(p.waterColor, p.ocean ? 1.f : 0.f);
-  }
-  Pp.set("uPlanetCount", (int)pl.size());
-  if (!pl.empty()) {
-    glProgramUniform4fv(Pp.prog, Pp.loc("uPlanet"), (GLsizei)pl.size(), &A[0].x);
-    glProgramUniform4fv(Pp.prog, Pp.loc("uPlanetB"), (GLsizei)pl.size(), &B[0].x);
-    glProgramUniform4fv(Pp.prog, Pp.loc("uRayleigh"), (GLsizei)pl.size(), &Ry[0].x);
-    glProgramUniform4fv(Pp.prog, Pp.loc("uWater"), (GLsizei)pl.size(), &W[0].x);
-    glProgramUniformMatrix3fv(Pp.prog, Pp.loc("uPlanetRot"), (GLsizei)pl.size(), GL_FALSE, &Rot[0][0][0]);
-  }
+  skyPostUniforms(I, f, Pp);   // sun, stars, planets far to near, the LUT atmosphere's planet (render_sky.cpp)
   glBindVertexArray(I.emptyVao);
   glDrawArrays(GL_TRIANGLES, 0, 3);
   vfxAfterPost(I, f, stats);           // clouds and weather haze, particles, rain and snow (into hdrTex)
+  taaResolve(I, f, stats);             // temporal anti-aliasing of hdrTex (render_taa.cpp)
   postRun(I, f, stats);
-  for (auto& fn : viewPasses_) fn(ViewPass{&vt, &cam, &sc, &rs, VP, aspect});   // 2D and other late passes
+  if (&vt != &vtOut) taaUpscale(I, f, vtOut);   // FSR1 EASU + RCAS into the real view (render_taa.cpp)
+  for (auto& fn : viewPasses_) fn(ViewPass{&vtOut, &cam, &sc, &rs, VPview, aspect});   // 2D and other late passes
+  taaEndView(I, f);
   stage(3);
   stats.cpuMs = (nowSeconds() - cpu0) * 1000;
   if (stamping) I.stampPending[sf] = true;

@@ -244,8 +244,7 @@ vec3 particleLight(vec3 posRel, vec2 fragCoord) {
   vec3 sunCol = uSunRadiance.rgb * mix(vec3(1.0, 0.45, 0.2), vec3(1.0), smoothstep(0.0, 0.35, sunUp)) * day;
   int cascade;
   float sh = day > 0.0 ? sunShadow(posRel, L, 1.0, cascade) : 0.0;
-  float skyAmt = 0.08 + 0.92 * smoothstep(-0.25, 0.2, sunUp);
-  vec3 col = sunCol * sh * 0.75 + uSkyColor * skyAmt * uAmbient * 6.0 + vec3(0.015);
+  vec3 col = sunCol * sh * 0.75 + mix(skyAverage(), skyIrradiance(up), 0.5);   // the sky light (skylight.glsl)
   vec3 V = normalize(-posRel);
   int n;
   col += 0.5 * (localLights(fragCoord, posRel, V, V, vec3(1.0), vec3(0.0), 1.0, 0.0, n) +

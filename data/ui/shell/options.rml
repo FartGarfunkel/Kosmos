@@ -1,0 +1,66 @@
+<rml>
+<head>
+  <title>Options</title>
+  <link type="text/rcss" href="@ui/theme.rcss"/>
+  <link type="text/rcss" href="@ui/shell/shell.rcss"/>
+</head>
+<!-- Options, generated from data/settings_schema.json (+ the project's) by engine/ui_options.cpp (controller "options").
+     Rows: left/right change a value, Enter / A selects, Delete / pad Y resets, LB/RB change page. Binding cells: select,
+     then press the key or button (Esc cancels, Backspace clears). -->
+<body data-model="game" capture="true" onback="close" controller="options">
+  <div class="shade-all"></div>
+  <div class="frame fade-in">
+    <div class="frame-head">
+      <div class="frame-title">[[shell.options]]</div>
+      <input type="text" id="opt_search" class="search" maxlength="40" data-attr-placeholder="'opt.search' | tr" data-value="opt.search"/>
+    </div>
+    <div class="tabs">
+      <span class="pagekey" data-if="ui.gamepad"><glyph action="ui_prev" device="pad"/></span>
+      <span class="tab" data-for="p : opt.pages" data-attr-id="'tab_' + p.id" data-class-on="p.current">{{ p.label }}</span>
+      <span class="pagekey" data-if="ui.gamepad"><glyph action="ui_next" device="pad"/></span>
+    </div>
+    <div class="frame-body" id="rows">
+      <div class="mid" data-if="opt.empty">[[opt.nothing]]</div>
+      <div data-for="r : opt.rows">
+        <div class="opt-head" data-if="r.type == 'header'">{{ r.label }}</div>
+        <div class="colhead" data-if="r.type == 'colhead'"><span class="opt-label"></span><span class="c">[[opt.col_kb]]</span><span class="c">[[opt.col_pad]]</span><span class="rs"></span></div>
+        <div class="opt-row" data-if="r.type == 'bool' || r.type == 'range' || r.type == 'choice'"
+             data-attr-id="'opt_' + r.key" data-attr-optid="r.id" data-attr-opttip="r.tip" data-class-changed="!r.isdef">
+          <span class="opt-label">{{ r.label }}</span>
+          <span class="opt-value">
+            <img class="arrow dec" src="glyph:arrow-left"/>
+            <span class="opt-bar" data-if="r.type == 'range'"><span class="opt-fill" data-style-width="r.pct + '%'"></span></span>
+            <span class="opt-text">{{ r.value }}</span>
+            <img class="arrow inc" src="glyph:arrow-right"/>
+            <img class="reset" src="glyph:reset" data-class-hidden="r.isdef"/>
+          </span>
+        </div>
+        <div class="opt-row cmd" data-if="r.type == 'command'" data-attr-id="'opt_' + r.key" data-attr-optid="r.id" data-attr-opttip="r.tip">
+          <span class="opt-label">{{ r.label }}</span>
+          <span class="opt-value"><span class="opt-text">{{ r.value }}</span><img class="arrow" src="glyph:arrow-right"/></span>
+        </div>
+        <div class="opt-row" data-if="r.type == 'text'" data-attr-id="'opt_' + r.key" data-attr-optid="r.id" data-attr-opttip="r.tip">
+          <span class="opt-label">{{ r.label }}</span>
+          <input type="text" maxlength="24" data-value="r.value"/>
+          <img class="reset" src="glyph:reset" data-class-hidden="r.isdef"/>
+        </div>
+        <div class="bind-row" data-if="r.type == 'bind'">
+          <span class="opt-label">{{ r.label }}</span>
+          <span class="bind-cell" data-attr-id="'bkb_' + r.key" data-attr-optid="r.id" data-attr-opttip="r.tip"
+                data-class-clash="r.kbClash" data-class-listening="r.listenKb" data-rml="r.kbRml"></span>
+          <span class="bind-cell" data-attr-id="'bpad_' + r.key" data-attr-optid="r.id" data-attr-opttip="r.tip"
+                data-class-clash="r.padClash" data-class-listening="r.listenPad" data-rml="r.padRml"></span>
+          <img class="reset" src="glyph:reset" data-class-hidden="r.isdef"/>
+        </div>
+      </div>
+    </div>
+    <div class="frame-foot">
+      <div class="tip">{{ opt.tip }}</div>
+      <div class="keys">
+        <glyph action="ui_reset" device="pad"/> [[opt.reset]] &nbsp; <glyph action="ui_back"/> [[ui.back]]
+      </div>
+    </div>
+  </div>
+  <div class="capture" data-if="opt.capturing">{{ opt.capText }}<div class="small">[[opt.capture_hint]]</div></div>
+</body>
+</rml>

@@ -24,8 +24,13 @@
 //  - Body attributes: capture="true" (takes the player's input: shows the cursor, the game stops reacting; menus),
 //    pause="true" (pauses the game while open), onback="..." (what Back / Escape / pad B does; default: close).
 //  - Gamepad: elements with `nav: auto` (the theme gives it to buttons) are walked with the D-pad / left stick;
-//    confirm (A / Enter) clicks, back (B / Escape) runs onback. Bindings: ui_up/down/left/right/confirm/back/next/prev
-//    in data/input.json.
+//    confirm (A / Enter) clicks, back (B / Escape) runs onback, Y sends "reset" (ui_reset), LB/RB "prev"/"next".
+//    Bindings: ui_up/down/left/right/confirm/back/next/prev/reset in data/input.json. A on a text field opens the
+//    on-screen keyboard (ui_imgui.cpp). onmenu="..." on the body: what Start / Escape ("menu") does while it is open.
+//  - Button prompts: <glyph action="jump"/> (key cap or pad button in the pad's own labels, follows the device in use).
+//  - C++ screens: <body controller="name"> hands the document to engine code (options, padsetup, calibrate, title,
+//    pause, load, multiplayer, credits: ui_options.cpp, ui_shell.cpp). "@ui/x" links the project's ui/x, else data/ui/x.
+//  - Player settings (options.h) apply live; access.textScale scales every document's text (theme sizes are em).
 #pragma once
 #include "scene.h"
 
@@ -85,8 +90,38 @@ std::vector<std::string> languages();
 
 bool capturing(int player = 0);   // a document that takes input (a menu) is open for this local player
 
+// ---- the default game shell (engine-provided, data/ui/shell/; a project overrides any file in projects/<p>/ui/shell/)
+// Title (Continue = the latest save, New game, Load with thumbnails, Multiplayer: host / join / LAN with progress,
+// Options, Credits from third_party/VERSIONS.md + NOTICES.md + the project's credits, Quit) and the pause menu
+// (Resume, Save, Load, Options, Leave for split-screen players 2-4, Quit to title). Exported games (--release) and
+// `--game --title` start at the title; Escape / Start opens the pause menu in game mode (pads also in editor Play).
+// project.json "shell": {"title": false} skips the title; {"pause": "ui/my_pause.rml"} uses another pause menu.
+// Screens: "title" "pause" "options" "load" "save" "multiplayer" "credits". Commands: shell.open, shell.title.
+int openShell(const std::string& screen, int player = 0);
+// Captions / subtitles at the bottom of every player's view (unless the player turned subtitles off), with the speaker.
+void caption(const std::string& text, const std::string& speaker = "", float seconds = 4, int player = -1);
+// A short message at the top right (controller connected, saved...).
+void notify(const std::string& text, float seconds = 3, int player = -1);
+// Button prompts: the binding of an action as players see it, for the device they use (pad labels follow the pad's
+// make or the player's choice: Xbox, PlayStation, Nintendo). In documents: <glyph action="jump"/> (an icon or key
+// cap, kept up to date), or <span data-rml="'jump' | glyph"></span>. glyphText is plain text ("A", "Space").
+std::string glyphText(const std::string& action, int player = 0);
+std::string glyphMarkup(const std::string& action, int player = 0);
+// the same for ImGui HUDs (Engine::addHud): draws the button at x, y (top-left, ImGui coordinates), returns its width
+float drawGlyph(struct ImDrawList* dl, float x, float y, float height, const std::string& action, int player = 0);
+
 }  // namespace ui
 
 void registerUi();   // app.cpp: RmlUi, the UIDocument component, ui.* commands, the "UI" editor panel
+struct LocalPlayer;
+namespace ui {
+// app.cpp (engine side): a game-mode view rendered smaller (resolution scale) gets its UI on the window, crisp
+void drawScaledUi(LocalPlayer& p, ivec4 rectBottomLeft);
+// app.cpp: gamepads for ImGui menus and modals (one feeder, DokuQuest's feedNav) and the on-screen keyboard for ImGui
+// text fields: imguiPadInput between the backend's NewFrame and ImGui::NewFrame, imguiOverlay before ImGui::Render
+void imguiPadInput(bool gameMenu);   // gameMenu: the ImGui fallback pause menu is open
+void imguiOverlay();
+bool imguiPadWanted();   // ImGui takes the pad this frame (the editor's own UI, an ImGui menu or modal)
+}  // namespace ui
 
 }  // namespace kosmos

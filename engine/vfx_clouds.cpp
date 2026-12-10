@@ -6,6 +6,7 @@
 // The cloud layer belongs to the nearest entity with a Clouds component: a round planet (shell round its Body) or a
 // flat world (a layer on the flat sky's virtual Earth-sized planet). Weather zones thicken and darken it.
 #include "app.h"
+#include "render_lighting.h"
 #include "vfx_internal.h"
 
 namespace kosmos {
@@ -275,6 +276,7 @@ void cloudsRender(Renderer::Impl& I, FrameCtx& f, VfxView& v) {
       vec3 sky = cs.pd && cs.pd->atmosphere ? cs.pd->rayleigh * 0.35f + vec3(0.05f) : vec3(0.03f);
       M->set("uAmb", sky * (f.hasSun ? f.sunStar.intensity * 0.05f : 0.0f) * f.rs->ambient * 6.0f);
       M->set("uTint", c.tint);
+      skySetEffectUniforms(*M, f);   // the LUT atmosphere's haze + sunlight when it is active (render_sky.cpp)
       bool atmo = cs.pd && cs.pd->atmosphere && f.rs->atmosphere;
       M->set("uAtmoOn", atmo ? 1 : 0);
       if (atmo) {

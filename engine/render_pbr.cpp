@@ -12,6 +12,7 @@
 #include "assets.h"
 #include "render_impl.h"
 #include "render_terrain.h"
+#include "render_lighting.h"
 
 namespace kosmos {
 
@@ -49,6 +50,15 @@ struct Renderer::Impl::PbrState {
   };
   std::vector<Item> items;
   FrameUbo ubo{};
+  // motion vectors (TAA): each instance's (entity, node) key, last frame's transforms and joint palettes per entity.
+  // Entries shift "current -> previous" once per renderer frame, so split-screen views of one frame agree.
+  std::vector<u64> instKey;               // parallel to inst (0: no entity, treated as still)
+  std::vector<mat4> prevInst, prevJoints; // parallel to inst / joints
+  struct PrevXf { u64 frame = 0; mat3 curRS{1}, prevRS{1}; dvec3 curT{0}, prevT{0}; };
+  struct PrevPal { u64 frame = 0; std::vector<mat4> cur, prev; };
+  std::unordered_map<u64, PrevXf> prevXf;
+  std::unordered_map<u64, PrevPal> prevPal;
+  u64 pruned = 0;
 };
 
 static GLuint makeTex1(u32 rgba) {
@@ -88,8 +98,8 @@ void pbrInit(Renderer::Impl& I) {
 }
 
 void pbrShutdown(Renderer::Impl& I) {
-  GLuint bufs[] = {I.frameUbo, I.lightBuf, I.clusterBuf, I.indexBuf, I.counterBuf, I.instBuf, I.jointBuf};
-  glDeleteBuffers(7, bufs);
+  GLuint bufs[] = {I.frameUbo, I.lightBuf, I.clusterBuf, I.indexBuf, I.counterBuf, I.instBuf, I.jointBuf, I.prevInstBuf, I.prevJointBuf};
+  glDeleteBuffers(9, bufs);
   GLuint tex[] = {I.shadowTex, I.whiteTex, I.normalTex, I.spotShadowTex};
   glDeleteTextures(4, tex);
   glDeleteFramebuffers(SHADOW_CASCADES, I.shadowFbo);
@@ -245,6 +255,7 @@ void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   // model instances: entity matrices, bounds, view culling, joint palettes
   S.items.clear();
   S.joints.clear();
+  S.prevJoints.clear();
   std::unordered_map<const Model*, u32> restBase;   // un-animated copies of a model share one rest-pose palette
   for (auto& d : sc.models) {
     const Model* m = d.model;
@@ -273,6 +284,20 @@ void pbrPrepare(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
         const mat4* src = d.joints ? d.joints : m->restJoints.data();
         S.joints.insert(S.joints.end(), src, src + m->jointCount);
         if (!d.joints) restBase[m] = it.jointBase;
+        // last frame's palette for motion vectors (animated and near enough for it to show; else the current one)
+        const mat4* prev = src;
+        if (d.joints && d.entity && it.visible && glm::length(it.c) < 80.0f) {
+          auto& pp = S.prevPal[d.entity];
+          size_t n = (size_t)m->jointCount;
+          if (pp.frame != I.frameNo) {
+            if (pp.frame + 1 == I.frameNo && pp.cur.size() == n) pp.prev.swap(pp.cur);
+            else pp.prev.assign(src, src + n);
+            pp.cur.assign(src, src + n);
+            pp.frame = I.frameNo;
+          }
+          if (pp.prev.size() == n) prev = pp.prev.data();
+        }
+        S.prevJoints.insert(S.prevJoints.end(), prev, prev + m->jointCount);
       }
     }
     S.items.push_back(it);
@@ -318,6 +343,7 @@ static void buildBatches(Renderer::Impl::PbrState& S, std::vector<Renderer::Impl
           gi.emissive = glm::packUnorm4x8(vec4(it.d->emissive / m, e));
         }
         S.inst.push_back(gi);
+        S.instKey.push_back(it.d->entity ? hashCombine(it.d->entity, (u64)ni + 1) : 0);
         bt.dist = std::min(bt.dist, glm::length(it.c));
       }
       bt.count = (u32)S.inst.size() - bt.first;
@@ -455,6 +481,7 @@ void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
 
   // instances for the view, then for each shadow map; one upload
   S.inst.clear();
+  S.instKey.clear();
   buildBatches(S, S.main, [](auto& it) { return it.visible; }, f.sc->selected);
   for (int c = 0; c < SHADOW_CASCADES; c++) {
     if (!f.shadowsOn) { S.shadow[c].clear(); continue; }
@@ -465,6 +492,36 @@ void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
   st.modelBatches = 0;
   upload(I.instBuf, I.instCap, S.inst.data(), S.inst.size() * sizeof(GpuInstance));
   upload(I.jointBuf, I.jointCap, S.joints.data(), S.joints.size() * sizeof(mat4));
+  // last frame's model matrices, relative to last frame's camera (motion vectors; render_taa.cpp)
+  if (f.motion) {
+    S.prevInst.resize(S.inst.size());
+    dvec3 cam = f.cam->pos;
+    for (size_t k = 0; k < S.inst.size(); k++) {
+      const mat4& M = S.inst[k].model;
+      u64 key = S.instKey[k];
+      dvec3 T = cam + dvec3(vec3(M[3]));
+      mat3 RS(M);
+      if (key) {
+        auto& e = S.prevXf[key];
+        if (e.frame != I.frameNo) {
+          if (e.frame + 1 == I.frameNo) e.prevRS = e.curRS, e.prevT = e.curT;
+          else e.prevRS = RS, e.prevT = T;
+          e.curRS = RS, e.curT = T, e.frame = I.frameNo;
+        }
+        RS = e.prevRS, T = e.prevT;
+      }
+      mat4 P(RS);
+      P[3] = vec4(vec3(T - f.prevCamPos), 1.0f);
+      S.prevInst[k] = P;
+    }
+    upload(I.prevInstBuf, I.prevInstCap, S.prevInst.data(), S.prevInst.size() * sizeof(mat4));
+    upload(I.prevJointBuf, I.prevJointCap, S.prevJoints.data(), S.prevJoints.size() * sizeof(mat4));
+    if (I.frameNo > S.pruned + 600) {   // forget entities gone for a while
+      S.pruned = I.frameNo;
+      for (auto it = S.prevXf.begin(); it != S.prevXf.end();) it = it->second.frame + 30 < I.frameNo ? S.prevXf.erase(it) : std::next(it);
+      for (auto it = S.prevPal.begin(); it != S.prevPal.end();) it = it->second.frame + 30 < I.frameNo ? S.prevPal.erase(it) : std::next(it);
+    }
+  }
 
   FrameUbo& u = S.ubo;
   u.sunDir.w = f.shadowsOn ? 1.0f : 0.0f;
@@ -475,6 +532,10 @@ void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
     u.shadowParams = vec4(rs.shadowSoftness, 1.0f / rs.shadowRes, rs.shadowDistance * 0.85f, (float)terrainGfx().shadowFilter);
   }
   for (int k = 0; k < f.spotShadows; k++) u.spotVP[k] = f.spotVP[k];
+  u.prevViewProj = f.prevVP;
+  u.viewProjNoJitter = f.VPnoJitter;
+  u.frameReproj = f.frameReproj;
+  u.jitter = vec4(f.jitter, f.motion ? 1.0f : 0.0f, f.frameDt);
   glNamedBufferSubData(I.frameUbo, 0, sizeof(FrameUbo), &u);
   if (!f.shadowsOn && !f.spotShadows) return;
 
@@ -525,6 +586,7 @@ void pbrShadows(Renderer::Impl& I, FrameCtx& f, RenderStats& st) {
 }
 
 void pbrBindFrame(Renderer::Impl& I) {
+  skyBindLit();   // sky light: SH + reflection cubemap (render_sky.cpp)
   glBindBufferBase(GL_UNIFORM_BUFFER, 1, I.frameUbo);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, I.lightBuf);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, I.clusterBuf);
@@ -543,6 +605,10 @@ void pbrDrawModels(Renderer::Impl& I, FrameCtx& f, RenderStats& st, bool transpa
   pbrBindFrame(I);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, I.instBuf);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, I.jointBuf);
+  if (f.motion) {   // (motion vectors: last frame's matrices)
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 24, I.prevInstBuf);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 25, I.prevJointBuf);
+  }
   P.set("uViewProj", f.VP);
   P.set("uPlanetCenter", f.planetCenter);
   P.set("uSkyColor", f.skyColor);

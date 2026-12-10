@@ -5,6 +5,7 @@
 // Soft particles fade where they meet the scene; lit ones were lit per particle in the KEYS pass.
 #include "common.glsl"
 #include "vfx_particle_common.glsl"
+#include "atmosphere.glsl"   // aerial perspective (render_sky.cpp)
 
 uniform mat4 uViewProj;
 uniform vec3 uCamOffset;     // this view's camera - the simulating camera
@@ -12,6 +13,8 @@ uniform vec3 uCamRight, uCamUp;
 uniform vec3 uPlanetCenter;  // camera-relative ("up" for flat particles)
 uniform float uNear;
 uniform float uCurveRows;
+uniform vec2 uInvScreen;
+uniform int uApOn;           // 1: the LUT atmosphere's haze lies between the eye and each particle
 layout(binding = 0) uniform sampler2DArray uTex;
 layout(binding = 1) uniform sampler2D uDepth;
 layout(binding = 2) uniform sampler2D uCurves;
@@ -22,6 +25,7 @@ layout(std430, binding = 19) readonly buffer PLightBuf { vec4 plight[]; };
 out vec4 vColor;
 out vec3 vUV;
 out float vViewZ;
+out float vDist;
 flat out float vSoft;
 flat out float vAlphaBlend;
 
@@ -66,6 +70,7 @@ void main() {
   vec3 pos = wp + ax * c.x + ay * c.y;
   gl_Position = uViewProj * vec4(pos, 1.0);
   vViewZ = gl_Position.w;
+  vDist = length(pos);
   // flipbook: fps > 0 plays at that speed, 0 once over its life, < 0 one random frame
   float cols = max(s.flip.x, 1.0), rows = max(s.flip.y, 1.0), frames = cols * rows;
   uint seed = P.info.y;
@@ -88,6 +93,7 @@ void main() {
 in vec4 vColor;
 in vec3 vUV;
 in float vViewZ;
+in float vDist;
 flat in float vSoft;
 flat in float vAlphaBlend;
 layout(location = 0) out vec4 outColor;
@@ -102,6 +108,10 @@ void main() {
   a *= smoothstep(0.05, 0.35, vViewZ);   // no big blob right in the lens
   if (a < 0.002) discard;
   vec3 rgb = vColor.rgb * tex.rgb * a;
+  if (uApOn != 0) {   // seen through the air: dimmed, and (blended ones) covered by the haze's own light
+    vec4 ap = aerialPerspective(gl_FragCoord.xy * uInvScreen, vDist);
+    rgb = rgb * (1.0 - ap.a) + (vAlphaBlend > 0.5 ? ap.rgb * a : vec3(0.0));
+  }
   outColor = vec4(rgb, vAlphaBlend > 0.5 ? a : 0.0);
 }
 #endif

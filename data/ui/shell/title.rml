@@ -1,0 +1,32 @@
+<rml>
+<head>
+  <title>Title</title>
+  <!-- "@ui/..." is the project's ui/ folder first, then the engine's data/ui/ (override any shell file per project) -->
+  <link type="text/rcss" href="@ui/theme.rcss"/>
+  <link type="text/rcss" href="@ui/shell/shell.rcss"/>
+</head>
+<!-- The title screen (engine/ui_shell.cpp, controller "title"): the world plays paused behind it. Back does nothing here. -->
+<body data-model="game" capture="true" pause="true" onback="" controller="title">
+  <div class="shade-left"></div>
+  <div class="title-block fade-in">
+    <div class="game-name">{{ shell.game }}</div>
+    <div class="game-line"></div>
+    <div class="shell-menu">
+      <button id="continue" data-if="shell.hasSave" autofocus="true" onclick="shell continue">[[shell.continue]]
+        <span class="sub">{{ shell.latest.title }} · {{ shell.latest.when }}</span></button>
+      <button id="newgame" onclick="shell newgame">[[shell.new_game]]</button>
+      <button id="load" data-if="shell.hasSave" onclick="shell open load">[[shell.load]]</button>
+      <button id="multiplayer" onclick="shell open multiplayer">[[shell.multiplayer]]</button>
+      <button id="options" onclick="shell open options">[[shell.options]]</button>
+      <button id="credits" onclick="shell open credits">[[shell.credits]]</button>
+      <div class="sep"></div>
+      <button id="quit" class="danger" onclick="quit">[[shell.quit]]</button>
+    </div>
+  </div>
+  <div class="foot-left">{{ shell.version_line }}<span data-if="shell.version"> · {{ shell.game }} {{ shell.version }}</span></div>
+  <div class="foot-right">
+    <glyph action="ui_confirm"/> [[ui.select]] &nbsp;
+    <span data-if="ui.gamepad"><glyph action="ui_up" device="pad"/> [[ui.navigate]]</span>
+  </div>
+</body>
+</rml>

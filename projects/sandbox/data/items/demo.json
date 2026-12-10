@@ -1,0 +1,21 @@
+{
+  "_comment": "The sandbox's items (kits.h §3). Fields: name, desc, color, rarity, stack, weight (kg), tags, equip (slot), stats (while worn), use. Ids are what recipes, Interactable.needs and scripts name.",
+  "items": {
+    "wood":         { "name": "Wood", "desc": "A length of timber.", "color": "#9a6b3f", "stack": 50, "weight": 1.0, "tags": ["material", "fuel"] },
+    "plank":        { "name": "Planks", "desc": "Sawn boards.", "color": "#c89a5c", "stack": 50, "weight": 0.5, "tags": ["material"] },
+    "stone":        { "name": "Stone", "desc": "A handful of rock.", "color": "#8a8f96", "stack": 50, "weight": 1.5, "tags": ["material"] },
+    "iron_ore":     { "name": "Iron ore", "desc": "Rust-red rock with iron in it.", "color": "#b0604a", "stack": 30, "weight": 2.0, "tags": ["ore"] },
+    "iron_ingot":   { "name": "Iron ingot", "desc": "Smelted iron.", "color": "#c9d0d8", "stack": 30, "weight": 1.0, "tags": ["metal"], "rarity": "rare" },
+    "cloth":        { "name": "Cloth", "desc": "Woven fibre.", "color": "#e7dcb8", "stack": 40, "weight": 0.1, "tags": ["material"] },
+    "bandage":      { "name": "Bandage", "desc": "Heals 25.", "color": "#f2f2f2", "stack": 10, "weight": 0.05, "use": { "heal": 25 } },
+    "medkit":       { "name": "Medkit", "desc": "Heals 60.", "color": "#e24b4b", "stack": 5, "weight": 0.5, "rarity": "rare", "use": { "heal": 60, "sound": "synth:spell_heal" } },
+    "potion_regen": { "name": "Potion of regeneration", "desc": "Heals over 10 s.", "color": "#ff6fae", "stack": 5, "weight": 0.3, "rarity": "rare", "use": { "effect": "regen", "secs": 10 } },
+    "potion_haste": { "name": "Potion of haste", "desc": "Faster for 15 s.", "color": "#6fd4ff", "stack": 5, "weight": 0.3, "use": { "effect": "haste", "secs": 15 } },
+    "sword":        { "name": "Iron sword", "desc": "+50% damage when held.", "color": "#d8dee6", "weight": 2.5, "equip": "mainhand", "stats": { "damageDealt": 0.5 }, "rarity": "rare", "tags": ["weapon"] },
+    "helmet":       { "name": "Iron helmet", "desc": "Armour 3.", "color": "#a8b4c0", "weight": 2.0, "equip": "head", "stats": { "armour": 3 }, "tags": ["armour"] },
+    "breastplate":  { "name": "Iron breastplate", "desc": "Armour 6, a little slower.", "color": "#98a4b0", "weight": 6.0, "equip": "body", "stats": { "armour": 6, "speed": { "pct": -0.05 } }, "tags": ["armour"], "rarity": "epic" },
+    "key":          { "name": "Old key", "desc": "Opens the shed.", "color": "#d9a441", "stack": 1, "weight": 0.05, "tags": ["key"], "rarity": "legendary" },
+    "coin":         { "name": "Coin", "desc": "Money.", "color": "#ffd34d", "stack": 999, "weight": 0.01 },
+    "bomb":         { "name": "Bomb", "desc": "Explodes where you stand. Stand back.", "color": "#3a3a3a", "stack": 10, "weight": 0.8, "use": { "kind": "bomb", "radius": 5, "damage": 70, "dig": 2.5 } }
+  }
+}

@@ -66,6 +66,14 @@ struct Doc {
   std::string error;                    // load errors (RmlUi warnings while it loaded)
   u64 raised = 0;                       // stacking: when it was last shown
   Rml::ObserverPtr<Rml::Element> savedFocus;   // focus to give back when a menu above it closes
+  std::string controller;               // <body controller="...">
+};
+
+// a screen written in C++ (<body controller="name">): the options screen, setup wizard, calibration, shell screens
+struct Controller {
+  std::function<void(Doc*)> attach;     // the document (re)loaded: add listeners
+  std::function<void(Doc*)> show;       // it is about to show: fill its model (focus goes to the first control after)
+  std::function<void(Doc*)> hide;
 };
 
 struct Handler {
@@ -104,6 +112,8 @@ struct State {
   double cpuMs = 0, cpuAccum = 0;       // CPU time of the game UI per frame (input, layout, drawing), smoothed
   u64 cpuFrame = 0;
   std::vector<std::pair<std::string, std::string>> pending;   // deferred actions (reload, language) for the next frame
+  std::map<std::string, Controller> controllers;
+  float textScale = 1;                  // accessibility: documents' base font size (body) times this
 };
 State& S();
 
@@ -159,5 +169,37 @@ Surface* pickWorld(dvec3 o, dvec3 d, double maxDist, vec2& px, double& dist);
 
 // ui_editor.cpp
 void registerUiEditor();                // component type, commands, the "UI" panel
+
+// ---- screens written in C++ (<body controller="name">): options, setup wizard, calibration, the shell's screens ----
+void registerController(const std::string& name, Controller c);
+int docPlayer(const Doc* d);            // the local player of a screen document (-1: a world panel)
+Surface* surfaceOfPlayer(int player);   // playerSurface(player, false)
+void focusFirstOf(Doc* d);              // keyboard/pad focus on the document's first control ([autofocus] first)
+void setTextScale(float k);             // accessibility: every document's base font size (theme sizes are em)
+
+// ui_options.cpp: press-to-bind. While it listens it gets the raw input first (ui_input.cpp) and everything is held
+// back from the menus and the game.
+bool bindCaptureActive();
+void bindCaptureFrame(const bool* key, const bool* keyPrev, const bool* mouse, const bool* mousePrev, const Input& in);
+void optionsFrame();                    // per frame: wizard / calibration / capture timers, refreshed rows
+bool optionsBack(int player);           // Back on the options screen while something listens: cancels it (true)
+
+// ui_shell.cpp: the default game shell (title, pause, load/save, multiplayer, credits), captions and notices,
+// glyphs, quit-to-title; the game-mode menu (Escape / Start) and split-screen leave
+void registerShell();
+void shellFrame();                      // per frame (input hook): notices, captions, pending flows, title at start-up
+std::string glyphRml(const std::string& action, int player, bool pad);   // markup for an action's button / key
+std::string bindRml(const std::string& bind, PadStyle style);           // markup for one binding ("pad:A", "key:E")
+void registerGlyphs();                  // <glyph action="jump"/> and {{ 'jump' | glyph }} ( data-rml )
+
+// ui_imgui.cpp: the on-screen keyboard (pads type into RmlUi and ImGui text fields)
+bool oskIsOpen(int player);             // open over this player's RmlUi text field
+void oskOpenRml(int player);            // open for the focused text field of the player's UI
+void oskClose(int player);
+void oskPad(int player, const Gamepad& pad, double dt);   // this frame's pad (raw edges: btn vs prev)
+
+// ui_render.cpp: the colour-blind filter on each player's view (accessibility), and the player UI when the view is
+// rendered at a lower resolution (drawn crisp on the window instead)
+void colourFilterHook(ViewTarget& vt, const Camera& cam, LocalPlayer* p);
 
 }  // namespace kosmos::uii

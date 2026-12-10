@@ -1,0 +1,128 @@
+// Every setting a player may change, for every Kosmos game. The Options screen (data/ui/shell/options.rml) is built
+// from this file; a project adds its own in projects/<p>/data/settings_schema.json ("pages" and "settings" are added,
+// a setting with an id that exists here replaces it, "remove": ["fov", ...] hides engine settings it doesn't use).
+// Game code reads values with options::get("<id>") (engine/options.h) or settings directly.
+//
+// A setting: id (also its place in the user's settings.json, dotted: "audio.volume.music" is settings.audio.volume.music,
+// unless "key" names another path), page, group (a heading on the page), type, label and tip (language keys or plain
+// text), default, and per type:
+//   bool                     on / off
+//   range  min max step      shown as "format": percent | deg | x | int | float (default)
+//   choice choices           [{"value": v, "label": l}] or "languages" (every data/lang file)
+//   text   maxLength         (an on-screen keyboard opens for pads)
+//   command run              a button: calibrate | padsetup | resetbinds | resetall | any console command
+//   bindings                 the rebinding list (every action with rebind true, grouped by category)
+//   modes                    "toggle instead of hold" for every toggleable action
+// "uiVar": "hud.showHint" copies the value into the game UI's data model (no code needed for HUD options).
+// "apply": "live" (default) or "restart" (the row says it applies after a restart). "preset" settings belong to the
+// graphics preset: changing one by hand makes the preset Custom.
+{
+  "pages": [
+    {"id": "general", "label": "opt.page.general"},
+    {"id": "graphics", "label": "opt.page.graphics"},
+    {"id": "audio", "label": "opt.page.audio"},
+    {"id": "controls", "label": "opt.page.controls"},
+    {"id": "accessibility", "label": "opt.page.accessibility"},
+    {"id": "network", "label": "opt.page.network"}
+  ],
+  "settings": [
+    {"id": "language", "page": "general", "group": "opt.grp.interface", "type": "choice", "choices": "languages", "default": "en",
+     "label": "opt.language", "tip": "opt.language_tip"},
+    {"id": "gameUiScale", "page": "general", "group": "opt.grp.interface", "type": "range", "min": 0.7, "max": 1.6, "step": 0.05,
+     "format": "percent", "default": 1.0, "label": "opt.ui_scale", "tip": "opt.ui_scale_tip"},
+    {"id": "fov", "page": "general", "group": "opt.grp.camera", "type": "range", "min": 50, "max": 110, "step": 1, "format": "deg",
+     "default": 70, "label": "opt.fov", "tip": "opt.fov_tip"},
+
+    {"id": "graphics.preset", "page": "graphics", "group": "opt.grp.quality", "type": "choice", "default": "auto",
+     "choices": [{"value": "auto", "label": "opt.auto"}, {"value": "low", "label": "opt.low"}, {"value": "medium", "label": "opt.medium"},
+                 {"value": "high", "label": "opt.high"}, {"value": "ultra", "label": "opt.ultra"}, {"value": "custom", "label": "opt.custom"}],
+     "label": "opt.preset", "tip": "opt.preset_tip"},
+    {"id": "graphics.resolutionScale", "page": "graphics", "group": "opt.grp.quality", "type": "range", "min": 0.5, "max": 1.0, "step": 0.05,
+     "format": "percent", "default": 1.0, "preset": true, "label": "opt.res_scale", "tip": "opt.res_scale_tip"},
+    {"id": "graphics.shadows", "page": "graphics", "group": "opt.grp.quality", "type": "choice", "default": "high", "preset": true,
+     "choices": [{"value": "off", "label": "ui.off"}, {"value": "low", "label": "opt.low"}, {"value": "medium", "label": "opt.medium"},
+                 {"value": "high", "label": "opt.high"}, {"value": "ultra", "label": "opt.ultra"}],
+     "label": "opt.shadows", "tip": "opt.shadows_tip"},
+    {"id": "graphics.bloom", "page": "graphics", "group": "opt.grp.quality", "type": "bool", "default": true, "preset": true,
+     "label": "opt.bloom", "tip": "opt.bloom_tip"},
+    {"id": "graphics.fxaa", "page": "graphics", "group": "opt.grp.quality", "type": "bool", "default": true, "preset": true,
+     "label": "opt.fxaa", "tip": "opt.fxaa_tip"},
+    {"id": "graphics.window", "page": "graphics", "group": "opt.grp.display", "type": "choice", "default": "windowed",
+     "choices": [{"value": "windowed", "label": "opt.windowed"}, {"value": "fullscreen", "label": "opt.fullscreen"}],
+     "label": "opt.window", "tip": "opt.window_tip"},
+    {"id": "vsync", "page": "graphics", "group": "opt.grp.display", "type": "bool", "default": true, "label": "opt.vsync", "tip": "opt.vsync_tip"},
+
+    {"id": "audio.volume.master", "page": "audio", "group": "opt.grp.volume", "type": "range", "min": 0, "max": 1, "step": 0.05, "format": "percent",
+     "default": 0.8, "label": "opt.vol_master", "tip": "opt.vol_master_tip"},
+    {"id": "audio.volume.music", "page": "audio", "group": "opt.grp.volume", "type": "range", "min": 0, "max": 1, "step": 0.05, "format": "percent",
+     "default": 0.55, "label": "opt.vol_music"},
+    {"id": "audio.volume.sfx", "page": "audio", "group": "opt.grp.volume", "type": "range", "min": 0, "max": 1, "step": 0.05, "format": "percent",
+     "default": 1.0, "label": "opt.vol_sfx"},
+    {"id": "audio.volume.ambience", "page": "audio", "group": "opt.grp.volume", "type": "range", "min": 0, "max": 1, "step": 0.05, "format": "percent",
+     "default": 0.8, "label": "opt.vol_ambience"},
+    {"id": "audio.volume.voice", "page": "audio", "group": "opt.grp.volume", "type": "range", "min": 0, "max": 1, "step": 0.05, "format": "percent",
+     "default": 1.0, "label": "opt.vol_voice"},
+    {"id": "audio.volume.ui", "page": "audio", "group": "opt.grp.volume", "type": "range", "min": 0, "max": 1, "step": 0.05, "format": "percent",
+     "default": 0.8, "label": "opt.vol_ui"},
+
+    {"id": "mouseSensitivity", "page": "controls", "group": "opt.grp.mouse", "type": "range", "min": 0.02, "max": 0.5, "step": 0.01,
+     "default": 0.12, "label": "opt.mouse_sens", "tip": "opt.mouse_sens_tip"},
+    {"id": "input.invertMouseY", "page": "controls", "group": "opt.grp.mouse", "type": "bool", "default": false, "label": "opt.invert_mouse"},
+    {"id": "input.padLookSpeed", "page": "controls", "group": "opt.grp.pad", "type": "range", "min": 0.3, "max": 3, "step": 0.05, "format": "x",
+     "default": 1.0, "label": "opt.pad_speed", "tip": "opt.pad_speed_tip"},
+    {"id": "input.invertPadY", "page": "controls", "group": "opt.grp.pad", "type": "bool", "default": false, "label": "opt.invert_pad"},
+    {"id": "input.lookCurve", "page": "controls", "group": "opt.grp.pad", "type": "choice", "default": 1.5,
+     "choices": [{"value": 1.0, "label": "opt.curve_linear"}, {"value": 1.5, "label": "opt.curve_smooth"}, {"value": 2.0, "label": "opt.curve_precise"}],
+     "label": "opt.curve", "tip": "opt.curve_tip"},
+    {"id": "input.deadzone", "page": "controls", "group": "opt.grp.pad", "type": "range", "min": 0.05, "max": 0.4, "step": 0.01, "format": "percent",
+     "default": 0.17, "label": "opt.deadzone", "tip": "opt.deadzone_tip"},
+    {"id": "input.labels", "page": "controls", "group": "opt.grp.pad", "type": "choice", "default": "auto",
+     "choices": [{"value": "auto", "label": "opt.auto"}, {"value": "xbox", "label": "Xbox"}, {"value": "playstation", "label": "PlayStation"},
+                 {"value": "nintendo", "label": "Nintendo"}],
+     "label": "opt.labels", "tip": "opt.labels_tip"},
+    {"id": "input.swapFaceButtons", "page": "controls", "group": "opt.grp.pad", "type": "bool", "default": false,
+     "label": "opt.swap_face", "tip": "opt.swap_face_tip"},
+    {"id": "input.rumble", "page": "controls", "group": "opt.grp.pad", "type": "range", "min": 0, "max": 1, "step": 0.1, "format": "percent",
+     "default": 1.0, "label": "opt.rumble", "tip": "opt.rumble_tip"},
+    {"id": "input.driftGuard", "page": "controls", "group": "opt.grp.pad", "type": "bool", "default": true,
+     "label": "opt.drift", "tip": "opt.drift_tip"},
+    {"id": "controls.calibrate", "page": "controls", "group": "opt.grp.pad", "type": "command", "run": "calibrate",
+     "label": "opt.calibrate", "tip": "opt.calibrate_tip"},
+    {"id": "controls.padsetup", "page": "controls", "group": "opt.grp.pad", "type": "command", "run": "padsetup",
+     "label": "opt.padsetup", "tip": "opt.padsetup_tip"},
+    {"id": "controls.resetbinds", "page": "controls", "group": "opt.grp.bindings", "type": "command", "run": "resetbinds",
+     "label": "opt.reset_binds", "tip": "opt.reset_binds_tip"},
+    {"id": "controls.bindings", "page": "controls", "group": "opt.grp.bindings", "type": "bindings", "tip": "opt.bind_tip"},
+
+    {"id": "access.colourFilter", "page": "accessibility", "group": "opt.grp.vision", "type": "choice", "default": "none",
+     "choices": [{"value": "none", "label": "ui.off"}, {"value": "protanopia", "label": "opt.protanopia"},
+                 {"value": "deuteranopia", "label": "opt.deuteranopia"}, {"value": "tritanopia", "label": "opt.tritanopia"}],
+     "label": "opt.colour_filter", "tip": "opt.colour_filter_tip"},
+    {"id": "access.filterStrength", "page": "accessibility", "group": "opt.grp.vision", "type": "range", "min": 0, "max": 1, "step": 0.1,
+     "format": "percent", "default": 1.0, "label": "opt.filter_strength"},
+    {"id": "access.textScale", "page": "accessibility", "group": "opt.grp.text", "type": "range", "min": 0.8, "max": 1.6, "step": 0.05,
+     "format": "percent", "default": 1.0, "label": "opt.text_scale", "tip": "opt.text_scale_tip"},
+    {"id": "access.subtitles", "page": "accessibility", "group": "opt.grp.text", "type": "bool", "default": true,
+     "label": "opt.subtitles", "tip": "opt.subtitles_tip"},
+    {"id": "access.captionSize", "page": "accessibility", "group": "opt.grp.text", "type": "choice", "default": "medium",
+     "choices": [{"value": "small", "label": "opt.small"}, {"value": "medium", "label": "opt.medium"}, {"value": "large", "label": "opt.large"}],
+     "label": "opt.caption_size"},
+    {"id": "access.captionBackground", "page": "accessibility", "group": "opt.grp.text", "type": "range", "min": 0, "max": 1, "step": 0.1,
+     "format": "percent", "default": 0.6, "label": "opt.caption_bg"},
+    {"id": "access.modes", "page": "accessibility", "group": "opt.grp.hold", "type": "modes", "tip": "opt.modes_tip"},
+
+    {"id": "playerName", "page": "network", "group": "opt.grp.player", "type": "text", "maxLength": 24, "default": "Player",
+     "label": "opt.player_name", "tip": "opt.player_name_tip"},
+    {"id": "net.port", "page": "network", "group": "opt.grp.hosting", "type": "range", "min": 1024, "max": 65000, "step": 1, "format": "int",
+     "default": 25600, "label": "opt.port", "tip": "opt.port_tip"},
+    {"id": "net.upnp", "page": "network", "group": "opt.grp.hosting", "type": "bool", "default": false,
+     "label": "opt.upnp", "tip": "opt.upnp_tip"},
+    {"id": "net.maxPlayers", "page": "network", "group": "opt.grp.hosting", "type": "range", "min": 2, "max": 64, "step": 1, "format": "int",
+     "default": 16, "label": "opt.max_players"},
+    {"id": "net.motd", "page": "network", "group": "opt.grp.hosting", "type": "text", "maxLength": 80, "default": "",
+     "label": "opt.motd", "tip": "opt.motd_tip"},
+
+    {"id": "options.resetall", "page": "general", "group": "opt.grp.reset", "type": "command", "run": "resetall",
+     "label": "opt.reset_all", "tip": "opt.reset_all_tip"}
+  ]
+}

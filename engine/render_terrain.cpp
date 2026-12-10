@@ -13,6 +13,7 @@
 
 #include "planet.h"
 #include "render_impl.h"
+#include "render_lighting.h"
 
 namespace kosmos {
 
@@ -418,6 +419,7 @@ void terrainPrepare(Renderer::Impl&, FrameCtx& f, RenderStats& stats) {
     S.td.clear();
     pd.terrain->collect(S.td);
     if (S.td.empty()) continue;
+    if (spaceGlobeFor(f, pd, (int)S.td.size())) continue;   // far away: a painted globe instead (render_space.cpp)
     const PlanetParams& pp = pd.terrain->params();
     PlanetCtx pc;
     pc.pd = &pd;
