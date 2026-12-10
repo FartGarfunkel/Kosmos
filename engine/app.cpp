@@ -529,7 +529,8 @@ void Engine::play() {
   if (playing()) return;
   impl->playSnapshot = scene.save();
   impl->playReturn = mode;
-  physics().clear();
+  resetPlayWorld();   // (not just physics().clear(): game mode steps the world while stopped, and the characters and
+                      // body ids made then would dangle: a crash in characterUpdate, props stuck at the origin)
   scene.playing = true;
   paused = false;
   if (players.empty()) addLocalPlayer(-1);
