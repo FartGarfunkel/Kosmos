@@ -385,6 +385,7 @@ u64 PlanetTerrain::key(int level, ivec3 c) const {
 }
 
 PlanetTerrain::PlanetTerrain() : shared_(std::make_shared<Shared>()) {
+  chunks_.reserve(32768);   // (no rehash of tens of thousands of nodes in the middle of a flight)
   edits_ = std::make_shared<EditList>();
   setParams(params_);
 }
@@ -772,6 +773,7 @@ void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vect
     }
   // look-ahead: where a fast viewer (a car, an aircraft) will be in ~2.5 s gets its detail requested now, so the ground
   // ahead is ready when it arrives (requested, not drawn; cost-sorted with the rest)
+  KPROFILE_BEGIN(profAhead, "look-ahead");
   double now = nowSeconds(), dt = now - lookTime_;
   if (lookPrev_.size() != lodViewers.size()) lookPrev_ = lodViewers, lookVel_.assign(lodViewers.size(), dvec3(0));
   for (size_t v = 0; v < lodViewers.size(); v++) {
@@ -779,7 +781,7 @@ void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vect
     if (glm::length(vel) > 2000) vel = dvec3(0);   // a teleport, not a journey
     lookVel_[v] = glm::mix(lookVel_[v], vel, 0.15);
     double speed = glm::length(lookVel_[v]);
-    if (speed < 8) continue;
+    if (speed < 8 || frame_ % 3) continue;   // (it only requests: every third frame is plenty, and halves select's cost)
     dvec3 ahead = lodViewers[v] + lookVel_[v] * std::min(2.5, 600.0 / speed);
     std::vector<u64> keep = drawSet_;
     roots(ahead, rs);
@@ -788,6 +790,7 @@ void PlanetTerrain::update(const std::vector<dvec3>& lodViewers, const std::vect
   }
   lookPrev_ = lodViewers;
   lookTime_ = now;
+  KPROFILE_END(profAhead);
   KPROFILE_END(profSel);
   KPROFILE_BEGIN(profCol, "colliders");
   updateColliders(physicsViewers, phys);
