@@ -381,6 +381,9 @@ class Physics {
   void setVehicleInput(BodyId chassis, float throttle, float steer, float brake, float handbrake);
   void setVehicleGear(BodyId chassis, int gear);   // manual gearbox: -1 reverse, 0 neutral, 1..
   bool vehicleTelemetry(BodyId chassis, VehicleTelemetry& t) const;
+  // the drivetrain's own state, for networking: [engine rpm, gear, clutch, wheel spins...]; set adds nothing else
+  bool vehicleState(BodyId chassis, std::vector<float>& out) const;
+  void setVehicleState(BodyId chassis, const std::vector<float>& in);
   int vehicleCount() const;
   // ragdolls
   RagdollId addRagdoll(const RagdollDesc& d);

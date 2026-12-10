@@ -151,7 +151,7 @@ void syncBody(Scene& s, Entity& e, T& c, float halfH) {
     (void)halfH;
     return;
   }
-  if (simulatedHere(e)) P.drawTransform(c.body, e.pos, e.rot);
+  if (simulatedHere(e)) P.drawTransform(c.body, e.pos, e.rot), applyDrawOffset(e, engine().dt);
   else {
     P.setTransform(c.body, e.pos, e.rot, false);
     P.setVelocity(c.body, vec3(0));

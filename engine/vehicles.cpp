@@ -443,7 +443,7 @@ void kosmos::registerVehicleBehaviours(Engine* en) {
                      checkpointContact, nullptr});
   en->addHud(hud);
   registerVehicleNet();
-  registerCommand("vehicle.spawn", "vehicle.spawn [car|truck|bike|tank|trailer|hover|flyer]: a vehicle in front of the player (or the editor camera)", [](auto& a) {
+  registerCommand("vehicle.spawn", "vehicle.spawn [car|truck|bike|tank|trailer|hover|flyer] [player entity]: a vehicle in front of the player (or the editor camera)", [](auto& a) {
     Engine& en = engine();
     Scene& sc = en.scene;
     std::string kind = a.size() > 1 ? a[1] : "car";
@@ -452,6 +452,7 @@ void kosmos::registerVehicleBehaviours(Engine* en) {
     u32 planet = 0;
     dvec3 pos, fwd;
     Entity* pe = en.playing() && !en.players.empty() ? sc.get(en.players[0].entity) : nullptr;
+    if (a.size() > 2 && en.playing()) pe = entArg(sc, a[2]);   // in front of another player (network tests)
     Character* ch = pe ? en.character(pe->id, false) : nullptr;
     if (pe && ch) {
       planet = pe->parent;

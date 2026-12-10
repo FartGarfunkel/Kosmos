@@ -425,6 +425,9 @@ void writePredAcks(Peer& p, Writer& w) {
     if (full) {
       putQuat(body, ms.rot);
       body.f32(ms.angVel.x), body.f32(ms.angVel.y), body.f32(ms.angVel.z);
+      size_t k = std::min<size_t>(ms.extra.size(), 32);
+      body.u8_((u8)k);
+      for (size_t i = 0; i < k; i++) body.f32(ms.extra[i]);
     }
     n++;
   }
@@ -448,6 +451,8 @@ void readPredAcks(Reader& r) {
     if (full) {
       ms.rot = getQuat(r);
       ms.angVel.x = r.f32(), ms.angVel.y = r.f32(), ms.angVel.z = r.f32();
+      int k = r.u8_();
+      for (int i = 0; i < k && i < 32 && r.ok; i++) ms.extra.push_back(r.f32());
     }
     if (!r.ok) return;
     auto it = g_pred.find(id);

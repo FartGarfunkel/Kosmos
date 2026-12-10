@@ -119,6 +119,35 @@ void Ladder::draw(const Scene&, const WorldXf& xf, FrameScene& fs) const {
   for (int i = 0; i < rungs; i++) add(vec3(0, -size.y + 0.15f + i * 0.3f, 0), vec3(size.x, 0.018f, 0.018f), wood);
 }
 
+// ---- drawn-pose offsets (corrections eased out) ---------------------------------------------------------------------
+namespace {
+struct DrawOffset {
+  dvec3 pos{0};
+  dquat rot{1, 0, 0, 0};
+};
+std::unordered_map<u32, DrawOffset>& drawOffsets() {
+  static std::unordered_map<u32, DrawOffset> m;
+  return m;
+}
+}  // namespace
+void addDrawOffset(u32 entity, dvec3 dpos, dquat drot) {
+  DrawOffset& o = drawOffsets()[entity];
+  o.pos += dpos;
+  o.rot = glm::normalize(drot * o.rot);
+  if (glm::length(o.pos) > 6) drawOffsets().erase(entity);   // (too far to hide: shown as the jump it is)
+}
+void applyDrawOffset(Entity& e, double dt) {
+  auto it = drawOffsets().find(e.id);
+  if (it == drawOffsets().end()) return;
+  DrawOffset& o = it->second;
+  e.pos += o.pos;
+  e.rot = glm::normalize(o.rot * e.rot);
+  double k = std::exp(-std::max(0.0, dt) / 0.2);
+  o.pos *= k;
+  o.rot = glm::normalize(glm::slerp(dquat(1, 0, 0, 0), o.rot, k));
+  if (glm::length(o.pos) < 1e-4 && std::abs(o.rot.w) > 0.999999) drawOffsets().erase(it);
+}
+
 // ---- which machine's body is the truth ------------------------------------------------------------------------------
 bool simulatedHere(const Entity& e) {
   if (net::role() != NetRole::Client) return true;   // offline, or the server (a client's car moves from its commands here)
@@ -502,7 +531,7 @@ void physicsAfterStep(Scene& s, double dt) {
       continue;
     }
     vec3 lv = P.velocity(v->body);
-    if (simulatedHere(*e)) P.drawTransform(v->body, e->pos, e->rot);   // between the last two steps: no judder
+    if (simulatedHere(*e)) P.drawTransform(v->body, e->pos, e->rot), applyDrawOffset(*e, dt);   // between the last two steps: no judder
     else {   // someone else drives it: our copy follows the network's (interpolated) pose, pushing what it meets
       static std::unordered_map<u32, std::pair<dvec3, double>> last;
       auto& [lp, lt] = last[id];

@@ -154,6 +154,9 @@ void vehicleKindsAfterStep(Scene& s);           // create bodies, sync poses (ph
 // flip a vehicle back onto its wheels where it lies (keeps its heading); false if it is not on its side or roof
 bool vehicleFlip(Entity& e, bool force = false);
 bool simulatedHere(const Entity& e);            // its body is the truth on this machine (else it follows the network)
+// a correction moved the body at once (network vehicles): its drawn pose keeps where it was and eases over (~0.2 s)
+void addDrawOffset(u32 entity, dvec3 dpos, dquat drot);
+void applyDrawOffset(Entity& e, double dt);     // after the body -> entity sync
 
 void registerPhysicsComponents();               // Engine::init: component types, commands, the Physics panel
 void physicsAfterStep(Scene& s, double dt);     // Engine::updatePlay, after the step: vehicles, joints, events, water, debug

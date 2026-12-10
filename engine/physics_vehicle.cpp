@@ -222,6 +222,39 @@ void Physics::setVehicleGear(BodyId id, int gear) {
   impl_->bi().ActivateBody(v->body);
 }
 
+static VehicleEngine* engineOf(VehicleImpl* v, VehicleTransmission*& tr) {
+  VehicleController* c = v->c->GetController();
+  if (v->type == VehicleType::Tracked) {
+    tr = &static_cast<TrackedVehicleController*>(c)->GetTransmission();
+    return &static_cast<TrackedVehicleController*>(c)->GetEngine();
+  }
+  tr = &static_cast<WheeledVehicleController*>(c)->GetTransmission();
+  return &static_cast<WheeledVehicleController*>(c)->GetEngine();
+}
+bool Physics::vehicleState(BodyId id, std::vector<float>& out) const {
+  VehicleImpl* v = impl_ ? impl_->vehicle(id) : nullptr;
+  out.clear();
+  if (!v) return false;
+  VehicleTransmission* tr;
+  VehicleEngine* eng = engineOf(v, tr);
+  out.push_back(eng->GetCurrentRPM());
+  out.push_back((float)tr->GetCurrentGear());
+  out.push_back(tr->GetClutchFriction());
+  for (const Wheel* w : v->c->GetWheels())
+    if (out.size() < 32) out.push_back(w->GetAngularVelocity());
+  return true;
+}
+void Physics::setVehicleState(BodyId id, const std::vector<float>& in) {
+  VehicleImpl* v = impl_ ? impl_->vehicle(id) : nullptr;
+  if (!v || in.size() < 3) return;
+  VehicleTransmission* tr;
+  VehicleEngine* eng = engineOf(v, tr);
+  eng->SetCurrentRPM(in[0]);
+  tr->Set((int)std::lround(in[1]), std::clamp(in[2], 0.0f, 1.0f));
+  const Wheels& ws = v->c->GetWheels();
+  for (size_t i = 3; i < in.size() && i - 3 < ws.size(); i++) ws[i - 3]->SetAngularVelocity(in[i]);
+}
+
 bool Physics::vehicleTelemetry(BodyId id, VehicleTelemetry& t) const {
   VehicleImpl* v = impl_ ? impl_->vehicle(id) : nullptr;
   if (!v) return false;

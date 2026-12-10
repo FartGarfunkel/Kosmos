@@ -75,6 +75,7 @@ struct NetMoverState {
   dvec3 pos{0};
   dquat rot{1, 0, 0, 0};
   vec3 vel{0}, angVel{0};
+  std::vector<float> extra;   // the mover's own state (a vehicle: engine rpm, gear, clutch, wheel spins), at most 32
 };
 struct NetMover {
   std::string behaviour;

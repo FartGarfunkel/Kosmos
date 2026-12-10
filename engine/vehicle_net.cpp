@@ -25,15 +25,19 @@ struct NetDrive {
   u32 consumed = 0;                           // the command the body runs now
   DriveInput cur;
   float steer = 0;
-  NetMoverState last;                         // the body after the last step that ran `consumed`
+  NetMoverState last;                         // the body after the first step that ran `consumed`
+  bool fresh = false;                         // `consumed` was taken for the step just run
+  bool buffering = true;                      // server: waiting for a couple of commands before going on (jitter)
   std::deque<NetMoverState> hist;             // client: after each command it ran (to compare with the server's)
   u64 steps = 0, underruns = 0, skips = 0, acks = 0, snaps = 0, missing = 0;
-  double errSum = 0, errMax = 0;
+  double errSum = 0, errMax = 0, angMax = 0, velMax = 0;
   std::deque<std::pair<double, float>> recent;
+  std::deque<std::string> snapLog;
 };
 std::unordered_map<u32, NetDrive> g_nd;
 int g_hook = 0;
 u32 g_hookGen = 0;
+bool g_reconcile = true;   // (vehicle.net reconcile off: tests)
 
 Scene& sc() { return engine().scene; }
 
@@ -43,6 +47,7 @@ NetMoverState stateOf(BodyId b, u32 seq) {
   physics().transform(b, s.pos, s.rot);
   s.vel = physics().velocity(b);
   s.angVel = physics().angularVelocity(b);
+  physics().vehicleState(b, s.extra);   // engine, gear, clutch, wheel spins (wheeled vehicles)
   return s;
 }
 
@@ -53,19 +58,27 @@ void stepHook(float h) {
     Entity* e = sc().get(id);
     BodyId b = e ? driveBody(*e) : NO_BODY;
     if (!e || b == NO_BODY) continue;
-    if (nd.consumed) {   // where the last step left it: the state after that command
+    if (nd.consumed && nd.fresh) {   // where one step of that command left it (both sides compare exactly this)
       nd.last = stateOf(b, nd.consumed);
       if (client) {
         nd.hist.push_back(nd.last);
         while (nd.hist.size() > 240) nd.hist.pop_front();
       }
     }
-    if (!nd.q.empty()) {
-      while (nd.q.size() > 4) nd.q.pop_front(), nd.skips++;   // fallen behind (a burst after a stall): catch up
+    nd.fresh = false;
+    // the server keeps two commands in hand against jitter: after running dry it waits for two again
+    size_t want = client ? 1 : 3;
+    if (nd.buffering && nd.q.size() >= want) nd.buffering = false;
+    if (!nd.q.empty() && !nd.buffering) {
+      while (nd.q.size() > want + 4) nd.q.pop_front(), nd.skips++;   // fallen behind (a burst after a stall): catch up
       nd.consumed = nd.q.front().first;
       nd.cur = nd.q.front().second;
       nd.q.pop_front();
-    } else if (nd.consumed) nd.underruns++;   // none came in time: the last one goes on
+      nd.fresh = true;
+    } else if (nd.consumed) {   // none came in time: the last one goes on
+      nd.underruns++;
+      if (!client) nd.buffering = true;
+    }
     nd.steps++;
     driveApply(*e, shapeDrive(*e, nd.cur, nd.steer, h));
   }
@@ -122,18 +135,39 @@ void moverReconcile(Entity& e, const NetMoverState& server) {
   nd.errMax = std::max(nd.errMax, err);
   nd.recent.push_back({now, (float)err});
   while (!nd.recent.empty() && now - nd.recent.front().first > 5) nd.recent.pop_front();
-  bool snap = err > 4 || ang > 0.6;
-  double a = snap ? 1.0 : 0.2;
-  if (snap) nd.snaps++;
-  if (err < 1e-4 && ang < 1e-4 && glm::length(dv) < 1e-3f) return;
-  dquat turn = glm::slerp(dquat(1, 0, 0, 0), dq, a);
-  physics().nudge(b, dp * a, turn);
-  physics().setVelocity(b, physics().velocity(b) + dv * (float)a);
-  physics().setAngularVelocity(b, physics().angularVelocity(b) + dw * (float)a);
-  for (auto& h : nd.hist) {   // our later states move with the correction (not counted twice)
-    h.pos += dp * a;
-    h.rot = glm::normalize(turn * h.rot);
-    h.vel += dv * (float)a;
+  nd.angMax = std::max(nd.angMax, ang);
+  nd.velMax = std::max(nd.velMax, (double)glm::length(dv));
+  bool snap = err > 4 || ang > 0.6;   // (logged: the two sides went separate ways, a roll or a crash)
+  if (snap) {
+    nd.snaps++;
+    nd.snapLog.push_back(strf("seq %u: %.2f m, %.0f deg, %.1f m/s", server.seq, err, glm::degrees(ang), glm::length(dv)));
+    if (nd.snapLog.size() > 6) nd.snapLog.pop_front();
+  }
+  // within a few centimetres and a degree it is left alone (every acknowledgement would nudge it: a fine shimmer)
+  if (!g_reconcile || (!snap && err < 0.03 && ang < glm::radians(1.0) && glm::length(dv) < 0.15f)) return;
+  // the body takes the server's place and turn at once (what it would be now had it been right then; the drawn car
+  // eases over), and a quarter of its speed difference (a whole one would jolt the camera every acknowledgement)
+  float kv = snap ? 1.0f : 0.25f;
+  physics().nudge(b, dp, dq);
+  physics().setVelocity(b, physics().velocity(b) + dv * kv);
+  physics().setAngularVelocity(b, physics().angularVelocity(b) + dw * kv);
+  addDrawOffset(e.id, -dp, glm::inverse(dq));
+  // the drivetrain: the server's gear and clutch, its engine and wheels' speed differences
+  if (server.extra.size() >= 3 && server.extra.size() == mine.extra.size()) {
+    std::vector<float> now;
+    bool gearOff = std::lround(server.extra[1]) != std::lround(mine.extra[1]), rpmOff = std::abs(server.extra[0] - mine.extra[0]) > 300;
+    if ((gearOff || rpmOff || snap) && physics().vehicleState(b, now) && now.size() == server.extra.size()) {
+      now[0] += server.extra[0] - mine.extra[0];
+      now[1] = server.extra[1], now[2] = server.extra[2];
+      for (size_t i = 3; i < now.size(); i++) now[i] += server.extra[i] - mine.extra[i];
+      physics().setVehicleState(b, now);
+    }
+  }
+  for (auto& h : nd.hist) {   // the commands still in flight: their predictions move with it (not counted again)
+    h.pos += dp;
+    h.rot = glm::normalize(dq * h.rot);
+    h.vel += dv * kv;
+    h.angVel += dw * kv;
   }
   nd.last = nd.hist.back();
 }
@@ -264,7 +298,8 @@ void registerVehicleNet() {
   net::rpcRegister("vehicle.flip", onFlip, any);
   net::rpcRegister("vehicle.entered", onEntered);
   engine().addUpdateHook(frame);
-  registerCommand("vehicle.net", "vehicle.net: network driving: vehicles driven by commands, queues, prediction error against the server", [](auto&) {
+  registerCommand("vehicle.net", "vehicle.net [reconcile on|off]: network driving: vehicles driven by commands, queues, prediction error against the server", [](auto& a) {
+    if (a.size() > 2 && a[1] == "reconcile") g_reconcile = a[2] == "on";
     json r = json::array();
     double now = nowSeconds();
     for (auto& [id, nd] : g_nd) {
@@ -276,7 +311,7 @@ void registerVehicleNet() {
       r.push_back({{"id", id}, {"name", e ? e->name : "?"}, {"owner", e ? ownerOf(*e) : -1}, {"queue", nd.q.size()}, {"command", nd.consumed},
                    {"steps", nd.steps}, {"underruns", nd.underruns}, {"skips", nd.skips}, {"acks", nd.acks}, {"snaps", nd.snaps}, {"missing", nd.missing},
                    {"errMeanMm", nd.acks ? nd.errSum / nd.acks * 1000 : 0.0}, {"errMaxMm", nd.errMax * 1000}, {"errRecentMeanMm", rn ? rs / rn * 1000 : 0.0},
-                   {"errRecentMaxMm", rm * 1000}});
+                   {"errRecentMaxMm", rm * 1000}, {"angMaxDeg", glm::degrees(nd.angMax)}, {"velErrMax", nd.velMax}, {"snapLog", nd.snapLog}});
     }
     return json{{"role", net::role() == NetRole::Host ? "host" : net::role() == NetRole::Client ? "client" : "off"}, {"vehicles", r}};
   });
