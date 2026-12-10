@@ -21,6 +21,27 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-09 (night, 15): one physical environment
+- Owner: physics must apply to water, flags, cloth, hair and everything, with real weather and wind.
+- Already covered or in progress: ocean waves and floating (water agent), cloth/flags/ropes (soft-body work),
+  foliage sway, particles in wind, rain/snow.
+- Missing:
+  - one shared wind (foliage, particles and weather each had their own);
+  - hair/fur physics;
+  - a weather simulation;
+  - snow accumulation;
+  - flowing and pourable water.
+- `engine/environment.h` (`env::windAt`, `windMeanAt`, `temperatureAt`, `humidityAt`, `weatherAt`, `addWindSource`) is
+  on main. Its first version uses the Weather zones and the scatter wind.
+- The "envsim" agent is building the real system behind it:
+  - wind field with terrain shelter and a GPU wind texture;
+  - deterministic weather simulation with seasons from orbits;
+  - snow, wetness and ice;
+  - SpringBones for hair, tails and capes (port of Godot's spring_bone_simulator_3d);
+  - currents and a shallow-water sandbox fluid.
+- Five running agents (vdamage, water, flight, audio2, life) were told to use `env::` for cloth wind, wave spectra,
+  aerodynamics and downwash, ambience and plant sway.
+
 ## 2026-12-09 (night, 14): soft bodies and vehicle damage requested
 - Owner: driving games (Arctic Drive, The Long Drive, Drive Beyond Horizons) need soft-body damage BeamNG-style
   (where you hit is what deforms), repair, and swapping parts. Engine support first; games later.
