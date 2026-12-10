@@ -129,6 +129,8 @@ json damageOp(const DamageInfo& d) {
   return o;
 }
 void registerKitNet() {
+  // the kits' player template puts these on every player, the joining client's too (net::playerSpawnable)
+  for (const char* t : {"Health", "Inventory", "Equipment", "Stats"}) net::playerSpawnable().push_back(t);
   RpcOptions o;
   o.from = RpcFrom::AnyPeer;   // clients ask (the server checks below that they act as their own players)
   o.perSecond = 60;

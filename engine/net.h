@@ -217,6 +217,9 @@ void simulate(double lagMs, double jitterMs, double loss);
 // Clients may create entities whose components are all in this list (players always; default: Script, NetObject,
 // RigidBody, Grid, MeshRenderer, Light, AudioSource, PrefabLink), at most `spawnCap` live per client.
 std::vector<std::string>& clientSpawnable();
+// What a client's OWN PLAYER may carry (every client makes its player): the list above plus what engine systems put on
+// players (kits: Health, Inventory, Equipment, Stats; CameraRig, Animator...). Subsystems add their types at registration.
+std::vector<std::string>& playerSpawnable();
 void setSpawnFilter(std::function<bool(int peer, const json& entity)> fn);   // final say on a client's spawn
 // May this client change this component of an entity it does not own? (default: never)
 void setPatchFilter(std::function<bool(int peer, const Entity& e, const std::string& component)> fn);

@@ -55,6 +55,7 @@ int tabUid() { return E.tabs.empty() || E.activeTab >= (int)E.tabs.size() ? -1 :
 
 // an entity's JSON without what moves by itself (orbits on rails, a sun on its day cycle)
 json entityState(const Entity& e) {
+  SaveScope mem(SaveFor::Memory);   // undo stays in this process: big immutable data (baked terrain) is kept by reference
   json j = entityToJson(e);
   if (e.get<Body>() || e.get<DayCycle>()) {
     j.erase("pos");

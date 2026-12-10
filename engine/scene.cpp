@@ -3,8 +3,11 @@
 
 #include "crash.h"
 #include "graphics.h"
+#include "terrain_edits.h"
 
 #include <algorithm>
+#include <list>
+#include <random>
 
 namespace kosmos {
 
@@ -184,14 +187,118 @@ void Terrain::update(Scene& s, double) {
   WorldXf xf = s.world(entity);
   std::vector<dvec3> lod, phys;
   for (auto& v : s.lodViewers) lod.push_back(xf.toLocal(v));
+  rt->streamViewers.clear();   // (anchors: detail requested round them, never drawn from them)
+  for (auto& v : s.streamViewers) rt->streamViewers.push_back(xf.toLocal(v));
   for (auto& [frame, local] : s.physicsViewers)
     if (frame == entity->id) phys.push_back(local);
   rt->update(lod, phys, s.playing && s.activeFrame == entity->id && physics().ready());
 }
-void Terrain::save(json& j) const { j["edits"] = rt ? rt->editsToJson() : json::array(); }
+// ---- saving what a terrain's edits made ----------------------------------------------------------------------------------
+// Live edits: a short log is a JSON array ("edits", readable and diffable in project scenes, the old format); a longer
+// one is 32-byte records ("editLog": base64 of a KED1 blob, which carries the first sequence number). Baked chunks
+// (old edits, terrain_bake.cpp): in a world store's region files ("store"), by reference in this process's memory
+// snapshots ("bakedRef": undo, play/stop), else in the JSON ("baked": base64 KBC1 blobs).
+namespace {
+struct LayerRegistry {   // layers memory snapshots point at (the newest few dozen kept alive)
+  std::mutex mu;
+  std::list<std::shared_ptr<const BakedLayer>> keep;
+};
+LayerRegistry& layerRegistry() {
+  static LayerRegistry r;
+  return r;
+}
+std::string layerRef(const std::shared_ptr<const BakedLayer>& l) {
+  auto& R = layerRegistry();
+  std::lock_guard lk(R.mu);
+  R.keep.remove(l);
+  R.keep.push_front(l);
+  while (R.keep.size() > 48) R.keep.pop_back();
+  return strf("%llx", (unsigned long long)(uintptr_t)l.get());
+}
+std::shared_ptr<const BakedLayer> layerFromRef(const std::string& ref) {
+  auto& R = layerRegistry();
+  std::lock_guard lk(R.mu);
+  for (auto& l : R.keep)
+    if (strf("%llx", (unsigned long long)(uintptr_t)l.get()) == ref) return l;
+  return nullptr;
+}
+thread_local SaveFor g_saveFor = SaveFor::File;
+}  // namespace
+
+SaveFor saveFor() { return g_saveFor; }
+SaveScope::SaveScope(SaveFor f) : prev(g_saveFor) { g_saveFor = f; }
+SaveScope::~SaveScope() { g_saveFor = prev; }
+
+void Terrain::save(json& j) const {
+  if (!rt) return void(j["edits"] = json::array());
+  auto layer = rt->baked();
+  bool bakedAny = layer && !layer->chunks.empty();
+  if (!bakedAny && rt->editCount() <= 256) j["edits"] = rt->editsToJson();
+  else {
+    std::vector<u8> blob = rt->logBlob(rt->editBase());
+    j["editLog"] = base64Encode(blob.data(), blob.size());
+  }
+  if (!bakedAny) return;
+  j["bakedLineage"] = std::to_string(layer->lineage);
+  j["bakedSeq"] = std::to_string(layer->seq);
+  if (saveFor() == SaveFor::Store && storeSave && storeSave(*this, j)) return;
+  if (saveFor() == SaveFor::Memory) return void(j["bakedRef"] = layerRef(layer));
+  j["bakedPlane"] = layer->plane;
+  j["bakedVoxel"] = layer->voxel;
+  if (saveFor() == SaveFor::Net) {   // the keys only (stubs on the client; regions come when it asks: net_repl.cpp)
+    std::vector<u8> keys = layer->keyList();
+    return void(j["netBaked"] = base64Encode(keys.data(), keys.size()));
+  }
+  json a = json::array();
+  size_t stubs = 0;
+  for (auto& [k, b] : layer->chunks)
+    if (b->stub) stubs++;
+    else a.push_back(base64Encode(b->blob.data(), b->blob.size()));
+  if (stubs) KWARN("terrain: %zu baked chunks of '%s' are not loaded and are not in this save", stubs, entity ? entity->name.c_str() : "?");
+  j["baked"] = std::move(a);
+}
+
 void Terrain::load(Scene&, const json& j) {
   if (!rt) rt = std::make_unique<PlanetTerrain>();
-  if (j.contains("edits")) rt->editsFromJson(j["edits"]);
+  std::vector<SdfEdit> edits;
+  u64 first = 0;
+  if (j.contains("editLog") && j["editLog"].is_string()) {
+    std::vector<u8> blob = base64Decode(j["editLog"].get_ref<const std::string&>());
+    if (!unpackEditBlob(blob.data(), blob.size(), edits, &first)) KWARN("terrain: damaged edit log in '%s'", entity ? entity->name.c_str() : "?");
+  } else if (j.contains("edits") && j["edits"].is_array()) {
+    edits.reserve(j["edits"].size());
+    for (auto& e : j["edits"]) edits.push_back(SdfEdit::fromJson(e));
+  } else if (!j.contains("baked") && !j.contains("bakedRef") && !j.contains("store") && !j.contains("netBaked"))
+    return;   // (a component patch without the log: keep it)
+  std::shared_ptr<const BakedLayer> layer;
+  auto cur = rt->baked();
+  u64 lineage = j.contains("bakedLineage") ? std::stoull(j.value("bakedLineage", std::string("0"))) : 0;
+  u64 seq = j.contains("bakedSeq") ? std::stoull(j.value("bakedSeq", std::string("0"))) : 0;
+  if (cur && lineage && cur->lineage == lineage && cur->seq == seq) layer = cur;   // the same baked ground: keep it (no rebuild)
+  else if (j.contains("bakedRef")) {
+    layer = layerFromRef(j.value("bakedRef", std::string()));
+    if (!layer) KERR("terrain: a memory snapshot's baked ground is gone (%s)", entity ? entity->name.c_str() : "?");
+  } else if (j.contains("netBaked") && j["netBaked"].is_string()) {   // a server's: stubs, fetched region by region
+    std::vector<u8> keys = base64Decode(j["netBaked"].get_ref<const std::string&>());
+    layer = BakedLayer::fromKeyList(keys.data(), keys.size(), lineage ? lineage : newGuid(), seq, j.value("bakedPlane", p.shape == TerrainShape::Plane),
+                                    j.value("bakedVoxel", p.voxel));
+    if (!j.contains("editLog") && !j.contains("edits")) first = seq;   // (the log's tail comes after the scene: TLOG)
+  } else if (j.contains("store")) {   // the world store has the baked ground and the newest live edits (its journal)
+    if (!(storeLoad && storeLoad(*this, j, edits, first, layer))) KERR("terrain: no world store holds the ground of '%s'", entity ? entity->name.c_str() : "?");
+  } else if (j.contains("baked") && j["baked"].is_array()) {
+    auto l = std::make_shared<BakedLayer>();
+    l->lineage = lineage ? lineage : newGuid();
+    l->seq = seq ? seq : first;
+    l->plane = j.value("bakedPlane", p.shape == TerrainShape::Plane);
+    l->voxel = j.value("bakedVoxel", p.voxel);
+    for (auto& b : j["baked"]) {
+      if (!b.is_string()) continue;
+      std::vector<u8> d = base64Decode(b.get_ref<const std::string&>());
+      if (auto bc = decodeBakedBlob(d.data(), d.size())) l->chunks[terrainNodeKey(l->plane, bc->level, bc->c)] = bc;
+    }
+    layer = l;
+  }
+  rt->loadLog(edits, first, layer);
 }
 
 // Grid: voxel_runtime.cpp
@@ -229,6 +336,7 @@ void registerBuiltinComponents() {
         enumField(KFIELD(Terrain, p.shape, FieldType::Enum), {"Sphere (planet)", "Plane (endless flat world)"}),
         enumField(KFIELD(Terrain, p.style, FieldType::Enum), {"Smooth", "Blocks", "Sharp"}),
         KFIELD(Terrain, p.seed, FieldType::U64),
+        KFIELD(Terrain, p.genVersion, FieldType::Int, 0, 0, "generator version: old worlds keep theirs (terrain.upgrade moves to the newest)"),
         KFIELD(Terrain, p.radius, FieldType::Double, 100, 50000, "metres (on a plane: the size of continents)"),
         KFIELD(Terrain, p.voxel, FieldType::Float, 0.1f, 2.0f, "finest voxel size (m)"),
         KFIELD(Terrain, p.lodDistance, FieldType::Float, 1.2f, 8.0f, "detail distance (node sizes)"),
@@ -260,6 +368,10 @@ void registerBuiltinComponents() {
         inGroup(KFIELD(Terrain, p.hmBlend, FieldType::Float, 0, 1, "0 generator .. 1 heightmap"), "Heightmap"),
         inGroup(KFIELD(Terrain, p.hmTile, FieldType::Bool, 0, 0, "repeat the image"), "Heightmap"),
         inGroup(KFIELD(Terrain, p.hmFade, FieldType::Float, 0, 5000, "metres it fades into the generator at its border"), "Heightmap"),
+    };
+    t.version = 2;   // 2: genVersion (terrains saved before it are generator 1)
+    t.migrate = [](json& c, int from) {
+      if (from < 2 && !c.contains("genVersion")) c["genVersion"] = 1;
     };
     registerComponentType(t);
   }
@@ -342,12 +454,43 @@ Component* Entity::get(const std::string& type) const {
   return nullptr;
 }
 
+u64 newGuid() {
+  static std::mutex mu;
+  static std::mt19937_64 rng([] {
+    std::random_device rd;
+    return (u64(rd()) << 32) ^ rd() ^ (u64)(nowSeconds() * 1e9);
+  }());
+  std::lock_guard lk(mu);
+  u64 g = 0;
+  while (!g) g = rng();
+  return g;
+}
+
+void Scene::setGuid(Entity& e, u64 g) {
+  if (e.guid) {
+    auto it = guids_.find(e.guid);
+    if (it != guids_.end() && it->second == e.id) guids_.erase(it);
+  }
+  if (!g) g = newGuid();
+  auto it = guids_.find(g);
+  if (it != guids_.end() && it->second != e.id && get(it->second)) g = newGuid();   // taken (a copy of an entity): a new one
+  e.guid = g;
+  guids_[g] = e.id;
+}
+Entity* Scene::findGuid(u64 g) const {
+  auto it = guids_.find(g);
+  if (it == guids_.end()) return nullptr;
+  Entity* e = get(it->second);
+  return e && e->guid == g ? e : nullptr;
+}
+
 Entity* Scene::create(const std::string& nm, u32 parent) {
   auto e = std::make_unique<Entity>();
   e->id = nextId++;
   e->name = nm;
   Entity* r = e.get();
   ents_[r->id] = std::move(e);
+  setGuid(*r, 0);
   if (parent && get(parent)) {
     r->parent = parent;
     get(parent)->children.push_back(r->id);
@@ -363,6 +506,7 @@ void Scene::destroy(u32 id) {
   for (u32 k : kids) destroy(k);
   for (auto& c : e->comps) c->onRemove(*this);
   if (Entity* p = get(e->parent)) p->children.erase(std::remove(p->children.begin(), p->children.end(), id), p->children.end());
+  guids_.erase(e->guid);
   ents_.erase(id);
   revision++;
 }
@@ -547,6 +691,7 @@ void Scene::buildFrame(FrameScene& fs) const {
 json entityToJson(const Entity& e) {
   json j;
   j["id"] = e.id;
+  j["guid"] = std::to_string(e.guid);
   j["name"] = e.name;
   j["parent"] = e.parent;
   j["pos"] = {e.pos.x, e.pos.y, e.pos.z};
@@ -565,9 +710,16 @@ json entityToJson(const Entity& e) {
   return j;
 }
 
+json Scene::componentVersions() {
+  json v = json::object();
+  for (auto& t : componentTypes()) v[t.name] = t.version;
+  return v;
+}
+
 json Scene::save() const {
   json j;
-  j["format"] = "kosmos.scene/1";
+  j["format"] = "kosmos.scene/2";   // 2: entity guids, componentVersions
+  j["componentVersions"] = componentVersions();
   j["name"] = name;
   j["time"] = time;
   j["timeScale"] = timeScale;
@@ -583,7 +735,7 @@ json Scene::save() const {
   return j;
 }
 
-void Scene::loadEntity(const json& je) {
+void Scene::loadEntity(const json& je, const json* versions) {
   u32 id = je.value("id", 0u);
   Entity* e = get(id);
   if (!e) {
@@ -592,6 +744,12 @@ void Scene::loadEntity(const json& je) {
     e = ne.get();
     ents_[id] = std::move(ne);
   }
+  // its guid: the file's; else (a scene from before guids) one made from the scene and the id, so loading the same old
+  // file again gives the same guids
+  u64 g = 0;
+  if (auto it = je.find("guid"); it != je.end()) g = it->is_string() ? std::stoull(it->get<std::string>()) : it->is_number_unsigned() ? it->get<u64>() : 0;
+  if (!g) g = e->guid ? e->guid : hashCombine(hashString(name) ^ 0x6b6f736d6f730001ull, id);
+  if (g != e->guid) setGuid(*e, g);
   e->name = je.value("name", "Entity");
   e->parent = je.value("parent", 0u);
   if (je.contains("pos")) e->pos = dvec3(je["pos"][0].get<double>(), je["pos"][1].get<double>(), je["pos"][2].get<double>());
@@ -612,6 +770,20 @@ void Scene::loadEntity(const json& je) {
       KWARN("scene: unknown component '%s' on '%s' (skipped)", type.c_str(), e->name.c_str());
       continue;
     }
+    // data written by an older version of this component: migrate a copy first
+    const json* cjp = &cj;
+    json migrated;
+    if (t->version > 1 && t->migrate) {
+      int from = 1;
+      if (versions && versions->is_object()) from = versions->value(type, 1);
+      else if (!versions) from = t->version;
+      if (from < t->version) {
+        migrated = cj;
+        t->migrate(migrated, from);
+        cjp = &migrated;
+      }
+    }
+    const json& cv = *cjp;
     Component* c = e->get(type);
     bool fresh = !c;
     json before;
@@ -625,13 +797,13 @@ void Scene::loadEntity(const json& je) {
     }
     const Field* changed = nullptr;
     for (auto& f : t->fields)
-      if (cj.contains(f.name)) {
-        fieldSet(c, f, cj[f.name]);
-        if (!fresh && before[f.name] != cj[f.name]) changed = &f;
+      if (cv.contains(f.name)) {
+        fieldSet(c, f, cv[f.name]);
+        if (!fresh && before[f.name] != cv[f.name]) changed = &f;
       }
     if (fresh) c->onAdd(*this);
     else if (changed) c->onEdited(*this, *changed);
-    c->load(*this, cj);
+    c->load(*this, cv);
   }
 }
 
@@ -641,6 +813,8 @@ void Scene::load(const json& j) {
   timeScale = j.value("timeScale", 1.0);
   starId = std::stoull(j.value("starId", std::string("0")));
   activeFrame = j.value("activeFrame", 0u);
+  // component versions of the file (kosmos.scene/1 had none: every component is version 1)
+  json versions = j.contains("componentVersions") && j["componentVersions"].is_object() ? j["componentVersions"] : json::object();
   std::unordered_map<u32, bool> keep;
   if (j.contains("entities"))
     for (auto& je : j["entities"]) keep[je.value("id", 0u)] = true;
@@ -650,10 +824,11 @@ void Scene::load(const json& j) {
   for (u32 id : gone)
     if (Entity* e = get(id)) {
       for (auto& c : e->comps) c->onRemove(*this);
+      guids_.erase(e->guid);
       ents_.erase(id);
     }
   if (j.contains("entities"))
-    for (auto& je : j["entities"]) loadEntity(je);
+    for (auto& je : j["entities"]) loadEntity(je, &versions);
   for (auto& [id, e] : ents_) e->children.clear();
   for (auto& [id, e] : ents_)
     if (Entity* p = get(e->parent)) p->children.push_back(id);
@@ -676,7 +851,7 @@ json Scene::saveSubtree(u32 root) const {
     es.push_back(entityToJson(*e));
     for (u32 k : e->children) stack.push_back(k);
   }
-  return json{{"format", "kosmos.prefab/1"}, {"root", root}, {"entities", es}};
+  return json{{"format", "kosmos.prefab/2"}, {"componentVersions", componentVersions()}, {"root", root}, {"entities", es}};
 }
 
 u32 Scene::instantiate(const json& pf, u32 parent, dvec3 pos) {
@@ -684,15 +859,17 @@ u32 Scene::instantiate(const json& pf, u32 parent, dvec3 pos) {
   std::unordered_map<u32, u32> remap;   // prefab ids -> fresh ids
   for (auto& je : pf["entities"]) remap[je.value("id", 0u)] = nextId++;
   u32 oldRoot = pf.value("root", 0u);
+  json versions = pf.contains("componentVersions") && pf["componentVersions"].is_object() ? pf["componentVersions"] : json::object();
   std::vector<u32> made;
   for (auto je : pf["entities"]) {   // only the new entities load (the rest of the scene is untouched)
     u32 oid = je.value("id", 0u);
     je["id"] = remap[oid];
+    je["guid"] = std::to_string(newGuid());   // every instance is its own
     if (oid == oldRoot) {
       je["parent"] = get(parent) ? parent : 0;
       je["pos"] = {pos.x, pos.y, pos.z};
     } else je["parent"] = remap.count(je.value("parent", 0u)) ? remap[je.value("parent", 0u)] : parent;
-    loadEntity(je);
+    loadEntity(je, &versions);
     made.push_back(remap[oid]);
   }
   for (u32 id : made)
@@ -706,6 +883,7 @@ void Scene::clear() {
   for (auto& [id, e] : ents_)
     for (auto& c : e->comps) c->onRemove(*this);
   ents_.clear();
+  guids_.clear();
   nextId = 1;
   time = 0;
   activeFrame = 0;

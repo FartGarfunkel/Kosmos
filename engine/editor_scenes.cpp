@@ -49,7 +49,10 @@ static void stashActive(bool keepScene) {   // the live scene and its editor sta
   SceneTab& t = cur();
   t.path = sc.path;
   t.name = sc.name;
-  if (keepScene) t.snapshot = sc.save();
+  if (keepScene) {   // (a tab kept in memory: baked terrain by reference)
+    SaveScope mem(SaveFor::Memory);
+    t.snapshot = sc.save();
+  }
   t.undo = std::move(E.undo);
   t.redo = std::move(E.redo);
   E.undo.clear();

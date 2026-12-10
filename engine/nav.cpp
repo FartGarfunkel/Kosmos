@@ -263,13 +263,24 @@ Result buildTile(const JobIn& in, Shared& sh) {
   yhi += M + c.agentHeight;
   auto overXZ = [&](dvec3 lo, dvec3 hi) { return hi.x >= bmin[0] && lo.x <= bmax[0] && hi.z >= bmin[2] && lo.z <= bmax[2]; };
   std::vector<std::pair<dvec3, dvec3>> editBoxes;   // frame-local bounds of edits near the tile (they may open caves)
-  for (auto& e : in.field.editList()) {
-    double r = e.reach();
-    dvec3 q = toNav(e.center);
-    if (!overXZ(q - r, q + r)) continue;
-    ylo = std::min(ylo, q.y - r);
-    yhi = std::max(yhi, q.y + r + c.agentHeight);
-    editBoxes.push_back({e.center - r, e.center + r});
+  {
+    // the tile's whole column, frame-local, for the terrain's edit index (live edits and baked chunks)
+    double reachV = pp.maxHeight + pp.maxDepth + 64.0;
+    dvec3 flo(1e300), fhi(-1e300);
+    for (int k = 0; k < 8; k++) {
+      dvec3 f = toFrame(dvec3((k & 1) ? bmax[0] : bmin[0], (k & 2) ? gy + reachV : gy - reachV, (k & 4) ? bmax[2] : bmin[2]));
+      flo = glm::min(flo, f), fhi = glm::max(fhi, f);
+    }
+    std::vector<std::pair<dvec3, dvec3>> boxes;
+    in.field.editBoxes(flo, fhi, boxes);
+    for (auto& [lo, hi] : boxes) {
+      double r = glm::length(hi - lo) * 0.5;
+      dvec3 q = toNav((lo + hi) * 0.5);
+      if (!overXZ(q - r, q + r)) continue;
+      ylo = std::min(ylo, q.y - r);
+      yhi = std::max(yhi, q.y + r + c.agentHeight);
+      editBoxes.push_back({lo, hi});
+    }
   }
   for (auto& o : in.obstacles)
     for (int k = 0; k < 8; k++) {
@@ -517,11 +528,6 @@ void dirtyBox(u32 frame, dvec3 lo, dvec3 hi) {
   }
 }
 
-bool sameEdit(const SdfEdit& a, const SdfEdit& b) {
-  return a.kind == b.kind && a.shape == b.shape && a.material == b.material && a.radius == b.radius && a.strength == b.strength &&
-         a.center == b.center && a.normal == b.normal && a.author == b.author;
-}
-
 // ---- watching terrains, grids and props for changes ------------------------------------------------------------------
 void addPrism(TriMesh& m, int n, float r, float h, bool box, vec3 half) {   // closed prism round y (props)
   u32 b = (u32)m.v.size();
@@ -634,26 +640,32 @@ void watchFrames(Scene& sc, double now) {
       continue;
     }
     if (nf.edits != fs.field.edits) {   // edits: the parts of the two logs that differ touched the ground
-      const auto& A = fs.field.editList();
-      const auto& B = nf.editList();
-      size_t n = 0;
-      while (n < A.size() && n < B.size() && sameEdit(A[n], B[n])) n++;
-      std::vector<const SdfEdit*> changed;
-      for (size_t i = n; i < A.size(); i++) changed.push_back(&A[i]);
-      for (size_t i = n; i < B.size(); i++) changed.push_back(&B[i]);
+      std::vector<std::pair<dvec3, dvec3>> changed;
+      bool all = false;
+      TerrainField::changedBoxes(fs.field, nf, changed, all);
+      if (all) {   // another log was loaded (a save): start over, as for new settings
+        u32 old = fs.epoch;
+        fs.field = nf;
+        fs.epoch = s.nextEpoch++;
+        fs.obstacles.clear();
+        destroyRegions(f);
+        std::lock_guard lk(s.sh->mu);
+        std::erase_if(s.sh->changed, [&](auto& kv) { return kv.first.frame == f && kv.first.epoch == old; });
+        continue;
+      }
       fs.serial++;
       double C = nf.chunkSize(0), pad = nf.gen->params().voxel * 3.0;
       {
         std::lock_guard lk(s.sh->mu);
-        for (auto* e : changed) {
-          dvec3 lo = e->center - (e->reach() + pad), hi = e->center + (e->reach() + pad);
+        for (auto& [blo, bhi] : changed) {
+          dvec3 lo = blo - pad, hi = bhi + pad;
           ivec3 a = ivec3(glm::floor(lo / C)), b = ivec3(glm::floor(hi / C));
           for (int z = a.z; z <= b.z; z++)
             for (int y = a.y; y <= b.y; y++)
               for (int x = a.x; x <= b.x; x++) s.sh->changed[{f, fs.epoch, ivec3(x, y, z)}] = fs.serial;
         }
       }
-      for (auto* e : changed) dirtyBox(f, e->center - (e->reach() + pad), e->center + (e->reach() + pad));
+      for (auto& [blo, bhi] : changed) dirtyBox(f, blo - pad, bhi + pad);
       fs.field = nf;
     }
     watchObstacles(sc, f, fs, now);

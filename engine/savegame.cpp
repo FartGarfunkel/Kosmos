@@ -17,6 +17,7 @@
 #include "app.h"
 #include "net.h"
 #include "physics_components.h"
+#include "worldstore.h"
 
 namespace kosmos {
 namespace fs = std::filesystem;
@@ -211,6 +212,9 @@ SaveSlotInfo infoFrom(const std::string& slot, const json& m, const std::string&
   i.autosave = m.value("autosave", false);
   std::error_code ec;
   i.bytes = (size_t)fs::file_size(dir + "/save.ksav", ec);
+  if (ec && fs::exists(dir + "/world", ec))   // a world snapshot: its files (shared with the world by hard links)
+    for (auto it = fs::recursive_directory_iterator(dir + "/world", ec); it != fs::recursive_directory_iterator(); it.increment(ec))
+      if (!ec && it->is_regular_file()) i.bytes += (size_t)it->file_size(ec);
   if (fileExists(dir + "/thumb.png")) i.thumb = dir + "/thumb.png";
   return i;
 }
@@ -241,31 +245,6 @@ std::string nextAutosaveSlot(int slots) {
   return best;
 }
 
-// the world file a dedicated server was started with (--world <name>), or ""
-std::string serverWorldFile() {
-  Engine& en = engine();
-  for (size_t i = 1; i + 1 < en.args.size(); i++)
-    if (en.args[i] == "--world") return paths::userFile("worlds/" + en.args[i + 1] + "/scene.json");
-  return "";
-}
-// written whole for now (docs/audit/B_world.md: a world store with region files replaces this); atomic with a .bak
-void writeServerWorld(const std::string& path) {
-  json j = engine().scene.save();
-  std::string tmp = path + ".tmp";
-  st().writing++;
-  jobs().submit([j = std::move(j), path, tmp] {
-    bool ok = saveJson(tmp, j);
-    std::error_code ec;
-    if (ok) {
-      if (fileExists(path)) fs::rename(path, path + ".bak", ec);
-      fs::rename(tmp, path, ec);
-      ok = !ec;
-    }
-    if (ok) KLOG("server: world saved to %s", path.c_str());
-    else KERR("server: could not save the world to %s", path.c_str());
-    st().writing--;
-  });
-}
 
 void update(double dt) {
   Engine& en = engine();
@@ -301,24 +280,16 @@ void update(double dt) {
 
   if (!playing) return;
   json cfg = savesCfg();
-  // a dedicated server started with --world keeps that world file up to date instead of using save slots
-  if (en.server) {
-    std::string w = serverWorldFile();
-    double every = cfg.value("serverSaveMinutes", 2.0);
-    if (!w.empty() && every > 0 && en.time - S.lastAutosave > every * 60.0) {
-      S.lastAutosave = en.time;
-      writeServerWorld(w);
-    }
-    return;
-  }
+  // a dedicated server started with --world is a world store: it saves itself continuously (worldstore.cpp)
+  if (en.server) return;
   // quick save / load (input actions quick_save, quick_load); not in the second play started with F5
   if (cfg.value("quickKeys", true) && en.gameInput && en.time - S.playStartedAt > 1.0) {
     if (actions().pressed("quick_save", en.input)) saves::save("quick", "Quick save");
     else if (actions().pressed("quick_load", en.input) && saves::exists("quick")) saves::load("quick");
   }
-  // autosave
+  // autosave (a world store saves itself; its slots are snapshots made on request)
   double minutes = cfg.value("autosaveMinutes", 5.0);
-  bool allowed = en.mode == Mode::Game || en.server || cfg.value("autosaveInEditor", false);
+  bool allowed = (en.mode == Mode::Game || en.server || cfg.value("autosaveInEditor", false)) && !world::isOpen();
   if (minutes > 0 && allowed && !en.paused && en.time - S.lastAutosave > minutes * 60.0 && !saves::busy()) {
     S.lastAutosave = en.time;
     saves::save(nextAutosaveSlot(cfg.value("autosaveSlots", 3)), "Autosave");
@@ -465,6 +436,44 @@ void saves::dropModuleHooks(int module) {
   std::erase_if(hooks(), [&](const Hook& h) { return h.module == module; });
 }
 
+json saves::captureRuntime() {
+  Engine& en = engine();
+  json vel = json::object();
+  for (auto& [id, e] : en.scene.entities()) {
+    BodyId b = NO_BODY;
+    if (auto* rb = e->get<RigidBody>(); rb && rb->motion == Motion::Dynamic) b = rb->body;
+    if (auto* v = e->get<Vehicle>(); v && b == NO_BODY) b = v->body;
+    if (b == NO_BODY || !physics().exists(b)) continue;
+    vec3 v = physics().velocity(b);
+    if (glm::dot(v, v) > 1e-6f) vel[std::to_string(id)] = {v.x, v.y, v.z};
+  }
+  json pl = json::array();
+  for (auto& p : en.players) pl.push_back({{"index", p.index}, {"entity", p.entity}});
+  return {{"velocities", vel}, {"players", pl}, {"timeScale", en.scene.timeScale}};
+}
+void saves::restoreRuntime(const json& rt, double playSeconds) {
+  Engine& en = engine();
+  en.scene.timeScale = rt.value("timeScale", en.scene.timeScale);
+  State& S = st();
+  S.pendingVel.clear();
+  if (rt.contains("velocities") && rt["velocities"].is_object())
+    for (auto& [id, v] : rt["velocities"].items()) S.pendingVel[(u32)std::stoul(id)] = vec3(v[0].get<float>(), v[1].get<float>(), v[2].get<float>());
+  S.pendingUntil = en.time + 3.0;
+  S.playSeconds = playSeconds;
+  S.wasPlaying = true;
+  S.playStartedAt = S.lastAutosave = en.time;
+}
+json saves::captureHooks() {
+  json data = json::object();
+  for (auto& h : hooks())
+    if (h.write) data[h.key] = h.write();
+  return data;
+}
+void saves::restoreHooks(const json& data, const std::string& gv) {
+  for (auto& h : hooks())
+    if (h.read && data.contains(h.key)) h.read(data[h.key], gv);
+}
+
 bool saves::save(const std::string& slot, const std::string& titleIn) {
   Engine& en = engine();
   if (!en.playing()) return KWARN("save: nothing is being played (press Play first)"), false;
@@ -484,28 +493,6 @@ bool saves::save(const std::string& slot, const std::string& titleIn) {
                {"gameVersion", en.project.is_object() ? en.project.value("version", "") : ""},
                {"engine", "Kosmos 0.1"},
                {"autosave", slot.starts_with("autosave")}};
-  json sv;
-  sv["format"] = FORMAT;
-  sv["meta"] = meta;
-  sv["scene"] = en.scene.save();
-  // runtime state the scene file doesn't carry
-  json vel = json::object();
-  for (auto& [id, e] : en.scene.entities()) {
-    BodyId b = NO_BODY;
-    if (auto* rb = e->get<RigidBody>(); rb && rb->motion == Motion::Dynamic) b = rb->body;
-    if (auto* v = e->get<Vehicle>(); v && b == NO_BODY) b = v->body;
-    if (b == NO_BODY || !physics().exists(b)) continue;
-    vec3 v = physics().velocity(b);
-    if (glm::dot(v, v) > 1e-6f) vel[std::to_string(id)] = {v.x, v.y, v.z};
-  }
-  json pl = json::array();
-  for (auto& p : en.players) pl.push_back({{"index", p.index}, {"entity", p.entity}});
-  sv["runtime"] = {{"velocities", vel}, {"players", pl}, {"timeScale", en.scene.timeScale}};
-  json data = json::object();
-  for (auto& h : hooks())
-    if (h.write) data[h.key] = h.write();
-  sv["data"] = data;
-
   if (!en.server) {   // a thumbnail of player 1's view (taken in the next update, see Thumb)
     std::error_code ec;
     fs::create_directories(dir, ec);
@@ -513,6 +500,33 @@ bool saves::save(const std::string& slot, const std::string& titleIn) {
     t.path = dir + "/thumb.png";
     st().thumbs.push_back(t);
   }
+  if (world::isOpen()) {   // a world store: the slot is a snapshot of it, made once this save is on disk
+    meta["world"] = world::dir();
+    st().writing++;
+    std::error_code ec;
+    fs::remove(dir + "/save.ksav", ec);
+    world::save(false, [dir, meta, slot](bool ok) {
+      if (!ok) {
+        KERR("save '%s' failed: the world could not be written", slot.c_str());
+        st().writing--;
+        return;
+      }
+      world::snapshot(dir + "/world", [dir, meta, slot](bool ok2) {
+        if (ok2 && saveJson(dir + "/meta.json", meta)) KLOG("saved game '%s' (a snapshot of the world)", slot.c_str());
+        else KERR("save '%s' failed: could not snapshot the world into %s", slot.c_str(), dir.c_str());
+        st().writing--;
+      });
+    });
+    showToast(slot.starts_with("autosave") ? "Autosaved" : "Game saved");
+    return true;
+  }
+  json sv;
+  sv["format"] = FORMAT;
+  sv["meta"] = meta;
+  sv["scene"] = en.scene.save();
+  // runtime state the scene file doesn't carry
+  sv["runtime"] = captureRuntime();
+  sv["data"] = captureHooks();
   st().writing++;
   jobs().submit([sv = std::move(sv), meta, dir, slot] {
     std::string bytes = packSave(sv);
@@ -536,26 +550,27 @@ bool saves::load(const std::string& slot) {
   if (!validSlot(slot)) return KERR("load: bad slot name '%s'", slot.c_str()), false;
   if (inSharedSession()) return KWARN("load: not while other players are connected"), false;
   if (en.server) return KWARN("load: a dedicated server loads its world at start (--world)"), false;
+  if (fileExists(slotDir(slot) + "/world/world.json")) {   // a world snapshot: it becomes the world again
+    json meta;
+    loadJson(slotDir(slot) + "/meta.json", meta);
+    std::string live = world::isOpen() ? world::dir() : meta.value("world", std::string());
+    if (live.empty()) return KERR("load '%s': no world to put it back into", slot.c_str()), false;
+    if (!world::isOpen() && !world::open(live)) return KERR("load '%s': cannot open the world %s", slot.c_str(), live.c_str()), false;
+    if (!world::restore(slotDir(slot) + "/world", en.scene)) return KERR("load '%s': the world could not be restored", slot.c_str()), false;
+    en.input.setRelativeMouse(en.mode == Mode::Game);
+    KLOG("loaded game '%s' (%s, %d entities)", slot.c_str(), meta.value("title", slot).c_str(), (int)en.scene.entities().size());
+    showToast("Game loaded");
+    return true;
+  }
   json sv;
   std::string err;
   if (!readSave(slotDir(slot), sv, err)) return KERR("load '%s': %s", slot.c_str(), err.c_str()), false;
   if (sv.value("format", "") != FORMAT || !sv.contains("scene")) return KERR("load '%s': unknown format", slot.c_str()), false;
   if (!en.loadPlayState(sv["scene"])) return KERR("load '%s': the scene could not be loaded", slot.c_str()), false;
-  const json& rt = sv.contains("runtime") ? sv["runtime"] : json::object();
-  en.scene.timeScale = rt.value("timeScale", en.scene.timeScale);
-  State& S = st();
-  S.pendingVel.clear();
-  if (rt.contains("velocities"))
-    for (auto& [id, v] : rt["velocities"].items()) S.pendingVel[(u32)std::stoul(id)] = vec3(v[0].get<float>(), v[1].get<float>(), v[2].get<float>());
-  S.pendingUntil = en.time + 3.0;
   const json& meta = sv.contains("meta") ? sv["meta"] : json::object();
-  S.playSeconds = meta.value("playSeconds", 0.0);
-  S.wasPlaying = true;
-  S.playStartedAt = S.lastAutosave = en.time;
+  restoreRuntime(sv.contains("runtime") ? sv["runtime"] : json::object(), meta.value("playSeconds", 0.0));
   std::string gv = meta.value("gameVersion", "");
-  if (sv.contains("data"))
-    for (auto& h : hooks())
-      if (h.read && sv["data"].contains(h.key)) h.read(sv["data"][h.key], gv);
+  if (sv.contains("data")) restoreHooks(sv["data"], gv);
   en.input.setRelativeMouse(en.mode == Mode::Game);
   KLOG("loaded game '%s' (%s, %d entities)", slot.c_str(), meta.value("title", slot).c_str(), (int)en.scene.entities().size());
   showToast("Game loaded");
@@ -686,18 +701,6 @@ std::vector<std::string> saves::backups() {
 void registerSaveGames() {
   Engine& en = engine();
   en.addUpdateHook(update);
-  en.addShutdownHook([] {   // a dedicated server's world is saved when it stops (and waits for the write)
-    Engine& e = engine();
-    std::string w = serverWorldFile();
-    if (!e.server || w.empty()) return;
-    std::string tmp = w + ".tmp";
-    if (saveJson(tmp, e.scene.save())) {
-      std::error_code ec;
-      if (fileExists(w)) fs::rename(w, w + ".bak", ec);
-      fs::rename(tmp, w, ec);
-      KLOG("server: world saved to %s", w.c_str());
-    }
-  });
   if (!en.server) {
     en.addHud(hud);
     editorAddPanel("Saves", panel);

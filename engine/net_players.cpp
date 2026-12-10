@@ -13,42 +13,24 @@
 #include <fstream>
 
 #include "net_internal.h"
+#include "worldstore.h"
 
 namespace kosmos::net {
 
+// The records themselves live in the engine's players:: store (worldstore.h: players/<key>.json in a world store,
+// else user()/netplayers/<scene>.json); this file decides what goes in them and when.
 static Scene& sc() { return engine().scene; }
-static json g_records = json::object();   // lower-case name -> record
-static std::string g_file;
 static double g_savedAt = 0;
-struct RecordHook {
-  std::string name;
-  PlayerSaveFn save;
-  PlayerLoadFn load;
-  int module = 0;
-  std::weak_ptr<int> alive;
-};
-static std::vector<RecordHook> g_hooks;
 constexpr double KEEP_SECONDS = 60;
 
-static std::string lower(std::string s) {
-  for (auto& c : s) c = (char)std::tolower((unsigned char)c);
-  return s;
-}
-static bool hookAlive(const RecordHook& h) { return h.module == 0 || !h.alive.expired(); }
+static std::string lower(std::string s) { return players::keyFor(s); }
 
 void addPlayerRecordHook(const std::string& name, PlayerSaveFn save, PlayerLoadFn load) {
-  std::erase_if(g_hooks, [&](const RecordHook& h) { return h.name == name; });
-  RecordHook h{name, std::move(save), std::move(load), currentModule(), {}};
-  if (h.module) {   // dropped with its module (its update hooks die with it, and this token)
-    auto tok = std::make_shared<int>(0);
-    h.alive = tok;
-    engine().addUpdateHook([tok](double) {});
-  }
-  g_hooks.push_back(std::move(h));
+  players::addHook(name, std::move(save), std::move(load));   // (dropped with its module)
 }
-json playerRecords() { return g_records; }
-void setPlayerRecords(const json& all) { g_records = all.is_object() ? all : json::object(); }
-json playerRecord(const std::string& name) { return g_records.value(lower(name), json()); }
+json playerRecords() { return players::all(); }
+void setPlayerRecords(const json& all) { players::replaceAll(all); }
+json playerRecord(const std::string& name) { return players::get(lower(name)); }
 
 static std::string recordsFile() {
   std::string n = sc().name.empty() ? "world" : sc().name;
@@ -57,20 +39,15 @@ static std::string recordsFile() {
   return paths::userFile("netplayers/" + n + ".json");
 }
 void loadPlayerRecords() {
-  g_file = recordsFile();
-  json j;   // (merged: records a loaded save brought stay)
-  if (!g_records.is_object()) g_records = json::object();
-  if (loadJson(g_file, j) && j.is_object())
-    for (auto& [k, v] : j.items())
-      if (!g_records.contains(k)) g_records[k] = v;
+  players::load(recordsFile());   // (merged: records a loaded save brought stay; a world store has its own)
   g_savedAt = nowSeconds();
-  if (!g_records.empty()) KLOG("net: %d player record(s) for this world (%s)", (int)g_records.size(), g_file.c_str());
+  if (!players::keys().empty()) KLOG("net: %d player record(s) for this world", (int)players::keys().size());
 }
 
 // what the server keeps of a player now
 static void capture(const Peer& p, Entity& e) {
   if (p.recordKey.empty()) return;
-  json& r = g_records[p.recordKey];
+  json r = players::get(p.recordKey);
   if (!r.is_object()) r = json::object();
   r["name"] = p.name;
   r["id"] = p.idHash;
@@ -83,8 +60,8 @@ static void capture(const Peer& p, Entity& e) {
     r["props"] = props;
   }
   r["seen"] = (double)std::time(nullptr);
-  for (auto& h : g_hooks)
-    if (hookAlive(h) && h.save) h.save(e, r);
+  players::runWriteHooks(e, r);
+  players::set(p.recordKey, r);
 }
 static void captureAll(const Peer& p) {
   for (auto& [id, e] : sc().entities())
@@ -94,8 +71,7 @@ void savePlayerRecords() {
   if (!isServer()) return;
   for (auto& p : S().peers)
     if (p.state == 2) captureAll(p);
-  if (g_file.empty()) g_file = recordsFile();
-  if (!saveJson(g_file, g_records)) KWARN("net: could not save the player records (%s)", g_file.c_str());
+  players::save();
   g_savedAt = nowSeconds();
 }
 
@@ -103,13 +79,14 @@ void savePlayerRecords() {
 std::string claimRecord(Peer& p) {
   State& st = S();
   std::string key = lower(p.name);
-  if (g_records.contains(key) && g_records[key].is_object()) {
-    std::string id = g_records[key].value("id", "");
+  json have = players::get(key);
+  if (have.is_object()) {
+    std::string id = have.value("id", "");
     if (!id.empty() && id != p.idHash)
       return "The name " + p.name + " belongs to another player on this server: pick another name (Network panel: Your name)";
   }
   p.recordKey = key;
-  if (!g_records.contains(key)) g_records[key] = {{"name", p.name}, {"id", p.idHash}, {"seen", (double)std::time(nullptr)}};
+  if (!have.is_object()) players::set(key, {{"name", p.name}, {"id", p.idHash}, {"seen", (double)std::time(nullptr)}});
   auto it = st.kept.find(p.idHash);
   if (it != st.kept.end()) {
     if (sc().get(it->second.entity)) p.resume = it->second.entity;
@@ -117,10 +94,7 @@ std::string claimRecord(Peer& p) {
   }
   return "";
 }
-json recordFor(const Peer& p) {
-  if (p.recordKey.empty() || !g_records.contains(p.recordKey)) return json();
-  return g_records[p.recordKey];
-}
+json recordFor(const Peer& p) { return p.recordKey.empty() ? json() : players::get(p.recordKey); }
 
 // a player's machine left: its record is written; a drop (not a goodbye) keeps the player in the world a while
 bool keepOrDropPlayer(const Peer& p, Entity& e, bool keep) {
@@ -185,20 +159,20 @@ void applyRecordHere(Entity& e, const json& r) {
     for (auto& [k, v] : r["props"].items()) sc2->props[k] = v;
     sc2->props["local"] = local;
   }
-  for (auto& h : g_hooks)
-    if (hookAlive(h) && h.load) h.load(e, r);
+  players::runReadHooks(e, r);
   KLOG("net: our player record is back (%s)", r.value("name", std::string("?")).c_str());
 }
 
 void registerPlayerCommands() {
+  registerCommand("net.regions", "net.regions: baked terrain regions asked for, sent and received (join streaming)", [](auto&) { return regionStats(); });
   registerCommand("net.players", "net.players [save]: the server's player records (save: write them now)", [](auto& a) -> json {
     if (a.size() > 1 && a[1] == "save") savePlayerRecords();
-    json r = g_records;
+    json r = players::all();
     for (auto& [k, v] : r.items())
       if (v.is_object()) v.erase("id");   // (identity hashes stay on the server)
     json kept = json::array();
     for (auto& [id, k] : S().kept) kept.push_back({{"name", k.name}, {"entity", k.entity}, {"secondsLeft", k.until - nowSeconds()}});
-    return json{{"records", r}, {"waiting", kept}, {"file", g_file}};
+    return json{{"records", r}, {"waiting", kept}, {"store", world::isOpen() ? world::dir() + "/players" : recordsFile()}};
   });
 }
 
