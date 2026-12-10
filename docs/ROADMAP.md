@@ -15,7 +15,7 @@ world (RuneScape/WoW) · **2** 2D (Starbound). Status: ✅ done · 🔶 partial 
 | Input actions, gamepads, split-screen views | all | ✅ (per-player UI ⬜) |
 | Scripting language (no compile step) alongside C++ hot reload | all | 🔄 |
 | Game UI: HUD, menus, inventories, dialogue boxes, fonts, gamepad navigation | all | 🔄 |
-| Save games: slots, runtime state, autosave | all | ⬜ |
+| Save games: slots, runtime state, autosave, quick save, thumbnails, game data hooks | all | ✅ (network sessions ⬜) |
 | Profiler (CPU/GPU per system) | all | 🔶 (stats panel) |
 | Smooth voxel planets, flat endless worlds, block worlds, building grids, edits | S D F R M | ✅ |
 | Foliage/scatter (grass, trees, rocks), splines (roads, rivers, rails) | S D R M | 🔄 |

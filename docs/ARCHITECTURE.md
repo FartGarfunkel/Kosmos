@@ -177,6 +177,19 @@ Update this file when a design decision changes.
 - Limits: long trips across a planet can fail (no paths across regions); one agent size per world; no jump/ladder
   links; agents don't push or get pushed by physics bodies.
 
+## 9g. Save games (2026-12-09)
+- A save is the running game: `Scene::save()` of the play scene (terrain edit logs, grids, every component, script
+  props), plus runtime state the scene file doesn't hold: dynamic body and vehicle velocities, which entity each local
+  player drives, play time, and `saves::addHook` sections from game code and engine systems.
+- File: `save.ksav` = "KSAV", version, size, deflated msgpack. Written on a job: temp file, then rename, keeping the
+  previous file as `.bak` (the loader falls back to it). `meta.json` for fast listing; `thumb.png` is player 1's view
+  shrunk to 320 px.
+- Loading (`Engine::loadPlayState`) starts Play if needed, so Stop still returns to the edited scene. It resets the
+  physics world (`resetPlayWorld`, shared with Stop), replaces the scene, reassigns local players
+  (`assignPlayers`) and restores velocities once the bodies exist. Not while other players are connected.
+- project.json `"saves"`: `autosaveMinutes` (5), `autosaveSlots` (3, rotating `autosave-N`), `autosaveInEditor`,
+  `quickKeys` (actions `quick_save` F5 / `quick_load` F9).
+
 ## 10. Planned subsystems
 - **Split-screen**: `LocalPlayer` per player (view, camera, input source), join with Start; per-view ImGui later.
 - **Water**: the ocean stays an analytic sphere (infinite source, like JordGlob); a local height-field/cellular

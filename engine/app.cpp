@@ -6,6 +6,7 @@
 #include "physics_components.h"
 #include "graphics.h"
 #include "nav.h"
+#include "savegame.h"
 
 #include <SDL.h>
 #include <glad/gl.h>
@@ -130,6 +131,7 @@ bool Engine::init(int argc, char** argv) {
   registerBuiltinComponents();
   registerBuiltinBehaviours();
   registerVehicleBehaviours(this);   // vehicles.cpp: "Car" and "Checkpoint" behaviours, vehicle.* commands, the car HUD
+  registerSaveGames();               // savegame.h: save slots, autosave, quick save/load, save.* commands, Saves panel
   if (server) setenv("KOSMOS_AUDIO", "off", 1);   // a dedicated server plays no sound
   registerAudioComponents();   // audio.h: the device and mixer, audio components, audio.* commands, the Audio panel
   registerNetComponents();     // net.h: sessions, replication, the Network panel
@@ -467,6 +469,13 @@ u32 Engine::spawnPlayer(int local) {
   return p->id;
 }
 
+// the frame physics runs in for an entity: its planet, or the flat land it stands on (flat worlds have no Body)
+static u32 physicsFrameOf(const Scene& sc, u32 id) {
+  for (const Entity* e = sc.get(id); e; e = sc.get(e->parent))
+    if (e->get<Body>() || e->get<Terrain>()) return e->id;
+  return 0;
+}
+
 void Engine::play() {
   if (playing()) return;
   impl->playSnapshot = scene.save();
@@ -479,14 +488,13 @@ void Engine::play() {
   for (auto& [id, e] : scene.entities())
     if (auto* s = e->get<Script>(); s && (s->behaviour == "Player" || s->behaviour == "Character") && s->props.value("local", 0) == 0) pl = id;
   if (!pl) pl = spawnPlayer(0);
-  else scene.activeFrame = scene.bodyOf(pl);
+  else if (u32 f = physicsFrameOf(scene, pl)) scene.activeFrame = f;
   players[0].entity = pl;
   if (!findBehaviour("Player")) KWARN("play: no 'Player' behaviour (is the game module loaded? see Console)");
   KLOG("play");
 }
 
-void Engine::stop() {
-  if (!playing()) return;
+void Engine::resetPlayWorld() {
   for (auto& [id, e] : scene.entities())
     if (auto* s = e->get<Script>(); s && s->started)
       if (auto* b = findBehaviour(s->behaviour); b && b->stop) b->stop(scene, *e, *s);
@@ -497,6 +505,34 @@ void Engine::stop() {
   }
   impl->chars.clear();
   physics().clear();
+}
+
+void Engine::assignPlayers() {
+  for (auto& p : players) {
+    p.entity = 0;
+    for (auto& [id, e] : scene.entities())
+      if (auto* s = e->get<Script>(); s && (s->behaviour == "Player" || s->behaviour == "Character") && s->props.value("local", 0) == p.index) p.entity = id;
+    if (!p.entity) p.entity = spawnPlayer(p.index);
+  }
+  if (!players.empty() && players[0].entity)
+    if (u32 f = physicsFrameOf(scene, players[0].entity)) scene.activeFrame = f;
+}
+
+bool Engine::loadPlayState(const json& sj) {
+  if (!sj.is_object() || !sj.contains("entities")) return false;
+  if (!playing()) play();   // keeps the edited scene for Stop
+  resetPlayWorld();
+  scene.clear();
+  scene.load(sj);
+  scene.playing = true;
+  if (players.empty()) addLocalPlayer(-1);
+  assignPlayers();
+  return true;
+}
+
+void Engine::stop() {
+  if (!playing()) return;
+  resetPlayWorld();
   scene.playing = false;
   scene.load(impl->playSnapshot);
   for (auto& p : players) p.entity = 0;
@@ -724,6 +760,7 @@ void Engine::reloadGameModule() {
   std::erase_if(impl->huds, [](auto& h) { return h.first == GAME_MODULE; });
   std::erase_if(impl->updates, [](auto& h) { return h.first == GAME_MODULE; });
   std::erase_if(impl->shutdowns, [](auto& h) { return h.first == GAME_MODULE; });
+  saves::dropModuleHooks(GAME_MODULE);
   editorDropModulePanels(GAME_MODULE);
   impl->game.unload();
   impl->unload = nullptr;

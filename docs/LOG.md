@@ -21,6 +21,22 @@ game projects only hold small test scenes, and every feature is general engine c
   - 2D toolkit (Box2D)
   - editor productivity: multi-select, snapping, profiler, command palette
 
+## 2026-12-09 (night, 2): open-source reuse, save games
+- The owner asked for research on GitHub engine code (Godot is MIT). RESEARCH §28 maps reusable code by subsystem,
+  with licences checked from each repository's licence file. Reference copies of 14 repositories are in
+  `~/.cache/kosmos-ref` (`tools/fetch-refs.sh`), and ported code is recorded in `third_party/NOTICES.md`.
+  - Not permissive, so ideas only: Spartan (a revenue licence since 2026), Defold, Luanti (LGPL), Veloren (GPL).
+- Each running agent got the reference code for its area. An eighth agent started on netcode v2 (prediction, lag
+  compensation, RPCs, Torque-style scoping).
+- Save games (ARCHITECTURE §9g). Tested in Sandbox:
+  - A car deleted after saving came back exactly on load. The player stood where they were saved.
+  - Quick save on F5 worked. Autosaves rotated between their slots. Stop returned to the edited scene.
+  - A full save was 1.6 KB.
+- Bug found by the save test: Play (and loading a save) set the physics frame with `bodyOf()`, which finds nothing
+  on a flat world, so a scene that already held a player got no ground colliders and the player fell forever. It now
+  uses the planet or the terrain.
+- Open: the Character sinks about 2 cm/s while standing (seen at play start too).
+
 ## 2026-12-09 (evening): toward a full engine
 Owner: "a full-fledged game engine, versatile, no limits", for many games: the space sandbox, driving games (The Long
 Drive, Arctic Drive, Drive Beyond Horizons), BattleSpades, a D&D RPG, a RuneScape/WoW-style world. The work was split
