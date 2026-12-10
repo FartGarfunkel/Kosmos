@@ -195,4 +195,8 @@ void postResize(ViewTarget& vt);
 void postDestroy(ViewTarget& vt);
 void postRun(Renderer::Impl& I, FrameCtx& f, RenderStats& st);           // bloom, exposure, tonemap, FXAA -> outTex
 
+// vfx_render.cpp: particles, weather, clouds, decals
+void vfxAfterOpaque(Renderer::Impl& I, FrameCtx& f, RenderStats& st);    // opaque done: decals, wet/snowy ground, particle sim
+void vfxAfterPost(Renderer::Impl& I, FrameCtx& f, RenderStats& st);      // sky done (hdrTex): clouds, haze, particles, rain/snow
+
 }  // namespace kosmos

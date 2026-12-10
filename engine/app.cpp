@@ -11,6 +11,7 @@
 #include "script.h"
 #include "twod.h"
 #include "ui.h"
+#include "vfx.h"
 #include "world.h"
 
 #include <SDL.h>
@@ -147,6 +148,7 @@ bool Engine::init(int argc, char** argv) {
   registerNetComponents();     // net.h: sessions, replication, the Network panel
   registerPhysicsComponents();
   registerGraphicsComponents();   // MeshRenderer, Light, Animator, model./light./anim. commands, Rendering panel
+  registerVfx();                  // vfx.h: particles, weather, clouds, decals; vfx.* commands; Particles + Weather panels
   registerNavComponents();
   registerScripting();            // script.h: Luau scripts ("lua:<path>" behaviours), lua/script.* commands, Scripts panel
   registerTwoD();                 // twod.h: sprites, tilemaps, 2D camera/lights/physics (Box2D), platformer, 2D editor
