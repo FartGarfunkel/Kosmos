@@ -46,6 +46,11 @@ owner keeps the editor open and sees every change an agent makes. Read `docs/REA
 | `engine/audio_env.cpp`, `audio_fx.cpp`, `audio_game.cpp`, `audio_gen.cpp` | audio v2: enclosure rays + early reflections + ReverbZone + underwater, occlusion, Godot effects per bus/voice (`data/audio/buses.json`), interactive music (beat/bar sync, intensity layers, stingers, AdaptiveMusic), synthesised engines/tyres/wind/rain/thrusters, surface footsteps, ambience, creature calls, `audio::say/line` with captions; `audio.test` offline scenarios |
 | `engine/terrain_edits.*`, `terrain_bake.cpp` | terrain edit log at scale: 32-byte records in copy-on-write segments, a spatial index, baking old edits into per-chunk quantised SDF + material; `terrain.bench/bake/info/upgrade` |
 | `engine/worldstore.*`, `streaming.*` | persistence and streaming: world folders (region files, journal, entity cells, `players::` records, IO thread), save slots as snapshots; StreamingManager (sources, budgets, readiness holds instead of loading screens, additive loads); `world.*`, `stream.*` |
+| `engine/environment.*`, `env_wind.cpp`, `env_climate.cpp`, `env_accum.cpp`, `env_internal.h` | the physical environment: one wind field (prevailing, weather systems, zones, terrain shelter, gusts, `addWindSource`; GPU copy `shaders/env_wind.glsl`), deterministic weather simulation (`Climate`, seasons from orbits, fronts/lows/cells, forecast, Weather panel), snow/wetness/ice maps and grip; `env.*` commands. Everything that reacts to wind or weather calls `env::` |
+| `engine/anim_spring.cpp` | SpringBones + SpringCollider (Godot port): hair, tails, capes, ears in the wind field |
+| `engine/fluid_water.cpp` | flowing water: spline rivers (current, drift), waterfalls, shallow-water sandbox fluid (`fluid.*`) answering `kit::waterAt` |
+| `engine/softbody.*`, `physics_softbody.cpp` | soft bodies on Jolt: cloth, flags, ropes, rope bridges, jelly, rubber, glTF meshes; pins, attach, wind drag/lift from `env::`; `softbody.*` |
+| `engine/vehicle_damage.*`, `vehicle_parts.cpp`, `vehicle_nodebeam.cpp`, `vehicle_editor.cpp`, `vehicle_internal.h` | vehicle damage (mesh dents by impact energy and footprint, or a node-beam lattice), 28 part slots with effects, fluids, repair and swapping through the kits, saved and synced; Vehicle panel; `vehicle.crash/parts/repair/swap/...` |
 | `engine/savegame.*` | save games: slots (`user()/saves/<project>/<slot>/`), thumbnails, autosave, quick save/load, hooks for game data, `save.*`, Saves panel |
 | `engine/vehicles.cpp` | built-in "Car" (drive any Vehicle: enter/exit, chase camera, HUD) and "Checkpoint" behaviours, `vehicle.*` |
 | `engine/nav.h`, `nav.cpp`, `navmesh.h`, `agents.cpp` | navigation: Recast/Detour tiled navmesh built at runtime round agents (flat worlds; tangent regions on planets), NavAgent crowds, path/ray queries, `nav.*`, Navigation panel |
@@ -162,3 +167,6 @@ build/bin/kosmos --game                 # the game alone (what "Run in window" /
   Defold, Spartan, Unreal...) is ideas only.
 - Never push, tag or release without the owner's OK. Commit locally with clear messages.
 - Owner's rules (from DokuQuest; confirm if unsure): full controller support everywhere; no hunger mechanic.
+- Owner's rule (2026-12-10): "things that are rough will have to be fixed". A known gap is a bug: fix it before
+  reporting, or add it to docs/ROADMAP.md "Known gaps" with the exact reason. Every report ends with a status
+  table of its gaps.

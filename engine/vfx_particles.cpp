@@ -12,6 +12,7 @@
 #include "assets.h"
 #include "graphics.h"
 #include "render_lighting.h"
+#include "environment.h"
 #include "vfx_internal.h"
 
 namespace kosmos {
@@ -67,8 +68,9 @@ static VfxCurve colorCurve(std::initializer_list<std::pair<float, vec3>> kv) {
 struct GpuSlot {
   mat4 toWorld, spawnXf, spawnPrev;
   vec4 shape, box, speed, emitVel, life, rot, grav, gravC, wind, noise, collide, colA, colB, flip;
+  vec4 env;   // x: share of the environment's wind field (env_wind.glsl) each particle feels where it is
 };
-static_assert(sizeof(GpuSlot) == 416);
+static_assert(sizeof(GpuSlot) == 432);
 struct GpuCounters {
   i32 dead;
   u32 alive, aliveNew, emitted;
@@ -590,6 +592,7 @@ static void fillSlot(int slot, SlotState& st, const ParticleEmitter& pe, const S
   g.colA = vec4(pe.colorA, (float)slot);
   g.colB = vec4(pe.colorB, (float)std::max(layer, 0));
   g.flip = vec4((float)cols, (float)rows, pe.flipFps, st.local ? 1.f : 0.f);
+  g.env = vec4(pe.windInfluence, 0, 0, 0);
   st.maxLife = std::max(pe.lifeMax, pe.lifeMin);
 }
 
@@ -828,6 +831,7 @@ void particlesSimulate(Renderer::Impl& I, FrameCtx& f, VfxView& v) {
   glDispatchCompute(1, 1, 1);
   glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_COMMAND_BARRIER_BIT);
   glUseProgram(sim->prog);
+  env::bindWind(*sim, *f.cam);   // each particle drifts in the environment's wind where it is (environment.h)
   sim->set("uDt", (float)s.dt);
   sim->set("uTime", tm);
   sim->set("uViewProj", f.VP);

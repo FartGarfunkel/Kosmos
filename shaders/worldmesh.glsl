@@ -4,14 +4,16 @@
 // (depth only, same wind and fading so shadows sway with their casters). Lit like the terrain (voxel.glsl).
 #include "common.glsl"
 #include "lighting.glsl"
+#include "env_wind.glsl"
 
 uniform mat4 uViewProj;
 uniform vec3 uOrigin;        // the batch frame's origin, camera-relative
 uniform mat3 uRot;           // the batch frame's rotation
 uniform mat4 uNode;          // MODEL: the node's rest transform
 uniform vec2 uFade;          // metres: instances thin out from x, gone at y
-uniform vec4 uWind;          // xyz world direction, w strength
+uniform vec4 uWind;          // xyz world direction, w strength (the layer's response to the wind)
 uniform vec4 uWind2;         // x time, y speed, z gust
+uniform vec4 uWindMean;      // the environment's mean wind at the batch (xyz m/s world, w gustiness); w < 0: legacy wind
 uniform vec3 uUp;            // world up at the batch
 uniform vec3 uPhaseOrigin;   // the frame's position modulo a few km
 uniform float uDepthPull;    // fraction of the distance to pull toward the eye (roads over the ground)
@@ -48,10 +50,27 @@ out VS {
   vec4 curClip, prevClip;   // un-jittered, for motion vectors (TAA)
 } vo;
 
-// wind: a travelling wave over the ground plus gusts; tips bend along the wind and dip a little
-vec3 windOffset(Inst I, vec3 p, float wind, float s, float time) {
+// wind: the environment's field (env_wind.glsl) at the instance: tips lean with the wind's speed along the ground, sway a
+// little round that and flutter; the field's gusts roll through as waves. Every vertex of an instance samples at its
+// foot (+ a little up), so a plant bends as one. Legacy (no field): a travelling wave plus gusts along uWind.
+vec3 windOffset(Inst I, vec3 p, float wind, float s, float time, vec3 footRel, bool prev) {
   vec3 gp = uPhaseOrigin + I.posScale.xyz;
   float t = time * uWind2.y;
+  if (uEnvOn != 0 && uWindMean.w >= 0.0) {
+    vec3 at = footRel + uUp * (0.6 + I.posScale.w);
+    vec4 m;
+    if (!envBoxMean(at, m)) m = uWindMean;
+    vec3 wv = m.xyz + (prev ? envGustPrev(at, m) : envGust(at, m)) + envSources(at);
+    vec3 h = wv - uUp * dot(wv, uUp);
+    float sp = length(h);
+    vec3 dir = sp > 1e-4 ? h / sp : vec3(0.0);
+    float wave = dot(gp, transpose(uRot) * dir) * 0.18;
+    float bend = 2.2 * (1.0 - exp(-sp / 9.0)) * (0.82 + 0.18 * sin(t * (0.6 + sp * 0.08) + wave + I.tint.a * 6.2831));
+    float flutter = sin(t * 3.1 + I.tint.a * 40.0 + p.y * 2.0) * 0.15 * clamp(sp / 5.0, 0.15, 1.5);
+    vec3 side = normalize(cross(uUp, dir) + 1e-5);
+    vec3 d = (dir * bend + side * flutter) * uWind.w * wind * I.posScale.w * 0.35 * s;
+    return d - uUp * dot(d, d) * 0.4;
+  }
   float wave = dot(gp, transpose(uRot) * uWind.xyz) * 0.18;   // gusts roll across the ground (frame-local)
   float gust = 0.6 + uWind2.z * (0.5 + 0.5 * sin(t * 0.37 + wave * 0.31)) * sin(t * 0.21 + wave * 0.13 + 1.7);
   float sway = (sin(t + wave + I.tint.a * 6.2831) * 0.6 + 0.4) * gust;
@@ -87,9 +106,9 @@ void main() {
   w = baseRel + (w - baseRel) * s;
   vec3 wPrev = w;
   if (uWind.w > 0.0 && wind > 0.0) {
-    w += windOffset(I, p, wind, s, uWind2.x);
+    w += windOffset(I, p, wind, s, uWind2.x, baseRel, false);
 #ifndef SHADOW
-    if (uJitter.z > 0.5) wPrev += windOffset(I, p, wind, s, uWind2.x - uJitter.w);
+    if (uJitter.z > 0.5) wPrev += windOffset(I, p, wind, s, uWind2.x - uJitter.w, baseRel, true);
 #endif
   }
   w *= 1.0 - uDepthPull;

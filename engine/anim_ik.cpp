@@ -587,6 +587,7 @@ void animApplyIK(AnimInstance& in, Animator&, const Model&, Entity& e, const Wor
   };
   for (auto& gl : in.goals) goal(gl);
   for (auto& gl : in.frameGoals) goal(gl);
+  animApplySprings(in, e, xf, dt);   // hair, tails, capes: secondary motion on the final pose (anim_spring.cpp)
 }
 
 // procedural pose layers (anim.h): component name -> function

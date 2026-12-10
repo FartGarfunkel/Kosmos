@@ -28,6 +28,7 @@ struct Slot {       // one emitter (or a retired one whose particles are still o
   vec4 colA;        // rgb colour A, w curve row
   vec4 colB;        // rgb colour B, w texture layer
   vec4 flip;        // x cols, y rows, z fps, w space (0 world 1 local)
+  vec4 env;         // x share of the environment's wind field felt per particle (env_wind.glsl)
 };
 
 layout(std430, binding = 10) buffer ParticleBuf { Particle particles[]; };

@@ -6,6 +6,7 @@
 // waterEnter / waterExit (with the speed, for splashes). A real swim state (strokes, treading animation, breath,
 // no walking on the bottom) needs a hook in controllers.cpp: see the kits report.
 #include "audio.h"
+#include "env_internal.h"
 #include "kit_internal.h"
 #include "nav.h"
 #include "water.h"
@@ -50,6 +51,10 @@ WaterQuery waterAt(Scene& sc, dvec3 w) {
       best.drag = v->drag;
       best.volume = id;
     }
+  }
+  {   // spline rivers (their current) and poured water (the environment's shallow-water simulation, fluid_water.cpp)
+    WaterQuery fq;
+    if (fluidWaterAt(sc, w, fq) && fq.depth > best.depth) best = fq;
   }
   if (best.inWater) return best;
   SeaInfo s = seaOf(sc);

@@ -198,6 +198,10 @@ bool animGroundRay(const Scene& sc, u32 frame, dvec3 originW, dvec3 dirW, double
                    bool* fromPhysics = nullptr);
 extern bool g_animParallel;   // anim.parallel
 
+// spring bones (anim_spring.cpp): after IK, on in.final / in.globals
+void animApplySprings(AnimInstance& in, Entity& e, const WorldXf& xf, double dt);
+void registerSprings();
+
 // ragdolls (anim_ragdoll.cpp)
 bool ragdollPose(AnimInstance& in, Animator& an, const Model& m, Entity& e, const WorldXf& xf, double dt);   // true: the pose is the ragdoll's
 void ragdollFrame(Scene& sc, double dt);   // main thread: activations, hit reactions, powered drives, removals, following
